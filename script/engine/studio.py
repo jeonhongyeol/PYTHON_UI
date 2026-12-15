@@ -5,17 +5,20 @@ import inspect
 import secrets
 from pathlib import Path
 
+from app.local_model import LocalModel
+
 from engine.edits import edit, structure
 from engine.knowledge import Knowledge
 from engine.memory_manager import snapshot
 from engine.model_manager import Hub
 from engine.patch import Versions, describe, propose
+from engine.phi import Phi
 from engine.pipeline import product_rows
 from engine.planner import plan_request, read_sample, render
 from engine.preview import preview
-from engine.phi import Phi
 from engine.registry import IMPLEMENTED, catalog
 from engine.runtime.manager import ModelManager
+from engine.team import Team
 
 
 class Studio:
@@ -46,6 +49,21 @@ class Studio:
             "models": board,
         }
 
+    def answer(self, question, source=""):
+        with self.phi.workflow():
+            team = Team(self.phi, question)
+            result = team.answer(
+                source, self.knowledge.lookup(question, self.catalogue)
+            )
+            content = result.get("example") or result["text"]
+            reviewed = LocalModel.review(question, content)
+            if "모델 초안을 보류" in reviewed["text"]:
+                return reviewed
+            result["text"] = " → ".join(result["trace"]) + "\n" + result["text"]
+            result["text"] = result["text"][:9000]
+            result["focus"] = None
+            return result
+
     def dispatch(self, action, body):
         if action == "engine-status":
             return self.status()
@@ -59,6 +77,9 @@ class Studio:
         if action == "engine-phi-status":
             child = self.phi.child
             return {
+                "available": self.phi.available(),
+                "stage": self.phi.stage,
+                "current": self.phi.current,
                 "ollama": self.phi.ollama,
                 "loaded": bool(child and child.poll() is None),
                 "active": self.phi.active,
@@ -89,19 +110,27 @@ class Studio:
             context = int(body.get("context", 4096))
             if context not in (4096, 8192):
                 raise ValueError("컨텍스트 설정 오류")
+            if self.phi.workflow_active:
+                raise ValueError("모델 작업이 진행 중입니다.")
             if context != self.phi.context:
                 self.phi.close()
                 self.phi.context = context
-            return {"status": self.phi.run("", "")}
+            models = self.phi.available()
+            model = "phi4-mini" if "phi4-mini" in models or not models else models[0]
+            return {"status": self.phi.run("", "", model=model)}
         if action == "engine-edit":
             question = body["question"]
-            result = edit(
-                _info(body["code"]),
-                body["symbol"],
-                question,
-                self.knowledge.lookup(question, self.catalogue),
-                self.phi.run,
-            )
+            with self.phi.workflow():
+                team = Team(self.phi, question)
+                result = edit(
+                    _info(body["code"]),
+                    body["symbol"],
+                    question,
+                    self.knowledge.lookup(question, self.catalogue),
+                    team.complete,
+                )
+            if team.trace:
+                result["model"] = " → ".join(team.trace + ["C 정적 검증"])
             result["ticket"] = secrets.token_hex(16)
             self.review = result
             return result
@@ -216,6 +245,10 @@ class Studio:
         if action == "engine-download-cancel":
             return self.hub.cancel(str(body.get("id") or ""))
         if action == "engine-model-delete":
+            if self.phi.workflow_active or (
+                self.phi.child and self.phi.current == body.get("id")
+            ):
+                raise ValueError("모델을 먼저 중지하세요.")
             return self.hub.remove(str(body.get("id") or ""))
         if action == "engine-release":
             return self.hub.release()

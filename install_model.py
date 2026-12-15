@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import zipfile
 from pathlib import Path
 from urllib.request import urlopen
@@ -62,6 +63,31 @@ def main():
             str(model),
             sha,
         )
+    if "--single" not in sys.argv:
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "script"))
+        from engine.model_profiles import defaults
+
+        revisions = {
+            "lfm3-1.7b": "cd0c74c575b5c416f3011b5b4c298077f26ca8c2",
+            "granite-4.2-3b": "c40945d71cd90f249a56985e8155551a9188dc30",
+        }
+        for row in defaults():
+            if row["id"] not in revisions:
+                continue
+            path = Path("Model") / row["filename"]
+            if path.exists():
+                with path.open("rb") as stream:
+                    if (
+                        hashlib.file_digest(stream, "sha256").hexdigest()
+                        != row["sha256"]
+                    ):
+                        raise RuntimeError("Checksum mismatch: " + str(path))
+                continue
+            print(row["name"], row["license"], row["license_note"])
+            url = row["url"].replace(
+                "/resolve/main/", "/resolve/" + revisions[row["id"]] + "/"
+            )
+            download(url, str(path), row["sha256"])
     print("Done")
 
 

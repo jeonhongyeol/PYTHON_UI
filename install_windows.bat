@@ -7,6 +7,8 @@ if errorlevel 1 goto failed
 if errorlevel 1 goto failed
 if /I "%~1"=="ollama" (
   powershell.exe -NoProfile -File "%~dp0install_allama.ps1"
+) else if /I "%~1"=="single" (
+  .venv\Scripts\python.exe -X utf8 install_model.py --single
 ) else (
   .venv\Scripts\python.exe -X utf8 install_model.py
 )

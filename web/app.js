@@ -368,7 +368,7 @@ code.onkeydown=e=>{
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true;}};
 function localNote(){
   $("privacyText").textContent=$("localModel").checked
-    ?"로컬 Phi-4-mini를 켠 질문만 이 컴퓨터의 127.0.0.1로 보내며 외부 AI로는 보내지 않습니다."
+    ?"로컬 AI 자동 분담을 켠 질문만 이 컴퓨터의 127.0.0.1로 보내며 외부 AI로는 보내지 않습니다."
     :"외부 AI와 인터넷 검색 없이 서버 내부에서 처리합니다.";
 }
 $("localModel").checked=sessionStorage.getItem("pynote-local")==="1";
@@ -389,7 +389,7 @@ $("moduleQuery").oninput=listModules;
 async function phiStatus(){
   const state=await api("engine-phi-status");
   const gib=n=>n?(n/1073741824).toFixed(2)+" GiB":"미측정";
-  $("qStatus").textContent=[state.active?"작업 중":state.ollama?"Ollama · phi4-mini (별도 서비스)":state.loaded?"준비 완료":state.installed?"대기":"가중치 없음",
+  $("qStatus").textContent=[state.stage|| (state.active?"작업 중":state.ollama?"Ollama · phi4-mini (별도 서비스)":state.loaded?state.current+" 준비 완료":state.available.length?"대기":"가중치 없음"),"사용 후보 "+(state.available.join(", ")||"없음"),
     "앱과 하위 프로세스 "+gib(state.ram.rss),"여유 "+gib(state.ram.available),"모델 사용 중 최대 "+gib(state.peak),
     state.fts?"FTS5":"일반 검색"].join(" · ");
 }
@@ -421,8 +421,11 @@ async function engineStatus(){
     $("modelContext").value=current.context;
   }
   $("modelNote").textContent=board.resident?`사용 중 ${board.resident.id} · ${board.resident.state}`:"가중치를 올리지 않으면 규칙 엔진을 사용합니다.";
-  showWeights().catch(()=>{});
+  if($("modelBox").parentElement.open)showWeights().catch(()=>{});
 }
+$("modelBox").parentElement.ontoggle=()=>{
+  if($("modelBox").parentElement.open)showWeights().catch(()=>{});
+};
 $("modelProfile").onchange=()=>{
   const item=modelProfiles.find(profile=>profile.id===$("modelProfile").value);
   if(!item) return;
@@ -973,8 +976,13 @@ $("prompt").addEventListener("drop",event=>{
   const path=event.dataTransfer.getData("application/x-pynote")||(event.dataTransfer.getData("text/plain").match(/@(.+\.py)/)||[])[1];
   addMention(path);
 });
+$("teamStop").onclick=async()=>{
+  $("teamStage").textContent="중지 요청 중";
+  await api("engine-phi",{stop:true});
+};
 $("composer").onsubmit=async e=>{
   e.preventDefault();
+  if(!$("teamProgress").hidden)return;
   const question=$("prompt").value.trim();
   const typed=[...question.matchAll(/@([^\s@]+\.py)/g)].map(match=>match[1]);
   const files=[...new Set([...mentions, ...typed])].slice(0,3);
@@ -988,9 +996,20 @@ $("composer").onsubmit=async e=>{
   drawMentions();
   $("mentionBox").hidden=true;
   drawThread();
-  const payload={draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
+  const payload={auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
   if(openPath&&(files.includes(openPath)||!files.length)) payload.code=editorText();
-  const data=await api("ask", payload);
+  let data;
+  $("teamProgress").hidden=false;
+  $("teamStage").textContent="요청 확인 중";
+  const progress=setInterval(async()=>{
+    try{
+      const state=await api("engine-phi-status");
+      $("teamStage").textContent=state.stage||"처리 중";
+    }catch{ /* the original request reports server errors */ }
+  },1500);
+  try{data=await api("ask", payload);}
+  catch(error){data={text:error.message};}
+  finally{clearInterval(progress);$("teamProgress").hidden=true;}
   if(data.draft) agentDraft=data.draft;
   agentMessages.push({role:"bot", text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", applied:false});
   drawThread();

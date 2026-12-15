@@ -2,10 +2,10 @@
 
 ## Windows 1인용 업무 코드 스튜디오
 
-1. Windows x64에 Python 3.12와 Python Launcher를 설치합니다. 프로젝트 폴더에서 `install_windows.bat`를 실행합니다. 첫 설치에는 인터넷이 필요합니다. 가상환경, 의존성, llama.cpp CPU 런타임, bartowski 변환 Phi-4-mini 3.8B Q4_K_M을 준비합니다. 새로 내려받은 런타임과 모델의 SHA256을 공급처 값과 대조합니다.
+1. Windows x64에 Python 3.12와 Python Launcher를 설치합니다. 프로젝트 폴더에서 `install_windows.bat`를 실행합니다. 첫 설치에는 인터넷이 필요합니다. 가상환경, 의존성, llama.cpp CPU 런타임, LFM3 1.7B, Granite 4.2 3B, Phi-4-mini 3.8B의 Q4_K_M GGUF를 준비합니다. 새로 내려받은 런타임과 모델의 SHA256을 공급처 값과 대조합니다.
 2. `start_windows.bat`를 실행하고 브라우저에서 **업무 코드**를 누릅니다. 기본 주소는 http://127.0.0.1:8731 입니다. 모델을 미리 띄우지 않습니다. 설치 후 표본 분석과 코드 수정은 오프라인으로 가능합니다. 실제 대상 사이트에 접속하려면 별도 네트워크가 필요합니다.
 3. **새 코드 → 예제 채우기 → 표본으로 미리보기**로 시작하세요. 예상 가격은 16000원, 12000원 순입니다. 실제 업무에서는 인증 정보가 없는 HTTPS 주소 또는 F12의 Copy as cURL (bash), JSON 응답 표본이나 HTML과 CSS 선택자, 원하는 출력 열과 조건을 입력합니다. 표본은 200KB 이내입니다. 실제 적용 조건과 10행 미리보기를 확인한 후 collect.py를 저장합니다. 지원하지 않는 자연어 조건은 적용되지 않을 수 있습니다.
-4. **기존 코드 수정**에서 UTF-8 파일을 열고 범위를 고릅니다. 예를 들어 함수 안에 total 변수가 있으면 ‘변수 total을 amount로 변경’을 입력합니다. 규칙을 먼저 적용하고 필요한 경우 로컬 Phi-4-mini를 호출합니다. 차이를 검토한 뒤 사본을 받습니다. 이 화면은 원본 파일을 덮어쓰지 않습니다. 일반 편집기의 직접 저장은 별도 기능입니다.
+4. **기존 코드 수정**에서 UTF-8 파일을 열고 범위를 고릅니다. 예를 들어 함수 안에 total 변수가 있으면 ‘변수 total을 amount로 변경’을 입력합니다. 규칙을 먼저 적용하고 필요한 경우 아래 역할 분담을 적용합니다. 차이를 검토한 뒤 사본을 받습니다. 이 화면은 원본 파일을 덮어쓰지 않습니다. 일반 편집기의 직접 저장은 별도 기능입니다.
 5. 결과를 업무에서 검증한 후 **성공 확인**을 누릅니다. 작업명과 코드가 로컬 SQLite에 저장됩니다. 코드가 길면 8,000자 이내의 독립 함수를 등록하세요. 동일 코드를 넣고 삭제할 수 있습니다. 버전 DB에는 승인한 수정 전후 코드가 평문으로 남습니다. 민감값을 먼저 제거하세요.
 6. **Python 업무 모듈 검색**에서 ID와 함수 인자를 확인하세요. 200개는 Python 호출용 라이브러리입니다. 자연어로 모든 조합을 수행하는 기능은 아직 없습니다. Chrome과 VALID 하위 검증 작업은 [공통 함수 안내](VALID_Selenium.md)를 따릅니다.
 
@@ -60,13 +60,33 @@ script\server.py --root examples\das --scan
 4. 이어서 `대기 15초`, `재시도 2회`, `인코딩 cp949`처럼 수정할 수 있습니다. 다른 주제의 질문은 코드 생성으로 이어지지 않습니다. 생성된 코드의 네트워크 요청은 이 프로그램이 실행하지 않습니다. 실행하는 PC에 Python과 `requests`가 필요합니다.
 5. 인증정보, `localhost`, 클라우드 메타데이터 주소는 거부합니다. 기관 내부의 `10.x` 같은 사설 HTTPS 주소는 허용합니다. 생성된 입수 코드는 리다이렉트를 따라가지 않고 5 MB를 넘는 응답을 거절합니다. 저장 파일은 실행 사용자만 읽을 수 있습니다.
 
-### Microsoft Phi-4-mini 설치 방식
+### 역할 자동 분담 사용법
+
+**처음 설치하거나 기존 Phi 버전을 업그레이드할 때** 최신 파일을 같은 폴더에 넣고 Windows 명령 프롬프트에서 `install_windows.bat`를 실행합니다. 기존 GGUF의 SHA256이 일치하면 다시 받지 않습니다. 세 모델 용량은 총 약 5.84GB입니다. 이전 llama.cpp가 LFM3를 지원하지 않으면 앱 종료 후 기존 runtime 폴더 이름을 바꾸고 다시 설치하세요. LFM3에는 b11960 이상이 필요합니다.
+
+|단계|담당|동작|
+|---|---|---|
+|A 한국어 해석|[Liquid AI LFM3 1.7B](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF)|번역, 한국어 요청의 수치·필드·제약 요약|
+|B Python 설계|[IBM Granite 4.2 3B](https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF)|처리 순서, 입출력과 예외 계획|
+|C 검증|Python AST, compile, 이름 검사, Ruff|생성된 소스를 실행하지 않고 검사. 함수 수정 시 범위와 인터페이스 확인|
+|D 코드·주석|Microsoft Phi-4-mini|원 요청, 앞 단계 결과, 관련 코드 발췌를 참고해 작성. ‘주석만’ 요청에서 AST 변경 거부|
+|E 고급 분석|Phi-4-mini와 Granite|복잡한 작업의 설계 위험은 Phi가 검토하고, 오류 분석과 실패 원인 진단은 Granite가 담당|
+
+기본 화면의 **역할 자동 분담**은 켜져 있습니다. 예를 들어 “pandas로 주문번호별 최신 행을 남기는 함수 작성, 결측일 예외 처리와 한국어 주석 포함”을 요청하세요. 진행 중에는 담당 모델과 중지 버튼이 보입니다. 결과에는 실제 처리 순서와 모델 호출 시간이 표시됩니다. 모델 선택은 초기 규칙이며 사용자 업무별 성능 순위는 실측하지 않았습니다.
+
+- 번역은 A만, 일반 개발은 A → B → D → C, 복잡한 개발은 D 전에 E를 추가합니다. 요청 언어와 내용, 설치된 모델에 따라 단계를 생략합니다. 검증 실패 시 새 코드 1회, 함수 편집 최대 2회 재시도합니다.
+- 기존 입수·파싱 템플릿과 표본 미리보기, 규칙 편집은 우선 유지합니다. @파일은 기존 파일 도우미 경로를 사용합니다. 긴 파일은 업무 코드의 기존 코드 수정에서 함수 하나를 선택하세요. 자동 분담 채팅에 전달하는 코드 상한은 6,500자입니다.
+- 한 번에 CPU 모델 하나만 실행하고 교체 시 이전 프로세스의 종료를 기다립니다. 기본 최대 2스레드, 4,096 토큰, 유휴 30초입니다. 디스크 크기는 실행 RAM과 다르며 8 GiB는 감시 목표입니다. 시스템 여유가 부족하면 실행을 보류합니다.
+- LFM3는 [LFM Open License](https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/blob/main/LICENSE), Granite는 Apache-2.0, Phi는 MIT입니다. 업무 설치 전 소속 조직에 적용되는 LFM 상업 이용 조건을 확인하세요.
+- 보조 모델을 받지 않으려면 `install_windows.bat single`을 사용하세요. 이미 있는 모델은 삭제되지 않으며 GGUF 자동 분담은 Model 폴더의 지원 파일을 사용합니다. `ollama` 옵션은 기존 Phi 단독 호환 모드입니다.
+
+### Microsoft Phi-4-mini 배포 방식
 
 [Microsoft 원본](https://huggingface.co/microsoft/Phi-4-mini-instruct)의 라이선스는 MIT입니다. 원본 저장소에 GGUF가 없어 [bartowski 변환본](https://huggingface.co/bartowski/microsoft_Phi-4-mini-instruct-GGUF)을 사용합니다. [Ollama](https://ollama.com/library/phi4-mini)에서는 `ollama pull phi4-mini`로 받습니다. 두 배포본의 양자화와 파일은 다를 수 있습니다.
 
 |방식|처음 설치|이후 실행|
 |---|---|---|
-|GGUF 기본|install_windows.bat|start_windows.bat|
+|GGUF 3종 기본|install_windows.bat|start_windows.bat|
 |Ollama 선택|install_windows.bat ollama|start_windows.bat ollama|
 
 두 방식 중 하나만 선택합니다. Ollama 옵션은 기존 install_allama.ps1을 실행하므로 D:\Allama 및 PowerShell 스크립트 실행 권한이 필요합니다. 이미 Python 의존성과 Ollama가 있다면 직접 `ollama pull phi4-mini`를 실행해도 됩니다. 서비스는 127.0.0.1:11434에서 실행되어야 합니다. Ollama는 별도 프로세스이며 앱의 RSS 집계에 포함되지 않습니다. 중지는 응답을 폐기하고 서비스 자체는 유지합니다.

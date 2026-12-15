@@ -19,9 +19,8 @@ from app.plan import Plan, render, revise
 from app.facts import answer_period
 from app.generation import generate
 from app.layout import explain_projects
-from app.local_model import LocalModel, SYSTEM
-from app.chrome_policy import instruction
-from engine.knowledge import check
+from app.local_model import LocalModel
+from engine.team import eligible
 from app.site_layout import prepare
 from engine.studio import Studio
 from app.chrome_policy import valid_path, chrome_request, preference, example
@@ -195,9 +194,8 @@ class Workspace:
                 question = "VALID " + question
         if action == "ask" and question and body.get("local_model") is True:
             phi=self.studio.phi
-            if phi.ollama or (not self.local.url and (phi.folder / "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf").is_file()):
-                check(question)
-                return self.local.review(question,phi.run(SYSTEM+instruction(question),question))
+            if phi.ollama or (not self.local.url and phi.available()):
+                return self.studio.answer(question,code)
             return self.local.answer(question)
         if action == "ask" and question:
             draft = body.get("draft") or {}
@@ -205,6 +203,10 @@ class Workspace:
             generated = generate(question, draft, config, self.output, self.catalogue.stats().get("projects"))
             if generated:
                 return generated
+            if (body.get("auto_roles") is True and self.studio.phi.available()
+                    and eligible(question) and not body.get("mentions")
+                    and not re.search(r"\bsql\b|삭제 SQL",question,re.I)):
+                return self.studio.answer(question,code)
         if action == "plan":
             history = body.get("history", [])
             if not isinstance(history, list) or not 1 <= len(history) <= 50:

@@ -43,9 +43,10 @@
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
   <aside id="chatpane">
-    <div class="pane-title">채팅</div>
+    <div class="pane-title">채팅 <label><input type="checkbox" id="autoRoles" checked> 역할 자동 분담</label></div>
     <div id="thread"></div>
     <form id="composer">
+      <div id="teamProgress" role="status" hidden><span id="teamStage"></span> <button type="button" id="teamStop">중지</button></div>
       <div id="mentions"></div>
       <div id="mentionBox" hidden></div>
       <textarea id="prompt" rows="3" maxlength="4000" placeholder="코드 설명·오류 원인·조회/삭제 SQL · @파일"></textarea>
@@ -107,7 +108,7 @@
         <span id="contextCount"></span>
         <input type="file" hidden id="configFile" accept=".json,application/json">
         <button type="button" id="attachConfig">+ 설정 JSON</button>
-        <label class="local"><input id="localModel" type="checkbox">로컬 Phi-4-mini</label>
+        <label class="local"><input id="localModel" type="checkbox">로컬 AI 자동 분담</label>
         <button class="send solid" aria-label="질문 전송"><i data-i="up"></i></button>
       </div>
     </form>
@@ -189,7 +190,7 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <input id="moduleQuery" placeholder="예시 · 가격, 중복, HTML, DF-11">
       <pre id="moduleHits"></pre>
     </details>
-    <details><summary>기존 모델 관리 및 비교</summary><form id="modelBox" class="panel">
+    <details><summary>모델 다운로드 및 기존 비교 도구</summary><form id="modelBox" class="panel">
       <label>모델<select id="modelProfile" aria-label="모델"></select></label>
       <input id="modelPath" placeholder="이 컴퓨터의 GGUF 파일 경로" aria-label="GGUF 경로" maxlength="500">
       <div class="row">
@@ -217,7 +218,7 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
           <option value="memory">메모리 절약</option>
         </select></label>
         <button type="button" id="routePick">선택 이유</button>
-        <button type="button" id="routeRelease">모든 모델 해제</button>
+        <button type="button" id="routeRelease">비교 모델 해제</button>
       </div>
       <p id="routeReason"></p>
       <p id="routeResource"></p>
@@ -233,8 +234,11 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
     </form>
     </details>
     <div class="panel">
+      <strong>자동 분담 · 한 번에 모델 하나</strong>
+      <p>A 한국어 해석 · LFM3 1.7B → B Python 설계 · Granite 4.2 3B → D 코드와 주석 · Phi-4-mini → C 검증 · Python 및 Ruff</p>
+      <p>E 고급 분석은 복잡한 요청이나 검증 실패 시 추가합니다. 설치된 모델만 사용합니다.</p>
       <strong>Microsoft Phi-4-mini 3.8B · MIT</strong>
-      <p>Ollama에서는 phi4-mini를 받습니다. Microsoft 원본 저장소에 GGUF가 없어 로컬 파일 방식은 bartowski Q4_K_M 변환본(약 2.49GB)을 사용합니다.</p>
+      <p>Ollama 옵션은 phi4-mini 단독 모드입니다. Microsoft 원본 저장소에 GGUF가 없어 로컬 파일 방식은 bartowski Q4_K_M 변환본(약 2.49GB)을 사용합니다.</p>
       <p>예제와 규칙 수정은 모델 없이 동작합니다. 규칙으로 처리하지 못하는 수정에 로컬 모델을 사용합니다.</p>
       <div class="row"><select id="ctx" aria-label="컨텍스트"><option>4096</option><option>8192</option></select>
       <button id="qStart">모델 준비</button><button id="qStop">중지</button><span id="qStatus"></span></div>

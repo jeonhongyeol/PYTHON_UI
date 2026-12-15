@@ -8,10 +8,12 @@ import socket
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 from engine.memory_manager import fits, snapshot
+from engine.model_profiles import defaults
 from engine.runtime.profiles import default_threads
 
 GIB = 1024**3
@@ -20,11 +22,15 @@ GIB = 1024**3
 class Phi:
     def __init__(self, folder):
         self.folder = Path(folder)
+        self.profiles = {row["id"]: row for row in defaults()}
+        self.current = "phi4-mini"
+        self.stage = ""
+        self.workflow_active = False
         self.context = 4096
         self.threads = min(2, default_threads())
         self.ollama = False
         self.lock = threading.Lock()
-        self.gate = threading.Lock()
+        self.gate = threading.RLock()
         self.child = None
         self.idle = 30
         self.peak = 0
@@ -33,9 +39,33 @@ class Phi:
         self.url = ""
         self.active = False
 
-    def close(self):
+    def available(self):
+        if self.ollama:
+            return ["phi4-mini"]
+        return [
+            key
+            for key, row in self.profiles.items()
+            if (self.folder / row["filename"]).is_file()
+            and (self.folder / row["filename"]).stat().st_size == row["bytes"]
+        ]
+
+    @contextmanager
+    def workflow(self):
+        if not self.gate.acquire(False):
+            raise ValueError("다른 AI 작업이 진행 중입니다.")
+        try:
+            self.cancel.clear()
+            self.workflow_active = True
+            yield
+        finally:
+            self.workflow_active = False
+            self.stage = ""
+            self.gate.release()
+
+    def close(self, *, switching=False):
         with self.lock:
-            self.cancel.set()
+            if not switching:
+                self.cancel.set()
             child, self.child = self.child, None
             if child and child.poll() is None:
                 child.terminate()
@@ -81,10 +111,14 @@ class Phi:
             binary = next(
                 (root / "runtime").glob("**/llama-server.exe"), None
             ) or shutil.which("llama-server")
-            model = self.folder / "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf"
-            if not binary or not model.is_file():
+            model = self.folder / self.profiles[self.current]["filename"]
+            if (
+                not binary
+                or not model.is_file()
+                or model.stat().st_size != self.profiles[self.current]["bytes"]
+            ):
                 raise ValueError(
-                    "로컬 Phi 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
+                    f"{self.current} 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
                 )
             mem = snapshot()
             if (
@@ -122,12 +156,13 @@ class Phi:
                 "off",
                 "--no-webui",
                 "--alias",
-                "phi4-mini",
+                self.current,
             ]
             self.child = subprocess.Popen(
                 args,
                 creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
             )
+            atexit.unregister(self.close)
             atexit.register(self.close)
             threading.Thread(target=self.watch, args=(self.child,), daemon=True).start()
         for _ in range(240):
@@ -143,7 +178,9 @@ class Phi:
             except OSError:
                 pass
         self.close()
-        raise ValueError("Phi 로딩 실패. 메모리와 llama.cpp 버전을 확인하세요.")
+        raise ValueError(
+            f"{self.current} 로딩 실패. 메모리와 llama.cpp 버전을 확인하세요."
+        )
 
     def ollama_run(self, system, prompt):
         if not fits(snapshot()["available"], 2491874688):
@@ -187,12 +224,20 @@ class Phi:
             raise ValueError("응답이 비었거나 잘렸습니다. 범위를 줄여 주세요.")
         return content
 
-    def run(self, system, prompt):
+    def run(self, system, prompt, model="phi4-mini", limit=None):
         if not self.gate.acquire(False):
             raise ValueError("다른 AI 작업이 진행 중입니다.")
         self.active = True
-        self.cancel.clear()
         try:
+            if not self.workflow_active:
+                self.cancel.clear()
+            if self.cancel.is_set():
+                raise ValueError("자동 처리를 중지했습니다.")
+            if model not in self.profiles:
+                raise ValueError("등록되지 않은 모델입니다.")
+            if self.current != model:
+                self.close(switching=True)
+                self.current = model
             if self.ollama:
                 return self.ollama_run(system, prompt)
             self.start()
@@ -221,10 +266,18 @@ class Phi:
                 )
             response = self.request(
                 "/v1/chat/completions",
-                dict(**opts, model="phi4-mini", temperature=0.15, max_tokens=budget),
+                dict(
+                    **opts,
+                    model=self.current,
+                    temperature=0.15,
+                    max_tokens=min(limit or budget, budget),
+                ),
                 360,
             )
             item = response["choices"][0]
+            if limit and item["finish_reason"] == "length":
+                # Incomplete intermediate notes must not override the original request.
+                return ""
             if item["finish_reason"] != "stop" or not item["message"]["content"]:
                 raise ValueError("AI 응답이 잘리거나 비어 있습니다. 원본을 유지합니다.")
             return item["message"]["content"]

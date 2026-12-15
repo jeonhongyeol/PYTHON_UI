@@ -32,6 +32,20 @@ class BrowserTests(unittest.TestCase):
         def el(name):
             return browser.find_element("id", name)
 
+        from unittest.mock import patch
+
+        runtime = server.workspace.studio.phi
+        with (
+            patch.object(runtime, "available", return_value=list(runtime.profiles)),
+            patch.object(
+                runtime, "run", side_effect=["조건", "설계", "def add(x): return x+1"]
+            ),
+        ):
+            self.assertTrue(el("autoRoles").is_selected())
+            el("prompt").send_keys("파이썬 덧셈 함수 작성")
+            browser.find_element("css selector", "#composer .solid").click()
+            wait.until(lambda _: "def add" in el("thread").text)
+            self.assertIn("granite-4.2-3b", el("thread").text)
         el("openStudio").click()
         el("studioDemo").click()
         browser.find_element("css selector", "#studioPlan .solid").click()
