@@ -1,4 +1,4 @@
-"""Chat shapes for the six local models. Tokens follow each vendor template, not one shared prompt."""
+"""Chat shapes for the local models. Tokens follow each vendor template, not one shared prompt."""
 import os
 
 PROFILES = {
@@ -12,6 +12,8 @@ PROFILES = {
                        "thinking": True, "thinking_default": True, "context": 2048, "min_build": "Granite 4.2를 읽는 llama.cpp b10603 이상"},
     "lfm3-1.7b": {"name": "LiquidAI LFM3 1.7B", "family": "lfm3", "architectures": ["lfm3"],
                   "thinking": True, "thinking_default": True, "context": 2048, "min_build": "llama.cpp b11960(v0.8.0) 이상"},
+    "gemma4-e4b": {"name": "Google Gemma 4 E4B", "family": "gemma4", "architectures": ["gemma4"],
+                   "thinking": True, "thinking_default": False, "context": 2048, "min_build": "Gemma 4 지원 llama.cpp"},
     "gemma4-e2b": {"name": "Google Gemma 4 E2B", "family": "gemma4", "architectures": ["gemma4"],
                    "thinking": True, "thinking_default": False, "context": 2048, "min_build": "Gemma 4를 읽는 llama.cpp b12531 이상"},
 }

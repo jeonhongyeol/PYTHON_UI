@@ -124,7 +124,7 @@ NOTE_SYSTEM = (
 )
 
 
-def patch_source(source, question, invoke, budget):
+def patch_source(source, question, invoke, budget, *, python=True):
     """Collect exact replacements against one immutable base; never concatenate model-written chunks."""
     operations = []
     digest = hashlib.sha256()
@@ -175,5 +175,6 @@ def patch_source(source, question, invoke, budget):
         last = end
     result.append(source[last:])
     code = "".join(result)
-    ast.parse(code)
+    if python:
+        ast.parse(code)
     return code

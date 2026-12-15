@@ -214,3 +214,16 @@ section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome 
 #journalBox textarea{display:block;width:100%;min-height:64px;margin-bottom:8px}
 #journalBox summary{cursor:pointer;padding:6px 0;color:#9ad4ff}
 #journalFolder{display:block;margin:8px 0}
+#editorHints{max-height:136px;overflow:auto;background:#222831}
+#editorHints button{display:block;width:100%;text-align:left;font:13px monospace;padding:5px 14px}
+#editorHints .chosen{background:#164d74;color:white}
+#composer{max-height:65vh;overflow:auto}
+#composer small:empty{display:none}
+#samples input{max-width:100%;width:100%;margin:4px 0}
+#composer summary{cursor:pointer}
+.modelChoice{display:flex;gap:6px;align-items:center}
+.modelChoice select{flex:1;min-width:0}
+#speedResult,#sampleState{overflow-wrap:anywhere}
+#commentBox{background:#202125;color:#eee;border:1px solid #555;border-radius:10px;width:min(580px,85vw);max-height:70vh}
+#commentBox::backdrop{background:#0008}
+#commentList button{display:block;text-align:left;width:100%;margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere}

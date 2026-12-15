@@ -349,7 +349,7 @@ async function complete(force=false){
     return b;
   }));
 }
-code.oninput=()=>{dirty=true;resetEdit();completionTimer=setTimeout(()=>complete(),220);};
+code.oninput=()=>{clearTimeout(completionTimer);dirty=true;resetEdit();completionTimer=setTimeout(()=>complete(),220);};
 code.onclick=()=>$("choices").replaceChildren();
 code.onkeydown=e=>{
   const buttons=$("choices").children;
@@ -428,6 +428,14 @@ $("modelBox").parentElement.ontoggle=()=>{
 };
 $("modelProfile").onchange=()=>{
   const item=modelProfiles.find(profile=>profile.id===$("modelProfile").value);
+  const gemma=$("modelProfile").value.startsWith("gemma4-");
+  $("modelThreads").disabled=gemma;
+  $("modelThink").disabled=gemma;
+  $("modelLoad").textContent=gemma?"다음 채팅에 선택":"불러오기";
+  if(gemma){
+    $("modelThreads").value=1;
+    $("modelNote").textContent="GGUF 등록 후 채팅에서 속도 검사 · CPU 1스레드 · 생각 모드 끔 · 컨텍스트 2048~4096";
+  }
   if(!item) return;
   $("modelThink").checked=item.thinking_default;
   $("modelContext").value=item.context;
@@ -437,10 +445,16 @@ $("modelRegister").onclick=async()=>{
   $("modelTable").textContent=`등록 ${result.id} · 아키텍처 ${result.architecture_match?"일치":"불일치"}\n${result.compatibility.reasons.join(" ")}\nthinking ${result.compatibility.thinking}\n${result.preview}`;
 };
 $("modelLoad").onclick=async()=>{
+  if($("modelProfile").value.startsWith("gemma4-")){
+    $("manualModel").value=$("modelProfile").value;
+    $("modelNote").textContent="다음 채팅 1회에 선택했습니다. 채팅에서 속도 검사를 실행할 수 있습니다.";
+    return;
+  }
   const result=await api("engine-load",{id:$("modelProfile").value});
   $("modelNote").textContent=result.loaded?`${result.id}를 올렸습니다.`:`규칙 엔진 · ${result.reason||""}`;
 };
 $("modelUnload").onclick=async()=>{
+  $("manualModel").value="";
   await api("engine-unload",{});
   $("modelNote").textContent="모델을 내렸습니다.";
 };
@@ -639,6 +653,7 @@ function closeTab(path){
   drawTabs();
 }
 function setEditor(path, text, clipped, revision=null){
+  closeHints();
   diskRevision=revision;
   if(openPath!==(path||"")){
     $("agencyTag").value="";
@@ -750,11 +765,24 @@ $("journalOpen").onclick=()=>{$("journalBox").showModal();searchJournal();};
 $("journalForm").onsubmit=e=>{e.preventDefault();searchJournal();};
 function drawThread(){
   if(agentMessages.length>20) agentMessages.splice(0,agentMessages.length-20);
-  const seed=agentMessages.length?agentMessages:[{role:"bot",text:"크롤링 코드와 조회·삭제 SQL을 다룹니다. 예: users에서 name이 홍길동인 행 조회 · orders에서 id가 3인 행 삭제. Ctrl+P 열기 · Ctrl+K 수정안"}];
+  const seed=agentMessages.length?agentMessages:[{role:"bot",text:"HTML option을 붙여넣고 JSON 또는 리스트로 요청하세요. URL과 TXT를 첨부해 수집 코드도 만들 수 있습니다. SQL 예시 · sales에서 region별 amount 합계. Ctrl+Space 자동완성 · Ctrl+/ 주석"}];
   $("thread").replaceChildren(...seed.map(msg=>{
+    if(msg.bubble&&msg.displayApplied===msg.applied)return msg.bubble;
     const box=node("div","","bubble "+msg.role);
+    msg.bubble=box;
+    msg.displayApplied=msg.applied;
     box.append(node("div", msg.text, "msg"));
-    if(msg.example) box.append(node("pre", msg.example));
+    if(msg.example){
+      const copy=node("button","복사");
+      copy.onclick=async()=>{await navigator.clipboard.writeText(msg.example);copy.textContent="복사 완료";};
+      box.append(copy);
+      if(msg.language&&["html","sql","json","python"].includes(msg.language)){
+        const save=node("button","초안 저장");
+        save.onclick=()=>downloadFile("draft."+(msg.language==="python"?"py":msg.language),msg.example,"text/plain;charset=utf-8");
+        box.append(save);
+      }
+      box.append(node("pre", msg.example));
+    }
     if(msg.example && (msg.example.includes("das_common")||msg.example.includes("bot."))){
       const link=node("a","das_common.py 받기");
       link.href="/das_common.py";
@@ -854,6 +882,127 @@ async function findInProject(){
   }));
 }
 let pendingSelection=null;
+const editor=$("codeview"), hints=$("editorHints");
+let hintTimer, hintVersion=0, hintIndex=0;
+const pythonHints={
+  requests:["get(url, timeout=30)","post(url, json=data, timeout=30)","Session()"],
+  response:["raise_for_status()","json()","content","text","status_code"],
+  soup:["select('')","select_one('')","find_all('')","get_text(strip=True)"],
+  pd:["DataFrame(data)","read_html(html)","json_normalize(data)","concat(frames, ignore_index=True)"],
+  df:["drop_duplicates()","fillna('')","rename(columns={})","to_dict('records')"],
+  json:["loads(text)","dumps(data, ensure_ascii=False, indent=2)"],
+  bot:["wait_for_page_load()","find_element(By.ID, '')","find_elements(By.CSS_SELECTOR, '')","click_element(By.ID, '')"],
+  "":["import requests","import pandas as pd","from bs4 import BeautifulSoup","from das_common import das_common","def collect(url):","return ","raise ","print()"]
+};
+function closeHints(){
+  clearTimeout(hintTimer);
+  hintVersion++;
+  hints.hidden=true;
+  hints.replaceChildren();
+}
+$("commentClose").onclick=()=>$("commentBox").close();
+$("showComments").onclick=async()=>{
+  if(!openPath)return notice("Python 파일을 먼저 열어 주세요.");
+  const code=editor.value;
+  const data=await api("comments",{code});
+  if(code!==editor.value)return;
+  const list=$("commentList"),filter=$("commentFilter");
+  filter.value="";
+  filter.oninput=()=>{
+    const hits=data.notes.filter(note=>note.text.toLowerCase().includes(filter.value.toLowerCase()));
+    list.replaceChildren(node("small",hits.length+"개"+(data.partial?" · 구문 오류 이전까지 표시":"")));
+    for(const note of hits){
+      const button=node("button",note.line+"행 · "+note.text);
+      button.onclick=()=>{
+        $("commentBox").close();
+        editor.focus();
+        const lines=code.split("\n");
+        const start=lines.slice(0,note.line-1).reduce((pos,line)=>pos+line.length+1,0);
+        editor.setSelectionRange(start,start+lines[note.line-1].length);
+        editor.scrollTop=Math.max(0,(note.line-4)*parseFloat(getComputedStyle(editor).lineHeight));
+      };
+      list.append(button);
+    }
+  };
+  $("commentBox").onclose=()=>{filter.oninput=null;list.replaceChildren();};
+  filter.oninput();
+  $("commentBox").showModal();
+  filter.focus();
+};
+function commentLines(){
+  if(editor.readOnly)return;
+  const src=editor.value, from=editor.selectionStart, to=editor.selectionEnd;
+  const begin=src.lastIndexOf("\n",from-1)+1;
+  const next=src.indexOf("\n",to>from&&src[to-1]==="\n"?to-1:to);
+  const end=next<0?src.length:next;
+  const lines=src.slice(begin,end).split("\n");
+  const remove=lines.every(line=>!line.trim()||/^\s*#/.test(line));
+  const edited=lines.map(line=>!line.trim()?line:remove?line.replace(/^(\s*)# ?/,"$1"):line.replace(/^(\s*)/,"$1# ")).join("\n");
+  editor.setRangeText(edited,begin,end,"select");
+  editor.dispatchEvent(new Event("input"));
+}
+async function showHints(force){
+  closeHints();
+  if(editor.readOnly||editor.selectionStart!==editor.selectionEnd||document.activeElement!==editor)return;
+  const pos=editor.selectionStart,version=hintVersion,src=editor.value;
+  const prefix=src.slice(Math.max(0,pos-120),pos).match(/[\w.가-힣]+$/)?.[0]||"";
+  const [term,receiver=""]=prefix.split(".").reverse();
+  if(!force&&term.length<2&&!receiver)return;
+  const options=new Map();
+  for(const item of Object.hasOwn(pythonHints,receiver)?pythonHints[receiver]:[])if(item.startsWith(term))options.set(item,"Python");
+  if(!receiver&&term.length>=2){
+    for(const match of src.matchAll(/\b[a-zA-Z_]\w*/g)){
+      if(match[0].startsWith(term)&&match[0]!==term)options.set(match[0],"현재 파일");
+      if(options.size>=8)break;
+    }
+  }
+  if(force&&prefix){
+    const data=await api("complete",{prefix,code:src});
+    if(version!==hintVersion||pos!==editor.selectionStart||editor.value!==src)return;
+    for(const item of data.choices)options.set(item.text,item.reference);
+  }
+  for(const [text,ref] of [...options].slice(0,10)){
+    const option=node("button",text+" · "+ref);
+    option.type="button";
+    option.onmousedown=e=>e.preventDefault();
+    option.onclick=()=>{
+      if(version!==hintVersion||src!==editor.value||pos!==editor.selectionStart)return closeHints();
+      editor.setRangeText(text,pos-term.length,pos,"end");
+      editor.dispatchEvent(new Event("input"));
+      editor.focus();
+    };
+    hints.append(option);
+  }
+  hintIndex=0;
+  hints.hidden=!options.size;
+  hints.firstChild?.classList.add("chosen");
+}
+editor.addEventListener("input",e=>{
+  closeHints();
+  if(!e.isComposing&&e.inputType==="insertText")hintTimer=setTimeout(()=>showHints(false),320);
+});
+editor.addEventListener("blur",closeHints);
+editor.addEventListener("click",closeHints);
+editor.addEventListener("keydown",e=>{
+  if(e.isComposing)return;
+  const ctrl=e.ctrlKey||e.metaKey;
+  if(ctrl&&e.code==="Slash"){
+    e.preventDefault();commentLines();return;
+  }
+  if(ctrl&&e.code==="Space"){
+    e.preventDefault();showHints(true).catch(err=>notice(err.message));return;
+  }
+  if(!hints.hidden&&["ArrowDown","ArrowUp","Tab","Escape"].includes(e.key)){
+    e.preventDefault();e.stopImmediatePropagation();
+    if(e.key==="Escape")return closeHints();
+    if(e.key==="Tab")return hints.children[hintIndex].click();
+    hints.children[hintIndex].classList.remove("chosen");
+    hintIndex=(hintIndex+(e.key==="ArrowDown"?1:-1)+hints.children.length)%hints.children.length;
+    hints.children[hintIndex].classList.add("chosen");
+    hints.children[hintIndex].scrollIntoView({block:"nearest"});
+  }else closeHints();
+},true);
+
 function focusChat(){
   if(openPath) addMention(openPath);
   pendingSelection=selectedLines();
@@ -1048,10 +1197,57 @@ async function showMentions(){
   }));
   box.hidden=!found.length;
 }
+let sampleText="", sampleName="", sampleVersion=0, reading=false;
+function clearSample(){
+  ++sampleVersion;
+  sampleName=sampleText="";
+  reading=false;
+  $("sampleFile").value="";
+  $("sampleUrl").value="";
+  $("sampleState").textContent="";
+}
+async function readSampleFile(file){
+  if(!file)return;
+  const version=++sampleVersion;
+  reading=true;
+  sampleText=sampleName="";
+  $("sampleState").textContent="읽는 중";
+  try{
+    if(!/\.(txt|html?|sql)$/i.test(file.name))throw Error("TXT, HTML, SQL 파일을 선택하세요.");
+    const bytes=await file.arrayBuffer();
+    if(version!==sampleVersion)return;
+    let decoded;
+    try{decoded=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}
+    catch{decoded=new TextDecoder("euc-kr",{fatal:true}).decode(bytes);}
+    if(!decoded.trim()||decoded.includes("\0"))throw Error("빈 파일 또는 잘못된 형식입니다.");
+    sampleText=decoded;
+    sampleName=file.name;
+    $("sampleState").textContent=file.name+" · "+decoded.length+"자";
+  }catch(err){if(version===sampleVersion){clearSample();notice(err.message);}}
+  finally{if(version===sampleVersion)reading=false;}
+}
+$("sampleFile").onchange=()=>readSampleFile($("sampleFile").files[0]);
+$("sampleClear").onclick=clearSample;
+$("speedTest").onclick=async()=>{
+  const id=$("manualModel").value;
+  if(!id)return notice("등록한 Gemma 4를 먼저 선택하세요.");
+  if(!$("teamProgress").hidden)return notice("진행 중인 작업을 먼저 종료하세요.");
+  $("speedTest").disabled=true;
+  $("teamProgress").hidden=false;
+  $("teamStage").textContent="Gemma 속도 검사 중";
+  $("speedResult").textContent="모델 로드 및 추론 중";
+  try{
+    const data=await api("engine-speed",{id});
+    $("speedResult").textContent=id+" · 로드 "+data.load+"초 · 응답 "+data.seconds+"초 · "+(data.tokens_s?data.tokens_s.toFixed(2)+" tok/s":"토큰 속도 미제공")+" · 최대 RSS "+(data.peak?Math.round(data.peak/1048576)+" MiB":"미측정");
+  }catch(err){$("speedResult").textContent=err.message;}
+  finally{$("speedTest").disabled=false;$("teamProgress").hidden=true;}
+};
+
 $("prompt").addEventListener("input",()=>showMentions().catch(error=>notice(error.message)));
 $("prompt").addEventListener("dragover",event=>{ event.preventDefault(); event.dataTransfer.dropEffect="copy"; });
 $("prompt").addEventListener("drop",event=>{
   event.preventDefault();
+  if(event.dataTransfer.files.length){readSampleFile(event.dataTransfer.files[0]);return;}
   const path=event.dataTransfer.getData("application/x-pynote")||(event.dataTransfer.getData("text/plain").match(/@(.+\.py)/)||[])[1];
   addMention(path);
 });
@@ -1062,18 +1258,22 @@ $("teamStop").onclick=async()=>{
 $("composer").onsubmit=async e=>{
   e.preventDefault();
   if(!$("teamProgress").hidden)return;
+  if(reading)return notice("첨부를 읽고 있습니다.");
+  const sampleId=sampleVersion;
   const question=$("prompt").value;
+  const url=$("sampleUrl").value.trim();
   const consoleText=$("pyLog").value;
   const selection=pendingSelection;
-  const pasted=!!consoleText || /Traceback \(most recent call last\)|File ".+", line \d+|^.*(?:Error|Exception):/m.test(question);
-  if(pasted&&fileClipped)return notice("파일이 일부만 열려 있습니다. 전체 소스를 열어 주세요.");
+  if(sampleText&&consoleText)return notice("화면 첨부와 실행 로그는 별도로 보내세요.");
+  const pasted=!!consoleText || !sampleText && /Traceback \(most recent call last\)|File ".+", line \d+|^.*(?:Error|Exception):/m.test(question);
+  if((pasted||sampleText&&/수정|변경|고쳐/.test(question))&&fileClipped)return notice("파일이 일부만 열려 있습니다. 전체 소스를 열어 주세요.");
   if(consoleText&&(!openPath||fileClipped))return notice("수정할 Python 파일을 먼저 열어 주세요.");
-  const typed=[...question.matchAll(/@([^\s@]+\.py)/g)].map(match=>match[1]);
+  const typed=sampleText||question.includes("<")?[]:[...question.matchAll(/@([^\s@]+\.py)/g)].map(match=>match[1]);
   const files=[...new Set([...mentions, ...typed])].slice(0,3);
-  if(!question.trim()&&!files.length&&!consoleText) return;
+  if(!question.trim()&&!files.length&&!consoleText) return notice("작성하거나 수정할 내용을 입력하세요.");
   const range=pendingSelection?`${pendingSelection.start}–${pendingSelection.end}행 `:"";
   pendingSelection=null;
-  const shown=(files.map(path=>"@"+path).join(" ")+" "+range+question).trim();
+  const shown=(sampleName?"["+sampleName+"] ":"")+(files.map(path=>"@"+path).join(" ")+" "+range+question).trim();
   agentMessages.push({role:"user", text:consoleText?"[PyCharm 로그] "+shown:pasted?"[오류 로그 검토 요청]":shown});
   $("prompt").value="";
   mentions=[];
@@ -1081,6 +1281,9 @@ $("composer").onsubmit=async e=>{
   $("mentionBox").hidden=true;
   drawThread();
   const payload={...journalTags(),journal_id:journalId, auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
+  if(sampleText)payload.sample=sampleText;
+  if(url)payload.question=url+"\n"+question;
+  if($("manualModel").value)payload.manual_model=$("manualModel").value;
   if(openPath&&(files.includes(openPath)||!files.length)) payload.code=editorText();
   if(pasted){
     payload.selection=selection;
@@ -1102,6 +1305,8 @@ $("composer").onsubmit=async e=>{
   },1500);
   try{
     data=await api("ask", payload);
+    if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
+    if((sampleText||url)&&data.example&&sampleId===sampleVersion&&url===$("sampleUrl").value.trim())clearSample();
     if(payload.journal_id&&journalId===payload.journal_id)pickJournal(null);
     if(data.journal_status)data.text=(data.text||"")+"\n"+data.journal_status;
   }
@@ -1110,7 +1315,7 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  agentMessages.push({role:"bot", text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted, applied:false});
+  agentMessages.push({role:"bot", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false});
   drawThread();
 };
 $("paletteForm").onsubmit=event=>{
@@ -1134,7 +1339,7 @@ $("inlineEdit").onsubmit=async event=>{
   agentMessages.push({role:"user", text:(picked?`${picked.start}–${picked.end}행 `:"")+question});
   drawThread();
   const data=await api("ask",{...journalTags(),question, mentions:[openPath], focus:openPath, code:fileClipped?"":editorText()});
-  agentMessages.push({role:"bot", text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||openPath, applied:false});
+  agentMessages.push({role:"bot", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||openPath, applied:false});
   if(data.diff){ $("editdiff").replaceChildren(diffNode(data.diff)); $("editdiff").hidden=false; }
   drawThread();
 };

@@ -68,8 +68,35 @@ class Phi:
         self.cancel = threading.Event()
         self.url = ""
         self.active = False
+        self.override = threading.local()
+        self.speed = None
+
+    @contextmanager
+    def manual(self, row):
+        if self.ollama:
+            raise ValueError("Gemma GGUF는 기본 시작 모드에서 사용하세요.")
+        if not self.gate.acquire(False):
+            raise ValueError("다른 AI 작업이 진행 중입니다.")
+        old = self.current, self.context
+        try:
+            self.close(switching=True)
+            self.override.row = row
+            self.context = min(4096, max(2048, row["context"]))
+            self.peak = 0
+            self.speed = None
+            yield
+        finally:
+            try:
+                self.close(switching=True)
+            finally:
+                self.current, self.context = old
+                self.override.row = None
+                self.gate.release()
 
     def available(self):
+        manual = getattr(self.override, "row", None)
+        if manual:
+            return [manual["id"]]
         if self.ollama:
             return ["phi4-mini"]
         return [
@@ -144,11 +171,14 @@ class Phi:
             binary = next(
                 (root / "runtime").glob("**/llama-server.exe"), None
             ) or shutil.which("llama-server")
-            model = self.folder / self.profiles[self.current]["filename"]
+            row = getattr(self.override, "row", None) or self.profiles[self.current]
+            model = (
+                Path(row["path"]) if "path" in row else self.folder / row["filename"]
+            )
             if (
                 not binary
                 or not model.is_file()
-                or model.stat().st_size != self.profiles[self.current]["bytes"]
+                or model.stat().st_size != row["bytes"]
             ):
                 raise ValueError(
                     f"{self.current} 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
@@ -277,7 +307,10 @@ class Phi:
                 self.cancel.clear()
             if self.cancel.is_set():
                 raise ValueError("자동 처리를 중지했습니다.")
-            if model not in self.profiles:
+            manual = getattr(self.override, "row", None)
+            if manual:
+                model = manual["id"]
+            elif model not in self.profiles:
                 raise ValueError("등록되지 않은 모델입니다.")
             if self.current != model:
                 self.close(switching=True)
@@ -327,6 +360,14 @@ class Phi:
                 ),
                 360,
             )
+            timing = response.get("timings") or {}
+            self.speed = timing.get("predicted_per_second")
+            if (
+                self.speed is None
+                and timing.get("predicted_ms")
+                and timing.get("predicted_n")
+            ):
+                self.speed = timing["predicted_n"] * 1000 / timing["predicted_ms"]
             item = response["choices"][0]
             if limit and item["finish_reason"] == "length":
                 raise ValueError("중간 응답이 잘려 취합을 중지했습니다.")

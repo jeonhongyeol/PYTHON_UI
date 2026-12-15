@@ -26,7 +26,7 @@
   </aside>
   <div id="splitTree" class="split" role="separator" aria-orientation="vertical" aria-label="디렉터리 너비" tabindex="0"></div>
   <div id="editorpane">
-    <div class="tab"><div id="tabs"></div><span id="tabName">파일 없음</span><button type="button" id="showDiff">변경점</button><button type="button" id="saveFile" disabled>저장</button></div>
+    <div class="tab"><div id="tabs"></div><span id="tabName">파일 없음</span><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="saveFile" disabled>저장</button></div>
     <div id="finder" hidden>
       <input id="findInput" maxlength="80" placeholder="현재 파일에서 찾기">
       <button type="button" id="findNext">다음</button>
@@ -39,7 +39,13 @@
       <button type="button" id="inlineClose">닫기</button>
     </form>
     <pre id="editdiff" hidden></pre>
-    <div id="codewrap"><pre id="linenos"></pre><textarea id="codeview" spellcheck="false" placeholder="왼쪽 디렉터리에서 Python 파일을 선택하세요."></textarea></div>
+    <dialog id="commentBox">
+      <button type="button" id="commentClose">닫기</button>
+      <input id="commentFilter" placeholder="주석 검색 · TODO, FIXME" aria-label="주석 검색">
+      <div id="commentList"></div>
+    </dialog>
+    <div id="editorHints" hidden></div>
+    <div id="codewrap"><pre id="linenos"></pre><textarea id="codeview" title="Ctrl+Space 제안 · Tab 입력 · Ctrl+/ 주석 전환" spellcheck="false" placeholder="왼쪽 디렉터리에서 Python 파일을 선택하세요."></textarea></div>
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
   <aside id="chatpane">
@@ -67,6 +73,19 @@
       <textarea id="pyLog" rows="6" spellcheck="false" placeholder="인증정보를 지운 Traceback 또는 실제 출력"></textarea>
       <small>채팅에 기대한 결과나 수정 요청을 입력하세요. 코드 선택 후 Ctrl+L로 범위를 지정할 수 있습니다.</small>
       </details>
+      <details id="samples"><summary>URL · TXT / HTML 첨부</summary>
+        <input type="url" id="sampleUrl" placeholder="https://example.org/page" aria-label="화면 URL">
+        <input type="file" id="sampleFile" accept=".txt,.html,.htm,.sql">
+        <button type="button" id="sampleClear">첨부 해제</button>
+        <small>인증정보는 제거하세요. URL에 자동 접속하지 않습니다.</small>
+      </details>
+      <small id="sampleState"></small>
+      <div class="modelChoice"><select id="manualModel" aria-label="다음 질문 모델">
+        <option value="">기본 모델</option>
+        <option value="gemma4-e2b">Gemma 4 E2B · 1회</option>
+        <option value="gemma4-e4b">Gemma 4 E4B · 1회</option>
+      </select><button type="button" id="speedTest">속도 검사</button></div>
+      <small id="speedResult"></small>
       <div id="mentions"></div>
       <div id="mentionBox" hidden></div>
       <textarea id="prompt" rows="3" placeholder="긴 질문은 자동 분할·취합 · @파일"></textarea>
@@ -210,7 +229,7 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <input id="moduleQuery" placeholder="예시 · 가격, 중복, HTML, DF-11">
       <pre id="moduleHits"></pre>
     </details>
-    <details><summary>모델 다운로드 및 기존 비교 도구</summary><form id="modelBox" class="panel">
+    <details><summary>GGUF 등록 · 모델 다운로드 및 비교</summary><form id="modelBox" class="panel">
       <label>모델<select id="modelProfile" aria-label="모델"></select></label>
       <input id="modelPath" placeholder="이 컴퓨터의 GGUF 파일 경로" aria-label="GGUF 경로" maxlength="500">
       <div class="row">

@@ -27,11 +27,16 @@ def inspect(path):
         if offset >= len(blob):
             break
         key, offset = _string(blob, offset)
+        if offset + 4 > len(blob):
+            raise ValueError("GGUF 헤더가 잘렸습니다.")
         kind = struct.unpack_from("<I", blob, offset)[0]
         offset += 4
         if kind == 8 and key in {"general.architecture", "general.name"}:
             value, offset = _string(blob, offset)
             found[key] = value
+            # Tokenizer arrays in Gemma can exceed the bounded header preview.
+            if len(found) == 2:
+                break
         else:
             offset = _skip(blob, offset, kind)
     prefix = hashlib.sha256(blob).hexdigest()
@@ -40,6 +45,8 @@ def inspect(path):
 
 
 def _string(blob, offset):
+    if offset + 8 > len(blob):
+        raise ValueError("GGUF 헤더가 잘렸습니다.")
     length = struct.unpack_from("<Q", blob, offset)[0]
     if length > 100_000 or offset + 8 + length > len(blob):
         raise ValueError("GGUF 헤더가 잘렸습니다.")

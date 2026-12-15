@@ -23,6 +23,7 @@ from app.layout import explain_projects
 from app.local_model import LocalModel
 from app.minimal_edit import restore_endings
 from engine.team import eligible
+from engine.web_tasks import route as web_task
 from engine.journal import FOLLOW, Journal
 from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
@@ -185,7 +186,13 @@ class Workspace:
                     body.setdefault("agency", hits[0]["agency"])
                     body.setdefault("folder", hits[0]["folder"])
         try:
-            result = self._handle(action, body)
+            if body.get("manual_model") and action in {"ask","engine-edit"}:
+                row=self.studio.models.gemma(body["manual_model"])
+                body["auto_roles"]=True
+                with self.studio.phi.manual(row):
+                    result=self._handle(action,body)
+            else:
+                result = self._handle(action, body)
         except (SyntaxError, ValueError, OSError) as exc:
             try:
                 self.journal.save(body, {"text": type(exc).__name__+" · "+str(exc)[:300]}, failed=True)
@@ -220,7 +227,7 @@ class Workspace:
             return self.diff(body.get("path"), body.get("code") if isinstance(body.get("code"), str) else "")
         if action=="ask" and body.get("console"):
             return repair(self.studio,body)
-        if action=="ask" and body.get("focus") and body.get("code") and body.get("auto_roles") is True:
+        if action=="ask" and not body.get("sample") and body.get("focus") and body.get("code") and body.get("auto_roles") is True:
             parsed=inline_feedback(body.get("question",""))
             if parsed:
                 return repair(self.studio,{**body,**parsed})
@@ -251,6 +258,10 @@ class Workspace:
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
             if in_valid and not chrome_request(question) and re.search("입수|수집|크롤|c30|가이드|공통|코드.*(?:작성|생성|만들)", question, re.I) and not re.search("기간|설명|분석|함수찾기", question):
                 question = "VALID " + question
+        if action=="ask" and (body.get("sample") or not body.get("mentions")):
+            result=web_task(self.studio,body)
+            if result is not None:
+                return result
         past = body.get("_past")
         if action == "ask" and question and past and (body.get("journal_id") or FOLLOW.search(question)) and not body.get("mentions"):
             if self.studio.phi.available():
@@ -270,6 +281,8 @@ class Workspace:
             if (body.get("auto_roles") is True and not body.get("mentions")
                     and len(question.encode()) > self.studio.phi.context//2 and self.studio.phi.available()):
                 return self.studio.answer(question,code, **({"past":past} if past else {}))
+            if body.get("manual_model") and not body.get("mentions"):
+                return self.studio.answer(question,code,past=past)
             draft = body.get("draft") or {}
             config = body.get("config") or ""
             generated = generate(question, draft, config, self.output, self.catalogue.stats().get("projects"))
@@ -304,6 +317,20 @@ class Workspace:
             return {"hits": [asdict(h) for h in hits]}
         if action == "review":
             return {"text": diagnosis(code) if syntax_error(code) else Program(code).summary()}
+        if action == "comments":
+            import io
+            import tokenize
+
+            notes = []
+            try:
+                for token in tokenize.generate_tokens(io.StringIO(code).readline):
+                    if token.type == tokenize.COMMENT:
+                        notes.append(
+                            {"line": token.start[0], "text": token.string[:240]}
+                        )
+            except (tokenize.TokenError, IndentationError, SyntaxError):
+                return {"notes": notes, "partial": True}
+            return {"notes":notes,"partial":False}
         if action == "complete":
             prefix = str(body.get("prefix", ""))[:120]
             return {"choices": [asdict(c) for c in self.assistant.complete(prefix, code, 8)]}

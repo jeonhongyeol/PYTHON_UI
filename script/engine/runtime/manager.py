@@ -56,6 +56,11 @@ class ModelManager:
     def register(self, profile_id, file, threads=None, context=None, thinking=None):
         item = profile(profile_id)
         header = inspect(file)
+        if profile_id in ("gemma4-e2b", "gemma4-e4b"):
+            import re
+            size = re.search(r"e[24]b", header["name"], re.I)
+            if header["architecture"] != "gemma4" or (size and size[0].lower() != profile_id[-3:]):
+                raise ValueError("선택한 Gemma 4 모델과 GGUF 메타데이터가 다릅니다.")
         threads = default_threads() if threads is None else threads
         context = item["context"] if context is None else context
         thinking = item["thinking_default"] if thinking is None else thinking
@@ -184,6 +189,16 @@ class ModelManager:
             con.row_factory = sqlite3.Row
             return [dict(row) for row in con.execute("SELECT * FROM runs ORDER BY id")]
 
+    def gemma(self, model_id):
+        if model_id not in ("gemma4-e2b", "gemma4-e4b"):
+            raise ValueError("Gemma 4 E2B 또는 E4B를 선택하세요.")
+        row = self._row(model_id)
+        header = inspect(row["path"])
+        if (header["architecture"] != "gemma4" or header["bytes"] != row["bytes"]
+                or header["prefix_sha256"] != row["prefix_sha256"]):
+            raise ValueError("등록한 Gemma 4 GGUF가 변경됐거나 형식이 다릅니다. 다시 등록하세요.")
+        return row
+
     def _row(self, model_id):
         with closing(sqlite3.connect(self.path)) as con:
             con.row_factory = sqlite3.Row
@@ -202,7 +217,8 @@ def llama_command(binary, row):
 
 
 def probe_llama():
-    path = shutil.which("llama-server") or shutil.which("llama-cli")
+    bundled = next((Path(__file__).resolve().parents[3] / "runtime").glob("**/llama-server.exe"), None)
+    path = str(bundled) if bundled else shutil.which("llama-server") or shutil.which("llama-cli")
     if not path:
         return {"found": False, "path": "", "version": "", "jinja": False, "context": False, "threads": False, "reasoning": False}
     try:

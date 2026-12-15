@@ -229,3 +229,7 @@ app.minimal_edit가 Python 토큰과 AST를 비교해 AI 초안의 불필요한 
 ## Windows Anaconda Python 3.14.3
 
 windows_python.bat에서 활성 Conda 환경을 먼저 확인하고 script/windows_check.py에서 버전과 비트 수를 확인한다. check_windows.bat는 모델 다운로드 없이 임시 작업 폴더에서 편집, 검색 및 Python 3.14 문법 검사를 실행한다. 코드 생성 지시와 Ruff 대상 버전도 Python 3.14에 맞췄다.
+
+## 화면 표본과 수동 모델
+
+engine.web_tasks가 옵션 추출, HTML 구간 수정과 표본 기반 코드 요청을 처리한다. app.sql_coach에 집계, 같은 이름의 키 조인, 매개변수 INSERT, 단일 조건 UPDATE를 추가했다. engine.runtime.manager는 Gemma 4 파일 메타데이터 및 등록 시점과의 차이를 검사한다. engine.phi는 수동 요청 종료 시 모델을 내리고 기존 설정을 복구한다.

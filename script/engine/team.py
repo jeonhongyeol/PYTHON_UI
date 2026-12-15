@@ -57,6 +57,7 @@ class Team:
         self.runtime = runtime
         self.question = question
         self.models = runtime.available()
+        self.manual = next((m for m in self.models if m.startswith("gemma4-")), None)
         self.trace = []
         self.past = ""
         if past:
@@ -82,7 +83,9 @@ class Team:
     def reduce(self, text, kind):
         if cost(text) <= self.budget:
             return text
-        model = next((m for m in (LIGHT, DESIGN, CODE) if m in self.models), None)
+        model = self.manual or next(
+            (m for m in (LIGHT, DESIGN, CODE) if m in self.models), None
+        )
         if not model:
             raise ValueError("긴 질문 처리에는 로컬 모델이 필요합니다.")
 
@@ -104,7 +107,9 @@ class Team:
         return summary
 
     def large_edit(self, source, obj):
-        model = next((m for m in (CODE, DESIGN, LIGHT) if m in self.models), None)
+        model = self.manual or next(
+            (m for m in (CODE, DESIGN, LIGHT) if m in self.models), None
+        )
         if not model:
             raise ValueError("로컬 모델이 필요합니다.")
         task = {"request": self.request, "overview": self.source_note}
@@ -137,7 +142,7 @@ class Team:
         return result
 
     def call(self, role, order, system, payload, limit=None):
-        model = next((k for k in order if k in self.models), None)
+        model = self.manual or next((k for k in order if k in self.models), None)
         if not model:
             raise ValueError("로컬 모델 미설치. install_windows.bat를 실행하세요.")
         if self.past:

@@ -95,3 +95,9 @@ Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 195개 통과(37.1
 - 첫 실행에서 표준 라이브러리만 사용하는 --scan-only 테스트가 bs4 import로 실패했다. HTML 모듈의 import 시점 수정 후 python -S 색인을 포함해 재검사했다.
 - requirements-dev.txt만 설치한 별도 CPython 3.14.3 환경과 전체 의존성 환경에서 script/windows_check.py --smoke 통과. 임시 파일 CRLF 보존, SQLite FTS5, 한글 HTML, psutil, Ruff py314를 확인했다.
 - uv pip compile로 Python 3.14.3, x86_64-pc-windows-msvc, --only-binary :all: 조건에서 두 requirements와 PyInstaller 6.22.3의 패키지 44개를 해석했다. Windows Anaconda의 실제 배치 실행과 EXE 빌드, 실모델 추론은 미검증이다.
+
+## 웹 화면과 수동 Gemma 모델
+
+Linux x64 CPython 3.14.3에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1로 전체 unittest 205개 통과(37.456초). Chrome으로 CP949 TXT 입력과 JSON 출력, 자동완성 선택, 주석 전환·목록 표시를 검사했다. 옵션 순서·중복·빈 값, HTML 구간 변경, 표본 기반 Python 수정안, SQL 기본 생성, Gemma 요청 종료 시 설정 복구 및 메모리 부족 시 실행 보류를 확인했다. GGUF 헤더와 모델 HTTP 응답은 시험용 데이터로 대체했다. Windows 실제 모델 추론 속도와 메모리는 미측정이다.
+
+옵션 1,000개를 JSON으로 변환하고 임시 SQLite에 기록하는 서버 요청을 11회 실행했다. 중앙값은 경과 시간 22.25ms, CPU 시간 21.02ms였다. 요청 직후 측정한 프로세스 RSS 중 최댓값은 34.69MiB로 시작 대비 2.84MiB 증가했다. 순간 피크와 브라우저 렌더링, 모델 추론은 포함하지 않았다.

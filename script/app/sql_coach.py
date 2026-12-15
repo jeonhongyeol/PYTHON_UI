@@ -1,4 +1,4 @@
-"""Lookup and delete SQL only. Writes SELECT and DELETE ... WHERE. Does not run them."""
+"""Basic SQL drafts with explicit filters for changes. Does not run them."""
 import re
 
 IDENT = r"[A-Za-z가-힣_][A-Za-z0-9가-힣_]*"
@@ -42,7 +42,7 @@ WHERE 열 = '값';
 - 그리고·또는: AND, OR
 
 WHERE 없는 DELETE는 만들지 않습니다.
-JOIN, 집계, UPDATE, INSERT, DROP은 다루지 않습니다.
+예시 · sales에서 region별 amount 합계 / users와 orders를 id 기준 조인 / users에 id, name 추가 / users에서 id가 3인 name을 서울로 변경. DROP은 지원하지 않습니다.
 
 예: users에서 name이 홍길동인 행 조회
 예: orders에서 id가 3인 행 삭제"""
@@ -67,9 +67,10 @@ def _ident(name):
     return '"' + name.replace('"', '""') + '"'
 
 
-def _literal(raw):
+def _literal(raw, *, clean_ending=True):
     text = str(raw).strip().strip("\"'“”‘’")
-    text = re.sub(r"(?:인|인행|행|것|데이터)$", "", text).strip()
+    if clean_ending:
+        text = re.sub(r"(?:인|인행|행|것|데이터)$", "", text).strip()
     if not text or any(ch in text for ch in ";\n\r"):
         raise ValueError("비교할 값을 적어 주세요. 예: name이 홍길동")
     if re.fullmatch(r"-?(?:0|[1-9]\d*)(?:\.\d+)?", text):
@@ -303,7 +304,7 @@ def _grammar(question):
 
 def _build(question):
     if COMPLEX.search(question):
-        raise ValueError("조회(SELECT)와 조건 삭제(DELETE ... WHERE)만 작성합니다. JOIN, 집계, UPDATE, INSERT, DROP은 다루지 않습니다.")
+        raise ValueError("JOIN, 집계, UPDATE, INSERT 기본 형식을 확인하세요. 예시 · sales에서 region별 amount 합계 / users와 orders를 id 기준 조인 / users에 id, name 추가 / users에서 id가 3인 name을 서울로 변경. DROP은 지원하지 않습니다.")
     raw = _read_sql(question)
     if raw and re.search(r"\bfrom\b", question, re.I):
         return raw
@@ -347,15 +348,98 @@ def _build(question):
     return rendered, _explain(kind, table[1], columns, where, order, limit)
 
 
+
+def _basic(question):
+    text = re.sub(r"^(?:SQL|쿼리)\s+", "", question.strip(), flags=re.I)
+    text = re.sub(
+        r"\s*(?:(?:SQL|쿼리|문)\s*)?(?:작성|만들어|생성|해줘|해주세요|줘|작성해줘|작성해 주세요|만들어줘)[. ]*$",
+        "",
+        text,
+        flags=re.I,
+    ).strip()
+    group = re.fullmatch(
+        rf"({IDENT})\s*(?:테이블)?\s*에서\s*({IDENT})\s*별\s*(?:로\s*)?(?:({IDENT})\s+)?(건수|개수|합계|평균|최대|최소)(?:\s*조회)?",
+        text,
+    )
+    if group:
+        table, key = _ident(group[1].removesuffix("테이블")), _ident(group[2])
+        func = {
+            "건수": "COUNT",
+            "개수": "COUNT",
+            "합계": "SUM",
+            "평균": "AVG",
+            "최대": "MAX",
+            "최소": "MIN",
+        }[group[4]]
+        if not group[3] and func != "COUNT":
+            raise ValueError("집계할 열을 지정하세요.")
+        column = _ident(group[3]) if group[3] else "*"
+        return f"SELECT {key}, {func}({column}) AS result_value\nFROM {table}\nGROUP BY {key};"
+    join = re.fullmatch(
+        rf"({IDENT})\s*(?:와|과)\s*({IDENT})(?:를|을)?\s+({IDENT})\s*(?:기준으로|기준|로|으로)?\s*(?:(LEFT|INNER)\s*)?(?:조인|JOIN)(?:\s*조회)?",
+        text,
+        re.I,
+    )
+    if join:
+        key = _ident(join[3])
+        right = _ident(join[2].removesuffix("를").removesuffix("을"))
+        return f"SELECT a.*, b.*\nFROM {_ident(join[1])} AS a\n{(join[4] or 'INNER').upper()} JOIN {right} AS b ON a.{key} = b.{key};"
+    insert = re.fullmatch(
+        rf"(?:INSERT\s+(?:INTO\s+)?)?({IDENT})\s*(?:테이블)?(?:에)?\s+({IDENT}(?:\s*,\s*{IDENT})*)\s+(?:추가|삽입|INSERT)",
+        text,
+        re.I,
+    )
+    if insert:
+        cols = [_ident(c.strip()) for c in insert[2].split(",")]
+        if len(set(cols)) != len(cols):
+            raise ValueError("중복 열을 확인하세요.")
+        table = insert[1].removesuffix("에").removesuffix("테이블")
+        return f"INSERT INTO {_ident(table)} ({', '.join(cols)})\nVALUES ({', '.join('?' for _ in cols)});"
+    update = re.fullmatch(
+        rf"({IDENT})\s*(?:테이블)?에서\s+({IDENT})(?:이|가|=)\s*(.+?)인\s+(?:행의\s+)?({IDENT})(?:을|를)\s+(.+?)(?:으로|로)\s*(?:수정|변경)",
+        text,
+    )
+    if update:
+        if re.search("그리고|또는|이고|이거나|\\b(?:and|or)\\b", update[3], re.I):
+            raise ValueError("UPDATE는 하나의 일치 조건만 지원합니다.")
+        if update[3].strip().lower() == "null":
+            raise ValueError("UPDATE 조건에는 구체적인 값을 입력하세요.")
+        return f"UPDATE {_ident(update[1].removesuffix('테이블'))}\nSET {_ident(update[4])} = {_literal(update[5], clean_ending=False)}\nWHERE {_ident(update[2])} = {_literal(update[3], clean_ending=False)};"
+    return None
+
+
 def answer(question):
-    """Return {text, example} for a lookup/delete question, or None."""
+    if len(question) < 4096 and re.search(
+        "별|조인|join|추가|삽입|insert|변경|수정", question, re.I
+    ):
+        try:
+            sql = _basic(question)
+        except ValueError as exc:
+            return {"text": str(exc)}
+        if sql:
+            return {
+                "text": "SQL 초안 · 실행하지 않습니다."
+                + (" ?에 순서대로 값을 바인딩하세요." if "?" in sql else ""),
+                "example": sql,
+                "language": "sql",
+            }
     if not wants(question):
         return None
     try:
+        question = (
+            re.sub(
+                r"\s*(?:(?:SQL|쿼리)\s*)?(?:작성해줘|작성해 주세요|작성|만들어줘)\s*$",
+                "",
+                question,
+                flags=re.I,
+            )
+            if not re.match(r"(?i)\s*(?:SELECT|DELETE|UPDATE|INSERT)\b", question)
+            else question
+        )
         example, text = _build(question)
     except ValueError as exc:
         return {"text": str(exc)}
-    result = {"text": text}
+    result = {"text": text, "language": "sql"}
     if example:
         result["example"] = example
     return result

@@ -48,7 +48,7 @@ def binary():
 
 class ModelTests(unittest.TestCase):
     def test_templates_and_registration_keep_the_engine_independent(self):
-        self.assertEqual(len(PROFILES), 6)
+        self.assertEqual(len(PROFILES), 7)
         for profile_id in ("gemma3-1b", "phi4-mini", "gemma3-4b"):
             self.assertIn("<|user|>" if profile_id=="phi4-mini" else "<start_of_turn>user", render_chat(profile_id, [{"role": "user", "content": "안녕"}], False))
             self.assertNotIn("<think>", render_chat(profile_id, [{"role": "user", "content": "안녕"}], False))
@@ -143,13 +143,13 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(rows[-2]["max_rss_bytes"], 1234)
         self.assertEqual(rows[-1]["task_rate"], 1)
 
-    def test_workspace_lists_six_profiles(self):
+    def test_workspace_lists_seven_profiles(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         root = base / "das"
         root.mkdir()
         app = Workspace(root, base / "state", base / "out")
         board = app.handle("engine-models", {})
-        self.assertEqual(len(board["profiles"]), 6)
+        self.assertEqual(len(board["profiles"]), 7)
         self.assertEqual(board["backend"], "rule")
 
     def test_second_load_waits_for_the_lock(self):

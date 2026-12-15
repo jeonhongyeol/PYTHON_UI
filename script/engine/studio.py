@@ -3,6 +3,7 @@
 import hashlib
 import inspect
 import secrets
+import time
 from pathlib import Path
 
 from app.local_model import LocalModel
@@ -205,6 +206,26 @@ class Studio:
                 parent, info["sha256"], result["text"], result["diff"]
             )
             return {"version": saved, "code": result["text"], "original_id": parent}
+        if action == "engine-speed":
+            row = self.models.gemma(body.get("id"))
+            with self.phi.manual(row), self.phi.workflow():
+                start = time.monotonic()
+                self.phi.run("", "", model=row["id"])
+                loaded = time.monotonic()
+                result = self.phi.run(
+                    "Return Python source only.",
+                    "Write a Python function add(a,b) returning their sum. No markdown.",
+                    model=row["id"],
+                    limit=128,
+                )
+                return {
+                    "id": row["id"],
+                    "load": round(loaded - start, 2),
+                    "seconds": round(time.monotonic() - loaded, 2),
+                    "tokens_s": self.phi.speed,
+                    "peak": self.phi.peak,
+                    "sample": result,
+                }
         if action == "engine-models":
             return self.models.summary()
         if action == "engine-register":
