@@ -1,0 +1,47 @@
+import os
+import sys
+import tempfile
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+from server import Handler, Workspace
+
+
+@unittest.skipUnless(os.getenv("TEST_CHROME") == "1", "Chrome 통합 검사")
+class BrowserTests(unittest.TestCase):
+    def test_offline_workflow(self):
+        from selenium import webdriver
+        from selenium.webdriver.support.ui import WebDriverWait
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (base / "source").mkdir()
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.workspace = Workspace(base / "source", base / "state", base / "out")
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        opts = webdriver.ChromeOptions()
+        opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1400,1050")
+        browser = self.enterContext(webdriver.Chrome(options=opts))
+        browser.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(browser, 10)
+
+        def el(name):
+            return browser.find_element("id", name)
+
+        el("openStudio").click()
+        el("studioDemo").click()
+        browser.find_element("css selector", "#studioPlan .solid").click()
+        wait.until(lambda _: el("collectSave").is_enabled())
+        self.assertIn("16000", el("previewStats").text)
+        el("studioEdit").click()
+        el("studioCode").send_keys("def f():\n    total = 2\n    return total")
+        el("studioScan").click()
+        wait.until(lambda _: el("studioSymbol").get_attribute("value"))
+        el("changeTask").send_keys("변수 total -> amount")
+        browser.find_element("css selector", "#studioPatch .solid").click()
+        wait.until(lambda _: el("studioSave").is_enabled())
+        self.assertIn("amount", el("studioDiff").text)

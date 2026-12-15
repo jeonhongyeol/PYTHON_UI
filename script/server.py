@@ -1,0 +1,474 @@
+"""Loopback-only local page for the PyNote HTML client."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import threading
+from dataclasses import asdict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from app import guide
+from app.assistant import LocalAssistant
+from app.crawl_review import Program
+from app.edit_rules import LIMIT, diagnosis, suggest, syntax_error
+from app.project import Catalogue
+from app.plan import Plan, render, revise
+from app.facts import answer_period
+from app.generation import generate
+from app.layout import explain_projects
+from app.local_model import LocalModel, SYSTEM
+from app.chrome_policy import instruction
+from engine.knowledge import check
+from app.site_layout import prepare
+from engine.studio import Studio
+from app.chrome_policy import valid_path, chrome_request, preference, example
+
+HOME = Path(__file__).resolve().parent.parent
+WEB = HOME / "web"
+ASSETS = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
+          "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
+          "/icon.svg": ("icon.svg", "image/svg+xml"), "/config.js": ("config.js", "text/javascript")}
+
+
+def unified(before, after):
+    import difflib
+    return "".join(difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
+                                        fromfile="현재", tofile="수정안"))
+
+
+def options(body):
+    limit = body.get("max_bytes", LIMIT)
+    if type(limit) is not int or not 1000 <= limit <= LIMIT:
+        raise ValueError("파일 제한은 1 KB~2 MB 사이여야 합니다.")
+    return dict(include_json=body.get("include_json") is True,
+                include_csv=body.get("include_csv") is True, max_bytes=limit)
+
+
+class Workspace:
+    def __init__(self, root, state, output=None, local_url="", local_model="qwen3.5:4b",
+                 model_dir=None, web_dir=None):
+        self.root = Path(root).resolve()
+        self.web_dir = Path(web_dir) if web_dir else WEB
+        self.state_dir = None
+        self.output = Path(output or self.root.parent / "craweld").absolute()
+        if self.output.resolve().is_relative_to(self.root):
+            raise ValueError("생성 폴더는 학습 폴더 밖에 지정하세요.")
+        if self.root == Path(self.root.anchor):
+            raise ValueError("서버 루트 전체를 지정할 수 없습니다.")
+        key = hashlib.sha256(str(self.root).encode()).hexdigest()[:20]
+        self.state_dir = Path(state)
+        self.catalogue = Catalogue(self.state_dir / f"project-{key}.db")
+        if self.catalogue.root() not in (None, self.root):
+            raise ValueError("프로젝트와 색인 경로가 다릅니다.")
+        self.assistant = LocalAssistant(self.catalogue)
+        self.local = LocalModel(local_url, local_model)
+        self.studio = Studio(state, model_dir, web_dir, key, self.catalogue)
+        self.model_note = "대기" if local_url else "미설치"
+        self.studio.model = self.model_note
+        self.lock = threading.Lock()
+        self.busy = False
+        self.error = ""
+        self.count = 0
+        self.stats = self.catalogue.stats()
+
+    def status(self):
+        from app.runtime import snapshot
+        display = "예시 · examples/das" if self.root == WEB.parent / "examples/das" else str(self.root)
+        health = snapshot(HOME, self.root, self.web_dir, self.state_dir or (HOME / ".state"))
+        return dict(app="pynote", root=display, stats=self.stats, busy=self.busy,
+                    error=self.error, progress=self.count, topics=len(guide.TOPICS),
+                    local_model=bool(self.local.url), local_name=self.local.model, health=health)
+
+    def diagnose(self):
+        from app.runtime import repair_hint, snapshot
+        data = snapshot(HOME, self.root, self.web_dir, self.state_dir or (HOME / ".state"))
+        data["text"] = repair_hint(data)
+        return data
+
+    def browse(self, relative=""):
+        from app.project import list_dir
+        display = "예시 · examples/das" if self.root == HOME / "examples" / "das" else str(self.root)
+        if not self.root.is_dir():
+            return {"root": display, "path": "", "entries": [], "truncated": False}
+        entries, truncated = list_dir(self.root, relative)
+        return {"root": display, "path": str(relative or ""), "entries": entries, "truncated": truncated}
+
+    def view(self, name):
+        from app.project import decode, read_preview
+        raw, clipped = read_preview(self.root.resolve(), str(name or ""))
+        return {"path": str(name or ""), "code": decode(raw), "clipped": clipped}
+
+    def files(self):
+        from app.project import list_python
+        return {"paths": list_python(self.root)}
+
+    def grep(self, query):
+        from app.project import grep_text
+        return {"hits": grep_text(self.root, query)}
+
+    def save(self, name, code):
+        from app.project import write_file
+        written = write_file(self.root.resolve(), str(name or ""), code)
+        return {"path": str(name or ""), "bytes": written}
+
+    def diff(self, name, code):
+        from app.project import decode, read_preview
+        raw, clipped = read_preview(self.root.resolve(), str(name or ""))
+        if clipped:
+            raise ValueError("앞부분만 열려 있어 전체 변경점을 만들지 않습니다.")
+        return {"path": str(name or ""), "diff": unified(decode(raw), code or "") or "변경점이 없습니다."}
+
+    def start(self, settings, background=True):
+        with self.lock:
+            if self.busy:
+                raise ValueError("이미 학습 중입니다.")
+            self.busy, self.count, self.error = True, 0, ""
+
+        def run():
+            try:
+                if not self.root.is_dir() or self.root.resolve() != self.root:
+                    raise ValueError("지정한 폴더를 확인하세요.")
+                self.catalogue.scan(self.root, progress=lambda n: setattr(self, "count", n),
+                                    allow_empty=True, **settings)
+                self.stats = self.catalogue.stats()
+                self.assistant = LocalAssistant(self.catalogue)
+            except (OSError, ValueError) as exc:
+                self.error = f"학습 실패: {exc}"
+            except Exception:
+                self.error = "색인 갱신 실패 · 서버 권한과 디스크 공간을 확인하세요."
+            finally:
+                self.busy = False
+        if background:
+            threading.Thread(target=run, daemon=True).start()
+        else:
+            run()
+        return self.status()
+
+    def handle(self, action, body):
+        if action == "status":
+            data = self.status()
+            data["engine"] = self.studio.status()
+            return data
+        if action == "diagnose":
+            return self.diagnose()
+        if action == "browse":
+            return self.browse(str(body.get("path") or ""))
+        if action == "view":
+            return self.view(body.get("path"))
+        if action == "files":
+            return self.files()
+        if action == "grep":
+            return self.grep(body.get("query"))
+        if action == "save":
+            return self.save(body.get("path"), body.get("code"))
+        if action == "diff":
+            return self.diff(body.get("path"), body.get("code") if isinstance(body.get("code"), str) else "")
+        if action.startswith("engine-"):
+            return self.studio.dispatch(action, body)
+        if action == "scan":
+            return self.start(options(body))
+        if action == "forget":
+            with self.lock:
+                if self.busy:
+                    raise ValueError("학습이 끝난 후 삭제하세요.")
+                self.catalogue.forget()
+                self.stats = self.catalogue.stats()
+                self.assistant = LocalAssistant(self.catalogue)
+                self.error = ""
+                return self.status()
+        if self.busy:
+            raise ValueError("학습이 끝난 후 다시 시도하세요.")
+        question = str(body.get("question", "")).strip()
+        code = body.get("code", "")
+        if "\x00" in question or (isinstance(code, str) and "\x00" in code):
+            raise ValueError("입력에 잘못된 문자가 있습니다.")
+        if not isinstance(code, str) or len(code.encode()) > LIMIT or len(question) > 4000:
+            raise ValueError("코드는 2 MB, 질문은 4,000자 이하로 입력하세요.")
+        if action == "ask" and question:
+            paths = body.get("mentions") or [body.get("focus")]
+            in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
+            if in_valid and not chrome_request(question) and re.search("입수|수집|크롤|c30|가이드|공통|코드.*(?:작성|생성|만들)", question, re.I) and not re.search("기간|설명|분석|함수찾기", question):
+                question = "VALID " + question
+        if action == "ask" and question and body.get("local_model") is True:
+            qwen=self.studio.qwen
+            if not self.local.url and (qwen.folder / "Qwen3.5-4B-Q4_K_M.gguf").is_file():
+                check(question)
+                return self.local.review(question,qwen.run(SYSTEM+instruction(question),question))
+            return self.local.answer(question)
+        if action == "ask" and question:
+            draft = body.get("draft") or {}
+            config = body.get("config") or ""
+            generated = generate(question, draft, config, self.output, self.catalogue.stats().get("projects"))
+            if generated:
+                return generated
+        if action == "plan":
+            history = body.get("history", [])
+            if not isinstance(history, list) or not 1 <= len(history) <= 50:
+                raise ValueError("1~50개 요청을 입력하세요.")
+            plan, selected = Plan(), 0
+            for number, request in enumerate(history, 1):
+                try:
+                    if not isinstance(request, str) or not request.strip():
+                        raise ValueError("비어 있지 않은 문장으로 요청하세요.")
+                    request.encode("utf-8")
+                    plan, selected = revise(plan, request, selected)
+                except ValueError as exc:
+                    raise ValueError(f"{number}번째 요청: {exc}") from exc
+            source = render(plan, "", None)
+            return {"steps": [s.title() for s in plan.steps], "selected": selected, "code": source,
+                    "common": plan.common, "timeout": plan.timeout, "retry": plan.retry, "headless": plan.headless}
+        if action == "open":
+            # Only a project-indexed Python file may be opened, never an arbitrary path.
+            hit = self.catalogue.python_file(body.get("path"))
+            return {"code": self.catalogue.source(hit)}
+        if action == "search":
+            hits = self.catalogue.search(question, str(body.get("mode", "")), limit=100)
+            return {"hits": [asdict(h) for h in hits]}
+        if action == "review":
+            return {"text": diagnosis(code) if syntax_error(code) else Program(code).summary()}
+        if action == "complete":
+            prefix = str(body.get("prefix", ""))[:120]
+            return {"choices": [asdict(c) for c in self.assistant.complete(prefix, code, 8)]}
+        # Conversation state is private to the requesting browser tab.
+        from copy import copy
+        assistant = copy(self.assistant)
+        focus = body.get("focus")
+        if isinstance(focus, str) and len(focus) <= 1000 and any(assistant.evidence(focus)):
+            assistant.focus = focus
+        if action == "edit":
+            reason = "수정안을 확인한 후 적용하세요."
+            if re.search("오타|기존.*타임아웃|프로젝트.*타임아웃", question):
+                updated, reason = assistant.adapt(code, question)
+            elif re.search("추가|삽입|완성", question) and not re.search("상태|인덱스|콜론|괄호", question):
+                updated, reason = assistant.insert(code, question, int(body.get("line", 1)))
+            else:
+                updated = suggest(code, question)
+            return {"code": updated, "text": reason + "\n" + diagnosis(updated), "focus": assistant.focus}
+        if action == "ask" and question:
+            attached = self.attachments(body)
+            from app.error_lab import analyze_question, try_quick_fix
+            lab = analyze_question(question, code if isinstance(code, str) else "", self.root)
+            if lab:
+                result = self.with_attachment(attached, question, assistant, lab)
+                if len(attached) == 1 and not attached[0]["clipped"]:
+                    fix = try_quick_fix(attached[0]["code"], question)
+                    if fix and fix != attached[0]["code"]:
+                        result["target"] = attached[0]["path"]
+                        result["proposal"] = fix
+                        result["diff"] = unified(attached[0]["code"], fix)
+                        result["text"] += "\n문법 수정안을 만들었습니다. diff를 확인하고 적용하세요."
+                return result
+            period = answer_period(self.catalogue.stats(), question)
+            if period:
+                return self.with_attachment(attached, question, assistant, {"text": period, "focus": None, "hits": []})
+            if chrome_request(question) and re.search("가이드|방법|예시|예제|어떻게|공통|사용법|다운로드|클릭|드롭다운", question):
+                common = preference(question)
+                topic = guide.search(question, "selenium", limit=1)
+                return {"text": ("Chrome Selenium 기본 방식 · 실행 파일과 das_common.py를 같은 폴더에 두세요." if common else "독립 Chrome Selenium") + "\n" + (topic[0]["answer"] if topic else ""),
+                        "example": (topic[0]["code"] if topic else example(common)), "focus":None}
+            explained = explain_projects(self.catalogue.stats(), question)
+            if explained:
+                return self.with_attachment(attached, question, assistant, {"text": explained, "focus": None, "hits": []})
+            from app.sql_coach import answer as sql_answer
+            sql = sql_answer(question)
+            if sql:
+                if attached:
+                    names = ", ".join(item["path"] for item in attached)
+                    sql = {**sql, "text": f"첨부 · {names}\n" + sql["text"], "mentions": [item["path"] for item in attached]}
+                return sql
+            if assistant.missing_target(question):
+                return self.with_attachment(attached, question, assistant,
+                                            {"text": assistant.answer(question), "focus": None, "hits": []})
+            name = assistant.resolve(question)
+            if name:
+                defs, calls = assistant.evidence(name)
+                groups = (calls, defs) if len(defs) <= 1 and re.search("호출|어디서|사용처", question) else (defs, calls)
+                hits = (groups[0][:5] + groups[1][:5])[:5]
+            else:
+                hits = self.catalogue.search(question, limit=5)
+            if name or hits:
+                answer = assistant.answer(question)
+                return self.with_attachment(attached, question, assistant,
+                                            {"text": answer, "focus": assistant.focus, "hits": [asdict(h) for h in hits]})
+            topic = guide.search(question, limit=1)
+            if topic:
+                entry = topic[0]
+                return self.with_attachment(attached, question, assistant,
+                                            {"text": f"내장 문답 · {entry['title']}\n{entry['answer']}",
+                                             "example": entry["code"], "focus": None})
+            from app.crawl_coach import coach
+            tip = coach(question, code if isinstance(code, str) else "", self.catalogue.stats().get("projects"))
+            if tip:
+                return self.with_attachment(attached, question, assistant, {"text": tip, "focus": None, "hits": []})
+            return self.with_attachment(attached, question, assistant,
+                                        {"text": "크롤링 코드에서 근거를 찾지 못했습니다. 함수명, 파일명, 또는 수집·파싱·저장 방식을 적어 주세요."})
+        raise ValueError("지원하지 않는 요청입니다.")
+
+    def attachments(self, body):
+        mentions = body.get("mentions") or []
+        if not isinstance(mentions, list) or len(mentions) > 3:
+            raise ValueError("첨부는 3개 파일까지입니다.")
+        from app.project import decode, read_preview
+        focus = body.get("focus") if isinstance(body.get("focus"), str) else ""
+        buffer = body.get("code") if isinstance(body.get("code"), str) else ""
+        attached = []
+        for item in mentions:
+            path = str(item or "")
+            raw, clipped = read_preview(self.root.resolve(), path)
+            code = buffer if focus == path and buffer and not clipped else decode(raw)
+            attached.append({"path": path, "code": code, "clipped": clipped})
+        return attached
+
+    def with_attachment(self, attached, question, assistant, result):
+        if not attached:
+            return result
+        result = dict(result)
+        names = ", ".join(item["path"] for item in attached)
+        result["text"] = f"첨부 · {names}\n" + result.get("text", "")
+        result["mentions"] = [item["path"] for item in attached]
+        if len(attached) == 1 and not attached[0]["clipped"] and not re.search("traceback|에러|오류|원인", question, re.I):
+            proposal = self.revise_code(assistant, question, attached[0]["code"], 1)
+            if proposal and proposal["code"] != attached[0]["code"]:
+                result["target"] = attached[0]["path"]
+                result["proposal"] = proposal["code"]
+                result["diff"] = unified(attached[0]["code"], proposal["code"])
+                result["text"] = f"첨부 · {names}\n{proposal['text']}\n변경점을 확인하고 적용하세요."
+        return result
+
+    def revise_code(self, assistant, question, code, line):
+        try:
+            reason = "수정안을 확인한 후 적용하세요."
+            if re.search("오타|기존.*타임아웃|프로젝트.*타임아웃", question):
+                updated, reason = assistant.adapt(code, question)
+            elif re.search("추가|삽입|완성", question) and not re.search("상태|인덱스|콜론|괄호", question):
+                updated, reason = assistant.insert(code, question, line)
+            else:
+                updated = suggest(code, question)
+        except ValueError:
+            return None
+        return {"code": updated, "text": reason + "\n" + diagnosis(updated)}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def respond(self, status, data, mime="application/json"):
+        if mime == "application/json":
+            data = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        root = getattr(self.server, "web_root", WEB)
+        if self.path == "/das_common.py":
+            published = root / "das_common.py"
+            source = published if published.is_file() else HOME / "script" / "das_common.py"
+            return self.respond(200, source.read_bytes(), "text/plain")
+        asset = ASSETS.get(urlsplit(self.path).path)
+        if asset and (root / asset[0]).is_file():
+            return self.respond(200, (root / asset[0]).read_bytes(), asset[1])
+        self.respond(404, {"error": "페이지가 없습니다."})
+
+    def do_POST(self):
+        if (self.headers.get("Sec-Fetch-Site", "none") not in {"same-origin", "none"}
+                or self.headers.get_content_type() != "application/json"
+                or self.headers.get("X-PyNote") != "1"
+                or self.headers.get("Host", "").partition(":")[0] not in {"localhost", "127.0.0.1"}):
+            return self.respond(403, {"error": "로컬 접속만 허용합니다."})
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 4_500_000 or not self.path.startswith("/api/"):
+                raise ValueError("요청 경로나 크기를 확인하세요.")
+            body = json.loads(self.rfile.read(size))
+            if not isinstance(body, dict):
+                raise ValueError("잘못된 요청입니다.")
+            result = self.server.workspace.handle(self.path[5:], body)
+        except (SyntaxError, ValueError, OSError, RecursionError) as exc:
+            return self.respond(400, {"error": str(exc)[:300]})
+        except Exception:
+            return self.respond(400, {"error": "분석할 수 없습니다. 입력을 확인하세요."})
+        self.respond(200, result)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="PyNote · 로컬 프로젝트 학습")
+    if os.name == "nt" and Path("D:/das").is_dir():
+        default_root, default_output = Path("D:/das"), Path("D:/pynote-craweld")
+    elif os.name == "nt":
+        default_root, default_output = Path("D:/das/PYTHON_AI/source"), Path("D:/das/PYTHON_AI/craweld")
+    else:
+        default_root, default_output = HOME / "examples" / "das", HOME / "craweld"
+    parser.add_argument("--root", type=Path, default=default_root)
+    parser.add_argument("--output", type=Path, default=default_output)
+    parser.add_argument("--browser", action="store_true")
+    parser.add_argument("--state", type=Path, default=Path.home() / ".local/share/pynote")
+    parser.add_argument("--port", type=int, default=8731)
+    parser.add_argument("--scan", action="store_true", help="서버 시작 시 분석")
+    parser.add_argument("--scan-only", action="store_true", help="색인만 갱신하고 종료")
+    parser.add_argument("--include-json", action="store_true")
+    parser.add_argument("--include-csv", action="store_true")
+    parser.add_argument("--max-kb", type=int, default=2000)
+    parser.add_argument("--local-url", default=os.environ.get("PYNOTE_LOCAL_URL", ""))
+    parser.add_argument("--local-model", default=os.environ.get("PYNOTE_LOCAL_MODEL", "qwen3.5:4b"))
+    args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error("포트는 1024~65535 범위로 지정하세요.")
+    os.umask(0o077)
+    layout = None
+    if not args.scan_only:
+        layout = prepare(HOME, WEB, extras=(HOME / "script" / "das_common.py",), port=args.port)
+    try:
+        workspace = Workspace(args.root, args.state, args.output, args.local_url, args.local_model,
+                              None if layout is None else layout.model,
+                              None if layout is None else layout.web)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.scan or args.scan_only:
+        workspace.start(options(dict(include_json=args.include_json, include_csv=args.include_csv,
+                                     max_bytes=args.max_kb * 1000)), background=not args.scan_only)
+    if args.scan_only:
+        if workspace.error:
+            parser.error(workspace.error)
+        print(json.dumps(workspace.stats, ensure_ascii=False))
+        return
+    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+        server.workspace = workspace
+        server.web_root = layout.web
+        if os.environ.get("PYNOTE_AUTO_DOWNLOAD", "0") == "1":
+            light = workspace.studio.hub.start_light()
+            print(f"경량 모델 {light['id']} {light['state']}", flush=True)
+        if args.browser:
+            import webbrowser
+            webbrowser.open(f"http://127.0.0.1:{args.port}")
+        report = workspace.diagnose()
+        print(f"PyNote http://127.0.0.1:{args.port} · {workspace.root} · v{report['version']}", flush=True)
+        print(f"오프라인 {report['program_mb']}MB · 모델 {layout.model}", flush=True)
+        if not report["ok"]:
+            print(report["text"], flush=True)
+        print(f"웹 {layout.web}", flush=True)
+        try:
+            server.serve_forever()
+        finally:
+            workspace.studio.qwen.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("종료", flush=True)
+    except OSError as exc:
+        raise SystemExit(f"서버를 시작하지 못했습니다: {exc}") from exc

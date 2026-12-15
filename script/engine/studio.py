@@ -1,0 +1,237 @@
+"""Connect the rule planner and the function-copy editor to the local server."""
+
+import hashlib
+import inspect
+import secrets
+from pathlib import Path
+
+from engine.edits import edit, structure
+from engine.knowledge import Knowledge
+from engine.memory_manager import snapshot
+from engine.model_manager import Hub
+from engine.patch import Versions, describe, propose
+from engine.pipeline import product_rows
+from engine.planner import plan_request, read_sample, render
+from engine.preview import preview
+from engine.qwen import Qwen
+from engine.registry import IMPLEMENTED, catalog
+from engine.runtime.manager import ModelManager
+
+
+class Studio:
+    def __init__(self, state, model_dir=None, web_dir=None, key="", catalogue=None):
+        self.catalogue = catalogue
+        self.qwen = Qwen(model_dir or "Model")
+        self.knowledge = Knowledge(Path(state) / f"knowledge-{key}.db")
+        self.review = None
+        self.versions = Versions(
+            Path(state) / (f"studio-{key}.db" if key else "studio-versions.db")
+        )
+        self.models = ModelManager(Path(state) / "models.db")
+        self.hub = Hub(state, model_dir)
+        self.hub.fts5 = self.knowledge.fts
+        self.hub.success_cases = True
+        self.web_dir = str(web_dir or "")
+        self.model = "미설치"
+
+    def status(self):
+        rows = catalog()
+        done = list(IMPLEMENTED)
+        board = self.models.summary()
+        return {
+            "model": self.model,
+            "implemented": done,
+            "pending": [row["id"] for row in rows if row["id"] not in done],
+            "memory_measured": board["memory_measured"],
+            "models": board,
+        }
+
+    def dispatch(self, action, body):
+        if action == "engine-status":
+            return self.status()
+        if action == "engine-library":
+            return {
+                "items": [
+                    dict(row, signature=str(inspect.signature(IMPLEMENTED[row["id"]])))
+                    for row in catalog()
+                ]
+            }
+        if action == "engine-qwen-status":
+            child = self.qwen.child
+            return {
+                "loaded": bool(child and child.poll() is None),
+                "active": self.qwen.active,
+                "installed": (self.qwen.folder / "Qwen3.5-4B-Q4_K_M.gguf").is_file(),
+                "peak": self.qwen.peak,
+                "context": self.qwen.context,
+                "ram": snapshot(),
+                "fts": self.knowledge.fts,
+            }
+        if action == "engine-preview":
+            return preview(body)
+        if action == "engine-feedback":
+            return self.knowledge.feedback(
+                body["question"], body["code"], body.get("remove") is True
+            )
+        if action == "engine-search":
+            return {"hits": self.knowledge.lookup(body["question"], self.catalogue)}
+        if action == "engine-qwen":
+            if body.get("stop"):
+                self.qwen.close()
+                return {"status": "중지"}
+            context = int(body.get("context", 4096))
+            if context not in (4096, 8192):
+                raise ValueError("컨텍스트 설정 오류")
+            if context != self.qwen.context:
+                self.qwen.close()
+                self.qwen.context = context
+            return {"status": self.qwen.run("", "")}
+        if action == "engine-edit":
+            question = body["question"]
+            result = edit(
+                _info(body["code"]),
+                body["symbol"],
+                question,
+                self.knowledge.lookup(question, self.catalogue),
+                self.qwen.run,
+            )
+            result["ticket"] = secrets.token_hex(16)
+            self.review = result
+            return result
+        if action == "engine-accept":
+            info = _info(body["code"])
+            result = self.review
+            if (
+                not result
+                or result["ticket"] != body.get("ticket")
+                or result["base_hash"] != info["sha256"]
+            ):
+                raise ValueError("원본 또는 수정안이 바뀌었습니다. 다시 검토하세요.")
+            self.review = None
+            parent = self.versions.save(None, info["sha256"], info["text"], "원본")[
+                "id"
+            ]
+            saved = self.versions.save(
+                parent, info["sha256"], result["code"], result["diff"]
+            )
+            return {"version": saved, "original_id": parent, "code": result["code"]}
+        if action == "engine-plan":
+            sample = read_sample(body.get("sample") or "")
+            planned = plan_request(str(body.get("question") or ""), sample)
+            payload = {
+                "plan": planned,
+                "code": "" if planned["unresolved"] else render(planned),
+                "rows": [],
+            }
+            if body.get("demo") is True and not planned["unresolved"]:
+                payload["rows"] = product_rows()
+            return payload
+        if action == "engine-analyze":
+            info = _info(body.get("code"))
+            return {
+                "sha256": info["sha256"],
+                "encoding": info["encoding"],
+                "newline": info["newline"],
+                "symbols": [
+                    {
+                        key: item[key]
+                        for key in ("id", "qualname", "kind", "start", "end")
+                    }
+                    for item in structure(info)
+                ],
+            }
+        if action == "engine-propose":
+            info = _info(body.get("code"))
+            result = propose(info, str(body.get("symbol") or ""))
+            return {
+                "base_hash": result["base_hash"],
+                "symbol": result["symbol"],
+                "code": result["text"],
+                "diff": result["diff"],
+                "model": "모의 모델",
+            }
+        if action == "engine-apply":
+            info = _info(body.get("code"))
+            if body.get("base_hash") != info["sha256"]:
+                raise ValueError("원본 해시가 달라 저장하지 않았습니다.")
+            result = propose(info, str(body.get("symbol") or ""))
+            if body.get("modified") not in (None, result["text"]):
+                raise ValueError("검토한 수정안만 사본으로 저장합니다.")
+            parent = body.get("parent_id")
+            if not isinstance(parent, int):
+                parent = self.versions.save(None, info["sha256"], info["text"], "원본")[
+                    "id"
+                ]
+            saved = self.versions.save(
+                parent, info["sha256"], result["text"], result["diff"]
+            )
+            return {"version": saved, "code": result["text"], "original_id": parent}
+        if action == "engine-models":
+            return self.models.summary()
+        if action == "engine-register":
+            return self.models.register(
+                str(body.get("profile") or ""),
+                str(body.get("path") or ""),
+                body.get("threads"),
+                body.get("context"),
+                body.get("thinking"),
+            )
+        if action == "engine-select":
+            return self.models.select(str(body.get("id") or ""))
+        if action == "engine-load":
+            return self.models.load(str(body.get("id") or ""))
+        if action == "engine-unload":
+            return self.models.unload()
+        if action == "engine-compare":
+            return {"runs": self.models.compare(), "router": self.hub.compare()}
+        if action == "engine-route":
+            return self.hub.choose(
+                str(body.get("question") or ""),
+                str(body.get("code") or ""),
+                int(body.get("symbols") or 0),
+                str(body.get("mode") or "auto"),
+                str(body.get("manual") or ""),
+                body.get("keep") is True,
+            )
+        if action == "engine-resources":
+            return self.hub.resources()
+        if action == "engine-catalog":
+            return {
+                "models": self.hub.profiles(),
+                "model_dir": str(self.hub.loader.directory),
+                "web_dir": self.web_dir,
+                "light": "lfm3-1.7b",
+            }
+        if action == "engine-download":
+            return {
+                "results": self.hub.download(body.get("id"), body.get("all") is True)
+            }
+        if action == "engine-download-cancel":
+            return self.hub.cancel(str(body.get("id") or ""))
+        if action == "engine-model-delete":
+            return self.hub.remove(str(body.get("id") or ""))
+        if action == "engine-release":
+            return self.hub.release()
+        if action == "engine-restore":
+            item = self.versions.get(int(body.get("version_id")))
+            current = str(body.get("current") or "")
+            saved = self.versions.save(
+                item["id"],
+                hashlib.sha256(current.encode()).hexdigest(),
+                item["content"],
+                "복원",
+            )
+            return {
+                "version": saved,
+                "code": item["content"],
+                "file_hash": hashlib.sha256(item["content"].encode()).hexdigest(),
+            }
+        raise ValueError("지원하지 않는 엔진 요청입니다.")
+
+
+def _info(code):
+    if not isinstance(code, str):
+        raise ValueError("코드 문자열이 필요합니다.")  # noqa: TRY004 - HTTP input validation
+    if len(code.encode()) > 2_000_000:
+        raise ValueError("코드는 2 MB 이하로 입력하세요.")
+    return describe(code.encode())

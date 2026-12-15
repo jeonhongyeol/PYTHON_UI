@@ -1,0 +1,201 @@
+id,category,symbol,summary,flow,priority
+REQ-01,HTTP 요청,req.curl,브라우저 bash cURL을 실행 없이 구조화,요청 설정 → 요청 또는 응답,P1
+REQ-02,HTTP 요청,req.url,URL에서 쿼리와 경로 분리,요청 설정 → 요청 또는 응답,P2
+REQ-03,HTTP 요청,req.query,중복 쿼리 키 순서 보존,요청 설정 → 요청 또는 응답,P2
+REQ-04,HTTP 요청,req.headers,공개 헤더 허용 목록 선별,요청 설정 → 요청 또는 응답,P2
+REQ-05,HTTP 요청,req.redact,민감 쿼리와 헤더 마스킹,요청 설정 → 요청 또는 응답,P1
+REQ-06,HTTP 요청,req.json_body,JSON 본문 타입 유지,요청 설정 → 요청 또는 응답,P2
+REQ-07,HTTP 요청,req.form,폼 필드 인코딩,요청 설정 → 요청 또는 응답,P2
+REQ-08,HTTP 요청,req.env,설정값을 환경변수 참조로 변환,요청 설정 → 요청 또는 응답,P2
+REQ-09,HTTP 요청,req.session,세션 생성과 종료,요청 설정 → 요청 또는 응답,P2
+REQ-10,HTTP 요청,req.timeout,연결 및 읽기 시간 분리,요청 설정 → 요청 또는 응답,P1
+REQ-11,HTTP 요청,req.get,GET 조회,요청 설정 → 요청 또는 응답,P1
+REQ-12,HTTP 요청,req.post_json,JSON POST 요청,요청 설정 → 요청 또는 응답,P2
+REQ-13,HTTP 요청,req.post_form,폼 POST 요청,요청 설정 → 요청 또는 응답,P2
+REQ-14,HTTP 요청,req.status,상태 코드 오류 처리,요청 설정 → 요청 또는 응답,P1
+REQ-15,HTTP 요청,req.retry,멱등 요청 재시도,요청 설정 → 요청 또는 응답,P1
+REQ-16,HTTP 요청,req.backoff,지수 대기 상한 적용,요청 설정 → 요청 또는 응답,P2
+REQ-17,HTTP 요청,req.retry_after,429 Retry-After 반영,요청 설정 → 요청 또는 응답,P2
+REQ-18,HTTP 요청,req.throttle,요청 간 최소 간격 유지,요청 설정 → 요청 또는 응답,P2
+REQ-19,HTTP 요청,req.redirect,리다이렉트 횟수 제한,요청 설정 → 요청 또는 응답,P2
+REQ-20,HTTP 요청,req.charset,응답 문자 인코딩 결정,요청 설정 → 요청 또는 응답,P2
+REQ-21,HTTP 요청,req.mime,예상 콘텐츠 유형 확인,요청 설정 → 요청 또는 응답,P2
+REQ-22,HTTP 요청,req.stream,다운로드 크기 제한,요청 설정 → 요청 또는 응답,P2
+REQ-23,HTTP 요청,req.etag,ETag 조건부 조회,요청 설정 → 요청 또는 응답,P2
+REQ-24,HTTP 요청,req.cache,만료 시간 기반 공개 응답 캐시,요청 설정 → 요청 또는 응답,P2
+REQ-25,HTTP 요청,req.metrics,비밀값 없는 요청 시간 기록,요청 설정 → 요청 또는 응답,P2
+JSN-01,JSON 처리,jsn.decode,JSON 구문 오류 위치 안내,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-02,JSON 처리,jsn.schema,표본 필드와 타입 요약,JSON 또는 행 → 구조 정보 또는 행,P1
+JSN-03,JSON 처리,jsn.arrays,객체 배열 경로 후보 찾기,JSON 또는 행 → 구조 정보 또는 행,P1
+JSN-04,JSON 처리,jsn.path,경로로 목록 추출,JSON 또는 행 → 구조 정보 또는 행,P1
+JSN-05,JSON 처리,jsn.index,배열 인덱스 조회,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-06,JSON 처리,jsn.literal,점이 든 실제 키 처리,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-07,JSON 처리,jsn.missing,누락 키 기본값 처리,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-08,JSON 처리,jsn.null,명시적 null과 누락 구분,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-09,JSON 처리,jsn.project,필드 선택,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-10,JSON 처리,jsn.rename,출력 열 이름 매핑,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-11,JSON 처리,jsn.flatten,중첩 객체 평탄화,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-12,JSON 처리,jsn.explode,하위 목록 행 확장,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-13,JSON 처리,jsn.parent,하위 행에 부모 키 전달,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-14,JSON 처리,jsn.normalize,레코드를 표로 정규화,JSON 또는 행 → 구조 정보 또는 행,P1
+JSN-15,JSON 처리,jsn.map_rows,키 값 사전을 행으로 변환,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-16,JSON 처리,jsn.types,혼합 타입 탐지,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-17,JSON 처리,jsn.required,필수 키 검사,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-18,JSON 처리,jsn.drift,기준 스키마와 변경점 비교,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-19,JSON 처리,jsn.jsonl,JSON Lines 순차 읽기,JSON 또는 행 → 구조 정보 또는 행,P2
+JSN-20,JSON 처리,jsn.batches,레코드 묶음 분할,JSON 또는 행 → 구조 정보 또는 행,P2
+HTM-01,HTML 파싱,htm.parse,BeautifulSoup 문서 생성,HTML 또는 요소 → 후보 또는 행,P2
+HTM-02,HTML 파싱,htm.repeat,반복 태그 후보 탐색,HTML 또는 요소 → 후보 또는 행,P2
+HTM-03,HTML 파싱,htm.selector,CSS 선택자 후보 제안,HTML 또는 요소 → 후보 또는 행,P2
+HTM-04,HTML 파싱,htm.validate,선택자 매칭 수 검사,HTML 또는 요소 → 후보 또는 행,P2
+HTM-05,HTML 파싱,htm.select,반복 요소 선택,HTML 또는 요소 → 후보 또는 행,P2
+HTM-06,HTML 파싱,htm.first,첫 하위 요소 선택,HTML 또는 요소 → 후보 또는 행,P2
+HTM-07,HTML 파싱,htm.text,표시 텍스트 정리,HTML 또는 요소 → 후보 또는 행,P2
+HTM-08,HTML 파싱,htm.attr,속성 추출,HTML 또는 요소 → 후보 또는 행,P2
+HTM-09,HTML 파싱,htm.link,링크 추출,HTML 또는 요소 → 후보 또는 행,P2
+HTM-10,HTML 파싱,htm.absolute,상대 URL 절대화,HTML 또는 요소 → 후보 또는 행,P2
+HTM-11,HTML 파싱,htm.image,이미지 주소 추출,HTML 또는 요소 → 후보 또는 행,P2
+HTM-12,HTML 파싱,htm.lazy,지연 로딩 이미지 속성 처리,HTML 또는 요소 → 후보 또는 행,P2
+HTM-13,HTML 파싱,htm.srcset,해상도별 이미지 후보 분리,HTML 또는 요소 → 후보 또는 행,P2
+HTM-14,HTML 파싱,htm.table,HTML 표 추출,HTML 또는 요소 → 후보 또는 행,P2
+HTM-15,HTML 파싱,htm.thead,다단 표 헤더 정리,HTML 또는 요소 → 후보 또는 행,P2
+HTM-16,HTML 파싱,htm.span,병합 셀 확장,HTML 또는 요소 → 후보 또는 행,P2
+HTM-17,HTML 파싱,htm.meta,메타 태그 추출,HTML 또는 요소 → 후보 또는 행,P2
+HTM-18,HTML 파싱,htm.og,Open Graph 필드 추출,HTML 또는 요소 → 후보 또는 행,P2
+HTM-19,HTML 파싱,htm.ld,JSON-LD 구조화 데이터 추출,HTML 또는 요소 → 후보 또는 행,P2
+HTM-20,HTML 파싱,htm.breadcrumb,카테고리 경로 분리,HTML 또는 요소 → 후보 또는 행,P2
+HTM-21,HTML 파싱,htm.next,다음 페이지 링크 탐색,HTML 또는 요소 → 후보 또는 행,P2
+HTM-22,HTML 파싱,htm.canonical,대표 URL 추출,HTML 또는 요소 → 후보 또는 행,P2
+HTM-23,HTML 파싱,htm.noise,스크립트와 스타일 제외,HTML 또는 요소 → 후보 또는 행,P2
+HTM-24,HTML 파싱,htm.pairs,dt dd 설명 목록 매핑,HTML 또는 요소 → 후보 또는 행,P2
+HTM-25,HTML 파싱,htm.empty,결과 없음과 선택자 실패 구분,HTML 또는 요소 → 후보 또는 행,P2
+DF-01,pandas 처리,df.create,행 목록을 표로 변환,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-02,pandas 처리,df.pick,열 선택,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-03,pandas 처리,df.rename,열 이름 변경,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-04,pandas 처리,df.order,열 순서 변경,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-05,pandas 처리,df.drop,불필요한 열 삭제,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-06,pandas 처리,df.numeric,숫자 형 변환,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-07,pandas 처리,df.integer,결측 허용 정수 변환,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-08,pandas 처리,df.category,범주형 변환,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-09,pandas 처리,df.price,통화 표기 가격 숫자화,DataFrame 또는 묶음 → 표 또는 검사 결과,P1
+DF-10,pandas 처리,df.range,범위 조건 필터,DataFrame 또는 묶음 → 표 또는 검사 결과,P1
+DF-11,pandas 처리,df.isin,허용 값 필터,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-12,pandas 처리,df.contains,문자열 포함 필터,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-13,pandas 처리,df.dropna,지정 열 결측 행 제거,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-14,pandas 처리,df.fill,결측 기본값 채우기,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-15,pandas 처리,df.ffill,그룹별 이전 값 채우기,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-16,pandas 처리,df.duplicate,중복 행 탐지,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-17,pandas 처리,df.unique,지정 키 중복 제거,DataFrame 또는 묶음 → 표 또는 검사 결과,P1
+DF-18,pandas 처리,df.latest,최신 일자 행 유지,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-19,pandas 처리,df.sort,다중 열 정렬,DataFrame 또는 묶음 → 표 또는 검사 결과,P1
+DF-20,pandas 처리,df.rank,그룹별 순위,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-21,pandas 처리,df.top,그룹별 상위 N개,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-22,pandas 처리,df.left,왼쪽 병합,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-23,pandas 처리,df.inner,공통 키 병합,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-24,pandas 처리,df.outer,전체 키 병합,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-25,pandas 처리,df.anti,기준 표에 없는 신규 행 추출,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-26,pandas 처리,df.cardinality,병합 키 유일성 검사,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-27,pandas 처리,df.concat,여러 표 세로 결합,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-28,pandas 처리,df.diff,동일 키의 변경 열 비교,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-29,pandas 처리,df.group,그룹별 합계와 평균,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-30,pandas 처리,df.count,고유 값 개수 집계,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-31,pandas 처리,df.pivot,피벗 테이블 생성,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-32,pandas 처리,df.melt,넓은 표를 긴 표로 변환,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-33,pandas 처리,df.explode,리스트 열 행 확장,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-34,pandas 처리,df.rolling,이동 평균 계산,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-35,pandas 처리,df.cumsum,그룹별 누적 합계,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-36,pandas 처리,df.ratio,0 분모 처리 비율 계산,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-37,pandas 처리,df.sample,재현 가능한 표본 추출,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-38,pandas 처리,df.memory,열별 메모리 사용량 측정,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-39,pandas 처리,df.downcast,범위 검사 후 숫자 타입 축소,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+DF-40,pandas 처리,df.chunks,분할 표 집계 결과 병합,DataFrame 또는 묶음 → 표 또는 검사 결과,P2
+XLS-01,엑셀,xls.read,엑셀 시트 읽기,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-02,엑셀,xls.list,시트 목록 조회,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-03,엑셀,xls.all,시트 출처 열을 붙여 통합,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-04,엑셀,xls.usecols,열 범위 선택 읽기,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-05,엑셀,xls.code,문자형 상품코드 앞자리 0 보존,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-06,엑셀,xls.header,헤더 시작 행 지정,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-07,엑셀,xls.stream,읽기 전용 행 순회,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-08,엑셀,xls.write,인덱스 없이 xlsx 저장,통합 문서 또는 표 → 표 또는 파일,P1
+XLS-09,엑셀,xls.multiple,여러 시트 저장,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-10,엑셀,xls.split,행 수 기준 파일 분할,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-11,엑셀,xls.by_group,그룹별 시트 분리,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-12,엑셀,xls.sheet_name,시트명 금지 문자와 충돌 처리,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-13,엑셀,xls.freeze,헤더 행 고정,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-14,엑셀,xls.filter,자동 필터 설정,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-15,엑셀,xls.width,상한 있는 열 너비 계산,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-16,엑셀,xls.format,숫자와 날짜 서식 지정,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-17,엑셀,xls.safe,외부 텍스트 수식 실행 방지,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-18,엑셀,xls.append,기존 문서 복사본에 행 추가,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-19,엑셀,xls.write_only,대용량 순차 기록,통합 문서 또는 표 → 표 또는 파일,P2
+XLS-20,엑셀,xls.verify,저장 후 시트 및 행 수 검사,통합 문서 또는 표 → 표 또는 파일,P2
+PAG-01,페이지 처리,pag.page,페이지 번호 증가,페이지 상태와 응답 → 다음 상태 또는 종료,P1
+PAG-02,페이지 처리,pag.offset,offset limit 계산,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-03,페이지 처리,pag.cursor,다음 커서 갱신,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-04,페이지 처리,pag.next_url,다음 URL 따라가기,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-05,페이지 처리,pag.body,POST 본문 페이지 값 변경,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-06,페이지 처리,pag.nested,중첩 본문 페이지 위치 갱신,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-07,페이지 처리,pag.total,총 건수 기반 종료,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-08,페이지 처리,pag.last,마지막 페이지 번호 종료,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-09,페이지 처리,pag.has_more,hasMore 플래그 처리,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-10,페이지 처리,pag.empty,빈 목록 종료,페이지 상태와 응답 → 다음 상태 또는 종료,P1
+PAG-11,페이지 처리,pag.repeat,반복 응답 해시 감지,페이지 상태와 응답 → 다음 상태 또는 종료,P1
+PAG-12,페이지 처리,pag.cycle,순환 커서 감지,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-13,페이지 처리,pag.limit,최대 요청 횟수 제한,페이지 상태와 응답 → 다음 상태 또는 종료,P1
+PAG-14,페이지 처리,pag.resume,체크포인트 재개,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+PAG-15,페이지 처리,pag.boundary,페이지 경계 중복 키 제거,페이지 상태와 응답 → 다음 상태 또는 종료,P2
+ERR-01,오류 처리,err.trace,Traceback 파일과 행 번호 추출,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-02,오류 처리,err.key,KeyError 유사 열 제안,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-03,오류 처리,err.type,TypeError 타입 불일치 진단,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-04,오류 처리,err.json,JSONDecodeError 응답 점검,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-05,오류 처리,err.timeout,시간 초과 원인 분류,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-06,오류 처리,err.http,HTTP 오류 등급 분류,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-07,오류 처리,err.encoding,문자 인코딩 오류 안내,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-08,오류 처리,err.module,누락 패키지 안내,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-09,오류 처리,err.locked,엑셀 파일 잠금 안내,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-10,오류 처리,err.memory,메모리 부족 시 분할 제안,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-11,오류 처리,err.schema,필드 변경 원인 표시,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-12,오류 처리,err.log,민감값 제거한 오류 로그,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-13,오류 처리,err.failed,실패 행 격리,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-14,오류 처리,err.checkpoint,완료 지점 원자적 저장,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+ERR-15,오류 처리,err.summary,처리 성공 실패 수 요약,예외 또는 실행 상태 → 진단 또는 복구 계획,P2
+FS-01,파일 처리,fs.glob,확장자별 하위 파일 탐색,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-02,파일 처리,fs.exclude,가상환경과 링크 제외,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-03,파일 처리,fs.csv,CSV 읽기,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-04,파일 처리,fs.read_chunks,CSV 청크 읽기,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-05,파일 처리,fs.bom,한글 Excel용 UTF-8 BOM CSV 저장,경로 또는 행 스트림 → 파일 또는 행,P1
+FS-06,파일 처리,fs.delimiter,구분자 후보 판별,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-07,파일 처리,fs.json,UTF-8 JSON 저장,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-08,파일 처리,fs.jsonl,JSON Lines 순차 저장,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-09,파일 처리,fs.atomic,임시 파일 후 원자적 교체,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-10,파일 처리,fs.version,동명 파일 버전 분리,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-11,파일 처리,fs.hash,SHA256 파일 해시,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-12,파일 처리,fs.manifest,파일별 행 수 목록 생성,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-13,파일 처리,fs.gzip,gzip 순차 압축,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-14,파일 처리,fs.partition,날짜별 폴더 분리,경로 또는 행 스트림 → 파일 또는 행,P2
+FS-15,파일 처리,fs.combine,헤더 한 번만 기록해 CSV 결합,경로 또는 행 스트림 → 파일 또는 행,P2
+DB-01,SQLite,db.connect,연결 수명 관리,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-02,SQLite,db.schema,테이블 초기화,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-03,SQLite,db.bind,매개변수 바인딩 조회,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-04,SQLite,db.bulk,일괄 삽입,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-05,SQLite,db.upsert,충돌 키 갱신,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-06,SQLite,db.transaction,실패 시 롤백,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-07,SQLite,db.index,검색 인덱스 구성,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-08,SQLite,db.migrate,스키마 버전 이전,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-09,SQLite,db.backup,온라인 백업,DB 연결과 레코드 → 트랜잭션 결과,P2
+DB-10,SQLite,db.export,조회 결과 분할 내보내기,DB 연결과 레코드 → 트랜잭션 결과,P2
+TXT-01,날짜 및 문자열,txt.trim,앞뒤 공백 제거,값 또는 열 → 변환된 값 또는 열,P2
+TXT-02,날짜 및 문자열,txt.space,연속 공백 정리,값 또는 열 → 변환된 값 또는 열,P2
+TXT-03,날짜 및 문자열,txt.unicode,유니코드 정규화,값 또는 열 → 변환된 값 또는 열,P2
+TXT-04,날짜 및 문자열,txt.html,HTML 엔티티 복원,값 또는 열 → 변환된 값 또는 열,P2
+TXT-05,날짜 및 문자열,txt.regex,정규식 그룹 추출,값 또는 열 → 변환된 값 또는 열,P2
+TXT-06,날짜 및 문자열,txt.replace,치환 사전 적용,값 또는 열 → 변환된 값 또는 열,P2
+TXT-07,날짜 및 문자열,txt.split,구분자별 열 분리,값 또는 열 → 변환된 값 또는 열,P2
+TXT-08,날짜 및 문자열,txt.join,여러 열 문자열 결합,값 또는 열 → 변환된 값 또는 열,P2
+TXT-09,날짜 및 문자열,txt.zero,식별자 자릿수 채우기,값 또는 열 → 변환된 값 또는 열,P2
+TXT-10,날짜 및 문자열,txt.date,혼합 날짜 형식 변환,값 또는 열 → 변환된 값 또는 열,P2
+TXT-11,날짜 및 문자열,txt.epoch,초와 밀리초 타임스탬프 변환,값 또는 열 → 변환된 값 또는 열,P2
+TXT-12,날짜 및 문자열,txt.timezone,UTC에서 한국 시간 변환,값 또는 열 → 변환된 값 또는 열,P2
+TXT-13,날짜 및 문자열,txt.period,월별 기간 키 생성,값 또는 열 → 변환된 값 또는 열,P2
+TXT-14,날짜 및 문자열,txt.range,시작일부터 종료일까지 날짜 생성,값 또는 열 → 변환된 값 또는 열,P2
+TXT-15,날짜 및 문자열,txt.elapsed,경과 시간 계산,값 또는 열 → 변환된 값 또는 열,P2

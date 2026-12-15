@@ -1,0 +1,432 @@
+{
+  "selenium": [
+    {
+      "title": "로컬 HTML로 셀레니움 시작하기",
+      "aliases": "selenium 셀레늄 셀레니움 셀레니엄 das_common 로컬파일 파일열기 브라우저열기 as_uri",
+      "answer": "프로젝트 루트에서 실행할 때는 예제 파일을 절대 경로로 바꿔 file URI를 만드세요. Chrome과 VALID 입수는 기본으로 같은 폴더의 das_common.py를 사용합니다. 웹 주소도 지정할 수 있습니다. 아래 with 블록 안에서 다른 예시의 bot과 By를 그대로 쓸 수 있습니다.",
+      "code": "from pathlib import Path\nfrom das_common import das_common\nfrom selenium.webdriver.common.by import By\nurl = Path('examples/shop.html').resolve().as_uri()\nwith das_common(url, 'downloads', removefile=False) as bot:\n    bot.wait_for_page_load()"
+    },
+    {
+      "title": "브라우저 창을 보면서 실행하기",
+      "aliases": "headless 헤드리스 창띄우기 창이안보 크롬창 화면없이",
+      "answer": "기본값은 창을 띄우지 않는 headless=True입니다. 화면을 표시할 수 있는 환경이라면 False로 바꾸고 블록 안에 중단점을 두어 입력 결과를 확인하세요.",
+      "code": "with das_common(url, 'downloads', headless=False, removefile=False) as bot:\n    bot.set_input_value(By.ID, 'email', 'info@example.com')"
+    },
+    {
+      "title": "브라우저 종료와 자원 정리",
+      "aliases": "quit 종료 닫기 with문 드라이버정리",
+      "answer": "with 블록을 나가면 오류가 나도 공통 모듈이 quit을 호출합니다. 종료 후에도 쓸 내용은 요소 객체 대신 문자열로 꺼내 두세요.",
+      "code": "with das_common(url, 'downloads', removefile=False) as bot:\n    title = bot.find_element(By.ID, 'title').text\nprint(title)"
+    },
+    {
+      "title": "페이지 로딩 완료 기다리기",
+      "aliases": "wait_for_page_load readystate 페이지로드 로딩완료 대기시간 문서로딩",
+      "answer": "문서의 readyState가 complete인지 확인합니다. 나중에 추가되는 결과까지 보장하지 않으므로 결과 요소가 생기는지도 따로 기다리세요.",
+      "code": "bot.wait_for_page_load(timeout=20)\nrows = bot.find_elements(By.CSS_SELECTOR, 'table td')"
+    },
+    {
+      "title": "CSS 선택자로 요소 하나 찾기",
+      "aliases": "css css_selector 선택자 셀렉터 find_element 요소찾기 단일요소 요소한개 selector",
+      "answer": "find_element는 조건에 맞는 첫 요소가 문서에 생기면 반환합니다. #은 id, 점은 클래스입니다. 화면에 보이는지는 별도 조건입니다.",
+      "code": "title = bot.find_element(By.CSS_SELECTOR, '#title')\nprint(title.text)"
+    },
+    {
+      "title": "ID와 클래스 이름 구분하기",
+      "aliases": "by.id id 아이디 클래스 class_name 클래스명 복합클래스",
+      "answer": "By.ID에는 #을 빼고 값만 넣습니다. By.CLASS_NAME은 한 클래스만 받으므로 여러 클래스가 모두 필요한 경우 CSS에서 점으로 이어 주세요.",
+      "code": "bot.find_element(By.ID, 'title')\nbot.find_element(By.CSS_SELECTOR, '.item.active')"
+    },
+    {
+      "title": "XPath로 문구가 일치하는 버튼 찾기",
+      "aliases": "xpath 엑스패스 텍스트로찾기 문구로찾기 normalize-space",
+      "answer": "문구 앞뒤의 공백 때문에 일치하지 않으면 normalize-space(.)로 정리해 비교하세요. 같은 문구가 여러 곳에 있으면 상위 요소로 범위를 좁히세요.",
+      "code": "button = bot.find_element(By.XPATH, \"//button[normalize-space(.)='조회']\")"
+    },
+    {
+      "title": "여러 요소를 목록으로 수집하기",
+      "aliases": "find_elements 여러요소 모두찾기 요소개수 여러개 리스트 반복문 반복수집",
+      "answer": "find_elements는 한 개 이상이 잡히면 그 시점의 목록을 반환합니다. 예제에는 표가 두 개라 첫 표의 상품명만 선택합니다.",
+      "code": "cells = bot.find_elements(By.CSS_SELECTOR, 'table:first-of-type td:first-child')\nprint(len(cells), [cell.text for cell in cells])"
+    },
+    {
+      "title": "선택 요소가 없으면 빈 목록 받기",
+      "aliases": "return_empty_if_not_found 빈목록 빈리스트 요소가없 요소없음 없을때 선택사항",
+      "answer": "선택적으로 표시되는 배지는 짧게 기다린 뒤 없으면 []로 처리할 수 있습니다. 필수 항목에는 이 옵션을 쓰지 않아야 누락을 발견하기 쉽습니다.",
+      "code": "badges = bot.find_elements(By.CSS_SELECTOR, '.badge', timeout=2, return_empty_if_not_found=True)\nprint(len(badges))"
+    },
+    {
+      "title": "버튼이 활성화되면 클릭하기",
+      "aliases": "click_element 클릭 버튼누르 버튼눌러 click",
+      "answer": "click_element는 버튼이 보이고 활성화될 때까지 기다린 다음 한 번 클릭합니다. 동작 후 바뀌어야 하는 문구까지 검사하면 결과를 구분할 수 있습니다.",
+      "code": "bot.click_element(By.ID, 'show')\nbot.validate_element(By.ID, 'title', '조회 완료')"
+    },
+    {
+      "title": "입력란의 기존 내용을 지우고 입력하기",
+      "aliases": "set_input_value 입력 텍스트입력 send_keys clear 이메일입력 입력창",
+      "answer": "일반 입력란은 set_input_value가 먼저 비우고 새 값을 입력합니다. 화면에 적힌 현재 값은 .text가 아닌 value 속성에서 읽으세요.",
+      "code": "bot.set_input_value(By.ID, 'email', 'info@example.com')\nprint(bot.find_element(By.ID, 'email').get_attribute('value'))"
+    },
+    {
+      "title": "체크박스를 원하는 상태로 맞추기",
+      "aliases": "checkbox 체크박스 is_selected 체크해제",
+      "answer": "클릭할 때마다 상태가 뒤집힙니다. 로컬 양식의 체크박스가 이미 선택됐으면 건너뛰어 여러 번 실행해도 결과가 같게 하세요.",
+      "code": "if not bot.find_element(By.ID, 'available').is_selected():\n    bot.click_element(By.ID, 'available')"
+    },
+    {
+      "title": "드롭다운을 표시 문구로 선택하기",
+      "aliases": "드롭다운 드랍다운 콤보박스 셀렉트박스 select 선택하기 select_dropdown_by_text 텍스트로선택 문구선택",
+      "answer": "HTML select에서 사람이 읽는 옵션 문구를 지정합니다. 예제에서 화면에 보이는 문구는 ‘문구’이고 실제 값은 stationery입니다.",
+      "code": "bot.select_dropdown_by_text(By.ID, 'category', '문구')"
+    },
+    {
+      "title": "드롭다운을 value 값으로 선택하기",
+      "aliases": "select_dropdown_by_value value로선택 값으로선택 옵션값 드롭다운값",
+      "answer": "표시 언어가 바뀌어도 option의 value가 일정하면 그 값을 지정하세요. 숫자처럼 보이는 코드도 문자열로 전달합니다.",
+      "code": "bot.select_dropdown_by_value(By.ID, 'category', 'stationery')"
+    },
+    {
+      "title": "순번으로 마지막 옵션 선택하기",
+      "aliases": "select_dropdown_by_index 인덱스 순번 마지막옵션 번째옵션 순서로선택",
+      "answer": "첫 번째는 0입니다. 공통 모듈은 -1을 마지막 순번으로 바꿉니다. 안내용 옵션도 순번에 포함되므로 목록이 바뀌면 주의하세요.",
+      "code": "bot.select_dropdown_by_index(By.ID, 'category', -1)"
+    },
+    {
+      "title": "드롭다운 옵션 목록 확인하기",
+      "aliases": "get_dropdown_options 드롭다운옵션 드랍다운옵션 옵션목록 옵션조회 전체옵션 선택지 옵션가져",
+      "answer": "기본은 표시 문구 목록입니다. option_type에 value를 주면 실제 값, index를 주면 순번 목록을 얻습니다.",
+      "code": "labels = bot.get_dropdown_options(By.ID, 'category')\nvalues = bot.get_dropdown_options(By.ID, 'category', option_type='value')\nprint(list(zip(labels, values)))"
+    },
+    {
+      "title": "현재 선택된 값 읽기",
+      "aliases": "get_selected_option 현재선택 선택된옵션 선택된값 선택값 선택한값",
+      "answer": "get_selected_option은 표시 문구가 아니라 첫 번째 선택 옵션의 value를 반환합니다. 다중 선택 전체를 반환하지는 않습니다.",
+      "code": "value = bot.get_selected_option(By.ID, 'category')\nprint(value)"
+    },
+    {
+      "title": "선택 메뉴의 태그 오류 해결하기",
+      "aliases": "unexpectedtagnameexception select오류 드롭다운오류 옵션오류",
+      "answer": "공통 드롭다운 메서드는 실제 select 요소에만 적용됩니다. div로 만든 메뉴라면 열기 버튼과 항목을 각각 클릭하세요.",
+      "code": "print(bot.find_element(By.ID, 'category').tag_name)"
+    },
+    {
+      "title": "화면 텍스트와 숨은 내용 구분하기",
+      "aliases": "text textcontent 텍스트추출 텍스트가져 글자추출 문구읽기 빈문자열",
+      "answer": ".text는 보이는 텍스트를 읽습니다. 숨은 자식의 내용까지 필요하면 textContent를 확인하세요. 두 결과는 공백 처리도 다를 수 있습니다.",
+      "code": "node = bot.find_element(By.ID, 'title')\nprint(node.text, node.get_attribute('textContent'))"
+    },
+    {
+      "title": "링크 주소와 HTML 속성 추출하기",
+      "aliases": "href src get_attribute get_dom_attribute 링크 속성추출 속성값 이미지주소",
+      "answer": "a 태그의 원래 상대 주소는 get_dom_attribute로 읽습니다. 브라우저가 해석한 절대 주소가 필요하면 href 프로퍼티를 읽으세요.",
+      "code": "link = bot.find_element(By.CSS_SELECTOR, 'a[href]')\nprint(link.get_dom_attribute('href'), link.get_property('href'))"
+    },
+    {
+      "title": "페이지에 기대 문구가 있는지 검증하기",
+      "aliases": "validate_element 검증 문구확인 assertionerror 기대문구 검사",
+      "answer": "validate_element는 요소의 textContent에 기대 문구가 포함되어 있는지 검사합니다. 완전 일치나 문구가 바뀔 때까지의 대기는 별도로 처리하세요.",
+      "code": "bot.validate_element(By.ID, 'title', '상품')"
+    },
+    {
+      "title": "필수 입력과 이메일 형식 검사하기",
+      "aliases": "checkvalidity 유효성 폼검사 required 이메일형식 필수입력",
+      "answer": "input이나 form을 검증하면 브라우저의 HTML 제약 조건도 확인합니다. 입력한 값 자체를 기대 문구로 넣으면 textContent와 달라 실패할 수 있습니다.",
+      "code": "bot.set_input_value(By.ID, 'email', 'info@example.com')\nbot.validate_element(By.ID, 'email')"
+    },
+    {
+      "title": "요소 스크린샷을 PNG로 저장하기",
+      "aliases": "take_screenshot screenshot 스크린샷 캡처 캡쳐 화면저장 png",
+      "answer": "선택자가 아닌 요소를 전달하세요. bot.screenshot_path 폴더에 브라우저 화면을 PNG로 저장합니다. 실행마다 별도 폴더를 지정하면 기존 캡처를 보존할 수 있습니다.",
+      "code": "path = bot.take_screenshot(bot.find_element(By.ID, 'title'))\nprint(path)"
+    },
+    {
+      "title": "로딩 표시가 사라질 때까지 대기하기",
+      "aliases": "wait_for_element_to_disappear 사라질 사라지 스피너 로딩표시 로딩중 없어질 요소사라짐",
+      "answer": "요소가 없거나 보이지 않으면 대기가 끝납니다. 표시가 생기기 전에도 끝날 수 있으므로 결과의 존재도 확인하세요.",
+      "code": "bot.wait_for_element_to_disappear(By.ID, 'loading', timeout=15)\nbot.find_element(By.ID, 'result')"
+    },
+    {
+      "title": "TimeoutException 대기 시간 초과 해결하기",
+      "aliases": "timeoutexception timeout 타임아웃 시간초과 명시적대기 못찾 nosuchelementexception 요소를찾을수없",
+      "answer": "먼저 선택자가 실제 문서와 일치하는지 확인하세요. 이 공통 모듈의 단일 요소 조회는 없을 때 즉시 실패하지 않고 지정 시간까지 기다리다 TimeoutException을 냅니다.",
+      "code": "from selenium.common.exceptions import TimeoutException\ntry:\n    bot.find_element(By.ID, 'title', timeout=5)\nexcept TimeoutException:\n    print('예제 파일과 title ID 확인')"
+    },
+    {
+      "title": "요소 조회 재시도 횟수 설정하기",
+      "aliases": "retry retry_sleep 재시도 다시시도 대기간격",
+      "answer": "retry는 최초 시도를 포함한 횟수(1~5), timeout은 한 번의 대기 시간(1~120초), retry_sleep은 시도 사이 간격(0~10초)입니다. 반복 클릭이나 입력을 피해야 할 때는 retry=1을 지정하세요.",
+      "code": "bot.find_element(By.ID, 'title', timeout=3, retry=2, retry_sleep=0.5)"
+    },
+    {
+      "title": "StaleElementReferenceException 요소 다시 찾기",
+      "aliases": "staleelementreferenceexception stale 오래된요소 요소갱신 dom갱신",
+      "answer": "목록을 다시 그리면 이전 요소가 문서에서 분리될 수 있습니다. 갱신이 끝난 뒤 선택자로 새 요소를 찾고 곧바로 값을 읽으세요.",
+      "code": "bot.wait_for_element_to_disappear(By.ID, 'loading')\nprint(bot.find_element(By.ID, 'title').text)"
+    },
+    {
+      "title": "다른 요소가 클릭을 가리는 오류",
+      "aliases": "elementclickinterceptedexception 클릭안 클릭이안 클릭오류 가려 오버레이",
+      "answer": "활성화된 버튼도 로딩 막이 덮고 있으면 클릭이 전달되지 않습니다. 로컬 화면에서 덮고 있는 요소가 사라진 뒤 클릭하세요.",
+      "code": "bot.wait_for_element_to_disappear(By.CSS_SELECTOR, '.overlay')\nbot.click_element(By.ID, 'show')"
+    },
+    {
+      "title": "입력할 수 없는 요소 확인하기",
+      "aliases": "elementnotinteractableexception 입력안 입력이안 readonly 비활성화 입력오류",
+      "answer": "문서에 있어도 숨겨져 있거나 비활성 상태이거나 읽기 전용이면 입력하기 어렵습니다. 보이는 편집용 입력란이 맞는지 확인하세요.",
+      "code": "field = bot.find_element(By.ID, 'email')\nprint(field.is_displayed(), field.is_enabled(), field.get_property('readOnly'))"
+    },
+    {
+      "title": "잘못된 선택자 문법 고치기",
+      "aliases": "invalidselectorexception 선택자오류 선택자문법 잘못된선택자",
+      "answer": "XPath 문자열을 CSS 방식으로 넘기거나 대괄호를 닫지 않으면 문법 오류가 납니다. 유효한 선택자가 일치하지 않는 경우와 달리 기다려도 해결되지 않습니다.",
+      "code": "bot.find_element(By.CSS_SELECTOR, 'input[type=\"email\"]')"
+    },
+    {
+      "title": "iframe 안의 요소 찾기",
+      "aliases": "iframe frame 프레임 switch_to",
+      "answer": "로컬 예제에 iframe이 있다면 먼저 해당 프레임으로 이동해야 내부 문서를 조회할 수 있습니다. 끝나면 최상위 문서로 돌아오세요.",
+      "code": "bot.driver.switch_to.frame(bot.find_element(By.ID, 'preview'))\ntry:\n    print(bot.find_element(By.TAG_NAME, 'h1').text)\nfinally:\n    bot.driver.switch_to.default_content()"
+    },
+    {
+      "title": "HTML 표를 행 단위로 추출하기",
+      "aliases": "표추출 테이블 table 행단위 표가져 표수집 td tr",
+      "answer": "첫 표에서 데이터 셀이 있는 행만 고른 다음 각 행 안에서 열을 읽으세요. 열마다 별도로 수집하면 빈 셀이나 누락된 요소 때문에 짝이 틀어질 수 있습니다.",
+      "code": "rows = bot.find_elements(By.XPATH, '(//table)[1]//tr[td]')\nprint([[c.text for c in r.find_elements(By.TAG_NAME, 'td')] for r in rows])"
+    },
+    {
+      "title": "동적으로 바뀌는 결과 문구 기다리기",
+      "aliases": "동적 비동기 문구대기 텍스트변경 webdriverwait sleep 결과대기",
+      "answer": "이미 존재하는 제목은 다시 찾아도 이전 문구일 수 있습니다. 고정 시간 동안 쉬는 대신 새 문구를 포함할 때까지 기다리세요.",
+      "code": "from selenium.webdriver.support.ui import WebDriverWait\nfrom selenium.webdriver.support import expected_conditions as EC\nbot.click_element(By.ID, 'show')\nWebDriverWait(bot.driver, 10).until(EC.text_to_be_present_in_element((By.ID, 'title'), '조회 완료'))"
+    },
+    {
+      "title": "VALID 하위 기관 Chrome 검증 입수",
+      "aliases": "valid 검증입수 크롬 chrome 공통코드 공통함수",
+      "answer": "기관별 script 폴더에서 실행 파일 옆에 das_common.py를 둡니다. down_path는 절대경로로 지정하고 removefile=False로 기존 파일을 보존합니다.",
+      "code": "from pathlib import Path\nfrom das_common import das_common\nfrom selenium.webdriver.common.by import By\n\ndef main():\n    folder = Path(__file__).resolve().parents[1] / \"crawled\"\n    folder.mkdir(exist_ok=True)\n    with das_common(\"https://example.org/\", str(folder), headless=True, removefile=False) as bot:\n        bot.wait_for_page_load()\n        print(bot.find_element(By.CSS_SELECTOR, \"body\").text)\n\nif __name__ == \"__main__\":\n    main()"
+    },
+    {
+      "title": "엑셀 다운로드와 파일 저장",
+      "aliases": "파일다운로드 다운로드 file_save 엑셀다운로드",
+      "answer": "클릭 직전 폴더 상태를 기록합니다. 예시 선택자는 실제 버튼으로 교체하고 file_save에는 확장자 없는 새 이름을 전달하세요.",
+      "code": "from pathlib import Path\nfrom uuid import uuid4\nbefore = {p.name for p in Path(bot.down_path).iterdir()}\nbot.click_element(By.ID, \"download\", retry=1)\nbot.file_save(\"result_\" + uuid4().hex, extension=\".xlsx\", before_files=before)"
+    },
+    {
+      "title": "입력란에 키 전송",
+      "aliases": "send_keys_to_element 키전송 키입력",
+      "answer": "현재 입력란에 키를 전달합니다. 기존 값을 바꿀 때는 set_input_value를 사용합니다.",
+      "code": "bot.send_keys_to_element(By.ID, 'search', '통계', retry=1)"
+    },
+    {
+      "title": "마우스 동작으로 클릭",
+      "aliases": "액션체인 actionchains click_element_with_action_chains",
+      "answer": "일반 클릭으로 조작하기 어려운 요소에 마우스를 이동해 클릭합니다.",
+      "code": "bot.click_element_with_action_chains(By.ID, 'show', retry=1)"
+    }
+  ],
+  "api": [
+    {
+      "title": "requests로 공개 API에 GET 요청하기",
+      "aliases": "api requests get 공개api 호출 요청하기 데이터수집 리퀘스트",
+      "answer": "공개 예제의 글 목록을 조회합니다. 응답 코드 검사 후 JSON을 읽으세요. 아래 예시에서 r은 응답, rows는 글 목록, df는 그 목록으로 만든 표입니다. 이 코드를 직접 실행할 때만 인터넷이 필요합니다.",
+      "code": "import requests\nurl = 'https://jsonplaceholder.typicode.com/posts'\nr = requests.get(url, timeout=10)\nr.raise_for_status()\nrows = r.json()"
+    },
+    {
+      "title": "쿼리 파라미터로 결과 좁히기",
+      "aliases": "params 파라미터 매개변수 쿼리스트링 쿼리문자열 검색조건 url인코딩",
+      "answer": "주소에 물음표와 값을 직접 붙이지 말고 params에 사전을 넘기세요. requests가 한글과 공백을 인코딩합니다. 이름과 대소문자는 API 문서를 따릅니다.",
+      "code": "r = requests.get(url, params={'userId': 1}, timeout=10)\nr.raise_for_status()\nprint(r.url)"
+    },
+    {
+      "title": "경로에 번호를 넣어 단건 조회하기",
+      "aliases": "단건 상세조회 경로변수 한건조회 개별조회",
+      "answer": "예제의 /posts는 목록을, /posts/1은 글 하나를 반환합니다. 단건 응답은 첫 항목을 꺼낼 필요 없이 바로 키로 읽으세요.",
+      "code": "r = requests.get(f'{url}/1', timeout=10)\nr.raise_for_status()\nprint(r.json()['title'])"
+    },
+    {
+      "title": "HTTP 상태 코드 검사하기",
+      "aliases": "status_code raise_for_status 상태코드 응답코드 httperror http오류",
+      "answer": "raise_for_status는 4xx와 5xx일 때 HTTPError를 냅니다. 성공 코드라도 본문이 기대한 JSON 구조인지는 따로 확인해야 합니다.",
+      "code": "print(r.status_code)\nr.raise_for_status()"
+    },
+    {
+      "title": "연결과 읽기 타임아웃 나누기",
+      "aliases": "timeout 타임아웃 시간초과 readtimeout connecttimeout 응답시간",
+      "answer": "튜플의 앞은 연결 대기, 뒤는 읽을 때 다음 데이터가 오기까지 허용할 초입니다. 전체 다운로드를 두 값의 합으로 제한하는 설정은 아닙니다.",
+      "code": "try:\n    r = requests.get(url, timeout=(3, 10))\nexcept requests.exceptions.Timeout:\n    print('연결 또는 응답 대기 시간 초과')"
+    },
+    {
+      "title": "네트워크 연결 실패 구분하기",
+      "aliases": "connectionerror 연결실패 연결오류 네트워크오류 requestexception",
+      "answer": "응답을 받기 전에 연결이 끊기면 상태 코드가 없을 수 있습니다. 문서에 적힌 주소와 네트워크 연결을 확인하고, 실패한 요청의 결과를 사용하지 마세요.",
+      "code": "try:\n    r = requests.get(url, timeout=10)\nexcept requests.exceptions.ConnectionError:\n    print('연결 실패')\nelse:\n    print(r.status_code)"
+    },
+    {
+      "title": "400과 404 오류 구분하기",
+      "aliases": "400 404 badrequest notfound 잘못된요청 주소오류",
+      "answer": "400이면 필수 매개변수나 자료형부터 확인합니다. 404이면 문서의 경로와 조회할 항목 번호가 정확한지 확인하세요. 같은 요청을 반복해도 보통 해결되지 않습니다.",
+      "code": "if r.status_code in (400, 404):\n    print('요청 조건 또는 경로 확인:', r.status_code)\nr.raise_for_status()"
+    },
+    {
+      "title": "429 요청 한도 도달 시 중지하기",
+      "aliases": "429 요청한도 호출제한 요청제한 retry-after toomanyrequests",
+      "answer": "수집을 멈추고 제공자의 호출 한도를 확인하세요. Retry-After가 있다면 대기 초 또는 HTTP 날짜로 표시될 수 있습니다.",
+      "code": "if r.status_code == 429:\n    print('수집 중단:', r.headers.get('Retry-After', '제공자 안내 확인'))\nr.raise_for_status()"
+    },
+    {
+      "title": "500번대 서버 오류 처리하기",
+      "aliases": "500 502 503 504 5xx 서버오류 서비스오류",
+      "answer": "서버 측 실패를 빈 결과로 저장하지 마세요. 진행 중인 페이지 번호와 상태를 기록하고 제공자의 복구 공지를 확인하세요.",
+      "code": "if 500 <= r.status_code < 600:\n    print('저장 보류:', r.status_code)\nr.raise_for_status()"
+    },
+    {
+      "title": "본문 없는 204 응답 처리하기",
+      "aliases": "204 nocontent 빈응답 본문없 응답이비",
+      "answer": "204에는 읽을 본문이 없습니다. 목록 조회에서 204가 자료 없음을 뜻한다고 문서에 명시된 경우만 빈 목록으로 바꾸세요.",
+      "code": "r.raise_for_status()\nrows = [] if r.status_code == 204 else r.json()"
+    },
+    {
+      "title": "JSON 응답을 파이썬 값으로 읽기",
+      "aliases": "json 파싱 json파서 응답읽기 json변환 딕셔너리 배열",
+      "answer": "r.json()은 JSON 객체를 dict로, 배열을 list로 변환합니다. 최상위가 배열이면 길이를 먼저 확인하고, 객체이면 키를 확인하세요.",
+      "code": "data = r.json()\nif isinstance(data, dict):\n    print(list(data))\nelif isinstance(data, list):\n    print(len(data))"
+    },
+    {
+      "title": "JSONDecodeError 원인 확인하기",
+      "aliases": "jsondecodeerror json오류 디코딩오류 파싱오류 expectingvalue html응답 content-type",
+      "answer": "본문이 비었거나 HTML 안내문이면 JSON 해석이 실패할 수 있습니다. 성공 코드인지 확인한 뒤 응답 형식과 본문 크기를 확인하세요.",
+      "code": "r.raise_for_status()\ntry:\n    data = r.json()\nexcept requests.exceptions.JSONDecodeError:\n    print(r.headers.get('Content-Type'), len(r.content))\n    raise"
+    },
+    {
+      "title": "응답 한글 깨짐 해결하기",
+      "aliases": "한글깨 한글이깨 인코딩 encoding unicode 유니코드",
+      "answer": "r.content는 바이트이고 r.text는 해석된 문자열입니다. 제공자가 UTF-8을 명시했지만 잘못 해석되었다면 .text를 읽기 전에 인코딩을 지정하세요.",
+      "code": "r.encoding = 'utf-8'\nprint(r.text[:80])"
+    },
+    {
+      "title": "중첩된 JSON에서 목록 꺼내기",
+      "aliases": "중첩 nested 하위키 다단계 깊은경로 items",
+      "answer": "객체는 키로, 배열은 위치로 접근합니다. 예제에서는 data 아래 items가 배열입니다. 필수 경로는 직접 접근해 구조가 달라지면 바로 알 수 있게 하세요.",
+      "code": "data = {'data': {'items': [{'name': '연필'}]}}\nrows = data['data']['items']\nprint([row['name'] for row in rows])"
+    },
+    {
+      "title": "KeyError와 누락된 키 처리하기",
+      "aliases": "keyerror 키오류 키가없 키누락 누락된필드 기본값",
+      "answer": "선택 항목은 dict.get으로 기본값을 줄 수 있습니다. 키는 있지만 값이 null이면 기본값이 아니라 None이 나오므로 구분하세요.",
+      "code": "item = {'id': 1, 'price': None}\nprint(item.get('name', '미등록'), item.get('price', 0))"
+    },
+    {
+      "title": "빈 배열에서 IndexError 피하기",
+      "aliases": "indexerror outofrange 빈배열 빈목록 빈리스트 첫항목",
+      "answer": "검색 결과가 없으면 첫 위치도 없습니다. 목록이 비어 있는 경우를 먼저 처리하고 반복문은 목록 자체를 순회하세요.",
+      "code": "first = rows[0] if rows else None\nprint(first)"
+    },
+    {
+      "title": "문자열과 JSON 객체 혼동 해결하기",
+      "aliases": "typeerror stringindices listindices loads 문자열파싱 문자열인덱스",
+      "answer": "JSON 문자열은 키로 조회할 수 없습니다. 문자열에는 json.loads를 한 번 적용하고 이미 dict인 r.json() 결과에는 다시 적용하지 마세요.",
+      "code": "import json\nitem = json.loads('{\"name\": \"연필\"}')\nprint(item['name'])"
+    },
+    {
+      "title": "페이지 번호로 여러 페이지 수집하기",
+      "aliases": "페이지네이션 페이징 페이지번호 여러페이지 pagination page 다음페이지 전체페이지",
+      "answer": "페이지 번호와 크기를 지원하는 공개 목록에서만 사용하세요. 예시는 최대 세 페이지를 조회하고 빈 페이지에서 끝냅니다. 시작 번호와 종료 조건은 문서마다 다릅니다.",
+      "code": "rows = []\nfor page in range(1, 4):\n    r = requests.get(url, params={'_page': page, '_limit': 10}, timeout=10)\n    r.raise_for_status()\n    batch = r.json()\n    if not batch:\n        break\n    rows.extend(batch)"
+    },
+    {
+      "title": "원본 JSON을 한글 그대로 저장하기",
+      "aliases": "json저장 json파일저장 json내보내기 ensure_ascii dump 들여쓰기",
+      "answer": "문자 인코딩과 JSON 이스케이프는 별개입니다. UTF-8로 열고 ensure_ascii=False를 지정하면 한글이 그대로 보입니다. x 모드는 기존 파일을 보호합니다.",
+      "code": "import json\nwith open('posts.json', 'x', encoding='utf-8') as f:\n    json.dump(rows, f, ensure_ascii=False, indent=2)"
+    },
+    {
+      "title": "저장한 JSON 파일 다시 읽기",
+      "aliases": "json읽기 json불러 json파일읽기 json파일불러 파일읽기 json.load 로컬json",
+      "answer": "파일 객체는 json.load에 전달하세요. 저장된 응답으로 변환 과정을 점검하면 매번 API를 호출할 필요가 없습니다.",
+      "code": "import json\nwith open('posts.json', encoding='utf-8') as f:\n    rows = json.load(f)"
+    },
+    {
+      "title": "pandas 데이터프레임 만들기",
+      "aliases": "판다스 pandas dataframe 데이터프레임 표로변환 표만들기",
+      "answer": "사전 목록을 넣으면 항목 하나가 한 행, 키가 열 이름이 됩니다. 빈 목록이어도 열이 필요하면 columns를 지정하세요. 지정하지 않은 열은 제외됩니다.",
+      "code": "import pandas as pd\ndf = pd.DataFrame(rows, columns=['id', 'userId', 'title'])\nprint(df.head(3))"
+    },
+    {
+      "title": "중첩 객체를 열로 펼치기",
+      "aliases": "json_normalize 평탄화 펼치기 펼쳐 중첩객체 정규화 flatten",
+      "answer": "json_normalize는 하위 사전을 열로 펼칩니다. 구분자를 지정하면 원래의 경로가 열 이름에 남아 같은 이름의 필드를 구분할 수 있습니다.",
+      "code": "import pandas as pd\ndf = pd.json_normalize([{'shop': {'name': '문구점'}}], sep='_')\nprint(df['shop_name'])"
+    },
+    {
+      "title": "배열 항목을 여러 행으로 나누기",
+      "aliases": "explode 배열펼치기 행으로 리스트열 행분리",
+      "answer": "한 셀의 목록을 항목별 행으로 풀 때 explode를 씁니다. 나머지 열은 반복되고 빈 목록은 결측값 한 행으로 남습니다.",
+      "code": "import pandas as pd\ndf = pd.DataFrame({'id': [1], 'tags': [['문구', '학용품']]})\nprint(df.explode('tags', ignore_index=True))"
+    },
+    {
+      "title": "필요한 열 선택과 이름 변경",
+      "aliases": "rename 열이름 컬럼명 열선택 컬럼선택 컬럼변경",
+      "answer": "열 이름 목록으로 순서와 범위를 정한 뒤 rename에 기존 이름과 새 이름의 대응을 넘깁니다. 대소문자가 다르면 선택이 실패합니다.",
+      "code": "result = df[['id', 'title']].rename(columns={'id': '번호', 'title': '제목'})"
+    },
+    {
+      "title": "숫자 문자열과 쉼표 처리하기",
+      "aliases": "to_numeric 숫자변환 숫자로 쉼표 콤마 자료형변환 가격변환",
+      "answer": "천 단위 쉼표를 없앤 뒤 숫자로 바꾸세요. errors='coerce'는 해석할 수 없는 값을 결측으로 바꾸므로 변환 후 누락 개수를 점검하세요.",
+      "code": "import pandas as pd\ns = pd.Series(['1,200', '미정'])\nprice = pd.to_numeric(s.str.replace(',', '', regex=False), errors='coerce')\nprint(price.isna().sum())"
+    },
+    {
+      "title": "결측값을 기본 문구로 채우기",
+      "aliases": "fillna 결측치 결측값 빈값 빈칸 채우 채워 null nan 누락값",
+      "answer": "문자 열에만 대체 문구를 지정하면 숫자 열의 자료형을 유지할 수 있습니다. 빈 문자열은 자동으로 결측 처리되지 않으므로 먼저 바꿉니다.",
+      "code": "import pandas as pd\ndf['title'] = df['title'].replace('', pd.NA).fillna('제목 없음')"
+    },
+    {
+      "title": "필수 열의 결측 행 삭제하기",
+      "aliases": "dropna 결측제거 결측치제거 결측값제거 결측값삭제 빈값삭제 빈행삭제 null제거",
+      "answer": "subset에 필수 열만 지정하면 다른 열의 결측 때문에 정상 행까지 잃지 않습니다. 예제는 id가 없는 행만 뺍니다.",
+      "code": "clean = df.dropna(subset=['id'])\nprint(len(df) - len(clean))"
+    },
+    {
+      "title": "식별자 기준 중복 제거하기",
+      "aliases": "drop_duplicates 중복 중복삭제 중복제거 duplicates",
+      "answer": "여러 페이지에 같은 항목이 섞이면 고유 번호를 기준으로 정리하세요. last는 현재 행 순서의 마지막이지 자동으로 가장 최신인 것은 아닙니다.",
+      "code": "unique = df.drop_duplicates(subset=['id'], keep='last')"
+    },
+    {
+      "title": "조건에 맞는 행 필터링하기",
+      "aliases": "필터 필터링 조건검색 행선택 조건에맞 loc",
+      "answer": "여러 조건은 각각 괄호로 감싸고 동시에 만족하면 &, 하나만 만족해도 되면 |로 연결하세요. 열의 숫자와 문자열 타입도 맞춰야 합니다.",
+      "code": "result = df.loc[(df['userId'] == 1) & (df['id'] >= 3), ['id', 'title']]"
+    },
+    {
+      "title": "그룹별 건수 집계하기",
+      "aliases": "groupby 그룹별 집계 개수세기 건수 통계",
+      "answer": "size는 그룹의 행 수를 셉니다. 특정 열의 결측을 제외하는 count와 다릅니다. 그룹 키가 없는 행까지 보려면 dropna=False를 주세요.",
+      "code": "counts = df.groupby('userId', dropna=False).size().reset_index(name='글수')"
+    },
+    {
+      "title": "정렬 후 상위 항목만 보기",
+      "aliases": "sort_values 정렬 내림차순 오름차순 상위 head",
+      "answer": "숫자 열을 내림차순으로 정렬하고 head로 원하는 개수만 남기세요. 문자열 숫자는 사전 순서로 정렬되므로 자료형을 확인하세요.",
+      "code": "top = df.sort_values('id', ascending=False).head(5)"
+    },
+    {
+      "title": "날짜 형식 변환과 오류 확인",
+      "aliases": "to_datetime 날짜변환 날짜형식 날짜파싱 nat",
+      "answer": "형식이 정해진 날짜라면 format을 명시하세요. 존재하지 않는 날짜는 NaT로 바꾸고 원문을 따로 점검할 수 있습니다.",
+      "code": "import pandas as pd\ns = pd.Series(['2026-02-28', '2026-02-30'])\ndates = pd.to_datetime(s, format='%Y-%m-%d', errors='coerce')\nprint(s[dates.isna()])"
+    },
+    {
+      "title": "엑셀에서 열 CSV 파일 저장하기",
+      "aliases": "to_csv csv 엑셀저장 csv저장 파일저장 내보내기 utf-8-sig",
+      "answer": "엑셀에서 UTF-8 한글을 인식하기 쉽게 BOM을 붙입니다. index=False로 불필요한 행 번호 열을 빼세요. 외부 텍스트는 수식으로 해석되지 않도록 가져올 때 텍스트 형식을 지정하세요.",
+      "code": "df.to_csv('posts.csv', index=False, encoding='utf-8-sig', mode='x')"
+    },
+    {
+      "title": "CSV를 읽을 때 앞자리 0 보존하기",
+      "aliases": "read_csv csv읽기 csv불러 앞자리0 선행0 dtype",
+      "answer": "우편번호처럼 계산하지 않는 코드는 읽는 단계에서 문자열로 지정하세요. 숫자로 읽어 0이 사라진 뒤에는 원래 길이를 알기 어렵습니다.",
+      "code": "import pandas as pd\ndf = pd.read_csv('posts.csv', dtype={'id': 'string'}, encoding='utf-8-sig')"
+    }
+  ]
+}

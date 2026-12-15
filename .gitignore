@@ -8,7 +8,7 @@ craweld/
 
 *.db*
 *.gguf
-runtime/
+/runtime/
 .env*
 *.log
 script/profile/

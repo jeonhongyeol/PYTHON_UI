@@ -1,0 +1,13 @@
+PySide6-Essentials>=6.8,<7
+pandas>=2.2,<4
+beautifulsoup4>=4.12,<5
+requests>=2.32,<3
+openpyxl>=3.1.5
+lxml>=5,<7
+selenium>=4.26,<5
+
+Pillow
+webdriver-manager
+tqdm
+psutil
+ruff

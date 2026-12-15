@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>PyNote 실습 자료</title>
+<h1 id="title">상품 목록</h1>
+<table>
+  <tr><th>상품명</th><th>가격</th></tr>
+  <tr><td>연필</td><td>1000</td></tr>
+  <tr><td>노트</td><td>5000</td></tr>
+</table>
+<h2>재고 현황</h2>
+<table>
+  <tr><th>상품명</th><th>재고</th></tr>
+  <tr><td>연필</td><td>23</td></tr>
+  <tr><td>노트</td><td>12</td></tr>
+</table>
+<label>필수 이메일 <input type="email" id="email" required></label>
+<label>분류
+  <select id="category">
+    <option value="all">전체</option>
+    <option value="stationery">문구</option>
+  </select>
+</label>
+<button id="show" type="button" onclick="document.getElementById('title').textContent='조회 완료'">조회</button>
+</html>
