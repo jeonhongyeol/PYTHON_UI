@@ -202,3 +202,10 @@ section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome 
 #studio pre {overflow-wrap:anywhere;max-height:420px;overflow:auto}
 #studio pre:empty {display:none}
 #studio label {display:block}
+#journalBox{background:#202125;color:#eee;border:1px solid #555;border-radius:10px;width:min(620px,88vw);max-height:75vh;padding:18px;overflow-wrap:anywhere}
+#journalBox::backdrop{background:#0008}
+#journalForm{display:flex;gap:8px;margin-bottom:8px}
+#journalQuery{flex:1;min-width:0}
+#journalResults{margin-top:16px}
+#journalResults pre{white-space:pre-wrap;padding:10px;background:#16171b}
+#journalPicked[hidden]{display:none}

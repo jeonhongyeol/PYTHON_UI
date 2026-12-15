@@ -21,6 +21,7 @@ from app.generation import generate
 from app.layout import explain_projects
 from app.local_model import LocalModel
 from engine.team import eligible
+from engine.journal import Journal, FOLLOW
 from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
 from app.site_layout import prepare
@@ -61,6 +62,7 @@ class Workspace:
             raise ValueError("서버 루트 전체를 지정할 수 없습니다.")
         key = hashlib.sha256(str(self.root).encode()).hexdigest()[:20]
         self.state_dir = Path(state)
+        self.journal = Journal(self.state_dir, key)
         self.catalogue = Catalogue(self.state_dir / f"project-{key}.db")
         if self.catalogue.root() not in (None, self.root):
             raise ValueError("프로젝트와 색인 경로가 다릅니다.")
@@ -152,6 +154,32 @@ class Workspace:
         return self.status()
 
     def handle(self, action, body):
+        if action == "journal":
+            return {"items": self.journal.search(str(body.get("query", ""))),
+                    "folder": str(self.journal.folder)}
+        if action not in {"ask", "edit", "engine-edit"}:
+            return self._handle(action, body)
+        body = dict(body)
+        body.pop("_past", None)
+        selected = str(body.get("journal_id") or "")
+        question = str(body.get("question") or "")
+        if selected or (action == "engine-edit" or body.get("auto_roles") or body.get("local_model")):
+            try:
+                hits = self.journal.search(question, str(body.get("focus") or ""), selected, auto=True)
+            except OSError:
+                hits = []
+            if selected and not hits:
+                raise ValueError("선택한 기록이 변경되거나 삭제됐습니다. 다시 선택하세요.")
+            if hits and (selected or FOLLOW.search(question) or hits[0]["score"] >= 2):
+                body["_past"] = hits[0]
+        result = self._handle(action, body)
+        try:
+            status = self.journal.save(body, result)
+        except (OSError, ValueError, TypeError, AttributeError):
+            status = "대화 기록 저장 실패"
+        return {**result, "journal_status": status}
+
+    def _handle(self, action, body):
         if action == "status":
             data = self.status()
             data["engine"] = self.studio.status()
@@ -203,6 +231,12 @@ class Workspace:
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
             if in_valid and not chrome_request(question) and re.search("입수|수집|크롤|c30|가이드|공통|코드.*(?:작성|생성|만들)", question, re.I) and not re.search("기간|설명|분석|함수찾기", question):
                 question = "VALID " + question
+        past = body.get("_past")
+        if action == "ask" and question and past and (body.get("journal_id") or FOLLOW.search(question)) and not body.get("mentions"):
+            if self.studio.phi.available():
+                return self.studio.answer(question, code, past=past)
+            if body.get("journal_id"):
+                raise ValueError("선택한 기록을 이어서 사용하려면 로컬 모델이 필요합니다.")
         if action == "ask" and question and not body.get("mentions") and (body.get("local_model") is True or body.get("auto_roles") is True):
             monthly = monthly_chat(question)
             if monthly:
@@ -210,12 +244,12 @@ class Workspace:
         if action == "ask" and question and body.get("local_model") is True:
             phi=self.studio.phi
             if phi.ollama or (not self.local.url and phi.available()):
-                return self.studio.answer(question,code)
+                return self.studio.answer(question,code, **({"past":past} if past else {}))
             return self.local.answer(question)
         if action == "ask" and question:
             if (body.get("auto_roles") is True and not body.get("mentions")
                     and len(question.encode()) > self.studio.phi.context//2 and self.studio.phi.available()):
-                return self.studio.answer(question,code)
+                return self.studio.answer(question,code, **({"past":past} if past else {}))
             draft = body.get("draft") or {}
             config = body.get("config") or ""
             generated = generate(question, draft, config, self.output, self.catalogue.stats().get("projects"))
@@ -224,7 +258,7 @@ class Workspace:
             if (body.get("auto_roles") is True and self.studio.phi.available()
                     and eligible(question) and not body.get("mentions")
                     and not re.search(r"\bsql\b|삭제 SQL",question,re.I)):
-                return self.studio.answer(question,code)
+                return self.studio.answer(question,code, **({"past":past} if past else {}))
         if action == "plan":
             history = body.get("history", [])
             if not isinstance(history, list) or not 1 <= len(history) <= 50:

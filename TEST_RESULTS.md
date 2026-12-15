@@ -72,3 +72,7 @@ Windows 최초 설치와 재실행, 실제 GGUF 추론 정확도·속도, 8 GiB 
 ## 긴 질문과 코드 수정
 
 Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 설정으로 unittest 183개 통과(31.290초). Chrome에서 한글 160만 자와 끝 표시를 전송하고 서버가 모델 처리 직전에 받은 원문과 비교했다. 분할·취합은 모의 모델로 한글, 이모지, CRLF, 누락·중복·순서 오류, 5천 줄 이상 코드 수정, 범위 충돌, 채팅 코드 블록과 긴 로그를 검사했다. 실제 모델 추론 품질이나 Windows 메모리는 측정하지 않았다. JavaScript 구문 검사 및 Python compileall 통과.
+
+## 날짜별 Markdown 대화 기록
+
+Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 186개 통과(34.135초). 날짜별 추가 저장, 키워드 및 날짜 검색, 프로젝트 분리, CRLF·한글·이모지·백틱 보존, 손상 기록 제외, 민감정보 및 콘솔 제외, Workspace 재생성 후 모의 모델 후속 질문, 현재 소스 우선, Chrome에서 기록 선택·해제를 검사했다. 실제 모델과 Windows는 미검증이다.

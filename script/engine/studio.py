@@ -49,9 +49,11 @@ class Studio:
             "models": board,
         }
 
-    def answer(self, question, source=""):
+    def answer(self, question, source="", past=None):
         with self.phi.workflow():
-            team = Team(self.phi, question)
+            team = Team(self.phi, question, past)
+            if past and not source and not "```" in question:
+                source = past.get("code", "")
             result = team.answer(
                 source, self.knowledge.lookup(question, self.catalogue)
             )
@@ -122,7 +124,7 @@ class Studio:
         if action == "engine-edit":
             question = body["question"]
             with self.phi.workflow():
-                team = Team(self.phi, question)
+                team = Team(self.phi, question, body.get("_past"))
                 result = edit(
                     _info(body["code"]),
                     body["symbol"],

@@ -682,7 +682,33 @@ function addMention(path){
   mentions.push(path);
   drawMentions();
 }
+let journalId="";
+function pickJournal(item){
+  journalId=item?.id||"";
+  $("journalPicked").hidden=!journalId;
+  $("journalPicked").textContent=journalId?item.date+" 이어서 질문 · 해제 ×":"";
+  $("journalBox").close();
+  $("prompt").focus();
+}
+$("journalPicked").onclick=()=>pickJournal(null);
+$("journalClose").onclick=()=>$("journalBox").close();
+$("journalBox").onclose=()=>$("journalResults").replaceChildren();
+async function searchJournal(){
+  const data=await api("journal",{query:$("journalQuery").value});
+  $("journalFolder").textContent=data.folder;
+  const list=$("journalResults");
+  list.replaceChildren();
+  if(!data.items.length)list.textContent="저장된 대화가 없습니다.";
+  for(const item of data.items){
+    const button=node("button",item.date+" · 이어서 질문");
+    button.onclick=()=>pickJournal(item);
+    list.append(button,node("pre",item.excerpt));
+  }
+}
+$("journalOpen").onclick=()=>{$("journalBox").showModal();searchJournal();};
+$("journalForm").onsubmit=e=>{e.preventDefault();searchJournal();};
 function drawThread(){
+  if(agentMessages.length>20) agentMessages.splice(0,agentMessages.length-20);
   const seed=agentMessages.length?agentMessages:[{role:"bot",text:"크롤링 코드와 조회·삭제 SQL을 다룹니다. 예: users에서 name이 홍길동인 행 조회 · orders에서 id가 3인 행 삭제. Ctrl+P 열기 · Ctrl+K 수정안"}];
   $("thread").replaceChildren(...seed.map(msg=>{
     const box=node("div","","bubble "+msg.role);
@@ -1013,7 +1039,7 @@ $("composer").onsubmit=async e=>{
   drawMentions();
   $("mentionBox").hidden=true;
   drawThread();
-  const payload={auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
+  const payload={journal_id:journalId, auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
   if(openPath&&(files.includes(openPath)||!files.length)) payload.code=editorText();
   if(pasted){
     payload.selection=selection;
@@ -1033,7 +1059,11 @@ $("composer").onsubmit=async e=>{
       $("teamStage").textContent=state.stage||"처리 중";
     }catch{ /* the original request reports server errors */ }
   },1500);
-  try{data=await api("ask", payload);}
+  try{
+    data=await api("ask", payload);
+    if(payload.journal_id&&journalId===payload.journal_id)pickJournal(null);
+    if(data.journal_status)data.text=(data.text||"")+"\n"+data.journal_status;
+  }
   catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:error.message};}
   finally{clearInterval(progress);$("teamProgress").hidden=true;}
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";

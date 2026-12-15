@@ -104,7 +104,7 @@ def repair(studio, body):
     context = {"exception": kind, "line": line, "output": "\n".join(clean)}
     check(task)
     with studio.phi.workflow():
-        team = Team(studio.phi, task)
+        team = Team(studio.phi, task, body.get("_past"))
         if not team.models:
             return {"text": label + "\n로컬 모델이 없어 진단만 표시합니다."}
 

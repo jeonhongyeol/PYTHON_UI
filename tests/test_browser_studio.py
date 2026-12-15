@@ -58,6 +58,12 @@ class BrowserTests(unittest.TestCase):
             browser.find_element("css selector", "#composer .solid").click()
             wait.until(lambda _: "def add" in el("thread").text)
             self.assertIn("granite-4.2-3b", el("thread").text)
+        el("journalOpen").click()
+        wait.until(lambda _: "파이썬 덧셈" in el("journalResults").text)
+        browser.find_element("css selector", "#journalResults button").click()
+        self.assertTrue(el("journalPicked").is_displayed())
+        el("journalPicked").click()
+        self.assertFalse(el("journalPicked").is_displayed())
         source = base / "source" / "check.py"
         source.write_text("def f()\n    pass\n", encoding="utf8")
         browser.execute_script("openFile('check.py')")

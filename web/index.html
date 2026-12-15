@@ -43,9 +43,14 @@
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
   <aside id="chatpane">
-    <div class="pane-title">채팅 <label><input type="checkbox" id="autoRoles" checked> 역할 자동 분담</label></div>
+    <div class="pane-title">채팅 <button type="button" id="journalOpen">대화 기록</button><label><input type="checkbox" id="autoRoles" checked> 역할 자동 분담</label></div>
+    <dialog id="journalBox">
+      <form id="journalForm"><input id="journalQuery" placeholder="날짜 또는 키워드" aria-label="대화 기록 검색"><button>검색</button><button type="button" id="journalClose">닫기</button></form>
+      <small id="journalFolder"></small><div id="journalResults"></div>
+    </dialog>
     <div id="thread"></div>
     <form id="composer">
+      <button type="button" hidden id="journalPicked"></button>
       <div id="teamProgress" role="status" hidden><span id="teamStage"></span> <button type="button" id="teamStop">중지</button></div>
       <details id="pyLogBox"><summary>PyCharm 오류·실행 결과 붙여넣기</summary>
       <textarea id="pyLog" rows="6" spellcheck="false" placeholder="인증정보를 지운 Traceback 또는 실제 출력"></textarea>
