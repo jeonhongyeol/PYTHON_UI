@@ -5,6 +5,7 @@ import json
 import os
 import re
 import threading
+import sqlite3
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,7 +22,7 @@ from app.generation import generate
 from app.layout import explain_projects
 from app.local_model import LocalModel
 from engine.team import eligible
-from engine.journal import Journal, FOLLOW
+from engine.journal import FOLLOW, Journal
 from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
 from app.site_layout import prepare
@@ -155,29 +156,46 @@ class Workspace:
 
     def handle(self, action, body):
         if action == "journal":
-            return {"items": self.journal.search(str(body.get("query", ""))),
-                    "folder": str(self.journal.folder)}
+            items = self.journal.search(str(body.get("query", "")),
+                agency=str(body.get("agency", "")), folder=str(body.get("folder", "")),
+                status=str(body.get("status", "")), offset=body.get("offset", 0))
+            return {"items": items, "folder": str(self.journal.path), "fts": self.journal.fts, "categories": self.journal.categories()}
+        if action == "journal-detail":
+            return self.journal.detail(body.get("id"))
+        if action == "journal-update":
+            return self.journal.update(body)
         if action not in {"ask", "edit", "engine-edit"}:
             return self._handle(action, body)
         body = dict(body)
         body.pop("_past", None)
         selected = str(body.get("journal_id") or "")
         question = str(body.get("question") or "")
-        if selected or (action == "engine-edit" or body.get("auto_roles") or body.get("local_model")):
+        if selected or action == "engine-edit" or body.get("auto_roles") or body.get("local_model"):
             try:
-                hits = self.journal.search(question, str(body.get("focus") or ""), selected, auto=True)
-            except OSError:
+                hits = self.journal.recall(body)
+            except (OSError, sqlite3.Error):
                 hits = []
             if selected and not hits:
-                raise ValueError("선택한 기록이 변경되거나 삭제됐습니다. 다시 선택하세요.")
-            if hits and (selected or FOLLOW.search(question) or hits[0]["score"] >= 2):
+                raise ValueError("선택한 기록이 없습니다. 다시 선택하세요.")
+            if hits:
                 body["_past"] = hits[0]
-        result = self._handle(action, body)
+                if selected and not body.get("focus"):
+                    body.setdefault("agency", hits[0]["agency"])
+                    body.setdefault("folder", hits[0]["folder"])
         try:
-            status = self.journal.save(body, result)
-        except (OSError, ValueError, TypeError, AttributeError):
-            status = "대화 기록 저장 실패"
-        return {**result, "journal_status": status}
+            result = self._handle(action, body)
+        except (SyntaxError, ValueError, OSError) as exc:
+            try:
+                self.journal.save(body, {"text": type(exc).__name__+" · "+str(exc)[:300]}, failed=True)
+            except (OSError, sqlite3.Error, ValueError, TypeError):
+                pass
+            raise
+        try:
+            ident = self.journal.save(body, result)
+            status = "DB 기록 저장" if ident else "민감정보 감지로 기록 제외"
+        except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
+            ident, status = "", "대화 기록 저장 실패"
+        return {**result, "journal_status": status, "record_id": ident}
 
     def _handle(self, action, body):
         if action == "status":

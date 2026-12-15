@@ -562,7 +562,7 @@ $("studioPatch").onsubmit=async e=>{
   e.preventDefault();
   invalidateEdit();
   const seq=studioRevision;
-  const result=await api("engine-edit",{code:sourceText(),symbol:$("studioSymbol").value,question:$("changeTask").value});
+  const result=await api("engine-edit",{...journalTags(),code:sourceText(),symbol:$("studioSymbol").value,question:$("changeTask").value});
   if(seq!==studioRevision)return;
   studioProposal=result;
   $("studioDiff").textContent=[result.model,...result.checks,...result.sources,result.diff].join("\n");
@@ -640,6 +640,11 @@ function closeTab(path){
 }
 function setEditor(path, text, clipped, revision=null){
   diskRevision=revision;
+  if(openPath!==(path||"")){
+    $("agencyTag").value="";
+    $("folderTag").value="";
+    pickJournal(null);
+  }
   openPath=path||"";
   diskText=(text||"").replace(/\r\n?/g,"\n");
   editorDirty=false;
@@ -693,18 +698,54 @@ function pickJournal(item){
 $("journalPicked").onclick=()=>pickJournal(null);
 $("journalClose").onclick=()=>$("journalBox").close();
 $("journalBox").onclose=()=>$("journalResults").replaceChildren();
-async function searchJournal(){
-  const data=await api("journal",{query:$("journalQuery").value});
-  $("journalFolder").textContent=data.folder;
+function journalTags(){
+  const agency=$("agencyTag").value.trim(), folder=$("folderTag").value.trim();
+  return {...(agency?{agency}:{}),...(folder?{folder}:{})};
+}
+let historyOffset=0;
+async function searchJournal(offset=0){
+  historyOffset=offset;
+  const data=await api("journal",{query:$("journalQuery").value,agency:$("agencyFilter").value.trim(),folder:$("folderFilter").value.trim(),status:$("statusFilter").value,offset});
+  $("journalPrev").disabled=!offset;
+  $("journalNext").disabled=data.items.length<12;
+  $("journalFolder").textContent=data.folder+(data.fts?" · FTS5":" · 일반 검색");
+  for(const key of ["agency","folder"]){
+    $(key+"Choices").replaceChildren(...data.categories[key].map(value=>new Option(value,value)));
+  }
   const list=$("journalResults");
   list.replaceChildren();
   if(!data.items.length)list.textContent="저장된 대화가 없습니다.";
   for(const item of data.items){
     const button=node("button",item.date+" · 이어서 질문");
     button.onclick=()=>pickJournal(item);
-    list.append(button,node("pre",item.excerpt));
+    const details=node("details","");
+    details.append(node("summary","원문 · 분류 · PyCharm 처리 결과"));
+    details.ontoggle=async()=>{
+      if(!details.open||details.children.length>1)return;
+      const row=await api("journal-detail",{id:item.id});
+      const agency=node("input",""),folder=node("input",""),status=node("select",""),note=node("textarea","");
+      agency.setAttribute("list","agencyChoices");
+      folder.setAttribute("list","folderChoices");
+      agency.value=row.agency;agency.placeholder="기관명";
+      folder.value=row.folder;folder.placeholder="폴더";
+      for(const name of ["미확인","성공","실패"])status.append(new Option(name,name));
+      status.value=row.status;
+      note.value=row.note;note.placeholder="실행 결과 또는 해결 방법 (민감정보 제외)";
+      const save=node("button","분류 및 결과 저장");
+      save.onclick=async()=>{
+        await api("journal-update",{id:item.id,status:status.value,note:note.value,agency:agency.value,folder:folder.value});
+        await searchJournal(historyOffset);
+        notice("기록을 갱신했습니다.");
+      };
+      const fields=node("div","","historyFields");
+      fields.append(agency,folder,status);
+      details.append(fields,note,save,node("pre",[row.question,row.answer,row.error,row.code,row.files==="{}"?"":row.files,...row.outcomes.map(x=>x.stamp+" "+x.status+" "+x.note)].filter(Boolean).join("\n\n")));
+    };
+    list.append(button,node("div",item.agency+" / "+(item.folder||"기본")+" · "+item.focus),details,node("pre",item.excerpt));
   }
 }
+$("journalPrev").onclick=()=>searchJournal(Math.max(0,historyOffset-12));
+$("journalNext").onclick=()=>searchJournal(historyOffset+12);
 $("journalOpen").onclick=()=>{$("journalBox").showModal();searchJournal();};
 $("journalForm").onsubmit=e=>{e.preventDefault();searchJournal();};
 function drawThread(){
@@ -1039,7 +1080,7 @@ $("composer").onsubmit=async e=>{
   drawMentions();
   $("mentionBox").hidden=true;
   drawThread();
-  const payload={journal_id:journalId, auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
+  const payload={...journalTags(),journal_id:journalId, auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
   if(openPath&&(files.includes(openPath)||!files.length)) payload.code=editorText();
   if(pasted){
     payload.selection=selection;
@@ -1092,7 +1133,7 @@ $("inlineEdit").onsubmit=async event=>{
   const picked=selectedLines();
   agentMessages.push({role:"user", text:(picked?`${picked.start}–${picked.end}행 `:"")+question});
   drawThread();
-  const data=await api("ask",{question, mentions:[openPath], focus:openPath, code:fileClipped?"":editorText()});
+  const data=await api("ask",{...journalTags(),question, mentions:[openPath], focus:openPath, code:fileClipped?"":editorText()});
   agentMessages.push({role:"bot", text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||openPath, applied:false});
   if(data.diff){ $("editdiff").replaceChildren(diffNode(data.diff)); $("editdiff").hidden=false; }
   drawThread();

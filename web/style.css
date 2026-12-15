@@ -209,3 +209,8 @@ section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome 
 #journalResults{margin-top:16px}
 #journalResults pre{white-space:pre-wrap;padding:10px;background:#16171b}
 #journalPicked[hidden]{display:none}
+.historyFields{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.historyFields>*{flex:1;min-width:90px}
+#journalBox textarea{display:block;width:100%;min-height:64px;margin-bottom:8px}
+#journalBox summary{cursor:pointer;padding:6px 0;color:#9ad4ff}
+#journalFolder{display:block;margin:8px 0}

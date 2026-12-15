@@ -59,8 +59,19 @@ class Team:
         self.trace = []
         self.past = ""
         if past:
-            self.past = past["excerpt"][:400]
-            self.trace.append("MD 참조 · " + past["date"])
+            self.past = past["excerpt"][:620]
+            if past.get("warning"):
+                self.past += "\n" + past["warning"]
+            if past.get("status") == "실패":
+                self.past = "실패 사례. 이전 수정안을 반복하지 않는다. " + self.past
+            self.trace.append(
+                "DB 참조 · "
+                + past["agency"]
+                + " · "
+                + past["status"]
+                + " · "
+                + past["date"]
+            )
         self.notes = []
         self.prepared = False
         self.request = question

@@ -76,3 +76,9 @@ Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 설정으로 unittest 183개 통�
 ## 날짜별 Markdown 대화 기록
 
 Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 186개 통과(34.135초). 날짜별 추가 저장, 키워드 및 날짜 검색, 프로젝트 분리, CRLF·한글·이모지·백틱 보존, 손상 기록 제외, 민감정보 및 콘솔 제외, Workspace 재생성 후 모의 모델 후속 질문, 현재 소스 우선, Chrome에서 기록 선택·해제를 검사했다. 실제 모델과 Windows는 미검증이다.
+
+## SQLite 대화 기록과 수정 사례 검색
+
+Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 190개 통과(36.311초). 기존 Markdown 무결성 확인과 중복 없는 이전, 분류별 검색, 페이지 이동, 검색 대체 경로, 오류 기록과 상태 변경 이력, 모의 모델에 성공 코드와 실패 메모만 전달하는 동작, Chrome에서 메모 저장 및 대화 선택을 검사했다. JavaScript 구문 검사와 Python compileall도 통과했다.
+
+합성 데이터 10,000건(50개 기관, 한 줄 코드, KeyError 100건)을 사용했다. Journal.search에서 첫 12건을 조회하는 21회 중앙값은 KeyError 0.81ms, 월별 6.44ms, 기상자료 6.87ms였다. 모델 추론, 네트워크, UI 렌더링과 Windows 측정은 포함하지 않았다. 장문 실데이터 속도 또는 모델 정확도 향상을 보장하는 결과가 아니다.
