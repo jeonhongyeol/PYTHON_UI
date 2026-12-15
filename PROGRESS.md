@@ -1,6 +1,8 @@
 # 현재 진행 상황
 
-첨부 원본 cc51475에서 시작했다. 현재 검사 결과는 **144건 통과, 실패·생략 0건**이다. Chrome은 로컬 HTTP 테스트 표본을 사용했다. Windows와 실제 GGUF 실행 결과는 아직 없다.
+기본 모델을 Microsoft Phi-4-mini(MIT)로 변경했다. GGUF는 bartowski Q4_K_M을 사용하고 Ollama 옵션은 phi4-mini를 설치한다. GGUF 다운로드 크기와 해시, 헤더를 확인했다. Ollama 채팅과 부분 수정 요청은 모의 응답으로 검증했다.
+
+첨부 원본 cc51475에서 시작했다. 현재 검사 결과는 **146건 통과, 실패·생략 0건**이다. Chrome은 로컬 HTTP 테스트 표본을 사용했다. Windows와 실제 GGUF 실행 결과는 아직 없다.
 
 - 원본 109개 경로를 유지했다. Selenium 공통 함수는 script/das_common.py와 배포용 web/das_common.py에 동기화했다.
 - 기존 P1 20개와 신규 P2 180개를 등록하고 모든 ID를 테스트로 호출했다. 등록 목록은 MODULE_STATUS.md에 있다.

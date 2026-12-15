@@ -49,8 +49,8 @@ def binary():
 class ModelTests(unittest.TestCase):
     def test_templates_and_registration_keep_the_engine_independent(self):
         self.assertEqual(len(PROFILES), 6)
-        for profile_id in ("qwen35-2b", "qwen35-4b", "qwen35-9b"):
-            self.assertIn("<|im_start|>user", render_chat(profile_id, [{"role": "user", "content": "안녕"}], False))
+        for profile_id in ("gemma3-1b", "phi4-mini", "gemma3-4b"):
+            self.assertIn("<|user|>" if profile_id=="phi4-mini" else "<start_of_turn>user", render_chat(profile_id, [{"role": "user", "content": "안녕"}], False))
             self.assertNotIn("<think>", render_chat(profile_id, [{"role": "user", "content": "안녕"}], False))
         self.assertIn("<think>", render_chat("granite-4.2-3b", [{"role": "user", "content": "안녕"}], True))
         self.assertIn("<|startoftext|>", render_chat("lfm3-1.7b", [{"role": "user", "content": "안녕"}], False))
@@ -58,14 +58,14 @@ class ModelTests(unittest.TestCase):
         self.assertNotIn("<|think|>", render_chat("gemma4-e2b", [{"role": "user", "content": "안녕"}], False))
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         gguf(base / "lfm.gguf", "lfm3")
-        gguf(base / "other.gguf", "qwen3")
+        gguf(base / "other.gguf", "other")
         (base / "note.txt").write_text("x", encoding="utf-8")
         manager = ModelManager(base / "models.db", memory=lambda: RESERVE_BYTES, probe=binary, spawner=Ready())
         saved = manager.register("lfm3-1.7b", base / "lfm.gguf", threads=2, context=2048, thinking=False)
         self.assertTrue(saved["architecture_match"])
         self.assertIn("전환 가능", saved["compatibility"]["thinking"])
         self.assertIn("-t", saved and manager.load("lfm3-1.7b")["command"])
-        mismatched = manager.register("qwen35-4b", base / "other.gguf")
+        mismatched = manager.register("phi4-mini", base / "other.gguf")
         self.assertFalse(mismatched["architecture_match"])
         with self.assertRaises(ValueError):
             manager.register("lfm3-1.7b", base / "note.txt")
@@ -74,15 +74,15 @@ class ModelTests(unittest.TestCase):
 
     def test_one_model_idle_release_and_memory_fallback(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        gguf(base / "a.gguf", "qwen35")
+        gguf(base / "a.gguf", "phi3")
         gguf(base / "b.gguf", "gemma4")
         clock = {"now": 0}
         spawner = Ready()
         manager = ModelManager(base / "models.db", clock=lambda: clock["now"], memory=lambda: RESERVE_BYTES,
                                probe=binary, spawner=spawner)
-        manager.register("qwen35-4b", base / "a.gguf", thinking=False)
+        manager.register("phi4-mini", base / "a.gguf", thinking=False)
         manager.register("gemma4-e2b", base / "b.gguf", thinking=False)
-        first = manager.load("qwen35-4b")
+        first = manager.load("phi4-mini")
         self.assertEqual(first["command"][first["command"].index("--reasoning") + 1], "off")
         self.assertIn("127.0.0.1", first["command"])
         with self.assertRaises(ValueError):
@@ -97,17 +97,17 @@ class ModelTests(unittest.TestCase):
         manager.poll()
         self.assertEqual(spawner.stopped, 1)
         low = ModelManager(base / "low.db", memory=lambda: 100, probe=binary, spawner=spawner)
-        low.register("qwen35-4b", base / "a.gguf")
-        self.assertEqual(low.load("qwen35-4b")["backend"], "rule")
+        low.register("phi4-mini", base / "a.gguf")
+        self.assertEqual(low.load("phi4-mini")["backend"], "rule")
         unknown = ModelManager(base / "unknown.db", memory=lambda: None, probe=binary, spawner=spawner)
-        unknown.register("qwen35-4b", base / "a.gguf")
-        self.assertIn("측정할 수 없어", unknown.load("qwen35-4b")["reason"])
+        unknown.register("phi4-mini", base / "a.gguf")
+        self.assertIn("측정할 수 없어", unknown.load("phi4-mini")["reason"])
 
     def test_compare_keeps_unrun_model_numbers_empty(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        gguf(base / "a.gguf", "qwen35")
+        gguf(base / "a.gguf", "phi3")
         manager = ModelManager(base / "models.db", memory=lambda: RESERVE_BYTES, probe=binary, spawner=Ready())
-        manager.register("qwen35-2b", base / "a.gguf")
+        manager.register("phi4-mini", base / "a.gguf")
         runs = manager.compare()
         self.assertEqual(runs[0]["backend"], "rule")
         self.assertEqual(runs[0]["korean_rate"], 1)
@@ -154,7 +154,7 @@ class ModelTests(unittest.TestCase):
 
     def test_second_load_waits_for_the_lock(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        gguf(base / "a.gguf", "qwen35")
+        gguf(base / "a.gguf", "phi3")
         gguf(base / "b.gguf", "granite")
         state = {"inside": 0, "max": 0}
         gate = threading.Lock()
@@ -173,7 +173,7 @@ class ModelTests(unittest.TestCase):
                 return None
 
         manager = ModelManager(base / "models.db", memory=lambda: RESERVE_BYTES, probe=binary, spawner=Blocking())
-        manager.register("qwen35-9b", base / "a.gguf")
+        manager.register("phi4-mini", base / "a.gguf")
         manager.register("granite-4.2-3b", base / "b.gguf", thinking=True)
         errors = []
 
@@ -183,7 +183,7 @@ class ModelTests(unittest.TestCase):
             except ValueError as exc:
                 errors.append(str(exc))
 
-        left = threading.Thread(target=attempt, args=("qwen35-9b",))
+        left = threading.Thread(target=attempt, args=("phi4-mini",))
         right = threading.Thread(target=attempt, args=("granite-4.2-3b",))
         left.start()
         right.start()

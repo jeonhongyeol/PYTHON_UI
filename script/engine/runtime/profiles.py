@@ -2,12 +2,12 @@
 import os
 
 PROFILES = {
-    "qwen35-2b": {"name": "Qwen3.5 2B", "family": "qwen35", "architectures": ["qwen35", "qwen3_5"],
-                  "thinking": True, "thinking_default": False, "context": 2048, "min_build": "Qwen3.5 GGUF를 읽는 llama.cpp"},
-    "qwen35-4b": {"name": "Qwen3.5 4B", "family": "qwen35", "architectures": ["qwen35", "qwen3_5"],
-                  "thinking": True, "thinking_default": False, "context": 2048, "min_build": "Qwen3.5 GGUF를 읽는 llama.cpp"},
-    "qwen35-9b": {"name": "Qwen3.5 9B", "family": "qwen35", "architectures": ["qwen35", "qwen3_5"],
-                  "thinking": True, "thinking_default": False, "context": 2048, "min_build": "Qwen3.5 GGUF를 읽는 llama.cpp"},
+    "phi4-mini": {"name": "Microsoft Phi-4-mini 3.8B", "family":"phi", "architectures":["phi3"],
+                  "thinking":False, "thinking_default":False,"context":4096,"min_build":"Phi-4-mini 지원 llama.cpp"},
+    "gemma3-1b": {"name":"Google Gemma 3 1B","family":"gemma3","architectures":["gemma3"],
+                  "thinking":False,"thinking_default":False,"context":2048,"min_build":"Gemma 3 지원 llama.cpp"},
+    "gemma3-4b": {"name":"Google Gemma 3 4B","family":"gemma3","architectures":["gemma3"],
+                  "thinking":False,"thinking_default":False,"context":2048,"min_build":"Gemma 3 지원 llama.cpp"},
     "granite-4.2-3b": {"name": "IBM Granite 4.2 3B", "family": "granite", "architectures": ["granite"],
                        "thinking": True, "thinking_default": True, "context": 2048, "min_build": "Granite 4.2를 읽는 llama.cpp b10603 이상"},
     "lfm3-1.7b": {"name": "LiquidAI LFM3 1.7B", "family": "lfm3", "architectures": ["lfm3"],
@@ -34,6 +34,10 @@ def render_chat(profile_id, messages, thinking=None):
         thinking = item["thinking_default"]
     if thinking and not item["thinking"]:
         raise ValueError("이 모델은 thinking 전환을 지원하지 않습니다.")
+    if item["family"]=="phi":
+        return "".join(f"<|{m['role']}|>{m['content']}<|end|>" for m in messages)+"<|assistant|>"
+    if item["family"]=="gemma3":
+        return "<bos>"+"".join("<start_of_turn>"+("model" if m["role"]=="assistant" else "user")+"\n"+m["content"]+"<end_of_turn>\n" for m in messages)+"<start_of_turn>model\n"
     if item["family"] == "gemma4":
         return _gemma(messages, thinking)
     if item["family"] == "lfm3":

@@ -18,13 +18,13 @@ DEFAULTS = [
      "license": "Apache-2.0", "license_note": "ibm-granite 공식 GGUF입니다.",
      "official": True, "architecture": "granite",
      "llama": "architecture는 granite이고, 이 양자화는 llama.cpp b10603 기준으로 배포되었습니다."},
-    {"id": "qwen35-4b", "level": 3, "name": "Qwen3.5 4B", "quant": "Q4_K_M",
-     "repo": "unsloth/Qwen3.5-4B-GGUF", "filename": "Qwen3.5-4B-Q4_K_M.gguf",
-     "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", "bytes": 2740937888,
-     "license": "Apache-2.0",
-     "license_note": "가중치 라이선스는 Qwen/Qwen3.5-4B의 Apache-2.0입니다. Qwen 저장소에는 GGUF가 없어 unsloth 변환 파일을 사용합니다.",
-     "official": False, "architecture": "qwen35",
-     "llama": "파일 헤더의 architecture는 qwen35입니다. Qwen3.5 GGUF를 읽는 llama.cpp가 필요합니다."},
+    {"id": "phi4-mini", "level": 3, "name": "Microsoft Phi-4-mini 3.8B", "quant": "Q4_K_M",
+     "repo": "bartowski/microsoft_Phi-4-mini-instruct-GGUF", "filename": "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf",
+     "sha256": "01999f17c39cc3074afae5e9c539bc82d45f2dd7faa3917c66cbef76fce8c0c2", "bytes": 2491874688,
+     "license": "MIT", "license_note": "Microsoft 원본은 MIT이며 GGUF는 bartowski 변환본입니다. Ollama 태그는 phi4-mini입니다.",
+     "official": False, "architecture": "phi3",
+     "llama": "Phi-4-mini를 지원하는 최신 llama.cpp를 사용하세요."},
+
 ]
 
 

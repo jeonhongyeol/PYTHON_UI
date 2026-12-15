@@ -109,10 +109,10 @@ class OfflineTests(unittest.TestCase):
                 info, "calc", "2 더하기", [], lambda *_: "def calc(x): return x+2\ny=1"
             )
 
-    def test_qwen_unavailable(self):
-        self.workspace.studio.qwen.folder = self.workspace.root / "empty-models"
+    def test_phi_unavailable(self):
+        self.workspace.studio.phi.folder = self.workspace.root / "empty-models"
         with self.assertRaisesRegex(ValueError, "미설치"):
-            self.call("engine-qwen", {})
+            self.call("engine-phi", {})
 
 
 class HtmlTests(unittest.TestCase):
@@ -159,9 +159,9 @@ class HtmlTests(unittest.TestCase):
 
 class RuntimeChecks(unittest.TestCase):
     def test_model_api_with_synthetic_responses(self):
-        from engine.qwen import Qwen
+        from engine.phi import Phi
 
-        model = Qwen("Model")
+        model = Phi("Model")
         with (
             patch.object(model, "start"),
             patch.object(

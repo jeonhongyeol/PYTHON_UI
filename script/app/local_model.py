@@ -1,29 +1,29 @@
-"""Optional Qwen chat on this machine. The endpoint cannot be a public host."""
+"""Optional Phi chat on this machine. The endpoint cannot be a public host."""
 import json
 from app.chrome_policy import instruction, preference, chrome_request
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
-SETUP = """로컬 Qwen이 연결되어 있지 않습니다. 질문과 코드는 외부로 보내지 않았고, 인터넷 모델로 다시 시도하지 않습니다.
+SETUP = """로컬 Phi-4-mini가 연결되어 있지 않습니다. 질문과 코드는 외부로 보내지 않았고, 인터넷 모델로 다시 시도하지 않습니다.
 모델 파일은 처음 한 번만 받은 뒤 외부 통신을 끊고 사용하세요.
 
 Ollama, 이 컴퓨터에서만 수신:
 OLLAMA_HOST=127.0.0.1:11434 ollama serve
-PYNOTE_LOCAL_URL=http://127.0.0.1:11434/api/chat PYNOTE_LOCAL_MODEL=qwen3.5:4b python script/server.py
+PYNOTE_LOCAL_URL=http://127.0.0.1:11434/api/chat PYNOTE_LOCAL_MODEL=phi4-mini python script/server.py
 
 llama.cpp, 이미 받은 GGUF 파일:
-llama-server -m Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 8088 --jinja -c 8192
-PYNOTE_LOCAL_URL=http://127.0.0.1:8088/v1/chat/completions PYNOTE_LOCAL_MODEL=qwen3.5 python script/server.py
+llama-server -m microsoft_Phi-4-mini-instruct-Q4_K_M.gguf --host 127.0.0.1 --port 8088 --jinja -c 8192
+PYNOTE_LOCAL_URL=http://127.0.0.1:8088/v1/chat/completions PYNOTE_LOCAL_MODEL=phi4-mini python script/server.py
 
-대화창의 로컬 Qwen을 켠 질문만 127.0.0.1로 전달됩니다. 모델이 만든 코드는 검토용이며 자동 실행하지 않습니다."""
+대화창의 로컬 Phi-4-mini를 켠 질문만 127.0.0.1로 전달됩니다. 모델이 만든 코드는 검토용이며 자동 실행하지 않습니다."""
 
 SYSTEM = ("너는 이 컴퓨터 안에서만 동작하는 코드 도우미다. 한국어로 답한다. "
           "없는 파일이나 실행 결과를 단정하지 않는다. 코드는 검토용 초안으로만 제시한다.")
 
 
 class LocalModel:
-    def __init__(self, url="", model="qwen3.5:4b", timeout=120):
+    def __init__(self, url="", model="phi4-mini", timeout=120):
         self.model = str(model or "")
         self.timeout = timeout
         self.url = ""
@@ -74,5 +74,5 @@ class LocalModel:
             if (common and ("webdriver.Chrome(" in text or "das_common" not in text)) or (not common and "das_common" in text):
                 return {"text":"요청한 공통 모듈 사용 방식과 달라 모델 초안을 보류했습니다." + instruction(question),
                         "focus":None, "local":True}
-        return {"text": "로컬 Qwen · 이 컴퓨터 안에서 생성 · 자동 실행하지 않음\n" + text.strip()[:8000],
+        return {"text": "로컬 Phi · 이 컴퓨터 안에서 생성 · 자동 실행하지 않음\n" + text.strip()[:8000],
                 "focus": None, "local": True}

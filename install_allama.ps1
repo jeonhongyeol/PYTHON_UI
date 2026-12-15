@@ -1,11 +1,11 @@
-﻿# Install Ollama and Qwen 3.5 4B under D:\Allama. The service listens only on 127.0.0.1.
+﻿# Install Ollama and Phi-4-mini under D:\Allama. The service listens only on 127.0.0.1.
 $ErrorActionPreference = "Stop"
 $Root = "D:\Allama"
 $App = Join-Path $Root "app"
 $Models = Join-Path $Root "models"
 $Setup = Join-Path $Root "OllamaSetup.exe"
 $HostAddress = "127.0.0.1:11434"
-$Model = "qwen3.5:4b"
+$Model = "phi4-mini"
 
 function Find-Ollama {
     $local = Get-ChildItem $App -Filter "ollama.exe" -Recurse -ErrorAction SilentlyContinue |
@@ -60,8 +60,8 @@ try {
     if (-not $ready) { throw "127.0.0.1:11434 에서 Ollama가 시작되지 않았습니다." }
 
     $installed = & $ollama list
-    if ($installed -notmatch [regex]::Escape($Model)) {
-        Write-Host "Qwen 3.5 4B 모델을 D:\Allama\models 로 받는 중입니다."
+    if (-not ($installed -match "^phi4-mini:latest\s")) {
+        Write-Host "Phi-4-mini 모델을 D:\Allama\models 로 받는 중입니다."
         & $ollama pull $Model
         if ($LASTEXITCODE -ne 0) { throw "모델 다운로드가 실패했습니다." }
     }

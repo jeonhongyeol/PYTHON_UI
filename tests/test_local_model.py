@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-"""Local Qwen stays on loopback and never falls through to a public model."""
+"""Local Phi stays on loopback and never falls through to a public model."""
 import json
 import os
 import tempfile

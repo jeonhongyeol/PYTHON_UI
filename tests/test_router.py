@@ -21,7 +21,7 @@ from server import Workspace
 
 PLAN = "상품번호 기준 중복을 제거하고 가격 1만원 이상인 상품을 가격 내림차순으로 엑셀 저장"
 ROOM = 12 * 1024 ** 3
-INSTALLED = ["lfm3-1.7b", "granite-4.2-3b", "qwen35-4b"]
+INSTALLED = ["lfm3-1.7b", "granite-4.2-3b", "phi4-mini"]
 SAMPLE = """# 한글 머리글
 def fetch(url):
     return url
@@ -57,7 +57,7 @@ class RouterTests(unittest.TestCase):
         self.assertFalse(clear["ambiguous"])
         long_code = "x = 1\n" * 500
         accurate = route("이 함수를 수정해 줘", long_code, mode="accuracy", installed=INSTALLED, available=ROOM)
-        self.assertEqual(accurate["choice"], "qwen35-4b")
+        self.assertEqual(accurate["choice"], "phi4-mini")
         fast = route("이 함수를 수정해 줘", long_code, mode="speed", installed=INSTALLED, available=ROOM)
         self.assertEqual(fast["choice"], "lfm3-1.7b")
         saving = route("이 함수를 수정해 줘", long_code, mode="memory", installed=INSTALLED, available=ROOM)
@@ -74,8 +74,8 @@ class RouterTests(unittest.TestCase):
         self.assertTrue(ambiguous["ambiguous"])
         self.assertEqual(ambiguous["choice"], "granite-4.2-3b")
         kept = route("이 함수를 수정해 줘", "x = 1\n" * 100, installed=INSTALLED, available=ROOM,
-                     loaded="qwen35-4b", keep=True)
-        self.assertEqual(kept["choice"], "qwen35-4b")
+                     loaded="phi4-mini", keep=True)
+        self.assertEqual(kept["choice"], "phi4-mini")
         self.assertTrue(any("유지" in reason for reason in kept["reasons"]))
 
     def test_history_changes_priority_only_after_enough_rows(self):
@@ -111,7 +111,7 @@ class RouterTests(unittest.TestCase):
             return SAMPLE.replace("return url", "return url\n    _retry = 3")
 
         # The third result changes the body but the header stays, so preservation needs the real span.
-        result = regenerate(SAMPLE, "qwen35-4b", "granite-4.2-3b", produce, 2, 3, "fetch")
+        result = regenerate(SAMPLE, "phi4-mini", "granite-4.2-3b", produce, 2, 3, "fetch")
         self.assertTrue(result["ok"])
         self.assertEqual(result["retries"], 2)
         self.assertEqual(result["model"], "granite-4.2-3b")
@@ -120,7 +120,7 @@ class RouterTests(unittest.TestCase):
         def always_bad(_model):
             return "def fetch(url, extra):\n    return url\n"
 
-        failed = regenerate(SAMPLE, "qwen35-4b", "lfm3-1.7b", always_bad, 2, 3, "fetch")
+        failed = regenerate(SAMPLE, "phi4-mini", "lfm3-1.7b", always_bad, 2, 3, "fetch")
         self.assertFalse(failed["ok"])
         self.assertEqual(failed["code"], SAMPLE)
         self.assertEqual(failed["retries"], 2)
@@ -196,8 +196,8 @@ class RouterTests(unittest.TestCase):
         catalog = {item["id"]: item for item in defaults()}
         self.assertEqual(catalog["lfm3-1.7b"]["sha256"], "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4")
         self.assertEqual(catalog["granite-4.2-3b"]["bytes"], 2244011552)
-        self.assertFalse(catalog["qwen35-4b"]["official"])
-        self.assertIn("unsloth", catalog["qwen35-4b"]["repo"])
+        self.assertFalse(catalog["phi4-mini"]["official"])
+        self.assertIn("bartowski", catalog["phi4-mini"]["repo"])
 
     def test_hub_keeps_mock_and_llama_results_apart(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -212,7 +212,7 @@ class RouterTests(unittest.TestCase):
         draft = hub.draft(PLAN)
         self.assertEqual(draft["source"], "rule")
         self.assertIn("product_rows", draft["code"])
-        code = generate("함수를 수정해 줘", SAMPLE, "qwen35-4b")
+        code = generate("함수를 수정해 줘", SAMPLE, "phi4-mini")
         self.assertEqual(code["source"], "mock")
         self.assertIn("_retry = 3", code["code"])
         self.assertIn("# 한글 머리글", code["code"])

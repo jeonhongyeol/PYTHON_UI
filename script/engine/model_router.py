@@ -3,7 +3,7 @@ from engine.memory_manager import fits
 from engine.model_profiles import defaults
 from engine.task_classifier import classify
 
-ORDER = ["lfm3-1.7b", "granite-4.2-3b", "qwen35-4b"]
+ORDER = ["lfm3-1.7b", "granite-4.2-3b", "phi4-mini"]
 
 
 def route(question, code="", symbols=0, mode="auto", manual="", installed=(), available=None, cpu=None,

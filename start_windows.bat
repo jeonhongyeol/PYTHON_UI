@@ -10,7 +10,9 @@ if exist "D:\das\" (
 )
 set "PYNOTE_AUTO_DOWNLOAD=0"
 set "PYNOTE_LOCAL_URL="
-echo PyNote - offline mode. Qwen loads on demand.
+set "PYNOTE_LOCAL_MODEL=phi4-mini"
+if /I "%~1"=="ollama" set "PYNOTE_LOCAL_URL=http://127.0.0.1:11434/api/chat"
+echo PyNote - offline mode. Phi loads on demand.
 if exist ".venv\Scripts\python.exe" (
   set "PATH=%CD%\.venv\Scripts;%PATH%"
   .venv\Scripts\python.exe -X utf8 script\server.py --root "%ROOT%" --output "%OUT%" --browser

@@ -2,10 +2,10 @@
 
 ## Windows 1인용 업무 코드 스튜디오
 
-1. Windows x64에 Python 3.12와 Python Launcher를 설치합니다. 프로젝트 폴더에서 `install_windows.bat`를 실행합니다. 첫 설치에는 인터넷이 필요합니다. 가상환경, 의존성, llama.cpp CPU 런타임, Unsloth 변환 Qwen3.5 4B Q4_K_M을 준비합니다. 새로 내려받은 런타임과 모델의 SHA256을 공급처 값과 대조합니다.
+1. Windows x64에 Python 3.12와 Python Launcher를 설치합니다. 프로젝트 폴더에서 `install_windows.bat`를 실행합니다. 첫 설치에는 인터넷이 필요합니다. 가상환경, 의존성, llama.cpp CPU 런타임, bartowski 변환 Phi-4-mini 3.8B Q4_K_M을 준비합니다. 새로 내려받은 런타임과 모델의 SHA256을 공급처 값과 대조합니다.
 2. `start_windows.bat`를 실행하고 브라우저에서 **업무 코드**를 누릅니다. 기본 주소는 http://127.0.0.1:8731 입니다. 모델을 미리 띄우지 않습니다. 설치 후 표본 분석과 코드 수정은 오프라인으로 가능합니다. 실제 대상 사이트에 접속하려면 별도 네트워크가 필요합니다.
 3. **새 코드 → 예제 채우기 → 표본으로 미리보기**로 시작하세요. 예상 가격은 16000원, 12000원 순입니다. 실제 업무에서는 인증 정보가 없는 HTTPS 주소 또는 F12의 Copy as cURL (bash), JSON 응답 표본이나 HTML과 CSS 선택자, 원하는 출력 열과 조건을 입력합니다. 표본은 200KB 이내입니다. 실제 적용 조건과 10행 미리보기를 확인한 후 collect.py를 저장합니다. 지원하지 않는 자연어 조건은 적용되지 않을 수 있습니다.
-4. **기존 코드 수정**에서 UTF-8 파일을 열고 범위를 고릅니다. 예를 들어 함수 안에 total 변수가 있으면 ‘변수 total을 amount로 변경’을 입력합니다. 규칙을 먼저 적용하고 필요한 경우 로컬 Qwen을 호출합니다. 차이를 검토한 뒤 사본을 받습니다. 이 화면은 원본 파일을 덮어쓰지 않습니다. 일반 편집기의 직접 저장은 별도 기능입니다.
+4. **기존 코드 수정**에서 UTF-8 파일을 열고 범위를 고릅니다. 예를 들어 함수 안에 total 변수가 있으면 ‘변수 total을 amount로 변경’을 입력합니다. 규칙을 먼저 적용하고 필요한 경우 로컬 Phi-4-mini를 호출합니다. 차이를 검토한 뒤 사본을 받습니다. 이 화면은 원본 파일을 덮어쓰지 않습니다. 일반 편집기의 직접 저장은 별도 기능입니다.
 5. 결과를 업무에서 검증한 후 **성공 확인**을 누릅니다. 작업명과 코드가 로컬 SQLite에 저장됩니다. 코드가 길면 8,000자 이내의 독립 함수를 등록하세요. 동일 코드를 넣고 삭제할 수 있습니다. 버전 DB에는 승인한 수정 전후 코드가 평문으로 남습니다. 민감값을 먼저 제거하세요.
 6. **Python 업무 모듈 검색**에서 ID와 함수 인자를 확인하세요. 200개는 Python 호출용 라이브러리입니다. 자연어로 모든 조합을 수행하는 기능은 아직 없습니다. Chrome과 VALID 하위 검증 작업은 [공통 함수 안내](VALID_Selenium.md)를 따릅니다.
 
@@ -60,21 +60,18 @@ script\server.py --root examples\das --scan
 4. 이어서 `대기 15초`, `재시도 2회`, `인코딩 cp949`처럼 수정할 수 있습니다. 다른 주제의 질문은 코드 생성으로 이어지지 않습니다. 생성된 코드의 네트워크 요청은 이 프로그램이 실행하지 않습니다. 실행하는 PC에 Python과 `requests`가 필요합니다.
 5. 인증정보, `localhost`, 클라우드 메타데이터 주소는 거부합니다. 기관 내부의 `10.x` 같은 사설 HTTPS 주소는 허용합니다. 생성된 입수 코드는 리다이렉트를 따라가지 않고 5 MB를 넘는 응답을 거절합니다. 저장 파일은 실행 사용자만 읽을 수 있습니다.
 
-### 로컬 Qwen 3.5 4B
+### Microsoft Phi-4-mini 설치 방식
 
-Windows에서는 `start_windows.bat`가 처음부터 설치를 진행합니다. `D:\Allama`가 없으면 만들고, 프로그램은 `D:\Allama\app`, 모델은 `D:\Allama\models`에 설치합니다. 설치 파일은 Ollama 공식 주소에서 받아 서명을 확인한 뒤에만 실행합니다. 서비스는 `127.0.0.1:11434`만 사용합니다. 모델이 준비되면 대화창의 **로컬 Qwen**이 켜집니다. 이미 설치되어 있으면 다시 받지 않습니다. 진행 기록은 `D:\Allama\install.log`에 남습니다. 설치에 실패하면 외부 모델로 넘어가지 않고 규칙 기반 화면만 시작합니다.
+[Microsoft 원본](https://huggingface.co/microsoft/Phi-4-mini-instruct)의 라이선스는 MIT입니다. 원본 저장소에 GGUF가 없어 [bartowski 변환본](https://huggingface.co/bartowski/microsoft_Phi-4-mini-instruct-GGUF)을 사용합니다. [Ollama](https://ollama.com/library/phi4-mini)에서는 `ollama pull phi4-mini`로 받습니다. 두 배포본의 양자화와 파일은 다를 수 있습니다.
 
-```bash
-OLLAMA_HOST=127.0.0.1:11434 ollama serve
-PYNOTE_LOCAL_URL=http://127.0.0.1:11434/api/chat PYNOTE_LOCAL_MODEL=qwen3.5:4b python script\server.py
-```
+|방식|처음 설치|이후 실행|
+|---|---|---|
+|GGUF 기본|install_windows.bat|start_windows.bat|
+|Ollama 선택|install_windows.bat ollama|start_windows.bat ollama|
 
-이미 받은 GGUF 파일을 llama.cpp로 실행할 수도 있습니다.
+두 방식 중 하나만 선택합니다. Ollama 옵션은 기존 install_allama.ps1을 실행하므로 D:\Allama 및 PowerShell 스크립트 실행 권한이 필요합니다. 이미 Python 의존성과 Ollama가 있다면 직접 `ollama pull phi4-mini`를 실행해도 됩니다. 서비스는 127.0.0.1:11434에서 실행되어야 합니다. Ollama는 별도 프로세스이며 앱의 RSS 집계에 포함되지 않습니다. 중지는 응답을 폐기하고 서비스 자체는 유지합니다.
 
-```bash
-llama-server -m Qwen3.5-4B-Q4_K_M.gguf --host 127.0.0.1 --port 8088 --jinja -c 8192
-PYNOTE_LOCAL_URL=http://127.0.0.1:8088/v1/chat/completions PYNOTE_LOCAL_MODEL=qwen3.5 python script\server.py
-```
+GGUF는 microsoft_Phi-4-mini-instruct-Q4_K_M.gguf (2,491,874,688 바이트)를 Model 폴더에 저장합니다. 설치 프로그램은 새 파일과 기존 파일 모두 SHA256을 확인합니다. 두 방식 모두 기본 CPU 스레드 최대 2개, 유휴 해제 30초입니다. 이전 모델 파일은 자동 삭제하지 않습니다.
 
 예시 설정:
 

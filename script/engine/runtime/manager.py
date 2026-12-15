@@ -26,7 +26,7 @@ class ModelManager:
         self.probe = probe or probe_llama
         self.lock = threading.Lock()
         self.resident = None
-        self.selected = "qwen35-4b"
+        self.selected = "phi4-mini"
         self._prepare()
 
     def _prepare(self):

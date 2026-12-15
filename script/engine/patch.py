@@ -89,7 +89,7 @@ def guard_replacement(snippet, name):
 
 
 def mock_edit(function_text):
-    """Stand-in for Qwen. It inserts one assignment and keeps the rest of the function."""
+    """Stand-in for Phi. It inserts one assignment and keeps the rest of the function."""
     base = re.match(r"[ \t]*", function_text).group(0)
     lines = textwrap.dedent(function_text).splitlines(keepends=True)
     newline = "\r\n" if "\r\n" in function_text else "\n"

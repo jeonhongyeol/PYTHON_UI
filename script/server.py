@@ -48,7 +48,7 @@ def options(body):
 
 
 class Workspace:
-    def __init__(self, root, state, output=None, local_url="", local_model="qwen3.5:4b",
+    def __init__(self, root, state, output=None, local_url="", local_model="phi4-mini",
                  model_dir=None, web_dir=None):
         self.root = Path(root).resolve()
         self.web_dir = Path(web_dir) if web_dir else WEB
@@ -66,6 +66,7 @@ class Workspace:
         self.assistant = LocalAssistant(self.catalogue)
         self.local = LocalModel(local_url, local_model)
         self.studio = Studio(state, model_dir, web_dir, key, self.catalogue)
+        self.studio.phi.ollama = local_url=="http://127.0.0.1:11434/api/chat" and local_model=="phi4-mini"
         self.model_note = "대기" if local_url else "미설치"
         self.studio.model = self.model_note
         self.lock = threading.Lock()
@@ -193,10 +194,10 @@ class Workspace:
             if in_valid and not chrome_request(question) and re.search("입수|수집|크롤|c30|가이드|공통|코드.*(?:작성|생성|만들)", question, re.I) and not re.search("기간|설명|분석|함수찾기", question):
                 question = "VALID " + question
         if action == "ask" and question and body.get("local_model") is True:
-            qwen=self.studio.qwen
-            if not self.local.url and (qwen.folder / "Qwen3.5-4B-Q4_K_M.gguf").is_file():
+            phi=self.studio.phi
+            if phi.ollama or (not self.local.url and (phi.folder / "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf").is_file()):
                 check(question)
-                return self.local.review(question,qwen.run(SYSTEM+instruction(question),question))
+                return self.local.review(question,phi.run(SYSTEM+instruction(question),question))
             return self.local.answer(question)
         if action == "ask" and question:
             draft = body.get("draft") or {}
@@ -422,7 +423,7 @@ def main():
     parser.add_argument("--include-csv", action="store_true")
     parser.add_argument("--max-kb", type=int, default=2000)
     parser.add_argument("--local-url", default=os.environ.get("PYNOTE_LOCAL_URL", ""))
-    parser.add_argument("--local-model", default=os.environ.get("PYNOTE_LOCAL_MODEL", "qwen3.5:4b"))
+    parser.add_argument("--local-model", default=os.environ.get("PYNOTE_LOCAL_MODEL", "phi4-mini"))
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("포트는 1024~65535 범위로 지정하세요.")
@@ -462,7 +463,7 @@ def main():
         try:
             server.serve_forever()
         finally:
-            workspace.studio.qwen.close()
+            workspace.studio.phi.close()
 
 
 if __name__ == "__main__":

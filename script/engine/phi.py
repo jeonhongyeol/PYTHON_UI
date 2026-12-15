@@ -17,15 +17,16 @@ from engine.runtime.profiles import default_threads
 GIB = 1024**3
 
 
-class Qwen:
+class Phi:
     def __init__(self, folder):
         self.folder = Path(folder)
         self.context = 4096
-        self.threads = default_threads()
+        self.threads = min(2, default_threads())
+        self.ollama = False
         self.lock = threading.Lock()
         self.gate = threading.Lock()
         self.child = None
-        self.idle = 120
+        self.idle = 30
         self.peak = 0
         self.client = build_opener(ProxyHandler({}))
         self.cancel = threading.Event()
@@ -80,10 +81,10 @@ class Qwen:
             binary = next(
                 (root / "runtime").glob("**/llama-server.exe"), None
             ) or shutil.which("llama-server")
-            model = self.folder / "Qwen3.5-4B-Q4_K_M.gguf"
+            model = self.folder / "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf"
             if not binary or not model.is_file():
                 raise ValueError(
-                    "로컬 Qwen 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
+                    "로컬 Phi 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
                 )
             mem = snapshot()
             if (
@@ -121,7 +122,7 @@ class Qwen:
                 "off",
                 "--no-webui",
                 "--alias",
-                "qwen35-4b",
+                "phi4-mini",
             ]
             self.child = subprocess.Popen(
                 args,
@@ -142,7 +143,49 @@ class Qwen:
             except OSError:
                 pass
         self.close()
-        raise ValueError("Qwen 로딩 실패. 메모리와 llama.cpp 버전을 확인하세요.")
+        raise ValueError("Phi 로딩 실패. 메모리와 llama.cpp 버전을 확인하세요.")
+
+    def ollama_run(self, system, prompt):
+        if not fits(snapshot()["available"], 2491874688):
+            raise ValueError("Ollama 실행을 위한 메모리 여유가 부족합니다.")
+        payload = {
+            "model": "phi4-mini",
+            "stream": False,
+            "keep_alive": "30s",
+            "options": {
+                "num_ctx": self.context,
+                "num_thread": self.threads,
+                "num_gpu": 0,
+                "temperature": 0.15,
+                "num_predict": self.context // 2,
+            },
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
+            ]
+            if prompt
+            else [],
+        }
+        req = Request(
+            "http://127.0.0.1:11434/api/chat",
+            json.dumps(payload).encode(),
+            {"Content-Type": "application/json"},
+        )
+        try:
+            with self.client.open(req, timeout=360) as response:
+                body = json.loads(response.read(200001))
+        except OSError as exc:
+            raise ValueError(
+                "Ollama에서 phi4-mini를 열 수 없습니다. 로컬 서비스와 ollama list를 확인하세요."
+            ) from exc
+        if self.cancel.is_set() or body.get("error") or not body.get("done"):
+            raise ValueError("Ollama 요청이 중단됐습니다.")
+        if not prompt:
+            return "Ollama 준비 완료"
+        content = body.get("message", {}).get("content", "")
+        if body.get("done_reason") == "length" or not content.strip():
+            raise ValueError("응답이 비었거나 잘렸습니다. 범위를 줄여 주세요.")
+        return content
 
     def run(self, system, prompt):
         if not self.gate.acquire(False):
@@ -150,6 +193,8 @@ class Qwen:
         self.active = True
         self.cancel.clear()
         try:
+            if self.ollama:
+                return self.ollama_run(system, prompt)
             self.start()
             if (snapshot()["rss"] or 0) >= 7.5 * GIB:
                 raise ValueError("앱 메모리 사용량이 높아 추론을 보류합니다.")
@@ -176,7 +221,7 @@ class Qwen:
                 )
             response = self.request(
                 "/v1/chat/completions",
-                dict(**opts, model="qwen35-4b", temperature=0.15, max_tokens=budget),
+                dict(**opts, model="phi4-mini", temperature=0.15, max_tokens=budget),
                 360,
             )
             item = response["choices"][0]

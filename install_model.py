@@ -46,24 +46,21 @@ def main():
         and not any(Path("runtime").rglob("llama-server"))
     ):
         print("Install recent llama-server on PATH before starting the app.")
-    if not Path("Model/Qwen3.5-4B-Q4_K_M.gguf").exists():
-        repo = "unsloth/Qwen3.5-4B-GGUF"
-        meta = get("https://huggingface.co/api/models/" + repo + "?blobs=true")
-        item = next(
-            f
-            for f in meta["siblings"]
-            if f["rfilename"].lower() == "qwen3.5-4b-q4_k_m.gguf"
-            and "mmproj" not in f["rfilename"].lower()
-        )
+    model = Path("Model/microsoft_Phi-4-mini-instruct-Q4_K_M.gguf")
+    sha = "01999f17c39cc3074afae5e9c539bc82d45f2dd7faa3917c66cbef76fce8c0c2"
+    if model.exists():
+        with model.open("rb") as f:
+            if hashlib.file_digest(f, "sha256").hexdigest() != sha:
+                raise RuntimeError(
+                    "Existing GGUF checksum mismatch. Move the file and run setup again."
+                )
+    else:
+        print("Microsoft Phi-4-mini (MIT) - bartowski Q4_K_M GGUF")
         download(
-            "https://huggingface.co/"
-            + repo
-            + "/resolve/"
-            + meta["sha"]
-            + "/"
-            + item["rfilename"],
-            "Model/Qwen3.5-4B-Q4_K_M.gguf",
-            item["lfs"]["sha256"],
+            "https://huggingface.co/bartowski/microsoft_Phi-4-mini-instruct-GGUF/resolve/"
+            "7ff82c2aaa4dde30121698a973765f39be5288c0/" + model.name,
+            str(model),
+            sha,
         )
     print("Done")
 

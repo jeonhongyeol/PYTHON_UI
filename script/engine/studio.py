@@ -13,7 +13,7 @@ from engine.patch import Versions, describe, propose
 from engine.pipeline import product_rows
 from engine.planner import plan_request, read_sample, render
 from engine.preview import preview
-from engine.qwen import Qwen
+from engine.phi import Phi
 from engine.registry import IMPLEMENTED, catalog
 from engine.runtime.manager import ModelManager
 
@@ -21,7 +21,7 @@ from engine.runtime.manager import ModelManager
 class Studio:
     def __init__(self, state, model_dir=None, web_dir=None, key="", catalogue=None):
         self.catalogue = catalogue
-        self.qwen = Qwen(model_dir or "Model")
+        self.phi = Phi(model_dir or "Model")
         self.knowledge = Knowledge(Path(state) / f"knowledge-{key}.db")
         self.review = None
         self.versions = Versions(
@@ -56,14 +56,17 @@ class Studio:
                     for row in catalog()
                 ]
             }
-        if action == "engine-qwen-status":
-            child = self.qwen.child
+        if action == "engine-phi-status":
+            child = self.phi.child
             return {
+                "ollama": self.phi.ollama,
                 "loaded": bool(child and child.poll() is None),
-                "active": self.qwen.active,
-                "installed": (self.qwen.folder / "Qwen3.5-4B-Q4_K_M.gguf").is_file(),
-                "peak": self.qwen.peak,
-                "context": self.qwen.context,
+                "active": self.phi.active,
+                "installed": (
+                    self.phi.folder / "microsoft_Phi-4-mini-instruct-Q4_K_M.gguf"
+                ).is_file(),
+                "peak": self.phi.peak,
+                "context": self.phi.context,
                 "ram": snapshot(),
                 "fts": self.knowledge.fts,
             }
@@ -75,17 +78,21 @@ class Studio:
             )
         if action == "engine-search":
             return {"hits": self.knowledge.lookup(body["question"], self.catalogue)}
-        if action == "engine-qwen":
+        if action == "engine-phi":
             if body.get("stop"):
-                self.qwen.close()
-                return {"status": "중지"}
+                self.phi.close()
+                return {
+                    "status": "응답 취소 · Ollama는 30초 유휴 후 해제"
+                    if self.phi.ollama
+                    else "중지"
+                }
             context = int(body.get("context", 4096))
             if context not in (4096, 8192):
                 raise ValueError("컨텍스트 설정 오류")
-            if context != self.qwen.context:
-                self.qwen.close()
-                self.qwen.context = context
-            return {"status": self.qwen.run("", "")}
+            if context != self.phi.context:
+                self.phi.close()
+                self.phi.context = context
+            return {"status": self.phi.run("", "")}
         if action == "engine-edit":
             question = body["question"]
             result = edit(
@@ -93,7 +100,7 @@ class Studio:
                 body["symbol"],
                 question,
                 self.knowledge.lookup(question, self.catalogue),
-                self.qwen.run,
+                self.phi.run,
             )
             result["ticket"] = secrets.token_hex(16)
             self.review = result

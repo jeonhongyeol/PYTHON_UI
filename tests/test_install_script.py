@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
 """The Windows installer is pinned to D:\\Allama and loopback."""
@@ -14,10 +15,63 @@ class InstallScriptTests(unittest.TestCase):
         self.assertIn(r"D:\Allama", script)
         self.assertIn(r"D:\Allama\models", script)
         self.assertIn("127.0.0.1:11434", script)
-        self.assertIn("qwen3.5:4b", script)
+        self.assertIn("phi4-mini", script)
         self.assertIn("Ollama Inc", script)
         self.assertNotIn("0.0.0.0", script)
         self.assertNotIn("install_allama.ps1", starter)
         self.assertNotIn("--scan", starter)
         self.assertIn("PYNOTE_AUTO_DOWNLOAD=0", starter)
         self.assertIn("PYNOTE_LOCAL_URL=", starter)
+
+
+class PhiDeliveryTests(unittest.TestCase):
+    def test_gguf_matches_installer(self):
+        from engine.model_profiles import defaults
+
+        row = next(item for item in defaults() if item["id"] == "phi4-mini")
+        code = Path("install_model.py").read_text(encoding="utf8")
+        for key in ("filename", "repo", "sha256"):
+            self.assertIn(row[key], code)
+        self.assertEqual(row["license"], "MIT")
+        self.assertEqual(row["bytes"], 2491874688)
+        self.assertEqual(row["architecture"], "phi3")
+
+    def test_ollama_chat_and_edit_use_same_backend(self):
+        import io
+        import json
+        import tempfile
+        from unittest.mock import patch
+        from server import Workspace
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "src"
+        root.mkdir()
+        app = Workspace(
+            root, base / "state", base / "out", "http://127.0.0.1:11434/api/chat"
+        )
+        model = app.studio.phi
+        self.assertTrue(app.handle("engine-phi-status", {})["ollama"])
+        responses = [
+            io.BytesIO(
+                json.dumps({"done": True, "message": {"content": text}}).encode()
+            )
+            for text in ("hello", "def f(x): return x+2")
+        ]
+        with (
+            patch.object(model.client, "open", side_effect=responses) as post,
+            patch("engine.phi.snapshot", return_value={"available": 12 * 1024**3}),
+        ):
+            self.assertIn(
+                "hello",
+                app.handle("ask", {"question": "안녕", "local_model": True})["text"],
+            )
+            edit = app.handle(
+                "engine-edit",
+                {"question": "2 더하기", "code": "def f(x): return x", "symbol": "f"},
+            )
+            self.assertIn("x+2", edit["code"])
+            for call in post.call_args_list:
+                payload = json.loads(call.args[0].data)
+                self.assertEqual(payload["model"], "phi4-mini")
+                self.assertEqual(payload["keep_alive"], "30s")
+                self.assertLessEqual(payload["options"]["num_thread"], 2)

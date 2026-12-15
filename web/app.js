@@ -368,7 +368,7 @@ code.onkeydown=e=>{
 window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=true;}};
 function localNote(){
   $("privacyText").textContent=$("localModel").checked
-    ?"로컬 Qwen을 켠 질문만 이 컴퓨터의 127.0.0.1로 보내며 외부 AI로는 보내지 않습니다."
+    ?"로컬 Phi-4-mini를 켠 질문만 이 컴퓨터의 127.0.0.1로 보내며 외부 AI로는 보내지 않습니다."
     :"외부 AI와 인터넷 검색 없이 서버 내부에서 처리합니다.";
 }
 $("localModel").checked=sessionStorage.getItem("pynote-local")==="1";
@@ -386,14 +386,14 @@ $("library").ontoggle=async()=>{
   listModules();
 };
 $("moduleQuery").oninput=listModules;
-async function qwenStatus(){
-  const state=await api("engine-qwen-status");
+async function phiStatus(){
+  const state=await api("engine-phi-status");
   const gib=n=>n?(n/1073741824).toFixed(2)+" GiB":"미측정";
-  $("qStatus").textContent=[state.active?"작업 중":state.loaded?"준비 완료":state.installed?"대기":"가중치 없음",
+  $("qStatus").textContent=[state.active?"작업 중":state.ollama?"Ollama · phi4-mini (별도 서비스)":state.loaded?"준비 완료":state.installed?"대기":"가중치 없음",
     "앱과 하위 프로세스 "+gib(state.ram.rss),"여유 "+gib(state.ram.available),"모델 사용 중 최대 "+gib(state.peak),
     state.fts?"FTS5":"일반 검색"].join(" · ");
 }
-setInterval(()=>{if(!$("legacy").hidden&&!$("studio").hidden)qwenStatus();},5000);
+setInterval(()=>{if(!$("legacy").hidden&&!$("studio").hidden)phiStatus();},5000);
 let studioProposal=null;
 let modelProfiles=[];
 function modelLine(row){
@@ -403,7 +403,7 @@ function modelLine(row){
   return `${name} (${row.backend}): 한글 ${row.korean_rate} · 문법 ${row.syntax_rate} · 업무 ${row.task_rate} · 수정 ${row.edit_rate} · 보존 ${row.preserve_rate}${rss}`;
 }
 async function engineStatus(){
-  await qwenStatus();
+  await phiStatus();
   const data=await api("engine-status");
   const board=data.models||{profiles:[],backend:"rule",resident:null};
   $("engineState").textContent=`등록 ${data.implemented.length}개 · 준비 중 ${data.pending.length}개 · 메모리 목표 8 GiB`;
@@ -415,7 +415,7 @@ async function engineStatus(){
       option.textContent=`${item.name} · thinking ${item.thinking?"전환 가능":"없음"} · 기본 ${item.thinking_default?"켬":"끔"}`;
       return option;
     }));
-    const current=board.profiles.find(item=>item.id==="qwen35-4b")||board.profiles[0];
+    const current=board.profiles.find(item=>item.id==="phi4-mini")||board.profiles[0];
     $("modelProfile").value=current.id;
     $("modelThink").checked=current.thinking_default;
     $("modelContext").value=current.context;
@@ -491,7 +491,7 @@ for(const stop of [true,false]){
   $(stop?"qStop":"qStart").onclick=async()=>{
     $("qStatus").textContent=stop?"중지 중":"준비 중";
     try{
-      $("qStatus").textContent=(await api("engine-qwen",{stop,context:$("ctx").value})).status;
+      $("qStatus").textContent=(await api("engine-phi",{stop,context:$("ctx").value})).status;
     }catch(err){$("qStatus").textContent=err.message;}
   };
 }

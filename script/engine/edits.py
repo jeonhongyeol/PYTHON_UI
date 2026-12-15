@@ -167,7 +167,7 @@ def edit(info, symbol, question, snippets, complete):
                 raise ValueError("이번에는 공통 함수 사용을 제외하세요.")
             return dict(
                 merge(info, item, code),
-                model="로컬 Qwen",
+                model="로컬 Phi",
                 sources=[s["origin"] for s in snippets],
             )
         except (SyntaxError, ValueError) as exc:
