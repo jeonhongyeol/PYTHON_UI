@@ -220,3 +220,7 @@ engine.journal은 프로젝트별 log 폴더에 일별 UTF-8 Markdown을 추가�
 ## SQLite 대화 기록과 수정 사례 검색
 
 engine.journal이 프로젝트별 SQLite 대화, 처리 이력, 이전 파일 정보를 관리한다. FTS5 trigram과 BM25를 사용한다. 세 글자 미만 검색어 또는 미지원 환경은 SQL 부분 문자열 검색으로 처리한다. 같은 기관·폴더에서 성공 예시와 실패 주의사항을 구분해 Team에 전달한다. 미확인 초안은 직접 선택 또는 이어서 작업할 때 참조한다.
+
+## 서식 보존
+
+app.minimal_edit가 Python 토큰과 AST를 비교해 AI 초안의 불필요한 재정렬을 줄인다. app.project.write_file과 Workspace.diff가 같은 restore_endings 함수를 사용한다. 직접 입력한 공백 수정은 유지한다.

@@ -82,3 +82,9 @@ Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 186개 통과(34.1
 Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 190개 통과(36.311초). 기존 Markdown 무결성 확인과 중복 없는 이전, 분류별 검색, 페이지 이동, 검색 대체 경로, 오류 기록과 상태 변경 이력, 모의 모델에 성공 코드와 실패 메모만 전달하는 동작, Chrome에서 메모 저장 및 대화 선택을 검사했다. JavaScript 구문 검사와 Python compileall도 통과했다.
 
 합성 데이터 10,000건(50개 기관, 한 줄 코드, KeyError 100건)을 사용했다. Journal.search에서 첫 12건을 조회하는 21회 중앙값은 KeyError 0.81ms, 월별 6.44ms, 기상자료 6.87ms였다. 모델 추론, 네트워크, UI 렌더링과 Windows 측정은 포함하지 않았다. 장문 실데이터 속도 또는 모델 정확도 향상을 보장하는 결과가 아니다.
+
+## 기존 파일 최소 수정
+
+Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 195개 통과(37.156초). UTF-8, BOM, CP949, 혼합 개행, 탭, 빈 줄, 후행 공백, 마지막 개행 유무, 메서드와 문자열 변경을 검사했다. 기존 PyCharm 결과 검사도 원래 두 줄 함수의 서식을 요구하도록 변경했다.
+
+별도 임시 Git 저장소에서 1,008줄의 UTF-8 BOM 혼합 개행 파일을 열고 모의 모델이 한 줄로 반환한 함수를 반영해 저장했다. git diff --numstat 결과는 1줄 삭제와 1줄 추가였고 git diff -U0에서 1006번째 줄만 표시됐다. 변경할 문자열 외 모든 바이트가 일치했다. Windows와 실제 모델은 미검증이다.

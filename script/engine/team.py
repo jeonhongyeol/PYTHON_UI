@@ -6,6 +6,7 @@ import re
 import time
 
 from app.chrome_policy import instruction, preference
+from app.minimal_edit import minimal_edit
 
 from engine.code_validator import _ruff, undefined
 from engine.knowledge import check
@@ -220,6 +221,8 @@ class Team:
 
     def complete(self, system, prompt):
         obj = json.loads(prompt)
+        if obj.get("source"):
+            system += " 요청한 부분만 최소 수정한다. 기존 띄어쓰기, 들여쓰기, 빈 줄, 줄바꿈, 따옴표와 주석은 그대로 유지한다. 전체 재정렬 금지."
         self.prepare(obj.get("source", ""))
         obj["request"] = self.request
         if "pycharm" in obj:
@@ -252,6 +255,9 @@ class Team:
                 {**obj, "notes": self.notes},
             )
 
+        if source:
+            draft = re.sub(r"^\s*```(?:python|py)?\s*\n|\n```\s*$", "", reply)
+            reply = minimal_edit(source, draft, self.question)
         if obj.get("source") and re.search(r"주석\s*만", self.question):
             draft = re.sub(r"^\s*```(?:python|py)?\s*\n|\n```\s*$", "", reply)
             if ast.dump(ast.parse(obj["source"])) != ast.dump(ast.parse(draft)):

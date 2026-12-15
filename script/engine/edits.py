@@ -7,6 +7,7 @@ import textwrap
 
 from app.chrome_policy import instruction, preference
 from app.edit_rules import suggest
+from app.minimal_edit import minimal_edit
 
 from engine.code_validator import _ruff, undefined
 from engine.knowledge import check
@@ -71,7 +72,7 @@ def relevant(text, segment):
     return notes[:10]
 
 
-def merge(info, item, candidate):
+def merge(info, item, candidate, request=""):
     text = info["text"]
     start, end = item["start"], item["end"]
     lines = text.splitlines(True)
@@ -93,6 +94,7 @@ def merge(info, item, candidate):
     replacement = sep.join(pad + x if x else "" for x in new.splitlines())
     if raw.endswith("\n"):
         replacement += sep
+    replacement = minimal_edit(raw, replacement, request)
     changed = "".join(lines[: start - 1]) + replacement + "".join(lines[end:])
     if changed == text:
         raise ValueError("변경할 내용이 없습니다.")
@@ -142,7 +144,7 @@ def edit(info, symbol, question, snippets, complete, *, allow_rules=True):
     except ValueError:
         proposed = None
     if proposed and proposed != segment:
-        return dict(merge(info, item, proposed), model="규칙", sources=[])
+        return dict(merge(info, item, proposed, question), model="규칙", sources=[])
     payload = {
         "request": question,
         "source": segment,
@@ -166,7 +168,7 @@ def edit(info, symbol, question, snippets, complete, *, allow_rules=True):
             if not preference(question) and "das_common" in code:
                 raise ValueError("이번에는 공통 함수 사용을 제외하세요.")
             return dict(
-                merge(info, item, code),
+                merge(info, item, code, question),
                 model="로컬 Phi",
                 sources=[s["origin"] for s in snippets],
             )

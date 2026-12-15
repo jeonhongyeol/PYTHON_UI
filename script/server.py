@@ -21,6 +21,7 @@ from app.facts import answer_period
 from app.generation import generate
 from app.layout import explain_projects
 from app.local_model import LocalModel
+from app.minimal_edit import restore_endings
 from engine.team import eligible
 from engine.journal import FOLLOW, Journal
 from engine.feedback import repair, inline_feedback
@@ -126,7 +127,8 @@ class Workspace:
         raw, clipped = read_preview(self.root.resolve(), str(name or ""))
         if clipped:
             raise ValueError("앞부분만 열려 있어 전체 변경점을 만들지 않습니다.")
-        return {"path": str(name or ""), "diff": unified(decode(raw), code or "") or "변경점이 없습니다."}
+        before = decode(raw)
+        return {"path": str(name or ""), "diff": unified(before, restore_endings(before, code or "")) or "변경점이 없습니다."}
 
     def start(self, settings, background=True):
         with self.lock:

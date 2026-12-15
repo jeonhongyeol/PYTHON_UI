@@ -17,6 +17,7 @@ from app.crawl_review import Program, dotted
 from app.edit_rules import LIMIT, source_encoding
 from app.facts import facts_from, file_style, period_entries
 from app.layout import classify_projects
+from app.minimal_edit import restore_endings
 
 SKIP = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "node_modules",
         ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages"}
@@ -211,34 +212,32 @@ def write_file(root, name, text, max_bytes=PREVIEW, *, expected=None):
     """Replace an existing source file that already fits in the editor."""
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("저장할 내용을 확인하세요.")
-    data = text.encode("utf-8")
-    if len(data) > max_bytes:
-        raise ValueError("저장은 96KB 이하입니다.")
     file, info = python_file(root, name)
     if info.st_size > max_bytes:
         raise ValueError("파일 전체가 열려 있지 않아 저장하지 않습니다.")
-    if expected is not None:
-        original, clipped = read_preview(root, name, max_bytes)
-        if clipped or hashlib.sha256(original).hexdigest() != expected:
-            raise ValueError("PyCharm 등에서 원본이 변경됐습니다. 파일을 다시 열고 수정안을 요청하세요.")
-        if b"\r\n" in original:
-            text = text.replace("\r\n", "\n").replace("\n", "\r\n")
-        try:
-            encoding = source_encoding(original)
-            original.decode(encoding)
-        except UnicodeDecodeError:
-            encoding = "cp949"
-        data = text.encode(encoding)
-        if len(data) > max_bytes:
-            raise ValueError("저장은 96KB 이하입니다.")
+    original, clipped = read_preview(root, name, max_bytes)
+    revision = hashlib.sha256(original).hexdigest()
+    if clipped or (expected is not None and revision != expected):
+        raise ValueError("PyCharm 등에서 원본이 변경됐습니다. 파일을 다시 열고 수정안을 요청하세요.")
+    try:
+        encoding = source_encoding(original)
+        before = original.decode(encoding)
+    except UnicodeDecodeError:
+        encoding = "cp949"
+        before = original.decode(encoding)
+    data = restore_endings(before, text).encode(encoding)
+    if len(data) > max_bytes:
+        raise ValueError("저장은 96KB 이하입니다.")
+    if data == original:
+        return len(data)
     with tempfile.NamedTemporaryFile(dir=file.parent,delete=False) as stream:
         temporary = Path(stream.name)
     try:
         temporary.write_bytes(data)
-        if expected is not None:
-            raw, clipped = read_preview(root, name, max_bytes)
-            if clipped or hashlib.sha256(raw).hexdigest() != expected:
-                raise ValueError("PyCharm 등에서 원본이 변경됐습니다. 파일을 다시 열고 수정안을 요청하세요.")
+        os.chmod(temporary, stat.S_IMODE(info.st_mode))
+        raw, clipped = read_preview(root, name, max_bytes)
+        if clipped or hashlib.sha256(raw).hexdigest() != revision:
+            raise ValueError("PyCharm 등에서 원본이 변경됐습니다. 파일을 다시 열고 수정안을 요청하세요.")
         os.replace(temporary, file)
     finally:
         temporary.unlink(missing_ok=True)

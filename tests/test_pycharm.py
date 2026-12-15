@@ -72,7 +72,7 @@ class PyCharmTests(unittest.TestCase):
             )
             self.assertIn("실제값", ai.call_args.args[1])
             self.assertIn("기대값", ai.call_args.args[1])
-            self.assertIn("def other(): return 2", result["proposal"])
+            self.assertEqual(result["proposal"], SOURCE.replace("return 1", "return 2"))
 
     def test_ambiguous_and_mismatched(self):
         for log in ["실제값 1", TRACE.replace("prices.py", "wrong.py")]:
