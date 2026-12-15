@@ -47,6 +47,10 @@
     <div id="thread"></div>
     <form id="composer">
       <div id="teamProgress" role="status" hidden><span id="teamStage"></span> <button type="button" id="teamStop">중지</button></div>
+      <details id="pyLogBox"><summary>PyCharm 오류·실행 결과 붙여넣기</summary>
+      <textarea id="pyLog" rows="6" maxlength="64000" spellcheck="false" placeholder="인증정보를 지운 Traceback 또는 실제 출력"></textarea>
+      <small>채팅에 기대한 결과나 수정 요청을 입력하세요. 코드 선택 후 Ctrl+L로 범위를 지정할 수 있습니다.</small>
+      </details>
       <div id="mentions"></div>
       <div id="mentionBox" hidden></div>
       <textarea id="prompt" rows="3" maxlength="4000" placeholder="코드 설명·오류 원인·조회/삭제 SQL · @파일"></textarea>

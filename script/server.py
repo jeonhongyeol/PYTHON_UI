@@ -21,6 +21,7 @@ from app.generation import generate
 from app.layout import explain_projects
 from app.local_model import LocalModel
 from engine.team import eligible
+from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
 from app.site_layout import prepare
 from engine.studio import Studio
@@ -100,7 +101,7 @@ class Workspace:
     def view(self, name):
         from app.project import decode, read_preview
         raw, clipped = read_preview(self.root.resolve(), str(name or ""))
-        return {"path": str(name or ""), "code": decode(raw), "clipped": clipped}
+        return {"path": str(name or ""), "code": decode(raw), "clipped": clipped, "revision":hashlib.sha256(raw).hexdigest()}
 
     def files(self):
         from app.project import list_python
@@ -110,10 +111,12 @@ class Workspace:
         from app.project import grep_text
         return {"hits": grep_text(self.root, query)}
 
-    def save(self, name, code):
-        from app.project import write_file
-        written = write_file(self.root.resolve(), str(name or ""), code)
-        return {"path": str(name or ""), "bytes": written}
+    def save(self, name, code, revision=None):
+        from app.project import write_file, read_preview
+        with self.lock:
+            written = write_file(self.root.resolve(), str(name or ""), code, expected=revision)
+            raw, _ = read_preview(self.root.resolve(), name)
+        return {"path": name, "bytes": written, "revision": hashlib.sha256(raw).hexdigest()}
 
     def diff(self, name, code):
         from app.project import decode, read_preview
@@ -164,9 +167,15 @@ class Workspace:
         if action == "grep":
             return self.grep(body.get("query"))
         if action == "save":
-            return self.save(body.get("path"), body.get("code"))
+            return self.save(body.get("path"), body.get("code"),body.get("revision"))
         if action == "diff":
             return self.diff(body.get("path"), body.get("code") if isinstance(body.get("code"), str) else "")
+        if action=="ask" and body.get("console"):
+            return repair(self.studio,body)
+        if action=="ask" and body.get("focus") and body.get("code") and body.get("auto_roles") is True:
+            parsed=inline_feedback(body.get("question",""))
+            if parsed:
+                return repair(self.studio,{**body,**parsed})
         if action.startswith("engine-"):
             return self.studio.dispatch(action, body)
         if action == "scan":

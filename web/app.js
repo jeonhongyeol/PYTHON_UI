@@ -592,6 +592,7 @@ $("related").onclick=async()=>{
   $("caseResults").textContent=hits.map(h=>h.origin+"\n"+h.excerpt).join("\n\n")||"검색 결과 없음";
 };
 let agentDraft=null;
+let diskRevision=null;
 let agentMessages=[], openPath="", diskText="", editorDirty=false, fileClipped=false, mentions=[], fileIndex=null;
 function lineNumbers(text){
   const count=Math.max(1,(text||"").split("\n").length);
@@ -637,9 +638,10 @@ function closeTab(path){
   }
   drawTabs();
 }
-function setEditor(path, text, clipped){
+function setEditor(path, text, clipped, revision=null){
+  diskRevision=revision;
   openPath=path||"";
-  diskText=text||"";
+  diskText=(text||"").replace(/\r\n?/g,"\n");
   editorDirty=false;
   fileClipped=!!clipped;
   $("codeview").value=diskText;
@@ -702,9 +704,9 @@ function drawThread(){
     }
     if(msg.diff) box.append(diffNode(msg.diff));
     if(msg.proposal&&!msg.applied){
-      const apply=node("button","적용","solid");
+      const apply=node("button",msg.reviewOnly?"편집기에 적용":"적용","solid");
       apply.type="button";
-      apply.onclick=()=>applyChange(msg);
+      apply.onclick=()=>applyChange(msg).catch(error=>notice(error.message));
       box.append(apply);
     }
     return box;
@@ -718,7 +720,7 @@ async function openFile(path, force){
   document.querySelectorAll("#tree .file").forEach(el=>{ if(el.dataset.path===path) el.classList.add("active"); });
   $("codeview").value="읽는 중";
   const data=await api("view",{path});
-  setEditor(path, data.code||"", data.clipped);
+  setEditor(path, data.code||"", data.clipped, data.revision);
   return true;
 }
 function selectedLines(){
@@ -794,9 +796,12 @@ function focusChat(){
 async function saveEditor(){
   if(!openPath||fileClipped) return;
   const code=editorText();
-  await api("save",{path:openPath, code});
+  const path=openPath;
+  const saved=await api("save",{path,code,revision:diskRevision});
+  if(path!==openPath)return;
+  diskRevision=saved.revision;
   diskText=code;
-  editorDirty=false;
+  editorDirty=editorText()!==diskText;
   if(fileIndex&&!fileIndex.includes(openPath)) fileIndex.push(openPath);
   markTab();
   notice("저장했습니다.");
@@ -804,13 +809,15 @@ async function saveEditor(){
 async function applyChange(msg){
   if(msg.target && msg.target!==openPath) await openFile(msg.target);
   if(openPath!==msg.target) return;
+  if(msg.base!==undefined && msg.base!==editorText())return notice("편집 내용이 바뀌었습니다. 수정안을 다시 요청하세요.");
   $("codeview").value=msg.proposal;
   lineNumbers(msg.proposal);
   editorDirty=true;
-  await saveEditor();
+  markTab();
+  if(!msg.reviewOnly)await saveEditor();
   msg.applied=true;
   drawThread();
-  notice("수정안을 적용하고 저장했습니다.");
+  notice(msg.reviewOnly?"편집기에 적용했습니다. Ctrl+S로 저장하세요.":"수정안을 적용하고 저장했습니다.");
 }
 $("codeview").addEventListener("input",()=>{
   editorDirty=editorText()!==diskText;
@@ -989,13 +996,18 @@ $("composer").onsubmit=async e=>{
   e.preventDefault();
   if(!$("teamProgress").hidden)return;
   const question=$("prompt").value.trim();
+  const consoleText=$("pyLog").value.trim();
+  const selection=pendingSelection;
+  const pasted=!!consoleText || /Traceback \(most recent call last\)|File ".+", line \d+|^.*(?:Error|Exception):/m.test(question);
+  if(pasted&&fileClipped)return notice("파일이 일부만 열려 있습니다. 전체 소스를 열어 주세요.");
+  if(consoleText&&(!openPath||fileClipped))return notice("수정할 Python 파일을 먼저 열어 주세요.");
   const typed=[...question.matchAll(/@([^\s@]+\.py)/g)].map(match=>match[1]);
   const files=[...new Set([...mentions, ...typed])].slice(0,3);
-  if(!question&&!files.length) return;
+  if(!question&&!files.length&&!consoleText) return;
   const range=pendingSelection?`${pendingSelection.start}–${pendingSelection.end}행 `:"";
   pendingSelection=null;
   const shown=(files.map(path=>"@"+path).join(" ")+" "+range+question).trim();
-  agentMessages.push({role:"user", text:shown});
+  agentMessages.push({role:"user", text:consoleText?"[PyCharm 로그] "+shown:pasted?"[오류 로그 검토 요청]":shown});
   $("prompt").value="";
   mentions=[];
   drawMentions();
@@ -1003,6 +1015,15 @@ $("composer").onsubmit=async e=>{
   drawThread();
   const payload={auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
   if(openPath&&(files.includes(openPath)||!files.length)) payload.code=editorText();
+  if(pasted){
+    payload.selection=selection;
+    payload.clipped=fileClipped;
+    if(consoleText){
+      payload.console=consoleText;
+      payload.question=question;
+      payload.code=editorText();
+    }
+  }
   let data;
   $("teamProgress").hidden=false;
   $("teamStage").textContent="요청 확인 중";
@@ -1015,8 +1036,10 @@ $("composer").onsubmit=async e=>{
   try{data=await api("ask", payload);}
   catch(error){data={text:error.message};}
   finally{clearInterval(progress);$("teamProgress").hidden=true;}
+  if(data.proposal&&consoleText===$("pyLog").value.trim())$("pyLog").value="";
+  if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  agentMessages.push({role:"bot", text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", applied:false});
+  agentMessages.push({role:"bot", text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted, applied:false});
   drawThread();
 };
 $("paletteForm").onsubmit=event=>{

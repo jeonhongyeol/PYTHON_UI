@@ -121,7 +121,7 @@ def merge(info, item, candidate):
     }
 
 
-def edit(info, symbol, question, snippets, complete):
+def edit(info, symbol, question, snippets, complete, *, allow_rules=True):
     if not question.strip():
         raise ValueError("변경할 내용을 입력하세요.")
     check(question)
@@ -138,7 +138,7 @@ def edit(info, symbol, question, snippets, complete):
     )
     check(segment)
     try:
-        proposed = suggest(segment, question)
+        proposed = suggest(segment, question) if allow_rules else None
     except ValueError:
         proposed = None
     if proposed and proposed != segment:

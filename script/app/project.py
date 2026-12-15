@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import stat
+import tempfile
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -206,7 +207,7 @@ def read_preview(root, name, max_bytes=PREVIEW):
     return raw, clipped
 
 
-def write_file(root, name, text, max_bytes=PREVIEW):
+def write_file(root, name, text, max_bytes=PREVIEW, *, expected=None):
     """Replace an existing source file that already fits in the editor."""
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("저장할 내용을 확인하세요.")
@@ -216,9 +217,28 @@ def write_file(root, name, text, max_bytes=PREVIEW):
     file, info = python_file(root, name)
     if info.st_size > max_bytes:
         raise ValueError("파일 전체가 열려 있지 않아 저장하지 않습니다.")
-    temporary = file.with_name(file.name + ".pynote-tmp")
+    if expected is not None:
+        original, clipped = read_preview(root, name, max_bytes)
+        if clipped or hashlib.sha256(original).hexdigest() != expected:
+            raise ValueError("PyCharm 등에서 원본이 변경됐습니다. 파일을 다시 열고 수정안을 요청하세요.")
+        if b"\r\n" in original:
+            text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+        try:
+            encoding = source_encoding(original)
+            original.decode(encoding)
+        except UnicodeDecodeError:
+            encoding = "cp949"
+        data = text.encode(encoding)
+        if len(data) > max_bytes:
+            raise ValueError("저장은 96KB 이하입니다.")
+    with tempfile.NamedTemporaryFile(dir=file.parent,delete=False) as stream:
+        temporary = Path(stream.name)
     try:
         temporary.write_bytes(data)
+        if expected is not None:
+            raw, clipped = read_preview(root, name, max_bytes)
+            if clipped or hashlib.sha256(raw).hexdigest() != expected:
+                raise ValueError("PyCharm 등에서 원본이 변경됐습니다. 파일을 다시 열고 수정안을 요청하세요.")
         os.replace(temporary, file)
     finally:
         temporary.unlink(missing_ok=True)
