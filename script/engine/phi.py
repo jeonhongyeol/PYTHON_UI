@@ -14,9 +14,38 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from engine.memory_manager import fits, snapshot
 from engine.model_profiles import defaults
-from engine.runtime.profiles import default_threads
 
 GIB = 1024**3
+RESERVE = 4 * GIB
+SOFT_LIMIT = 6 * GIB
+
+
+def pressure(mem):
+    return (mem.get("available") is not None and mem["available"] < RESERVE) or (
+        mem.get("rss") or 0
+    ) >= SOFT_LIMIT
+
+
+def cpu_busy():
+    try:
+        import psutil
+
+        return psutil.cpu_percent(interval=0.25) >= 80
+    except (ImportError, OSError):
+        return False
+
+
+def wait_for_headroom(cancel):
+    for _ in range(12):
+        if cancel.is_set():
+            raise ValueError("처리를 중지했습니다.")
+        if not cpu_busy():
+            return
+        if cancel.wait(1):
+            raise ValueError("처리를 중지했습니다.")
+    raise ValueError(
+        "CPU 사용량이 계속 높아 AI 실행을 보류했습니다. 잠시 후 다시 시도하세요."
+    )
 
 
 class Phi:
@@ -27,12 +56,13 @@ class Phi:
         self.stage = ""
         self.workflow_active = False
         self.context = 4096
-        self.threads = min(2, default_threads())
+        self.threads = 1
         self.ollama = False
         self.lock = threading.Lock()
         self.gate = threading.RLock()
         self.child = None
-        self.idle = 30
+        self.idle = 10
+        self.pressure_stop = False
         self.peak = 0
         self.client = build_opener(ProxyHandler({}))
         self.cancel = threading.Event()
@@ -58,9 +88,13 @@ class Phi:
             self.workflow_active = True
             yield
         finally:
-            self.workflow_active = False
-            self.stage = ""
-            self.gate.release()
+            try:
+                if self.child is not None:
+                    self.close(switching=True)
+            finally:
+                self.workflow_active = False
+                self.stage = ""
+                self.gate.release()
 
     def close(self, *, switching=False):
         with self.lock:
@@ -77,16 +111,15 @@ class Phi:
 
     def watch(self, child):
         while child.poll() is None:
-            time.sleep(1)
+            time.sleep(0.5)
             with self.lock:
                 if child is not self.child:
                     return
                 mem = snapshot()
                 self.peak = max(self.peak, mem["rss"] or 0)
-                if (
-                    self.peak >= 8 * GIB
-                    or mem["reserve_ok"] is False
-                    or (not self.active and time.monotonic() - self.used >= self.idle)
+                self.pressure_stop = pressure(mem)
+                if self.pressure_stop or (
+                    not self.active and time.monotonic() - self.used >= self.idle
                 ):
                     self.cancel.set()
                     child.terminate()
@@ -122,8 +155,8 @@ class Phi:
                 )
             mem = snapshot()
             if (
-                not fits(mem["available"], model.stat().st_size)
-                or (mem["rss"] or 0) + model.stat().st_size > 7 * GIB
+                not fits(mem["available"], model.stat().st_size + GIB)
+                or (mem["rss"] or 0) + model.stat().st_size + GIB > SOFT_LIMIT
             ):
                 raise ValueError("메모리 여유가 부족합니다. 규칙 편집을 사용하세요.")
             with socket.socket() as s:
@@ -132,7 +165,7 @@ class Phi:
             self.key = secrets.token_hex(24)
             self.url = f"http://127.0.0.1:{port}"
             self.used = time.monotonic()
-            self.peak = 0
+            self.pressure_stop = False
             args = [
                 str(binary),
                 "-m",
@@ -147,6 +180,16 @@ class Phi:
                 str(self.context),
                 "-t",
                 str(self.threads),
+                "--threads-batch",
+                "1",
+                "--batch-size",
+                "128",
+                "--ubatch-size",
+                "64",
+                "--poll",
+                "0",
+                "--poll-batch",
+                "0",
                 "-ngl",
                 "0",
                 "-np",
@@ -183,16 +226,17 @@ class Phi:
         )
 
     def ollama_run(self, system, prompt):
-        if not fits(snapshot()["available"], 2491874688):
+        if not fits(snapshot()["available"], 2491874688 + GIB):
             raise ValueError("Ollama 실행을 위한 메모리 여유가 부족합니다.")
         payload = {
             "model": "phi4-mini",
             "stream": False,
-            "keep_alive": "30s",
+            "keep_alive": 0 if prompt else "10s",
             "options": {
                 "num_ctx": self.context,
                 "num_thread": self.threads,
                 "num_gpu": 0,
+                "num_batch": 64,
                 "temperature": 0.15,
                 "num_predict": self.context // 2,
             },
@@ -238,10 +282,19 @@ class Phi:
             if self.current != model:
                 self.close(switching=True)
                 self.current = model
+            stage = self.stage
+            self.stage = "CPU 여유 확인 · " + (stage or self.current)
+            try:
+                wait_for_headroom(self.cancel)
+            finally:
+                self.stage = stage
+            if self.cancel.is_set():
+                raise ValueError("처리를 중지했습니다.")
             if self.ollama:
                 return self.ollama_run(system, prompt)
             self.start()
-            if (snapshot()["rss"] or 0) >= 7.5 * GIB:
+            if pressure(snapshot()):
+                self.close()
                 raise ValueError("앱 메모리 사용량이 높아 추론을 보류합니다.")
             if not prompt:
                 return "준비 완료"
@@ -283,6 +336,10 @@ class Phi:
             return item["message"]["content"]
         except (KeyError, OSError, IndexError) as err:
             self.close()
+            if self.pressure_stop:
+                raise ValueError(
+                    "시스템 메모리 보호를 위해 모델을 내렸습니다. 원본은 유지됩니다."
+                ) from err
             raise ValueError(
                 "모델이 중지됐거나 llama-server 응답을 읽지 못했습니다."
             ) from err

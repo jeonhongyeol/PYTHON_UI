@@ -21,6 +21,7 @@ from app.generation import generate
 from app.layout import explain_projects
 from app.local_model import LocalModel
 from engine.team import eligible
+from engine.preview import monthly_chat
 from app.site_layout import prepare
 from engine.studio import Studio
 from app.chrome_policy import valid_path, chrome_request, preference, example
@@ -192,6 +193,10 @@ class Workspace:
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
             if in_valid and not chrome_request(question) and re.search("입수|수집|크롤|c30|가이드|공통|코드.*(?:작성|생성|만들)", question, re.I) and not re.search("기간|설명|분석|함수찾기", question):
                 question = "VALID " + question
+        if action == "ask" and question and not body.get("mentions") and (body.get("local_model") is True or body.get("auto_roles") is True):
+            monthly = monthly_chat(question)
+            if monthly:
+                return monthly
         if action == "ask" and question and body.get("local_model") is True:
             phi=self.studio.phi
             if phi.ollama or (not self.local.url and phi.available()):

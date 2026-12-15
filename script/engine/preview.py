@@ -8,6 +8,7 @@ from urllib.parse import parse_qsl, urljoin, urlsplit
 from app.safety import public_https
 
 from engine.knowledge import check
+from engine.monthly import month_request, months, period_plan, run_months
 from engine.p1 import arrays, curl
 
 
@@ -113,23 +114,33 @@ def collect(config):
             rows = extract_rows(r.content if config["html"] else r.json(), config)
             if not rows:
                 break
-            digest = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).digest()
-            if digest in seen:
-                print("응답 반복으로 중단합니다. 일부만 수집됐을 수 있습니다.")
+            if config["start"] is None:
+                records = rows
                 break
+            hasher = hashlib.sha256()
+            for row in rows:
+                hasher.update(
+                    json.dumps(row, sort_keys=True, ensure_ascii=False).encode()
+                )
+            digest = hasher.digest()
+            if digest in seen:
+                raise ValueError("페이지 응답 반복. 불완전한 결과는 저장하지 않습니다.")
             seen.add(digest)
             records.extend(rows)
-            if config["start"] is None:
-                break
+            del rows, r
             time.sleep(1)
         else:
-            print("100페이지 상한에 도달했습니다. 일부 수집입니다.")
+            raise ValueError(
+                "100페이지 상한 도달. 페이지 범위 확인 후 다시 실행하세요."
+            )
     if not records:
         raise ValueError("결과가 없습니다. 선택자와 응답을 확인하세요.")
     return transform(records, config)
 
 
-def export(df, fmt):
+def export(df, fmt, path=None):
+    import os
+    import tempfile
     from pathlib import Path
 
     def safe(value):
@@ -140,14 +151,57 @@ def export(df, fmt):
             else value
         )
 
-    df = df.map(safe)
-    df.columns = [safe(x) for x in df.columns]
-    path = Path("result." + fmt)
-    with path.open("xb") as stream:
+    path = Path(path or ("result." + fmt))
+    headers = [safe(x) for x in df.columns]
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        tmp = Path(temp.name)
+    try:
         if fmt == "xlsx":
-            df.to_excel(stream, engine="openpyxl", index=False)
+            import pandas as pd
+            from openpyxl import Workbook
+
+            if len(df) > 1048575:
+                raise ValueError("Excel 행 수 초과. CSV를 사용하세요.")
+            book = Workbook(write_only=True)
+            sheet = book.create_sheet("data")
+            sheet.append(headers)
+            for row in df.itertuples(index=False, name=None):
+                sheet.append(
+                    [
+                        safe(str(x))
+                        if isinstance(x, (list, dict))
+                        else None
+                        if pd.isna(x)
+                        else safe(x)
+                        for x in row
+                    ]
+                )
+            book.save(tmp)
         else:
-            df.to_csv(stream, index=False, encoding="utf-8-sig")
+            import csv
+
+            import pandas as pd
+
+            with tmp.open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(headers)
+                for row in df.itertuples(index=False, name=None):
+                    writer.writerow(
+                        [
+                            safe(str(x))
+                            if isinstance(x, (list, dict))
+                            else ""
+                            if pd.isna(x)
+                            else safe(x)
+                            for x in row
+                        ]
+                    )
+        if os.name == "nt":
+            tmp.rename(path)
+        else:
+            os.link(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def preview(body):
@@ -213,6 +267,7 @@ def preview(body):
         "path": path.split(".") if path and not html else [],
         "columns": [v.strip() for v in body.get("columns", "").split(",") if v.strip()],
     }
+    cfg["monthly"] = period_plan(body, q, cfg)
     if len(set(cfg["columns"])) != len(cfg["columns"]):
         raise ValueError("중복된 열 이름입니다.")
     rows = extract_rows(sample, cfg)
@@ -245,7 +300,15 @@ def preview(body):
     source += "\n\n".join(
         inspect.getsource(fn) for fn in (extract_rows, transform, collect, export)
     )
-    source += '\n\nif __name__ == "__main__":\n    frame, stats = collect(CONFIG)\n    print(stats)\n    export(frame, CONFIG["fmt"])\n'
+    if cfg["monthly"]:
+        source += "\n\n" + "\n\n".join(
+            inspect.getsource(fn) for fn in (months, month_request, run_months)
+        )
+        source += (
+            '\n\nif __name__ == "__main__":\n    run_months(CONFIG, collect, export)\n'
+        )
+    else:
+        source += '\n\nif __name__ == "__main__":\n    frame, stats = collect(CONFIG)\n    print(stats)\n    export(frame, CONFIG["fmt"])\n'
     compile(source, "collect.py", "exec")
     return {
         "code": source,
@@ -254,6 +317,7 @@ def preview(body):
         "plan": {
             k: cfg[k]
             for k in (
+                "monthly",
                 "method",
                 "path",
                 "selector",
@@ -266,4 +330,37 @@ def preview(body):
                 "fmt",
             )
         },
+    }
+
+
+def monthly_chat(question):
+    lines = question.strip().splitlines()
+    if not re.search(r"월별|매월|매달|월마다", question) or not re.search(
+        r"https://", question
+    ):
+        return None
+    requests = [
+        line.strip() for line in lines if line.strip().startswith(("https://", "curl "))
+    ]
+    samples = [line.strip() for line in lines if line.strip().startswith(("{", "["))]
+    if len(requests) != 1 or len(samples) != 1:
+        return {
+            "text": "월별 수집은 업무 코드 → 새 코드에서 주소와 응답 표본을 입력하세요. 채팅에서는 URL, 한 줄 JSON 표본, 기간과 저장 요청을 각각 다른 줄에 입력하세요.",
+            "local": True,
+        }
+    description = " ".join(
+        line for line in lines if line.strip() not in requests + samples
+    )
+    result = preview(
+        {"request": requests[0], "sample": samples[0], "question": description}
+    )
+    plan = result["plan"]
+    if not plan["monthly"]:
+        return None
+    summary = json.dumps(plan, ensure_ascii=False)
+    return {
+        "text": "월별 수집 · 로컬 규칙 사용 · 표본 검증 및 컴파일 완료 · API 호출 전\n"
+        + summary,
+        "example": result["code"],
+        "local": True,
     }

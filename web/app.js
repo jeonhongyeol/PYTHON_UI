@@ -406,7 +406,7 @@ async function engineStatus(){
   await phiStatus();
   const data=await api("engine-status");
   const board=data.models||{profiles:[],backend:"rule",resident:null};
-  $("engineState").textContent=`등록 ${data.implemented.length}개 · 준비 중 ${data.pending.length}개 · 메모리 목표 8 GiB`;
+  $("engineState").textContent=`등록 ${data.implemented.length}개 · 준비 중 ${data.pending.length}개 · 앱 감시 기준 6 GiB · 여유 4 GiB`;
   if(!modelProfiles.length && board.profiles){
     modelProfiles=board.profiles;
     $("modelProfile").replaceChildren(...board.profiles.map(item=>{
@@ -456,7 +456,7 @@ async function showWeights(){
   const memory=resource.available==null?"메모리 측정 불가":`여유 ${Math.round(resource.available/1024/1024)}MiB`;
   const rss=resource.rss==null?"RSS 측정 불가":`앱 RSS ${Math.round(resource.rss/1024/1024)}MiB`;
   const cpu=resource.cpu==null?"CPU 측정 불가":`CPU ${resource.cpu}%`;
-  $("routeResource").textContent=`${resource.progress} · 올라온 모델 ${resource.loaded||"없음"} · ${cpu} · ${memory} · ${rss} · 메모리 목표 8 GiB · 성공 사례는 업무 코드에서 검색하세요.`;
+  $("routeResource").textContent=`${resource.progress} · 올라온 모델 ${resource.loaded||"없음"} · ${cpu} · ${memory} · ${rss} · 앱 감시 기준 6 GiB · 여유 4 GiB · 성공 사례는 업무 코드에서 검색하세요.`;
   $("sitePaths").textContent=`모델 폴더 ${data.model_dir} · 웹 페이지 ${data.web_dir||"이 서버"} · 경량 ${data.light} · 호출 ${API||""}/api/`;
   if(!$("routeModel").options.length){
     $("routeModel").replaceChildren(...data.models.map(item=>{
@@ -505,7 +505,12 @@ $("studioPlan").oninput=()=>{
   $("collectSave").disabled=true;
   $("previewStats").textContent=$("studioOut").textContent="";
 };
+$("monthReset").onclick=()=>{
+  $("monthKey").value=$("monthFrom").value=$("monthTo").value="";
+  $("studioPlan").oninput();
+};
 $("studioDemo").onclick=()=>{
+  $("monthReset").click();
   $("studioPlan").oninput();
   $("req").value="https://example.org/products?page=1";
   $("sampleBody").value=JSON.stringify({items:[{id:1,price:12000},{id:2,price:8000},{id:3,price:16000}]});
@@ -515,7 +520,7 @@ $("studioDemo").onclick=()=>{
 $("studioPlan").onsubmit=async e=>{
   e.preventDefault();
   const seq=++studioRevision, question=$("studioAsk").value;
-  const result=await api("engine-preview",{question,request:$("req").value,sample:$("sampleBody").value,path:$("dataPath").value,columns:$("dataCols").value});
+  const result=await api("engine-preview",{question,month_key:$("monthKey").value,month_from:$("monthFrom").value,month_to:$("monthTo").value,request:$("req").value,sample:$("sampleBody").value,path:$("dataPath").value,columns:$("dataCols").value});
   if(seq!==studioRevision)return;
   $("previewStats").textContent="실제 적용 조건과 표본 결과 (최대 10행)\n"+JSON.stringify([result.plan,result.stats,result.rows],null,2);
   $("studioOut").textContent=result.code;

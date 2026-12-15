@@ -249,6 +249,12 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <label>JSON 또는 HTML 응답 표본<textarea id="sampleBody" rows="5" required></textarea></label>
       <input id="dataPath" placeholder="JSON 목록 경로(data.items) 또는 HTML CSS 선택자">
       <input id="dataCols" placeholder="출력 열을 쉼표로 구분 (생략 시 전체)">
+      <details id="monthlyOptions"><summary>월별 수집 · 모델 없이 Python 생성</summary>
+      <p>YYYYMM 또는 YYYY-MM 값이 있는 URL 또는 JSON POST를 사용하세요. 예시 요청은 “2024년 1월부터 현재까지 월별 CSV 저장”입니다. 결과는 한 달씩 저장하고 기존 파일은 건너뜁니다.</p>
+      <input id="monthKey" placeholder="월 파라미터 이름 (후보가 하나면 자동)">
+      <div class="row"><label>시작월<input id="monthFrom" type="month"></label>
+      <label>종료월<input id="monthTo" type="month"></label>
+      <button type="button" id="monthReset">월 설정 지우기</button></div></details>
       <textarea id="studioAsk" rows="2" maxlength="500" required placeholder="가격 1만원 이상 내림차순 엑셀 저장"></textarea>
       <div class="row"><button class="solid">표본으로 미리보기</button><button type="button" id="studioDemo">예제 채우기</button>
       <button type="button" id="collectSave" disabled>collect.py 저장</button></div>

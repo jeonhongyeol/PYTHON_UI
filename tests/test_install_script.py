@@ -73,5 +73,5 @@ class PhiDeliveryTests(unittest.TestCase):
             for call in post.call_args_list:
                 payload = json.loads(call.args[0].data)
                 self.assertEqual(payload["model"], "phi4-mini")
-                self.assertEqual(payload["keep_alive"], "30s")
-                self.assertLessEqual(payload["options"]["num_thread"], 2)
+                self.assertEqual(payload["keep_alive"], 0)
+                self.assertEqual(payload["options"]["num_thread"], 1)

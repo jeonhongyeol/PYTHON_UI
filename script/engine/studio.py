@@ -103,7 +103,7 @@ class Studio:
             if body.get("stop"):
                 self.phi.close()
                 return {
-                    "status": "응답 취소 · Ollama는 30초 유휴 후 해제"
+                    "status": "응답 취소 · Ollama 추론 완료 후 해제"
                     if self.phi.ollama
                     else "중지"
                 }

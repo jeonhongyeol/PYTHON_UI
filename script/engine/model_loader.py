@@ -13,6 +13,8 @@ class Loader:
         self.directory.mkdir(parents=True, exist_ok=True)
         self.transport = transport or UrllibTransport(allow_loopback)
         self.jobs = {}
+        self.verified = {}
+        self.hash_lock = threading.Lock()
         self.cancel = set()
         self.lock = threading.Lock()
 
@@ -21,13 +23,28 @@ class Loader:
                 "sha256": row["sha256"], "bytes": row["bytes"], "official": row["official"], "llama": row["llama"],
                 "binary_found": llama_found, "url": row["url"]}
 
+    def verified_file(self,path,row):
+        # Avoid re-reading gigabytes on each UI poll. Invalidate on replacement or write.
+        with self.hash_lock:
+            try:
+                info=path.stat()
+                if info.st_size!=row["bytes"]:return False
+                key=(info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+                entry=self.verified.get(path)
+                if not entry or entry[0]!=key:
+                    entry=(key,_hash(path))
+                    self.verified[path]=entry
+                return entry[1]==row["sha256"]
+            except FileNotFoundError:
+                return False
+
     def status(self, row):
         final = self.directory / row["filename"]
         partial = self.directory / (row["filename"] + ".partial")
         job = self.jobs.get(row["id"], {})
         if job.get("state") in {"중단", "받는 중", "실패"}:
             state = job["state"]
-        elif final.is_file() and _hash(final) == row["sha256"] and final.stat().st_size == row["bytes"]:
+        elif self.verified_file(final,row):
             state = "설치됨"
         elif partial.is_file():
             state = "부분"

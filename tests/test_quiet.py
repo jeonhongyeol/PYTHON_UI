@@ -1,0 +1,132 @@
+import hashlib
+import sys
+import tempfile
+import unittest
+from contextlib import chdir
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+from engine.model_loader import Loader
+from engine.phi import GIB, Phi, pressure, wait_for_headroom
+from engine.preview import preview
+from server import Workspace
+
+
+class QuietTests(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(chdir(self.base))
+        self.body = {
+            "question": "2023년 12월부터 2024년 2월까지 월별 CSV 저장",
+            "request": "https://example.org/data?ym=202301&area=01",
+            "sample": '[{"id":1}]',
+        }
+
+    def script(self, **kw):
+        scope = {"__name__": "fixture"}
+        exec(preview({**self.body, **kw})["code"], scope)  # noqa: S102 - test template only
+        return scope
+
+    def test_months_csv(self):
+        s = self.script()
+        Path("result_202401.csv").write_text("keep")
+        with patch("requests.Session.request") as req, patch("time.sleep"):
+            req.return_value.is_redirect = False
+            req.return_value.json.return_value = [{"id": "=SUM(1)"}]
+            s["run_months"](s["CONFIG"], s["collect"], s["export"])
+            self.assertEqual(
+                [dict(c.kwargs["params"])["ym"] for c in req.call_args_list],
+                ["202312", "202402"],
+            )
+        self.assertEqual(Path("result_202401.csv").read_text(), "keep")
+        self.assertIn(
+            "'=SUM", Path("result_202402.csv").read_text(encoding="utf-8-sig")
+        )
+
+    def test_post_excel(self):
+        from openpyxl import load_workbook
+
+        s = self.script(
+            request="""curl https://example.org/items --data-raw '{"ym":202312}'""",
+            question="2024-01 ~ 2024-02 매달 엑셀",
+        )
+        conf = s["month_request"](s["CONFIG"], "202402")
+        self.assertEqual(conf["payload"], {"ym": 202402})
+        self.assertEqual(s["CONFIG"]["payload"], {"ym": 202312})
+        df, _ = s["transform"]([{"id": 1}], conf)
+        s["export"](df, "xlsx")
+        book = load_workbook("result.xlsx")
+        self.assertEqual(book.active["A2"].value, 1)
+        book.close()
+
+    def test_ambiguous_period_fails(self):
+        for kw in (
+            {"request": "https://example.org/data?m=202401&b=202402"},
+            {"question": "월별 저장"},
+            {"question": "2024-11~2024-01 월별 저장"},
+            {"question": "2024-13~2025-01 월별 저장"},
+        ):
+            with self.assertRaises(ValueError):
+                self.script(**kw)
+
+    def test_repeated_page_fails_closed(self):
+        s = self.script(
+            request="https://example.org/data?ym=202301&page=1",
+            question=self.body["question"] + " 전체 페이지",
+        )
+        with patch("requests.Session.request") as req, patch("time.sleep"):
+            req.return_value.is_redirect = False
+            req.return_value.json.return_value = [{"id": 1}]
+            with self.assertRaisesRegex(ValueError, "반복"):
+                s["run_months"](s["CONFIG"], s["collect"], s["export"])
+        self.assertFalse(list(self.base.glob("*.csv")))
+
+    def test_chat_no_model(self):
+        root = self.base / "source"
+        root.mkdir()
+        w = Workspace(root, self.base / "db", self.base / "out")
+        with patch.object(w.studio.phi, "run") as run:
+            text = "\n".join(self.body.values())
+            answer = w.handle("ask", {"question": text, "auto_roles": True})
+            self.assertIn("run_months", answer["example"])
+            run.assert_not_called()
+
+    def test_memory_margin(self):
+        self.assertTrue(pressure({"available": 3 * GIB}))
+        self.assertTrue(pressure({"rss": 6 * GIB}))
+        self.assertFalse(pressure({"available": 5 * GIB, "rss": 3 * GIB}))
+
+    def test_cpu_backoff(self):
+        cancel = Mock()
+        cancel.is_set.return_value = cancel.wait.return_value = False
+        with patch("engine.phi.cpu_busy", side_effect=[True, False]):
+            wait_for_headroom(cancel)
+            cancel.wait.assert_called_once_with(1)
+        with (
+            patch("engine.phi.cpu_busy", return_value=True),
+            self.assertRaisesRegex(ValueError, "CPU"),
+        ):
+            wait_for_headroom(cancel)
+
+    def test_release_workflow(self):
+        engine = Phi(self.base)
+        child = Mock()
+        child.poll.return_value = None
+        with engine.workflow():
+            engine.child = child
+        child.terminate.assert_called_once()
+        child.wait.assert_called_once()
+        self.assertIsNone(engine.child)
+
+    def test_hash_cache(self):
+        loader = Loader(self.base)
+        path = self.base / "data"
+        path.write_bytes(b"abc")
+        row = {"sha256": hashlib.sha256(b"abc").hexdigest(), "bytes": 3}
+        with patch("engine.model_loader._hash", return_value=row["sha256"]) as read:
+            for _ in range(3):
+                self.assertTrue(loader.verified_file(path, row))
+            read.assert_called_once()
+        path.write_bytes(b"bad")
+        self.assertFalse(loader.verified_file(path, row))
