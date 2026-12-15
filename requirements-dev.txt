@@ -1,0 +1,4 @@
+# Windows local web editor. Target machine dependencies stay in requirements.txt.
+beautifulsoup4>=4.12,<5
+psutil
+ruff

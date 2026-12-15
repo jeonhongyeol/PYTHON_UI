@@ -156,46 +156,26 @@ def export(df, fmt, path=None):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
         tmp = Path(temp.name)
     try:
-        if fmt == "xlsx":
-            import pandas as pd
-            from openpyxl import Workbook
+        import pandas as pd
+        from openpyxl import Workbook
 
-            if len(df) > 1048575:
-                raise ValueError("Excel 행 수 초과. CSV를 사용하세요.")
-            book = Workbook(write_only=True)
-            sheet = book.create_sheet("data")
-            sheet.append(headers)
-            for row in df.itertuples(index=False, name=None):
-                sheet.append(
-                    [
-                        safe(str(x))
-                        if isinstance(x, (list, dict))
-                        else None
-                        if pd.isna(x)
-                        else safe(x)
-                        for x in row
-                    ]
-                )
-            book.save(tmp)
-        else:
-            import csv
-
-            import pandas as pd
-
-            with tmp.open("w", encoding="utf-8-sig", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(headers)
-                for row in df.itertuples(index=False, name=None):
-                    writer.writerow(
-                        [
-                            safe(str(x))
-                            if isinstance(x, (list, dict))
-                            else ""
-                            if pd.isna(x)
-                            else safe(x)
-                            for x in row
-                        ]
-                    )
+        if len(df) > 1048575:
+            raise ValueError("Excel 행 수 초과. CSV를 사용하세요.")
+        book = Workbook(write_only=True)
+        sheet = book.create_sheet("data")
+        sheet.append(headers)
+        for row in df.itertuples(index=False, name=None):
+            sheet.append(
+                [
+                    safe(str(x))
+                    if isinstance(x, (list, dict))
+                    else None
+                    if pd.isna(x)
+                    else safe(x)
+                    for x in row
+                ]
+            )
+        book.save(tmp)
         if os.name == "nt":
             tmp.rename(path)
         else:
@@ -204,7 +184,47 @@ def export(df, fmt, path=None):
         tmp.unlink(missing_ok=True)
 
 
-def preview(body):
+def export_csv(df, fmt, path=None):
+    import csv
+    import os
+    import tempfile
+    from pathlib import Path
+
+    import pandas as pd
+
+    def cell(x):
+        if isinstance(x, (list, dict)):
+            x = str(x)
+        if pd.isna(x):
+            return ""
+        if isinstance(x, str) and x.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + x
+        return x
+
+    path = Path(path or "result.csv")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+    try:
+        with tmp.open("w", encoding="utf-8-sig", newline="") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(map(cell, df.columns))
+            for row in df.itertuples(index=False, name=None):
+                writer.writerow(map(cell, row))
+        if os.name == "nt":
+            tmp.rename(path)
+        else:
+            os.link(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def iter_months(config):
+    for month in months(config["monthly"]):
+        frame, stats = collect(month_request(config, month))
+        yield month, frame, stats
+
+
+def preview(body, *, source_only=False):
     q = body.get("question", "").strip()
     text = body["sample"].strip()
     raw = body.get("request", "").strip()
@@ -284,35 +304,69 @@ def preview(body):
     order = re.search("오름차순|내림차순", compact)
     if re.search("이상|이하|미만|초과|정렬", compact) and not (match or order):
         raise ValueError("가격 조건과 정렬 방향을 확인하세요.")
+    fmt = None
+    if not re.search(r"저장(?:은|을)?(?:없이|하지|안|금지)|파일없이|미저장", compact):
+        if re.search("엑셀|xlsx|excel", q, re.IGNORECASE):
+            fmt = "xlsx"
+        elif re.search("csv|저장|파일로", q, re.IGNORECASE):
+            fmt = "csv"
     cfg.update(
         condition=condition,
         price="price" if "price" in rows[0] else "가격",
         unique=("id" if "id" in rows[0] else "상품번호") if "중복" in q else "",
         order=order[0] if order else "",
-        fmt="csv" if "csv" in q.lower() else "xlsx",
+        fmt=fmt,
     )
-    frame, stats = transform(rows, cfg)
+    if source_only:
+        from engine.records import flatten
+
+        keys = set()
+        for row in rows:
+            keys.update(flatten(row))
+        required = set(cfg["columns"])
+        if condition or order:
+            required.add(cfg["price"])
+        if cfg["unique"]:
+            required.add(cfg["unique"])
+        if required - keys:
+            raise ValueError("표본에 없는 열: " + ", ".join(sorted(required - keys)))
+        stats = {
+            "표본 행 수": len(rows),
+            "검사": "표본 구조와 Python 컴파일 · 실행하지 않음",
+        }
+        shown = []
+    else:
+        frame, stats = transform(rows, cfg)
+        shown = json.loads(frame.head(10).to_json(orient="records"))
     source = (
         "import json\nfrom urllib.parse import urljoin\n\nCONFIG = "
         + repr(cfg)
         + "\n\n"
     )
-    source += "\n\n".join(
-        inspect.getsource(fn) for fn in (extract_rows, transform, collect, export)
-    )
+    functions = [extract_rows, transform, collect]
+    if fmt == "csv":
+        functions.append(export_csv)
+    elif fmt == "xlsx":
+        functions.append(export)
     if cfg["monthly"]:
-        source += "\n\n" + "\n\n".join(
-            inspect.getsource(fn) for fn in (months, month_request, run_months)
-        )
+        functions.extend((months, month_request, run_months if fmt else iter_months))
+    source += "\n\n".join(inspect.getsource(fn) for fn in functions)
+    if fmt == "csv":
+        source += "\n\nexport = export_csv\n"
+    if cfg["monthly"] and fmt:
         source += (
             '\n\nif __name__ == "__main__":\n    run_months(CONFIG, collect, export)\n'
         )
+    elif cfg["monthly"]:
+        source += '\n\nif __name__ == "__main__":\n    for month, frame, stats in iter_months(CONFIG):\n        print(month, stats)\n'
     else:
-        source += '\n\nif __name__ == "__main__":\n    frame, stats = collect(CONFIG)\n    print(stats)\n    export(frame, CONFIG["fmt"])\n'
+        source += '\n\nif __name__ == "__main__":\n    frame, stats = collect(CONFIG)\n    print(stats)\n'
+        if fmt:
+            source += '    export(frame, CONFIG["fmt"])\n'
     compile(source, "collect.py", "exec")
     return {
         "code": source,
-        "rows": json.loads(frame.head(10).to_json(orient="records")),
+        "rows": shown,
         "stats": stats,
         "plan": {
             k: cfg[k]
@@ -352,14 +406,15 @@ def monthly_chat(question):
         line for line in lines if line.strip() not in requests + samples
     )
     result = preview(
-        {"request": requests[0], "sample": samples[0], "question": description}
+        {"request": requests[0], "sample": samples[0], "question": description},
+        source_only=True,
     )
     plan = result["plan"]
     if not plan["monthly"]:
         return None
     summary = json.dumps(plan, ensure_ascii=False)
     return {
-        "text": "월별 수집 · 로컬 규칙 사용 · 표본 검증 및 컴파일 완료 · API 호출 전\n"
+        "text": "월별 수집 · 로컬 규칙 사용 · 표본 구조 및 컴파일 검사 · 실행하지 않음\n"
         + summary,
         "example": result["code"],
         "local": True,

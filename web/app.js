@@ -473,7 +473,7 @@ async function showWeights(){
   if(data.models.some(item=>item.install.state==="받는 중")) setTimeout(showWeights, 1000);
 }
 $("routePick").onclick=async()=>{
-  const result=await api("engine-route",{question:$("studioAsk").value||"상품번호 기준 중복을 제거하고 가격 1만원 이상인 상품을 가격 내림차순으로 엑셀 저장",code:$("studioCode").value,mode:$("routeMode").value,manual:$("routeModel").value,keep:true});
+  const result=await api("engine-route",{question:$("studioAsk").value||"상품번호 기준 중복을 제거하고 가격 1만원 이상인 상품을 가격 내림차순으로 정렬",code:$("studioCode").value,mode:$("routeMode").value,manual:$("routeModel").value,keep:true});
   $("routeReason").textContent=`${result.choice} · ${result.reasons.join(" ")}`;
 };
 $("routeRelease").onclick=async()=>{await api("engine-release"); await showWeights();};
@@ -515,14 +515,14 @@ $("studioDemo").onclick=()=>{
   $("req").value="https://example.org/products?page=1";
   $("sampleBody").value=JSON.stringify({items:[{id:1,price:12000},{id:2,price:8000},{id:3,price:16000}]});
   $("dataPath").value=$("dataCols").value="";
-  $("studioAsk").value="가격 1만원 이상 내림차순 엑셀 저장";
+  $("studioAsk").value="가격 1만원 이상 내림차순 정렬";
 };
 $("studioPlan").onsubmit=async e=>{
   e.preventDefault();
   const seq=++studioRevision, question=$("studioAsk").value;
-  const result=await api("engine-preview",{question,month_key:$("monthKey").value,month_from:$("monthFrom").value,month_to:$("monthTo").value,request:$("req").value,sample:$("sampleBody").value,path:$("dataPath").value,columns:$("dataCols").value});
+  const result=await api("engine-source",{question,month_key:$("monthKey").value,month_from:$("monthFrom").value,month_to:$("monthTo").value,request:$("req").value,sample:$("sampleBody").value,path:$("dataPath").value,columns:$("dataCols").value});
   if(seq!==studioRevision)return;
-  $("previewStats").textContent="실제 적용 조건과 표본 결과 (최대 10행)\n"+JSON.stringify([result.plan,result.stats,result.rows],null,2);
+  $("previewStats").textContent="생성 코드의 처리 조건과 정적 검사\n"+JSON.stringify([result.plan,result.stats],null,2);
   $("studioOut").textContent=result.code;
   $("collectSave").disabled=false;
   $("caseName").value=question;

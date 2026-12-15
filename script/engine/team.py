@@ -184,7 +184,7 @@ class Team:
             return {"text": text, "trace": self.trace, "local": True}
         for attempt in range(2):
             result = self.complete(
-                "독립 실행 가능한 Python 소스만 출력한다. 설명과 마크다운 생략. 필수 import를 포함한다."
+                "다른 PC에서 실행할 Python 소스만 출력한다. 명시적으로 요청한 경우에만 파일 저장 코드를 포함한다. Excel은 요청한 경우에만 사용한다. 설명과 마크다운 생략. 필수 import를 포함한다."
                 + instruction(q),
                 json.dumps(data, ensure_ascii=False),
             )

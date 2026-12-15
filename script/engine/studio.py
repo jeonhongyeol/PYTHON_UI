@@ -91,6 +91,8 @@ class Studio:
                 "ram": snapshot(),
                 "fts": self.knowledge.fts,
             }
+        if action == "engine-source":
+            return preview(body, source_only=True)
         if action == "engine-preview":
             return preview(body)
         if action == "engine-feedback":
