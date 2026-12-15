@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+*.spec
+build/
+dist/
+craweld/
+
+*.db*
+*.gguf
+runtime/
+.env*
+*.log
+script/profile/
+source/
+*.part
+runtime.zip
