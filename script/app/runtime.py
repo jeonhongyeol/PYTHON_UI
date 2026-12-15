@@ -33,7 +33,9 @@ def program_bytes(home):
 
 def check_python():
     ok = sys.version_info >= (3, 10)
-    return {"name": "python", "ok": ok, "detail": f"{sys.version_info.major}.{sys.version_info.minor} · 표준 라이브러리만 사용"}
+    environment = "Conda" if (Path(sys.prefix) / "conda-meta").is_dir() else "Python"
+    bits = 64 if sys.maxsize > 2**32 else 32
+    return {"name": "python", "ok": ok, "detail": f"{environment} {sys.version.split()[0]} · {bits}비트"}
 
 
 def check_web(web_dir):

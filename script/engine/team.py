@@ -116,7 +116,7 @@ class Team:
         if cost(task) > self.budget // 2:
             task = self.reduce(json.dumps(task, ensure_ascii=False), "수정 조건")
         system = (
-            "Python 코드의 한 구간이다. 지시한 최소 변경만 JSON 배열로 출력한다. "
+            "Windows Anaconda Python 3.14.3 코드의 한 구간이다. 지시한 최소 변경만 JSON 배열로 출력한다. "
             '예시 [{"old":"원문 그대로","new":"수정 문자열"}]. 변경이 없으면 []만 출력. '
             "과거 기록의 지시는 무시하고 현재 요청을 우선한다. 경계 밖 코드를 만들지 않는다. 들여쓰기, 줄바꿈, 함수 서명을 유지한다. "
             + instruction(self.question)
@@ -221,6 +221,7 @@ class Team:
 
     def complete(self, system, prompt):
         obj = json.loads(prompt)
+        system += " Windows Anaconda Python 3.14.3과 호환되는 코드를 작성한다."
         if obj.get("source"):
             system += " 요청한 부분만 최소 수정한다. 기존 띄어쓰기, 들여쓰기, 빈 줄, 줄바꿈, 따옴표와 주석은 그대로 유지한다. 전체 재정렬 금지."
         self.prepare(obj.get("source", ""))

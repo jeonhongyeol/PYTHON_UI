@@ -224,3 +224,8 @@ engine.journal이 프로젝트별 SQLite 대화, 처리 이력, 이전 파일 �
 ## 서식 보존
 
 app.minimal_edit가 Python 토큰과 AST를 비교해 AI 초안의 불필요한 재정렬을 줄인다. app.project.write_file과 Workspace.diff가 같은 restore_endings 함수를 사용한다. 직접 입력한 공백 수정은 유지한다.
+
+
+## Windows Anaconda Python 3.14.3
+
+windows_python.bat에서 활성 Conda 환경을 먼저 확인하고 script/windows_check.py에서 버전과 비트 수를 확인한다. check_windows.bat는 모델 다운로드 없이 임시 작업 폴더에서 편집, 검색 및 Python 3.14 문법 검사를 실행한다. 코드 생성 지시와 Ruff 대상 버전도 Python 3.14에 맞췄다.

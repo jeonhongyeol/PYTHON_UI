@@ -2,11 +2,27 @@
 
 ## Windows 1인용 업무 코드 스튜디오
 
-개발 PC에서는 소스 작성·수정과 정적 검사를 합니다. 기본 설치는 requirements-dev.txt만 사용합니다. 이미 설치된 패키지는 삭제하지 않습니다. 실제 수집용 PC에는 생성된 코드의 import에 맞게 requests, pandas 등 의존성을 설치하세요. 기존 데스크톱 도구, 전체 테스트 및 실행용 모듈을 쓰는 경우 requirements.txt를 사용합니다.
+개발 PC에서는 소스 작성·수정과 정적 검사를 합니다. 기본 설치는 requirements-dev.txt만 사용합니다. 활성 Conda 환경에 pip로 필요한 패키지를 설치하며 버전 조건에 따라 기존 패키지가 갱신될 수 있습니다. 실제 수집용 PC에는 생성된 코드의 import에 맞게 requests, pandas 등 의존성을 설치하세요. 기존 데스크톱 도구, 전체 테스트 및 실행용 모듈을 쓰는 경우 requirements.txt를 사용합니다.
 
 새 API 코드 생성기는 파일 저장을 지정하지 않으면 DataFrame과 통계를 반환합니다. 월별 작업은 iter_months로 순회합니다. 저장을 지시하면 기본 CSV이고 Excel은 명시한 경우에만 생성합니다. 생성기의 파일 출력은 해당 소스를 다른 PC에서 실행할 때 적용됩니다. 승인한 소스 사본과 로컬 색인·버전 DB는 개발 PC에 저장됩니다.
 
-1. Windows x64에 Python 3.12와 Python Launcher를 설치합니다. 프로젝트 폴더에서 `install_windows.bat`를 실행합니다. 첫 설치에는 인터넷이 필요합니다. 가상환경, 의존성, llama.cpp CPU 런타임, LFM3 1.7B, Granite 4.2 3B, Phi-4-mini 3.8B의 Q4_K_M GGUF를 준비합니다. 새로 내려받은 런타임과 모델의 SHA256을 공급처 값과 대조합니다.
+### Windows Anaconda Python 3.14.3
+
+Anaconda Prompt에서 기존 Python 3.14.3 64비트 환경을 활성화한 뒤 프로젝트 폴더로 이동합니다. 이미 환경이 활성화되어 있으면 그대로 사용하세요. 아래 경로는 예시입니다.
+
+```bat
+cd /d D:\das\PYTHON_AI
+python --version
+install_windows.bat
+check_windows.bat
+start_windows.bat
+```
+
+다음부터는 같은 환경을 활성화하고 `start_windows.bat`만 실행합니다. 기존 Ollama 모드는 설치와 실행 명령 끝에 `ollama`를 붙입니다. `check_windows.bat`는 다운로드 없이 Python 실행 경로, SQLite, HTML 파서, Ruff, 임시 파일 편집과 DB 검색을 확인합니다. 이 검사는 모델을 불러오지 않습니다.
+
+설치·진단·실행·빌드는 활성 환경의 `%CONDA_PREFIX%\python.exe`를 우선합니다. Python 3.14.3과 이후 3.14 패치 버전의 64비트를 허용합니다. 다른 버전이 활성화되어 있으면 해당 환경을 변경하기 전에 중단합니다. Conda를 사용하지 않는 일반 Python 설치는 별도 `.venv314`를 만듭니다. 이전 `.venv`는 그대로 둡니다.
+
+1. 처음 한 번 `install_windows.bat`를 실행합니다. 첫 설치에는 인터넷이 필요합니다. 가상환경, 의존성, llama.cpp CPU 런타임, LFM3 1.7B, Granite 4.2 3B, Phi-4-mini 3.8B의 Q4_K_M GGUF를 준비합니다. 새로 내려받은 런타임과 모델의 SHA256을 공급처 값과 대조합니다.
 2. `start_windows.bat`를 실행하고 브라우저에서 **업무 코드**를 누릅니다. 기본 주소는 http://127.0.0.1:8731 입니다. 모델을 미리 띄우지 않습니다. 설치 후 표본 분석과 코드 수정은 오프라인으로 가능합니다. 실제 대상 사이트에 접속하려면 별도 네트워크가 필요합니다.
 3. **새 코드 → 예제 채우기 → Python 코드 작성**을 선택합니다. HTTPS 주소 또는 F12의 Copy as cURL (bash), 인증 정보를 제거한 JSON·HTML 표본, 선택자와 조건을 입력합니다. 표본 구조와 소스 문법만 검사합니다. 표본은 200KB 이내이며 화면에서 생성 코드를 실행하지 않습니다. 조건과 소스를 검토한 뒤 collect.py를 내려받아 별도 실행 환경으로 옮깁니다.
 4. **기존 코드 수정**에서 UTF-8 파일을 열고 범위를 고릅니다. 예를 들어 함수 안에 total 변수가 있으면 ‘변수 total을 amount로 변경’을 입력합니다. 규칙을 먼저 적용하고 필요한 경우 아래 역할 분담을 적용합니다. 차이를 검토한 뒤 사본을 받습니다. 이 화면은 원본 파일을 덮어쓰지 않습니다. 일반 편집기의 직접 저장은 별도 기능입니다.
@@ -136,16 +152,16 @@ Selenium과 공개 GET API 수집에 특화된 한국어 PySide6 앱입니다. �
 
 ## Windows 10/11에서 시작하기
 
-1. 압축을 풀고 [Python 3.12 64비트](https://www.python.org/downloads/windows/)와 Python Launcher를 설치하세요. 명령 프롬프트에서 `py -3.12 --version`으로 확인합니다.
-2. 프로젝트 폴더의 `build_windows.bat`를 더블클릭합니다. 최초 설치·빌드에는 인터넷이 필요합니다. 가상환경에 의존성을 설치하고 테스트, PyInstaller 패키징, 패키지 자체 검사를 실행합니다. 재빌드하면 기존 `dist\PyNote` 폴더가 교체되므로 개인 파일은 다른 곳에 두세요.
+1. Anaconda Prompt에서 Python 3.14.3 64비트 환경을 활성화하고 `python --version`으로 확인하세요.
+2. 같은 창의 프로젝트 폴더에서 `build_windows.bat`를 실행합니다. 최초 설치·빌드에는 인터넷이 필요합니다. 가상환경에 의존성을 설치하고 테스트, PyInstaller 패키징, 패키지 자체 검사를 실행합니다. 재빌드하면 기존 `dist\PyNote` 폴더가 교체되므로 개인 파일은 다른 곳에 두세요.
 3. `Ready` 메시지가 나오면 `dist\PyNote\PyNote.exe`를 실행하세요. 바탕 화면에 바로 가기를 만들 수 있습니다. 다른 PC로 옮길 때는 `PyNote` 폴더 전체를 복사하세요. 서명되지 않은 로컬 빌드입니다.
 
 빌드 없이 실행하려면 프로젝트 폴더에서 다음 명령을 실행하세요.
 
 ```bat
-py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python -m app.main
+python -m pip install -r requirements.txt
+set "PYTHONPATH=script"
+python -X utf8 -m app.main
 ```
 
 ## 내 코드 학습 · 폴더 분석
@@ -205,7 +221,7 @@ py -3.12 -m venv .venv
 
 ## 개발 및 검증
 
-Python 3.12 가상환경에서 `python -m pip install -r requirements.txt` 후:
+Python 3.14.3 Conda 환경에서 `python -m pip install -r requirements.txt` 후:
 
 ```sh
 python -m app.main

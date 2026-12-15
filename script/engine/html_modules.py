@@ -5,17 +5,18 @@ from collections import Counter
 from io import StringIO
 from urllib.parse import urljoin
 
-from bs4 import BeautifulSoup
-from soupsieve import escape
-
 
 def parse(data):
+    from bs4 import BeautifulSoup
+
     if not isinstance(data, (str, bytes)):
         raise TypeError("HTML 문자열을 입력하세요.")
     return BeautifulSoup(data, "html.parser")
 
 
 def selector(tag):
+    from soupsieve import escape
+
     if tag.get("id"):
         return "#" + escape(tag["id"])
     return tag.name + "".join("." + escape(c) for c in tag.get("class", []))

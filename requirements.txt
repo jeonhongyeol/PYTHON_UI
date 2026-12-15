@@ -1,5 +1,5 @@
-PySide6-Essentials>=6.8,<7
-pandas>=2.2,<4
+PySide6-Essentials>=6.10,<7
+pandas>=2.3.3,<4
 beautifulsoup4>=4.12,<5
 requests>=2.32,<3
 openpyxl>=3.1.5
@@ -10,4 +10,4 @@ Pillow
 webdriver-manager
 tqdm
 psutil
-ruff
+ruff>=0.14.0

@@ -1,4 +1,5 @@
 .venv/
+.venv314/
 __pycache__/
 *.pyc
 *.spec

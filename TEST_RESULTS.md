@@ -88,3 +88,10 @@ Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 190개 통과(36.3
 Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 195개 통과(37.156초). UTF-8, BOM, CP949, 혼합 개행, 탭, 빈 줄, 후행 공백, 마지막 개행 유무, 메서드와 문자열 변경을 검사했다. 기존 PyCharm 결과 검사도 원래 두 줄 함수의 서식을 요구하도록 변경했다.
 
 별도 임시 Git 저장소에서 1,008줄의 UTF-8 BOM 혼합 개행 파일을 열고 모의 모델이 한 줄로 반환한 함수를 반영해 저장했다. git diff --numstat 결과는 1줄 삭제와 1줄 추가였고 git diff -U0에서 1006번째 줄만 표시됐다. 변경할 문자열 외 모든 바이트가 일치했다. Windows와 실제 모델은 미검증이다.
+
+## Windows Anaconda 대상 Python 3.14.3
+
+- Linux x64 CPython 3.14.3, SQLite 3.50.4에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1로 전체 unittest 198개 통과(36.403초). Python 3.14 템플릿 문자열 편집 및 정적 검사, 배치 파일 선택 순서와 버전 검사 포함.
+- 첫 실행에서 표준 라이브러리만 사용하는 --scan-only 테스트가 bs4 import로 실패했다. HTML 모듈의 import 시점 수정 후 python -S 색인을 포함해 재검사했다.
+- requirements-dev.txt만 설치한 별도 CPython 3.14.3 환경과 전체 의존성 환경에서 script/windows_check.py --smoke 통과. 임시 파일 CRLF 보존, SQLite FTS5, 한글 HTML, psutil, Ruff py314를 확인했다.
+- uv pip compile로 Python 3.14.3, x86_64-pc-windows-msvc, --only-binary :all: 조건에서 두 requirements와 PyInstaller 6.22.3의 패키지 44개를 해석했다. Windows Anaconda의 실제 배치 실행과 EXE 빌드, 실모델 추론은 미검증이다.

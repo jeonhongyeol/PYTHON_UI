@@ -133,10 +133,9 @@ def anti(df, right, key):
 
 
 def diff(df, right, key):
-    a, b = (
-        df.set_index(key, verify_integrity=True),
-        right.set_index(key, verify_integrity=True),
-    )
+    a, b = df.set_index(key), right.set_index(key)
+    if not a.index.is_unique or not b.index.is_unique:
+        raise ValueError("행 인덱스 중복")
     shared = a.index.intersection(b.index)
     return a.loc[shared].compare(b.loc[shared])
 
