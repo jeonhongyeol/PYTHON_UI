@@ -206,3 +206,8 @@ P1 20개와 P2 180개가 모두 engine.registry.run에 등록되어 있다. 아�
 |TXT-13|P2|월별 기간 키 생성|`(date)`|engine.records|
 |TXT-14|P2|시작일부터 종료일까지 날짜 생성|`(start, end)`|engine.records|
 |TXT-15|P2|경과 시간 계산|`(start, end)`|engine.records|
+
+
+## 긴 질문과 코드 수정
+
+engine.long_input은 문자 위치, SHA-256, 인접 구간 순서를 검사하고 중간 요약을 단계별로 합친다. Team은 긴 코드의 변경 전 문자열이 해당 구간에서 유일한지 확인한다. 겹치는 수정은 폐기하며 완성된 소스를 정적 검사한다. 사용자 코드를 실행하지 않는다.

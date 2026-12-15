@@ -20,15 +20,10 @@ def repair(studio, body):
     target = body.get("focus") or ""
     if not target.lower().endswith(".py") or not code.strip() or body.get("clipped"):
         raise ValueError("수정할 Python 파일 전체를 먼저 열어 주세요.")
-    raw = body.get("console", "").strip()
-    task = body.get("question", "").strip()
-    if (
-        not raw
-        or len(raw) > 64000
-        or len(task) > 4000
-        or len(code.encode()) > 2_000_000
-    ):
-        raise ValueError("실행 로그는 1~64,000자, 요청은 4,000자까지 입력하세요.")
+    raw = body.get("console", "")
+    task = body.get("question", "")
+    if not raw.strip() or len(code.encode()) > 2_000_000:
+        raise ValueError("로그와 2 MB 이내의 원본 코드가 필요합니다.")
     raw = re.sub(r"\x1b\[[0-9;]*m", "", raw)
     # A chained traceback ends with the actual exception.
     trace = raw.rsplit("Traceback (most recent call last):", 1)[-1]
@@ -98,7 +93,7 @@ def repair(studio, body):
     item = items[0]
     label = f"{target} · {line or first or item['start']}행 · {item['qualname']} · {kind} {summary}"
     # Exclude local directories and strip obvious credential lines before local inference.
-    evidence = FRAME.sub(lambda m: "line " + m["line"], trace)
+    evidence = FRAME.sub(lambda m: "line " + m["line"], raw)
     clean = []
     for row in evidence.splitlines():
         try:
@@ -106,7 +101,7 @@ def repair(studio, body):
         except ValueError:
             continue
         clean.append(row)
-    context = {"exception": kind, "line": line, "output": "\n".join(clean)[-1500:]}
+    context = {"exception": kind, "line": line, "output": "\n".join(clean)}
     check(task)
     with studio.phi.workflow():
         team = Team(studio.phi, task)

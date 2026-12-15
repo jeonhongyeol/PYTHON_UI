@@ -27,8 +27,6 @@ def _fields(sample):
 def plan_request(question, sample=None):
     if not isinstance(question, str) or not question.strip():
         raise ValueError("요청 문장을 입력하세요.")
-    if len(question) > 1000:
-        raise ValueError("요청은 1,000자 이하로 입력하세요.")
     text = re.sub(r"\s+", "", question)
     unresolved = []
     if "상품번호" in text and "중복" in text and "가격" in text and "엑셀" in text:

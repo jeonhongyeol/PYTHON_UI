@@ -191,12 +191,13 @@ class Workspace:
                 return self.status()
         if self.busy:
             raise ValueError("학습이 끝난 후 다시 시도하세요.")
-        question = str(body.get("question", "")).strip()
+        question = str(body.get("question", ""))
+        question.encode("utf-8")
         code = body.get("code", "")
         if "\x00" in question or (isinstance(code, str) and "\x00" in code):
             raise ValueError("입력에 잘못된 문자가 있습니다.")
-        if not isinstance(code, str) or len(code.encode()) > LIMIT or len(question) > 4000:
-            raise ValueError("코드는 2 MB, 질문은 4,000자 이하로 입력하세요.")
+        if not isinstance(code, str) or len(code.encode()) > LIMIT:
+            raise ValueError("별도 코드 파일은 2 MB 이하로 입력하세요.")
         if action == "ask" and question:
             paths = body.get("mentions") or [body.get("focus")]
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
@@ -212,6 +213,9 @@ class Workspace:
                 return self.studio.answer(question,code)
             return self.local.answer(question)
         if action == "ask" and question:
+            if (body.get("auto_roles") is True and not body.get("mentions")
+                    and len(question.encode()) > self.studio.phi.context//2 and self.studio.phi.available()):
+                return self.studio.answer(question,code)
             draft = body.get("draft") or {}
             config = body.get("config") or ""
             generated = generate(question, draft, config, self.output, self.catalogue.stats().get("projects"))
@@ -407,9 +411,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(403, {"error": "로컬 접속만 허용합니다."})
         try:
             size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 4_500_000 or not self.path.startswith("/api/"):
+            if size<=0 or not self.path.startswith("/api/"):
                 raise ValueError("요청 경로나 크기를 확인하세요.")
-            body = json.loads(self.rfile.read(size))
+            if size>4_500_000:
+                if self.path[5:] not in {"ask","edit","plan","engine-source","engine-preview","engine-edit","engine-plan","engine-route","engine-feedback","engine-propose"}:
+                    raise ValueError("요청 크기를 확인하세요.")
+                import psutil
+                if size*12>psutil.virtual_memory().available:
+                    raise ValueError("질문을 처리할 시스템 메모리가 부족합니다. 원문을 자르지 않고 중단했습니다.")
+            raw=bytearray()
+            while len(raw)<size:
+                part=self.rfile.read(min(size-len(raw),65536))
+                if not part:raise ValueError("질문이 전부 도착하지 않았습니다.")
+                raw.extend(part)
+            body=json.loads(raw)
+            del raw
             if not isinstance(body, dict):
                 raise ValueError("잘못된 요청입니다.")
             result = self.server.workspace.handle(self.path[5:], body)

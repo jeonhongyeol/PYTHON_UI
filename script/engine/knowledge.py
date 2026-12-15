@@ -25,7 +25,12 @@ GROUPS = (
 
 def tokens(text):
     text = text.lower()
-    words = set(re.findall(r"[a-z]{2,}|[가-힣]{2,}", text))
+    words = set()
+    for match in re.finditer(r"[a-z]{2,}|[가-힣]{2,}", text):
+        if match.end() - match.start() <= 64:
+            words.add(match.group())
+        if len(words) >= 40:
+            break
     for group in GROUPS:
         if any(k in text for k in group.split()):
             words.update(group.split())
@@ -34,7 +39,7 @@ def tokens(text):
 
 def check(text):
     if contains_secret(text) or re.search(
-        r"(?i)sessionid|private key|[\w.+-]+@[\w.-]+\.\w+|://[^/\s]+@", text
+        r"(?i)sessionid|private key|(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w+|://[^/\s]+@", text
     ):
         raise ValueError("인증·개인정보로 보이는 문자열을 제거한 뒤 다시 시도하세요.")
 

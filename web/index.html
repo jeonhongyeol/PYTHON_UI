@@ -34,7 +34,7 @@
       <div id="findHits"></div>
     </div>
     <form id="inlineEdit" hidden>
-      <input id="inlinePrompt" maxlength="200" placeholder="선택한 코드를 어떻게 바꿀까요">
+      <input id="inlinePrompt" placeholder="선택한 코드를 어떻게 바꿀까요">
       <button class="solid" type="submit">수정안</button>
       <button type="button" id="inlineClose">닫기</button>
     </form>
@@ -48,12 +48,12 @@
     <form id="composer">
       <div id="teamProgress" role="status" hidden><span id="teamStage"></span> <button type="button" id="teamStop">중지</button></div>
       <details id="pyLogBox"><summary>PyCharm 오류·실행 결과 붙여넣기</summary>
-      <textarea id="pyLog" rows="6" maxlength="64000" spellcheck="false" placeholder="인증정보를 지운 Traceback 또는 실제 출력"></textarea>
+      <textarea id="pyLog" rows="6" spellcheck="false" placeholder="인증정보를 지운 Traceback 또는 실제 출력"></textarea>
       <small>채팅에 기대한 결과나 수정 요청을 입력하세요. 코드 선택 후 Ctrl+L로 범위를 지정할 수 있습니다.</small>
       </details>
       <div id="mentions"></div>
       <div id="mentionBox" hidden></div>
-      <textarea id="prompt" rows="3" maxlength="4000" placeholder="코드 설명·오류 원인·조회/삭제 SQL · @파일"></textarea>
+      <textarea id="prompt" rows="3" placeholder="긴 질문은 자동 분할·취합 · @파일"></textarea>
       <button class="solid" type="submit">보내기</button>
     </form>
   </aside>
@@ -106,7 +106,7 @@
     </div>
     <div id="messages" hidden aria-live="polite"></div>
     <form id="ask">
-      <textarea id="question" rows="2" maxlength="1000" aria-label="코드 질문" placeholder="코드에 대해 질문하거나 필요한 작업을 설명해 주세요"></textarea>
+      <textarea id="question" rows="2" aria-label="코드 질문" placeholder="코드에 대해 질문하거나 필요한 작업을 설명해 주세요"></textarea>
       <div class="row">
         <button type="button" data-view="learn" id="context"><i data-i="folder"></i><span class="path">/das/</span></button>
         <span id="contextCount"></span>
@@ -154,7 +154,7 @@
     <h1>Selenium 설계</h1>
     <p>단계를 →로 구분하고 입력값을 따옴표로 감싸세요. 생성된 코드는 서버에서 실행하지 않습니다.</p>
     <form class="panel" id="planner">
-      <textarea rows="3" id="steps" aria-label="작업 단계" required maxlength="1000" placeholder="#email 'info@example.com' 입력 → #show 클릭 → #title '조회 완료' 검증"></textarea>
+      <textarea rows="3" id="steps" aria-label="작업 단계" required placeholder="#email 'info@example.com' 입력 → #show 클릭 → #title '조회 완료' 검증"></textarea>
       <div class="row"><button type="button" id="sample">예시 넣기</button><button type="button" id="back" disabled>되돌리기</button><button type="button" id="redo" disabled>다시 실행</button><button class="solid">계획 반영</button></div>
     </form>
     <div class="row wrap">
@@ -178,7 +178,7 @@
     <div id="panes"><textarea id="code" spellcheck="false" aria-label="파이썬 코드" placeholder="Python 코드를 붙여넣거나 코드 탐색기에서 파일을 선택하세요."></textarea>
     <textarea id="proposal" aria-label="수정안" readonly hidden></textarea></div>
     <div id="choices"></div>
-    <form class="row" id="edit"><input id="instruction" maxlength="1000" required placeholder="예: 기존 코드처럼 API 타임아웃 맞춰줘" aria-label="코드 수정 요청"><button class="solid">수정안 보기</button></form>
+    <form class="row" id="edit"><input id="instruction" required placeholder="예: 기존 코드처럼 API 타임아웃 맞춰줘" aria-label="코드 수정 요청"><button class="solid">수정안 보기</button></form>
     <pre id="report"></pre>
     <div id="confirm" hidden><button id="accept" class="solid">적용</button><button id="reject">취소</button></div>
   </section>
@@ -260,7 +260,7 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <div class="row"><label>시작월<input id="monthFrom" type="month"></label>
       <label>종료월<input id="monthTo" type="month"></label>
       <button type="button" id="monthReset">월 설정 지우기</button></div></details>
-      <textarea id="studioAsk" rows="2" maxlength="500" required placeholder="가격 1만원 이상 내림차순 정렬"></textarea>
+      <textarea id="studioAsk" rows="2" required placeholder="가격 1만원 이상 내림차순 정렬"></textarea>
       <div class="row"><button class="solid">Python 코드 작성</button><button type="button" id="studioDemo">예제 채우기</button>
       <button type="button" id="collectSave" disabled>collect.py 저장</button></div>
       <pre id="previewStats"></pre><pre id="studioOut"></pre>
@@ -270,7 +270,7 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <textarea id="studioCode" rows="10" spellcheck="false" required placeholder="코드를 붙여넣거나 파일을 선택하세요"></textarea>
       <button type="button" id="studioScan">구조 분석</button>
       <select id="studioSymbol" required aria-label="수정 범위"></select>
-      <input id="changeTask" required maxlength="500" placeholder="변수 total을 amount로 변경">
+      <textarea id="changeTask" rows="2" required placeholder="변수 total을 amount로 변경"></textarea>
       <div class="row"><button class="solid">차이 검토</button><button type="button" id="studioSave" disabled>승인 후 사본 저장</button>
       <button type="button" id="undoCopy" disabled>수정 전 사본 받기</button></div>
       <pre id="studioDiff"></pre>

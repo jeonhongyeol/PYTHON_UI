@@ -225,7 +225,7 @@ class Phi:
             f"{self.current} 로딩 실패. 메모리와 llama.cpp 버전을 확인하세요."
         )
 
-    def ollama_run(self, system, prompt):
+    def ollama_run(self, system, prompt, limit=None):
         if not fits(snapshot()["available"], 2491874688 + GIB):
             raise ValueError("Ollama 실행을 위한 메모리 여유가 부족합니다.")
         payload = {
@@ -238,7 +238,7 @@ class Phi:
                 "num_gpu": 0,
                 "num_batch": 64,
                 "temperature": 0.15,
-                "num_predict": self.context // 2,
+                "num_predict": min(limit or self.context // 2, self.context // 2),
             },
             "messages": [
                 {"role": "system", "content": system},
@@ -291,7 +291,7 @@ class Phi:
             if self.cancel.is_set():
                 raise ValueError("처리를 중지했습니다.")
             if self.ollama:
-                return self.ollama_run(system, prompt)
+                return self.ollama_run(system, prompt, limit)
             self.start()
             if pressure(snapshot()):
                 self.close()
@@ -329,8 +329,7 @@ class Phi:
             )
             item = response["choices"][0]
             if limit and item["finish_reason"] == "length":
-                # Incomplete intermediate notes must not override the original request.
-                return ""
+                raise ValueError("중간 응답이 잘려 취합을 중지했습니다.")
             if item["finish_reason"] != "stop" or not item["message"]["content"]:
                 raise ValueError("AI 응답이 잘리거나 비어 있습니다. 원본을 유지합니다.")
             return item["message"]["content"]

@@ -35,6 +35,18 @@ class BrowserTests(unittest.TestCase):
         from unittest.mock import patch
 
         runtime = server.workspace.studio.phi
+        self.assertIsNone(el("prompt").get_dom_attribute("maxlength"))
+        with (
+            patch.object(runtime, "available", return_value=["phi4-mini"]),
+            patch.object(server.workspace.studio, "answer", return_value={"text": "received"}) as answer,
+        ):
+            response = browser.execute_async_script("""
+                const done=arguments[arguments.length-1];
+                api("ask",{question:"가".repeat(1600000)+" 끝",auto_roles:true})
+                  .then(x=>done(x.text)).catch(e=>done(e.message))
+            """)
+            self.assertEqual(response, "received")
+            self.assertEqual(answer.call_args.args[0], "가" * 1600000 + " 끝")
         with (
             patch.object(runtime, "available", return_value=list(runtime.profiles)),
             patch.object(

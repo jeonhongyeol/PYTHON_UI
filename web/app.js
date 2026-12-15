@@ -198,7 +198,7 @@ function newChat(){
 }
 $("new").onclick=newChat;
 async function ask(question){
-  if(!question||session.pending) return;
+  if(!question.trim()||session.pending) return;
   const current=session;
   if(!current.messages.length) sessions.unshift(current);
   current.pending=true;
@@ -214,7 +214,7 @@ async function ask(question){
   }catch(error){current.messages.push({role:"bot",text:error.message});}
   finally{current.pending=false;redraw();}
 }
-$("ask").onsubmit=e=>{e.preventDefault();ask($("question").value.trim());};
+$("ask").onsubmit=e=>{e.preventDefault();ask($("question").value);};
 $("question").onkeydown=e=>{
   if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();$("ask").requestSubmit();}
 };
@@ -307,7 +307,7 @@ $("planFile").onchange=async e=>{
   }
   if(data?.format!=="pynote-plan"||data.version!==1||!Array.isArray(data.history)
     ||!data.history.length||data.history.length>50
-    ||data.history.some(q=>typeof q!=="string"||!q.trim()||q.length>1000)){
+    ||data.history.some(q=>typeof q!=="string"||!q.trim())){
     return notice("올바른 PyNote 계획 파일이 아닙니다.");
   }
   await updatePlan(data.history,[],true);
@@ -995,15 +995,15 @@ $("teamStop").onclick=async()=>{
 $("composer").onsubmit=async e=>{
   e.preventDefault();
   if(!$("teamProgress").hidden)return;
-  const question=$("prompt").value.trim();
-  const consoleText=$("pyLog").value.trim();
+  const question=$("prompt").value;
+  const consoleText=$("pyLog").value;
   const selection=pendingSelection;
   const pasted=!!consoleText || /Traceback \(most recent call last\)|File ".+", line \d+|^.*(?:Error|Exception):/m.test(question);
   if(pasted&&fileClipped)return notice("파일이 일부만 열려 있습니다. 전체 소스를 열어 주세요.");
   if(consoleText&&(!openPath||fileClipped))return notice("수정할 Python 파일을 먼저 열어 주세요.");
   const typed=[...question.matchAll(/@([^\s@]+\.py)/g)].map(match=>match[1]);
   const files=[...new Set([...mentions, ...typed])].slice(0,3);
-  if(!question&&!files.length&&!consoleText) return;
+  if(!question.trim()&&!files.length&&!consoleText) return;
   const range=pendingSelection?`${pendingSelection.start}–${pendingSelection.end}행 `:"";
   pendingSelection=null;
   const shown=(files.map(path=>"@"+path).join(" ")+" "+range+question).trim();
@@ -1034,9 +1034,9 @@ $("composer").onsubmit=async e=>{
     }catch{ /* the original request reports server errors */ }
   },1500);
   try{data=await api("ask", payload);}
-  catch(error){data={text:error.message};}
+  catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:error.message};}
   finally{clearInterval(progress);$("teamProgress").hidden=true;}
-  if(data.proposal&&consoleText===$("pyLog").value.trim())$("pyLog").value="";
+  if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
   agentMessages.push({role:"bot", text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted, applied:false});

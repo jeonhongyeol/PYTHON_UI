@@ -60,7 +60,6 @@ class Studio:
             if "모델 초안을 보류" in reviewed["text"]:
                 return reviewed
             result["text"] = " → ".join(result["trace"]) + "\n" + result["text"]
-            result["text"] = result["text"][:9000]
             result["focus"] = None
             return result
 

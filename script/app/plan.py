@@ -80,8 +80,6 @@ def clauses_for(question):
 
 def revise(plan, question, selected=0):
     """Apply one edit or a sequence atomically; reject incomplete instructions."""
-    if len(question) > 1000:
-        raise ValueError("한 번에 1,000자 이내로 입력하세요.")
     steps = list(plan.steps)
     changed_step = False
     for plain, values in clauses_for(question.strip()):

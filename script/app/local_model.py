@@ -42,8 +42,21 @@ class LocalModel:
     def answer(self, question):
         if not self.url:
             return {"text": SETUP, "focus": None, "local": False}
+        from engine.long_input import NOTE_SYSTEM,cost,summarize
+        original=question
+        if cost(question)>2048:
+            def invoke(mode,data):
+                reply=self._request(NOTE_SYSTEM,json.dumps({"mode":mode,**data},ensure_ascii=False))
+                if not reply.get("local"):raise ValueError("로컬 모델 연결 실패로 취합을 중단했습니다.")
+                return reply["text"]
+            question,_=summarize(question,"질문",4096,invoke)
+        response=self._request(SYSTEM+instruction(original),question)
+        if not response.get("local"):return response
+        return self.review(original,response["text"])
+
+    def _request(self,system,question):
         payload = {"model": self.model, "messages": [
-            {"role": "system", "content": SYSTEM + instruction(question)}, {"role": "user", "content": question}]}
+            {"role": "system", "content": system}, {"role": "user", "content": question}]}
         if self.url.endswith("/api/chat"):
             payload["stream"] = False
             payload["options"] = {"num_predict": 800}
@@ -63,7 +76,9 @@ class LocalModel:
             text = body["message"]["content"] if self.url.endswith("/api/chat") else body["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
             raise ValueError("로컬 모델 응답을 해석할 수 없습니다.") from exc
-        return self.review(question,text)
+        if body.get("done_reason")=="length" or (body.get("choices") and body["choices"][0].get("finish_reason")=="length"):
+            raise ValueError("로컬 모델의 응답이 잘려 표시하지 않았습니다.")
+        return {"text":text,"local":True}
 
     @staticmethod
     def review(question,text):
@@ -74,5 +89,5 @@ class LocalModel:
             if (common and ("webdriver.Chrome(" in text or "das_common" not in text)) or (not common and "das_common" in text):
                 return {"text":"요청한 공통 모듈 사용 방식과 달라 모델 초안을 보류했습니다." + instruction(question),
                         "focus":None, "local":True}
-        return {"text": "로컬 Phi · 이 컴퓨터 안에서 생성 · 자동 실행하지 않음\n" + text.strip()[:8000],
+        return {"text": "로컬 Phi · 이 컴퓨터 안에서 생성 · 자동 실행하지 않음\n" + text.strip(),
                 "focus": None, "local": True}

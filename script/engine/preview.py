@@ -228,8 +228,8 @@ def preview(body, *, source_only=False):
     q = body.get("question", "").strip()
     text = body["sample"].strip()
     raw = body.get("request", "").strip()
-    if len(text.encode()) > 200000 or len(raw) > 32000 or len(q) > 1000:
-        raise ValueError("표본 200KB, 요청 32,000자, 설명 1,000자 이내로 입력하세요.")
+    if len(text.encode()) > 200000 or len(raw) > 32000:
+        raise ValueError("표본 200KB, 요청 32,000자 이내로 입력하세요.")
     req = (
         curl(raw.replace("\\\n", " "))
         if raw.startswith("curl ")

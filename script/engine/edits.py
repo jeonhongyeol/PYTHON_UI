@@ -138,7 +138,7 @@ def edit(info, symbol, question, snippets, complete, *, allow_rules=True):
     )
     check(segment)
     try:
-        proposed = suggest(segment, question) if allow_rules else None
+        proposed = suggest(segment, question) if allow_rules and len(question.encode())<=2048 else None
     except ValueError:
         proposed = None
     if proposed and proposed != segment:
