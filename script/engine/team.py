@@ -60,6 +60,7 @@ class Team:
         self.question = question
         self.models = runtime.available()
         self.manual = next((m for m in self.models if m.startswith("gemma4-")), None)
+        self.preferred = None  # AI chat can keep all summary and answer calls on one model.
         self.trace = []
         self.past = ""
         if past:
@@ -85,7 +86,7 @@ class Team:
     def reduce(self, text, kind):
         if cost(text) <= self.budget:
             return text
-        model = self.manual or next(
+        model = self.manual or self.preferred or next(
             (m for m in (LIGHT, DESIGN, CODE) if m in self.models), None
         )
         if not model:
