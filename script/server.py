@@ -67,6 +67,8 @@ class Workspace:
         key = hashlib.sha256(str(self.root).encode()).hexdigest()[:20]
         self.state_dir = Path(state)
         self.journal = Journal(self.state_dir, key)
+        from engine.indexed_source import SourceIndex
+        self.source_index = SourceIndex()
         self.catalogue = Catalogue(self.state_dir / f"project-{key}.db")
         if self.catalogue.root() not in (None, self.root):
             raise ValueError("프로젝트와 색인 경로가 다릅니다.")
@@ -289,11 +291,31 @@ class Workspace:
             if not isinstance(sample, str) or "\x00" in sample or len(sample.encode()) > LIMIT:
                 raise ValueError("첨부 표본은 2 MB 이하의 텍스트여야 합니다.")
             scope = body.get("source_scope", "")
-            if scope not in {"", "none", "selection", "file"}:
+            if scope not in {"", "none", "selection", "file", "indexed"}:
                 raise ValueError("참고 코드 범위를 확인하세요.")
             focus = body.get("focus", "")
             if not isinstance(focus, str) or len(focus) > 1000:
                 raise ValueError("참고 파일 경로를 확인하세요.")
+            indexed_status = None
+            indexed_bounds = None
+            indexed_refs = []
+            if scope == "indexed":
+                if not focus or not code.strip() or not focus.lower().endswith(".py"):
+                    raise ValueError("빠른 코드 검색은 전체 Python 파일을 열어 사용하세요.")
+                current = self.view(focus)
+                if current.get("clipped") or not current.get("editable"):
+                    raise ValueError("전체 파일을 편집할 수 없습니다.")
+                indexed_bounds, indexed_refs, indexed_status = self.source_index.retrieve(
+                    focus, code, question, body.get("cursor_line"), self.studio.phi.context)
+                full_source = code
+                lo, hi = indexed_bounds
+                code = full_source[lo:hi]
+                start = full_source.count("\n", 0, lo) + 1
+                end = full_source.count("\n", 0, hi - 1) + 1
+                body = {**body, "editor_base": full_source, "code": code, "selection": {
+                    "start": start, "end": end, "from": len(full_source[:lo].encode("utf-16-le")) // 2,
+                    "to": len(full_source[:hi].encode("utf-16-le")) // 2}}
+                scope = "selection"
             attached_body = body
             label = focus
             if scope == "selection":
@@ -340,7 +362,7 @@ class Workspace:
             surroundings = []
             if scope == "selection" and editor_base:
                 bounds = selection_bounds(editor_base, code, selection)
-                surroundings = selection_context(editor_base, bounds, min(1800, self.studio.phi.context // 2))
+                surroundings = indexed_refs if indexed_status else selection_context(editor_base, bounds, min(1800, self.studio.phi.context // 2))
             edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
             if scope in ("file", "selection") and edit_requested:
                 # Use the exact submitted editor buffer, including unsaved changes.
@@ -360,12 +382,17 @@ class Workspace:
                                              request_id=request_id, references=references, sample=sample,
                                              selection=bounds, history=recent, surrounding=surroundings)
                 # Ambiguous requests require review even when auto-merge is on.
-                return {**result, "merge_auto_allowed": not result.get("chunk_count") and (intent == "edit" or wants_edit(question))}
+                if indexed_status:
+                    result["source_status"] = indexed_status + " · " + result.get("source_status", "")
+                return {**result, "merge_auto_allowed": not indexed_status and not result.get("chunk_count") and (intent == "edit" or wants_edit(question))}
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
-            return self.studio.chat(question, source, past=body.get("_past"), history=recent,
+            result = self.studio.chat(question, source, past=body.get("_past"), history=recent,
                                     sample=sample, style=style, model=model, request_id=request_id,
                                     source_scope=scope, source_label=label, surrounding=surroundings)
+            if indexed_status:
+                result["source_status"] = indexed_status + " · " + result.get("source_status", "")
+            return result
         if action == "ask" and question:
             paths = body.get("mentions") or [body.get("focus")]
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
