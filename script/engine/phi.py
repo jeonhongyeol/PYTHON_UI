@@ -599,7 +599,7 @@ class Phi:
         started = time.monotonic()
         self.start()
         if live:
-            self.chat_metrics = {"load_seconds": round(time.monotonic() - started, 2), "structured": structured}
+            self.chat_metrics = {"load_seconds": round(time.monotonic() - started, 2), "structured": structured, "generation_id": started}
         reason = pressure_reason(snapshot(), self.settings)
         if reason:
             self.close()
