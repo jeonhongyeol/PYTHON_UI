@@ -49,6 +49,7 @@ class ProjectKnowledge:
                 con.execute('CREATE TABLE IF NOT EXISTS evidence(path TEXT PRIMARY KEY, stamp TEXT, hits TEXT)')
                 con.execute('CREATE TABLE IF NOT EXISTS faq(question TEXT PRIMARY KEY, answer TEXT)')
                 con.execute('CREATE TABLE IF NOT EXISTS faq_revision(question TEXT PRIMARY KEY, revision TEXT)')
+                con.execute('CREATE TABLE IF NOT EXISTS documents(path TEXT PRIMARY KEY, stamp TEXT, text TEXT, images TEXT)')
 
     def folders(self, name):
         result = {}
@@ -109,8 +110,61 @@ class ProjectKnowledge:
         if self.db:
             with closing(sqlite3.connect(self.db)) as con, con:
                 con.execute('DELETE FROM evidence')
+                con.execute('DELETE FROM documents')
                 con.execute('DELETE FROM faq')
                 con.execute('DELETE FROM faq_revision')
+
+    def learn_sources(self, cancelled=lambda: False):
+        """Learn original evidence only. FAQ creation is intentionally deferred."""
+        from engine.journal import safe
+        from engine.project_guide import IMAGE_TYPES
+        projects = 0
+        code_count = 0
+        doc_count = 0
+        skipped = 0
+        seen = set()
+        for name in sorted(self.guide.projects()):
+            if cancelled():
+                raise InterruptedError("학습 보류")
+            if name.casefold() == "dl":
+                continue
+            if name.casefold() != "checklist":
+                projects += 1
+                for folder in self.folders(name).values():
+                    code_count += len(self.evidence(folder))
+            for path in self.guide.files(name):
+                if cancelled():
+                    raise InterruptedError("학습 보류")
+                if path.suffix.lower() not in {".txt", ".html", ".htm"}:
+                    continue
+                relative = path.relative_to(self.root).as_posix()
+                try:
+                    stat = path.stat()
+                    if stat.st_size > 512*1024:
+                        skipped += 1
+                        continue
+                    stamp = f"{stat.st_size}:{stat.st_mtime_ns}:v1"
+                    with closing(sqlite3.connect(self.db)) as con:
+                        row = con.execute("SELECT 1 FROM documents WHERE path=? AND stamp=?", (relative, stamp)).fetchone()
+                    if not row:
+                        text, refs = self.guide.read(path)
+                        after = path.stat()
+                        if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns) or not text.strip() or not safe(text):
+                            skipped += 1
+                            continue
+                        with closing(sqlite3.connect(self.db)) as con, con:
+                            con.execute("INSERT OR REPLACE INTO documents VALUES(?,?,?,?)", (relative, stamp, text, json.dumps(refs, ensure_ascii=False)))
+                    seen.add(relative)
+                    doc_count += 1
+                except (OSError, ValueError, UnicodeError):
+                    skipped += 1
+        with closing(sqlite3.connect(self.db)) as con, con:
+            for (path,) in con.execute("SELECT path FROM documents").fetchall():
+                if path not in seen:
+                    con.execute("DELETE FROM documents WHERE path=?", (path,))
+            con.execute("DELETE FROM faq")
+            con.execute("DELETE FROM faq_revision")
+        return {"projects": projects, "code": code_count, "documents": doc_count, "skipped_documents": skipped, "faq_deferred": True}
 
     def learn(self):
         count = 0
@@ -238,9 +292,9 @@ class ProjectKnowledge:
         lines = [f"{name} 프로젝트 · PY(입수) / VALID(검증) / GUIDE(설명)"]
         requested = {label for label, _ in METHODS if label in question}
         code_evidence = []
-        faq = [f"{name} {suffix}" for suffix in self.suffixes(name)]
+        faq = []
         if re.search(r"예상\s*질문|자주\s*묻는", question):
-            return {"text": "\n".join(lines + faq), "guide_questions": faq}
+            return {"text": "예상 질문 목록은 원본 학습 완료 후 별도 기능으로 제공할 예정입니다."}
         for role in ("PY", "VALID"):
             folder = folders.get(role)
             lines.append(f"\n{role}: " + (folder.relative_to(self.root).as_posix() if folder else "폴더 없음"))
