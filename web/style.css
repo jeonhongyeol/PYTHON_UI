@@ -405,3 +405,13 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 .numberedDiff .diffHunk{display:block;position:relative;width:100%;padding:6px 7px;border:0;border-radius:0;text-align:left;font:11px/1.5 system-ui,sans-serif;background:#253849;color:#add5ff;white-space:normal}
 .numberedDiff button.diffHunk:hover,.numberedDiff .diffRow[title]:hover{background:#35495a;cursor:pointer}
 #editdiff .numberedDiff{max-height:none;margin:0}
+
+/* Session change tracking survives Ctrl+S; error color remains distinct. */
+#linenos .changedLine{display:inline-block;min-width:100%;box-shadow:inset 3px 0 var(--mark-color);color:var(--mark-color)}
+#linenos .change-added{--mark-color:#80d69a;background:#203b2a}
+#linenos .change-modified{--mark-color:#86baff;background:#263a50}
+#linenos .change-deleted{--mark-color:#ff9d76;background:#46332c}
+#linenos .changedLine.errorLine{color:#ff737d;background:#49292e}
+#fixImports{flex-shrink:0;padding:3px 7px;background:#174d76;border:1px solid #578ec1;border-radius:4px;color:#e6f2ff;font:inherit;white-space:nowrap}
+#fixImports:hover{background:#23648f}
+#clearChangeMarks{font-size:11px;white-space:nowrap}
