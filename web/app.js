@@ -2223,8 +2223,8 @@ const perfLabels={
 $("modelDownloads").onclick=()=>window.open("/model-download.html","_blank","noopener,noreferrer");
 $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
   const data=await api("engine-performance");
-  const gib=value=>value?(value/1073741824).toFixed(2)+" GiB":"미측정";
-  $("perfStats").textContent="현재 여유 "+gib(data.ram.available)+" · 앱 사용 "+gib(data.ram.rss)+" · 추론 중 앱 최대 "+gib(data.peak);
+  const gib=value=>Number.isFinite(value)?(value/1073741824).toFixed(2)+" GiB":"미측정";
+  $("perfStats").textContent="현재 여유 "+gib(data.ram.available)+" · 앱 사용 "+gib(data.ram.rss)+" · 추론 중 앱 최대 "+gib(data.peak)+" · Windows 커밋 여유 "+gib(data.ram.commit_available);
   $("perfFields").replaceChildren();
   for(const [key,[label,unit]] of Object.entries(perfLabels)){
     const field=node("label",label), select=document.createElement("select");
@@ -2241,9 +2241,17 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
     const cpu=navigator.hardwareConcurrency||2;
     const enough=free>=8*gib&&total>=12*gib;
     const values={...data.values,threads:cpu>=8?4:cpu>=4?2:1,start:0,stop:0,seconds:8,
-      context:enough?8192:4096,limit:0};
+      context:enough?8192:4096,limit:0,reserve:Math.max(2.5,data.values.reserve)};
     for(const [key,value] of Object.entries(values))$("perfForm").elements.namedItem(key).value=value;
     $("perfError").textContent="CPU 시작·중지 제한과 앱 메모리 상한 해제 · "+values.context+" 컨텍스트 · 시스템 최소 여유 1GiB 또는 전체 RAM의 5% 보호는 유지. 저장하면 적용됩니다.";
+  };
+  $("perfLowMemory").onclick=()=>{
+    const cpu=navigator.hardwareConcurrency||2;
+    const values={...data.values,threads:cpu>=8?4:cpu>=4?2:1,start:0,stop:0,seconds:8,
+      reserve:0.25,limit:0,context:3072};
+    for(const [key,value] of Object.entries(values))$("perfForm").elements.namedItem(key).value=value;
+    $("perfError").textContent="대형 모델 저메모리 모드 · 3072 컨텍스트 · RAM 0.25GiB / 커밋 0.50GiB 비상 보호 · 가상 메모리 사용 시 느려질 수 있습니다. "+
+      (Number.isFinite(data.ram.commit_available)?"저장하면 적용됩니다.":"Windows 커밋 미측정: 기존 1GiB 이상 보호가 유지됩니다.");
   };
   $("perfReset").onclick=()=>{
     for(const [key,value] of Object.entries(data.defaults))$("perfForm").elements.namedItem(key).value=value;
