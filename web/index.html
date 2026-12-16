@@ -17,6 +17,7 @@
   <span id="state">서버 연결 중</span>
   <button type="button" id="perfOpen">성능 설정</button>
   <button type="button" id="modelDownloads">모델 다운로드</button>
+  <span class="offlineState" title="Python 외부 네트워크 차단 · 로컬 모델 · 운영체제 방화벽은 별도">오프라인 전용</span>
   <button type="button" id="runDiag">점검</button>
   <button type="button" id="openLearn">학습</button>
   <button type="button" id="openStudio">업무 코드</button>
@@ -110,7 +111,7 @@
         <div id="teamProgress" hidden><span id="teamStage" role="status"></span> <button type="button" id="teamStop">중지</button></div>
         <label class="chatMode">답변 방식 <select id="chatMode" aria-label="답변 방식"><option value="ai" selected>AI 채팅 (기본)</option><option value="tools">내장 도구 · 코드 검증</option></select></label>
         <div class="chatQuickOptions">
-          <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Phi 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="phi4-mini">Phi-4-mini</option></select></label>
+          <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Phi 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="phi4-mini">Phi-4-mini</option><option value="qwen2.5-coder-7b">Qwen2.5-Coder 7B · 로컬</option></select></label>
           <label class="chatMode">답변 길이 <select id="chatStyle" aria-label="AI 답변 길이"><option value="fast" selected>빠른 답변</option><option value="normal">일반 답변</option><option value="detail">상세 · 전체 분석</option></select></label>
         </div>
         <label class="chatMode">참고 코드 <select id="sourceScope" aria-label="참고 코드 범위"><option value="none">질문만 (기본)</option><option value="selection">선택한 코드</option><option value="file" title="수정 요청은 변경 부분만 받아 편집기에 자동 병합합니다. 저장은 Ctrl+S입니다.">현재 파일 전체 · 수정 자동 병합</option></select></label>
@@ -291,10 +292,10 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <p id="sitePaths"></p>
       <div class="row">
         <button type="button" id="weightLight">경량 모델 받기</button>
-        <button type="button" id="weightAll">전체 받기</button>
+        <button type="button" id="weightAll">수동 다운로드 안내</button>
         <button type="button" id="weightOne">선택 모델 받기</button>
         <button type="button" id="weightStop">받기 중단</button>
-        <button type="button" id="weightDelete">삭제 후 다시 받기</button>
+        <button type="button" id="weightDelete">모델 삭제</button>
       </div>
       <pre id="weightList"></pre>
     </form>
