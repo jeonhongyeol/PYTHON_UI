@@ -143,6 +143,8 @@ class FileMergeTests(unittest.TestCase):
             payload = json.loads(run.call_args.args[1])
             self.assertEqual(payload["source_parts"], [selected])
             self.assertNotIn("def first", run.call_args.args[1])
+            self.assertIn("def second", run.call_args.args[1])
+            self.assertIn("surrounding", payload)
             self.assertEqual(result["merge_spans"][0]["start"], left)
             self.assertEqual(path.read_text(encoding="utf8"), source)
             with self.assertRaises(ValueError):
@@ -152,6 +154,48 @@ class FileMergeTests(unittest.TestCase):
                                            "conversation": [{"role": "assistant", "content": "drop_duplicates()를 사용하세요."}]})
             self.assertTrue(converted["merge_spans"])
             self.assertEqual(run.call_count, 2)
+
+    def test_selection_context_and_explicit_analysis_mode(self):
+        from engine.code_context import selection_bounds, selection_context
+        source = "# 😀\nimport pandas as pd\n\ndef clean(rows):\n    df = pd.DataFrame(rows)\n    return df\n"
+        selected = "    return df"
+        start = source.index(selected)
+        left = len(source[:start].encode("utf-16-le")) // 2
+        selection = {"start": 6, "end": 6, "from": left, "to": left + len(selected)}
+        bounds = selection_bounds(source, selected, selection)
+        context = selection_context(source, bounds)
+        context_text = "\n".join(item["code"] for item in context)
+        self.assertIn("def clean(rows):", context_text)
+        self.assertIn("df = pd.DataFrame(rows)", context_text)
+        self.assertIn("import pandas as pd", context_text)
+        self.assertNotIn(selected, context_text)
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "src"
+        root.mkdir()
+        (root / "test.py").write_text(source, encoding="utf8")
+        app = Workspace(root, base / "state", base / "out")
+        with (
+            patch.object(app.studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(app.studio.phi, "run", return_value="현재 함수 설명입니다.") as run,
+        ):
+            result = app.handle("ask", {
+                "chat_mode": "ai", "source_scope": "selection", "focus": "test.py",
+                "code": selected, "editor_base": source, "selection": selection,
+                "code_intent": "explain", "question": "중복 제거 기능 추가해 주세요",
+            })
+            payload = json.loads(run.call_args.args[1])
+            self.assertEqual(payload["source"], selected)
+            self.assertEqual(payload["surrounding"], context)
+            self.assertEqual(list(payload)[-1], "request")
+            self.assertIn("주변 함수 문맥 포함", result["source_status"])
+            self.assertNotIn("merge_changes", result)
+            run.assert_called_once()
+
+    def test_warn_on_new_unresolved_name(self):
+        result = merge_reply(self.source,
+                             self.reply("    return df", "    return missing_dataframe"),
+                             "test.py", [self.source])
+        self.assertIn("missing_dataframe", result["warnings"][0])
 
     def test_full_file_route_returns_patch_without_writing(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
