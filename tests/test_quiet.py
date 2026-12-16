@@ -112,6 +112,31 @@ class QuietTests(unittest.TestCase):
         studio.settings_path.write_text("{", encoding="utf8")
         self.assertEqual(Studio(self.base).phi.settings, initial)
 
+    def test_focus_mode_uncaps_app_ram_and_cpu(self):
+        from engine.phi import DEFAULTS, validated
+        prefs = validated(dict(DEFAULTS, start=0, stop=0, limit=0, threads=4))
+        mem = {"total": 16 * GIB, "available": 5 * GIB, "rss": 7 * GIB}
+        self.assertFalse(pressure(mem, prefs))
+        check_budget(mem, 2491874688, 4096, prefs)
+        self.assertTrue(pressure(dict(mem, available=GIB // 2), prefs))
+        cancel = Mock()
+        cancel.is_set.return_value = False
+        with patch("engine.phi.cpu_busy") as busy:
+            wait_for_headroom(cancel, prefs["start"])
+            busy.assert_not_called()
+
+    def test_direct_ai_chat_uses_phi_once(self):
+        from engine.studio import Studio
+        studio = Studio(self.base)
+        with (
+            patch.object(studio.phi, "available", return_value=["lfm3-1.7b", "granite-4.2-3b", "phi4-mini"]),
+            patch.object(studio.phi, "run", return_value="설명입니다.") as run,
+        ):
+            result = studio.chat("간단히 설명해 주세요.", "x = 1")
+            self.assertEqual(result["model"], "phi4-mini")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs["model"], "phi4-mini")
+
     def test_memory_margin(self):
         self.assertTrue(pressure({"available": 3 * GIB}))
         self.assertTrue(pressure({"rss": 6 * GIB}))
