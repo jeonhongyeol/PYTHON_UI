@@ -391,3 +391,17 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #thread .codeDiagnostic{font-size:11px;padding:6px 9px;color:#a9c6ae;background:#22272a;white-space:normal}
 #thread .codeDiagnostic.error{color:#ff9aa1;background:#3d2528}
 #thread .incompleteCode{border-color:#d86570}
+
+/* Review changes with separate original and revised line numbers. */
+.numberedDiff{max-height:380px;border:1px solid #3b4046;border-radius:6px;white-space:normal;overflow:auto}
+.numberedDiff .diffRow{display:grid;grid-template-columns:38px 38px 18px minmax(0,1fr);align-items:start;min-width:0;font:12px/1.55 ui-monospace,"Cascadia Code","D2Coding",monospace}
+.numberedDiff .diffColumns{position:sticky;top:0;z-index:1;background:#30343b;color:#bfc5ce;font-size:10px;padding:3px 0;border-bottom:1px solid #505761}
+.numberedDiff .diffColumns span{padding-left:4px}
+.numberedDiff .diffLine{color:#929ba7;text-align:right;padding:1px 5px;border-right:1px solid #ffffff12;font-variant-numeric:tabular-nums}
+.numberedDiff .diffSign{text-align:center;padding:1px 0}
+.numberedDiff .diffText{white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;padding:1px 5px 1px 2px;min-width:0}
+.numberedDiff .add{background:#203b2a;color:#a8dfa9}
+.numberedDiff .del{background:#43262a;color:#ff9da6}
+.numberedDiff .diffHunk{display:block;position:relative;width:100%;padding:6px 7px;border:0;border-radius:0;text-align:left;font:11px/1.5 system-ui,sans-serif;background:#253849;color:#add5ff;white-space:normal}
+.numberedDiff button.diffHunk:hover,.numberedDiff .diffRow[title]:hover{background:#35495a;cursor:pointer}
+#editdiff .numberedDiff{max-height:none;margin:0}
