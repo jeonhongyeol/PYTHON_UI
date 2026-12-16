@@ -435,7 +435,7 @@ $("modelProfile").onchange=()=>{
   $("modelLoad").textContent=gemma?"다음 채팅에 선택":"불러오기";
   if(gemma){
     $("modelThreads").value=1;
-    $("modelNote").textContent="GGUF 등록 후 채팅에서 속도 검사 · CPU 1스레드 · 생각 모드 끔 · 컨텍스트 2048~4096";
+    $("modelNote").textContent="GGUF 등록 후 채팅에서 속도 검사 · CPU 1스레드 · 생각 모드 끔 · 컨텍스트 2048~4096 (12B는 2048 고정)";
   }
   if(!item) return;
   $("modelThink").checked=item.thinking_default;
@@ -2566,7 +2566,7 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
     const values={...data.values,threads:cpu>=8?4:cpu>=4?2:1,start:0,stop:0,seconds:8,
       reserve:0.25,limit:0,context:3072};
     for(const [key,value] of Object.entries(values))$("perfForm").elements.namedItem(key).value=value;
-    $("perfError").textContent="대형 모델 저메모리 모드 · 3072 컨텍스트 · RAM 0.25GiB / 커밋 0.50GiB 비상 보호 · 가상 메모리 사용 시 느려질 수 있습니다. "+
+    $("perfError").textContent="대형 모델 저메모리 모드 · 3072 컨텍스트 · RAM 0.50GiB / 커밋 0.50GiB 비상 보호 · 가상 메모리 사용 시 느려질 수 있습니다. "+
       (Number.isFinite(data.ram.commit_available)?"저장하면 적용됩니다.":"Windows 커밋 미측정: 기존 1GiB 이상 보호가 유지됩니다.");
   };
   $("perfReset").onclick=()=>{
