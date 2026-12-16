@@ -309,6 +309,18 @@ class Workspace:
             request_id = body.get("request_id", "")
             if not isinstance(request_id, str) or len(request_id) > 80:
                 raise ValueError("AI 요청 ID를 확인하세요.")
+            from engine.file_merge import wants_edit
+            if scope == "file" and wants_edit(question):
+                # Use the exact submitted editor buffer, including unsaved changes.
+                # Other attachments are context only, never merge targets.
+                if not focus or not code.strip():
+                    raise ValueError("수정할 전체 파일을 먼저 열어 주세요.")
+                current = self.view(focus)
+                if current.get("clipped") or current.get("editable") is False or current.get("note"):
+                    raise ValueError("전체 원문을 편집할 수 없는 파일입니다. 자동 병합하지 않았습니다.")
+                references = [{"path": item["path"], "code": item["code"]} for item in attached if item["path"] != focus]
+                return self.studio.file_edit(question, code, focus, style=style, model=model,
+                                             request_id=request_id, references=references, sample=sample)
             return self.studio.chat(question, source, past=body.get("_past"), history=recent,
                                     sample=sample, style=style, model=model, request_id=request_id)
         if action == "ask" and question:
