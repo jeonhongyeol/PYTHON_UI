@@ -8,7 +8,7 @@
 
 ### Windows 수동 다운로드 및 오프라인 설치
 
-회사 PC 등에서 HTTPS 인증서 오류로 자동 모델 다운로드가 실패하면 [수동 설치 안내서](MANUAL_INSTALL.md)를 이용하세요. 브라우저에서 지정된 ZIP과 GGUF를 다운로드한 뒤 Anaconda Prompt에서 `python manual_install.py --start`를 실행하면 검증 및 오프라인 설치를 진행합니다. 기존 자동 설치 방식은 그대로 사용할 수 있습니다.
+회사 PC 등에서 HTTPS 인증서 오류로 자동 모델 다운로드가 실패하면 [수동 설치 안내서](MANUAL_INSTALL.md)를 이용하세요. [Model 폴더 다운로드 링크](Model/README.md) 또는 `python manual_install.py --open`으로 안내 페이지를 열고 ZIP과 GGUF를 `PYTHON_UI/Model/`에 저장하세요. Anaconda Prompt에서 `python manual_install.py --start`를 실행하면 검증 및 오프라인 설치를 진행합니다. 기존 자동 설치 방식은 그대로 사용할 수 있습니다.
 
 ### Windows 자동 설치 및 실행
 
