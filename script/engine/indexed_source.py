@@ -75,7 +75,7 @@ class SourceIndex:
                     raise ValueError("질문에 지정한 행이 현재 파일을 벗어납니다.")
                 reason = "지정 행"
             else:
-                terms = set(re.findall(r"\b[A-Za-z_][A-Za-z_0-9]*\b", question))
+                terms = set(re.findall(r"\b[^\W\d]\w*\b", question))
                 named = [d for d in definitions if d[0] in terms]
                 if named:
                     exact = [d for d in named if d[1] <= cursor <= d[2]]
@@ -91,16 +91,25 @@ class SourceIndex:
         # A huge function gets a bounded neighborhood, not an unmarked truncation.
         requested = (first, last)
         budget = max(512, context * 2)
-        while cost(source[slice(*region(first, last))]) > budget and first < last and not match:
-            if anchor - first > last - anchor:
-                first += 1
-            else:
-                last -= 1
+        if not match and cost(source[slice(*region(first, last))]) > budget:
+            # Binary search an inclusive line radius around the requested row.
+            # Do not repeatedly encode a large function one row at a time.
+            left, right = 0, max(anchor - first, last - anchor)
+            best = (anchor, anchor)
+            while left <= right:
+                middle = (left + right) // 2
+                a, b = max(first, anchor - middle), min(last, anchor + middle)
+                if cost(source[slice(*region(a, b))]) <= budget:
+                    best = (a, b)
+                    left = middle + 1
+                else:
+                    right = middle - 1
+            first, last = best
         lo, hi = region(first, last)
         if not source[lo:hi].strip():
             raise ValueError("관련 코드가 없습니다. 코드가 있는 행을 선택하세요.")
         references = []
-        names = set(re.findall(r"\b[A-Za-z_][A-Za-z_0-9]*\b", source[lo:hi]))
+        names = set(re.findall(r"\b[^\W\d]\w*\b", source[lo:hi]))
         # Imports and referenced helper definitions from the current revision only.
         for name, a, b in [("", a, b) for a,b in entry["imports"]] + definitions:
             if name and name not in names:
