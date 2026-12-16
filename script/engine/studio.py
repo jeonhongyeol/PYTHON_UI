@@ -46,19 +46,11 @@ class Studio:
         self.settings_path = common
         self.performance_defaults = DEFAULTS
         if qwen35:
-            # Older Qwen profiles could silently replace a smaller cap with 8 GiB.
-            # Only an explicit save in the new profile may override that protection.
-            self.settings_path = common.with_name("performance-qwen35-v2.json")
-            shared = self._read_performance(common) or DEFAULTS
-            previous = self._read_performance(common.with_name("performance-qwen35.json"))
-            limits = [shared["limit"] or DEFAULTS["limit"]]
-            if previous and previous["limit"]:
-                limits.append(previous["limit"])
-            self.performance_defaults = {**DEFAULTS, "threads": 3, "limit": min(limits)}
-            initial = {**(previous or self.performance_defaults), "limit": min(limits)}
-        else:
-            initial = DEFAULTS
-        self.phi.configure(self._read_performance(self.settings_path) or initial)
+            self.settings_path = common.with_name("performance-qwen35-emergency.json")
+            self.performance_defaults = {
+                **DEFAULTS, "threads": 3, "start": 0, "stop": 0, "limit": 0, "reserve": 0.5,
+            }
+        self.phi.configure(self._read_performance(self.settings_path) or self.performance_defaults)
         self.knowledge = Knowledge(Path(state) / f"knowledge-{key}.db")
         self.review = None
         self.versions = Versions(

@@ -31,7 +31,7 @@ OPTIONS = {
     "start": [65, 50, 55, 60, 70, 75, 0],
     "stop": [90, 80, 85, 95, 0],
     "seconds": [3, 2, 5, 8],
-    "reserve": [2.5, 3, 3.5, 4, 0.25],
+    "reserve": [2.5, 3, 3.5, 4, 0.25, 0.5],
     "limit": [4.5, 3.5, 4, 5, 5.5, 6, 8, 0],
     "context": [4096, 8192, 2048, 3072],
 }
@@ -129,6 +129,12 @@ def check_budget(mem, size, context, settings=DEFAULTS):
     needed = extra + reserve(mem, settings)
     cap = settings["limit"]
     if settings["reserve"] == 0.5 and cap == 0:
+        if not settings["start"] and not settings["stop"]:
+            # The emergency profile uses live RAM/commit readings even at startup.
+            reason = pressure_reason(mem, settings)
+            if reason:
+                raise ValueError(f"모델 시작 보류 · {reason}")
+            return
         if free < extra + EMERGENCY_BYTES or (mem.get("commit_available") is not None and mem["commit_available"] < extra + EMERGENCY_BYTES):
             raise ValueError("Gemma 4 12B 로드 보류: 모델 예상 메모리와 512MiB 비상 여유를 확보하세요.")
         return
