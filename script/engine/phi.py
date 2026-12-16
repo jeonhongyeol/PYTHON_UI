@@ -30,6 +30,20 @@ OPTIONS = {
 DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
 
 
+class ResponseLimitError(ValueError):
+    """A model response reached its output limit, not a download or RAM error."""
+
+    def __init__(self, model, stage, context, input_tokens, output_limit, generated=None):
+        self.output_limit = output_limit
+        actual = str(input_tokens) if input_tokens is not None else "미제공"
+        produced = f" · 생성 {generated}토큰" if type(generated) is int else ""
+        super().__init__(
+            f"AI 출력 토큰 제한 도달 · 모델 {model} · 단계 {stage or '답변'} · "
+            f"컨텍스트 {context} · 입력 {actual}토큰 · 출력 한도 {output_limit}토큰{produced} "
+            "(finish_reason=length). 요청 또는 참고 코드 범위를 줄여 다시 질문하세요. 원본은 유지됩니다."
+        )
+
+
 def validated(values):
     if (
         not isinstance(values, dict)
@@ -371,8 +385,12 @@ class Phi:
         if not prompt:
             return "Ollama 준비 완료"
         content = body.get("message", {}).get("content", "")
-        if body.get("done_reason") == "length" or not content.strip():
-            raise ValueError("응답이 비었거나 잘렸습니다. 범위를 줄여 주세요.")
+        if body.get("done_reason") == "length":
+            raise ResponseLimitError(self.current, self.stage, self.context,
+                                     body.get("prompt_eval_count"), payload["options"]["num_predict"],
+                                     body.get("eval_count"))
+        if not content.strip():
+            raise ValueError("Ollama가 빈 응답을 반환했습니다. 원본은 유지됩니다.")
         return content
 
     def run(self, system, prompt, model="phi4-mini", limit=None):
@@ -460,14 +478,15 @@ class Phi:
         )
         budget = min(self.context // 2, self.context - count - 64)
         if budget < 256:
-            raise ValueError("선택 범위가 큽니다. 함수를 나누거나 8192로 변경하세요.")
+            raise ValueError(f"AI 입력 컨텍스트 부족 · 모델 {self.current} · 단계 {self.stage or '답변'} · 컨텍스트 {self.context} · 입력 {count}토큰 · 남은 출력 예산 {budget}토큰. 선택 범위를 줄이거나 메모리가 충분할 때 8192로 변경하세요.")
+        output_limit = min(limit or budget, budget)
         response = self.request(
             "/v1/chat/completions",
             dict(
                 **opts,
                 model=self.current,
                 temperature=0.15,
-                max_tokens=min(limit or budget, budget),
+                max_tokens=output_limit,
             ),
             360,
         )
@@ -480,8 +499,9 @@ class Phi:
         ):
             self.speed = timing["predicted_n"] * 1000 / timing["predicted_ms"]
         item = response["choices"][0]
-        if limit and item["finish_reason"] == "length":
-            raise ValueError("중간 응답이 잘려 취합을 중지했습니다.")
+        if item["finish_reason"] == "length":
+            generated = (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n"))
+            raise ResponseLimitError(self.current, self.stage, self.context, count, output_limit, generated)
         if item["finish_reason"] != "stop" or not item["message"]["content"]:
-            raise ValueError("AI 응답이 잘리거나 비어 있습니다. 원본을 유지합니다.")
+            raise ValueError(f"AI 응답 종료 이상 · 모델 {self.current} · 단계 {self.stage or '답변'} · 종료 사유 {item['finish_reason']} 또는 빈 응답. 원본을 유지합니다.")
         return item["message"]["content"]
