@@ -358,11 +358,13 @@ class Studio:
                     raise
             patch = merge_reply(source, reply, path, parts, selection=selection)
             text = patch["message"] or "변경할 부분을 찾지 못했습니다."
+            if patch.get("warnings"):
+                text += "\n\n검토 필요: " + " / ".join(patch["warnings"])
             if patch["changes"]:
                 text += "\n변경 " + str(len(patch["changes"])) + "개 구간 원문·문법 검사 완료. 실제 동작은 검증하지 않았습니다. 변경점을 확인하고 병합하세요."
             return {"text": text, "local": True, "trace": team.trace, "answer_mode": "ai",
                     "model": primary, "target": path, "merge_changes": patch["changes"],
-                    "merge_spans": patch.get("spans", []),
+                    "merge_spans": patch.get("spans", []), "merge_warnings": patch.get("warnings", []),
                     "diff": patch["diff"], "review_only": True, "metrics": dict(self.phi.chat_metrics),
                     "source_status": ("선택 원문" if selection is not None else "현재 파일 원문") + " · 생략 없이 전달" +
                     (" · 주변 함수 문맥 포함" if used_context else "")}
