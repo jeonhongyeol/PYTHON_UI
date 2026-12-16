@@ -97,6 +97,31 @@ class BrowserTests(unittest.TestCase):
         browser.execute_script('document.getElementById("autoMerge").checked=true')
         el("agentNew").click()
 
+        # Tab indents all selected lines instead of replacing the selection.
+        original = "a = 1\nb = 2\nc = 3\n"
+        browser.execute_script("""
+            setEditor("indent.py",arguments[0],false);
+            const view=document.getElementById("codeview");
+            view.focus();view.setSelectionRange(0,12);
+        """, original)
+        el("codeview").send_keys(Keys.TAB)
+        self.assertEqual(el("codeview").get_attribute("value"), "    a = 1\n    b = 2\nc = 3\n")
+        el("codeview").send_keys(Keys.SHIFT, Keys.TAB)
+        self.assertEqual(el("codeview").get_attribute("value"), original)
+        # A numbered diff jumps to the exact original change line.
+        browser.execute_script(r"""
+            const panel=document.getElementById("editdiff");
+            panel.replaceChildren(diffNode("--- 원본\n+++ 수정\n@@ -1,3 +1,4 @@\n a = 1\n-b = 2\n+b = 20\n+x = 30\n c = 3\n",
+                {target:"indent.py",after:false,expected:editorText()}));
+            panel.hidden=false;
+        """)
+        hunk = browser.find_element("css selector", "#editdiff .diffHunk")
+        self.assertIn("원본 2행부터", hunk.text)
+        self.assertIn("수정 2행부터", hunk.text)
+        hunk.click()
+        self.assertEqual(browser.execute_script('return document.getElementById("codeview").selectionStart'), 6)
+        self.assertEqual(el("codeview").get_attribute("value"), original)
+
         # Syntax colors are visual only: preserve the native editable text,
         # Unicode/IME and selections, and never interpret source as HTML.
         code = ('import pandas as pd\n'
