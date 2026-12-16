@@ -211,10 +211,7 @@ class Studio:
 
         if not source.strip():
             raise ValueError("참고할 원문 코드가 없습니다.")
-        # Real tokenizer checks the exact prompt. Cheap upper bound prevents
-        # sending megabytes to a small context merely to count tokens.
-        if cost({"request": question, "source": source}) > self.phi.context * 12:
-            raise ValueError("참고 코드가 컨텍스트에 비해 너무 깁니다. 선택 범위를 줄이거나 8192 컨텍스트로 변경하세요. 원문을 임의로 생략하지 않았습니다.")
+        from engine.chunked_source import chunked
         payload = {"request": question, "source_scope": scope, "source_label": label, "source": source}
         system = (
             "PyNote 한국어 코드 도우미. 현재 request의 한국어 문장을 먼저 읽고 실제 요구를 파악한다. "
@@ -250,6 +247,19 @@ class Studio:
         if recent:
             enriched["conversation"] = recent
         used_context = bool(surrounding)
+
+        def split_answer():
+            answer, count, status = chunked(
+                team, primary, question, source, label, style, system=system,
+                optional={k: v for k, v in enriched.items() if k in {"sample", "conversation"}},
+            )
+            return {"text": answer, "local": True, "trace": team.trace, "focus": None,
+                    "answer_mode": "ai", "model": primary, "metrics": dict(self.phi.chat_metrics),
+                    "source_status": status, "chunk_count": count}
+
+        # Avoid sending oversized text even to the tokenizer.
+        if cost(payload) > self.phi.context * 12:
+            return split_answer()
         try:
             try:
                 text = team.call("AI 채팅 · 원문 분석", [primary], system, enriched, limit=limit)
@@ -269,8 +279,8 @@ class Studio:
                     text = team.call("AI 채팅 · 원문 분석", [primary], system, payload, limit=limit)
                 else:
                     raise
-        except InputContextError as exc:
-            raise ValueError("선택한 원문 전체가 모델 컨텍스트에 들어가지 않습니다. 코드 일부를 선택하거나 메모리 여유가 있을 때 8192로 변경하세요. 원문을 임의로 발췌하지 않았습니다.\n" + str(exc)) from exc
+        except InputContextError:
+            return split_answer()
         except ResponseLimitError as exc:
             if not exc.partial.strip():
                 raise
@@ -285,7 +295,8 @@ class Studio:
     def file_edit(self, question, source, path, *, style="fast", model="", request_id="", references=(), sample="", selection=None, history=(), surrounding=()):
         """Generate just the changed spans, then validate against the immutable buffer."""
         from engine.file_merge import merge_reply
-        from engine.phi import InputContextError
+        from engine.phi import InputContextError, ResponseLimitError
+        from engine.chunked_source import chunked
         from engine.long_input import cost
         from engine.team import CODE, DESIGN, LIGHT
         from engine.model_profiles import QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
@@ -312,8 +323,7 @@ class Studio:
                        "scope": "file" if selection is None else "selection"}
             if selection is not None:
                 payload["selection_start_line"] = source.count("\n", 0, selection[0]) + 1
-            if cost(payload) > self.phi.context * 12:
-                raise ValueError("전체 파일이 컨텍스트에 비해 너무 깁니다. 수정 대상 코드를 선택하거나 컨텍스트를 늘려 주세요. 원본은 유지됩니다.")
+            oversized = cost(payload) > self.phi.context * 12
             parts = [target]
             if surrounding:
                 payload["surrounding"] = list(surrounding)
@@ -347,26 +357,36 @@ class Studio:
             # A low artificial cap would cause an expensive full regeneration.
             limit = {"fast": None, "normal": 1536, "detail": 3072}[style]
             used_context = bool(surrounding)
+            chunk_count = 0
+            status = None
             try:
-                reply = team.call("파일 부분 수정", [primary], system, payload, limit=limit)
-            except InputContextError:
-                minimal = {k: v for k, v in payload.items() if k not in {"sample", "references", "conversation"}}
-                if minimal != payload:
-                    try:
-                        reply = team.call("파일 부분 수정", [primary], system, minimal, limit=limit)
-                    except InputContextError:
-                        if "surrounding" not in minimal:
-                            raise
+                if oversized:
+                    raise InputContextError("원문 분할 필요")
+                try:
+                    reply = team.call("파일 부분 수정", [primary], system, payload, limit=limit)
+                except InputContextError:
+                    minimal = {k: v for k, v in payload.items() if k not in {"sample", "references", "conversation"}}
+                    if minimal != payload:
+                        try:
+                            reply = team.call("파일 부분 수정", [primary], system, minimal, limit=limit)
+                        except InputContextError:
+                            if "surrounding" not in minimal:
+                                raise
+                            used_context = False
+                            reply = team.call("파일 부분 수정", [primary], system,
+                                              {k: v for k, v in minimal.items() if k != "surrounding"}, limit=limit)
+                    elif "surrounding" in minimal:
                         used_context = False
                         reply = team.call("파일 부분 수정", [primary], system,
                                           {k: v for k, v in minimal.items() if k != "surrounding"}, limit=limit)
-                elif "surrounding" in minimal:
-                    used_context = False
-                    reply = team.call("파일 부분 수정", [primary], system,
-                                      {k: v for k, v in minimal.items() if k != "surrounding"}, limit=limit)
-                else:
-                    raise
-            patch = merge_reply(source, reply, path, parts, selection=selection)
+                    else:
+                        raise
+                patch = merge_reply(source, reply, path, parts, selection=selection)
+            except (InputContextError, ResponseLimitError):
+                patch, chunk_count, status = chunked(
+                    team, primary, question, source, path, style, path=path, selection=selection,
+                    system=system, optional={k: v for k, v in payload.items() if k in {"sample", "references", "conversation"}},
+                )
             text = patch["message"] or "변경할 부분을 찾지 못했습니다."
             if patch.get("warnings"):
                 text += "\n\n검토 필요: " + " / ".join(patch["warnings"])
@@ -376,8 +396,9 @@ class Studio:
                     "model": primary, "target": path, "merge_changes": patch["changes"],
                     "merge_spans": patch.get("spans", []), "merge_warnings": patch.get("warnings", []),
                     "diff": patch["diff"], "review_only": True, "metrics": dict(self.phi.chat_metrics),
-                    "source_status": ("선택 원문" if selection is not None else "현재 파일 원문") + " · 생략 없이 전달" +
-                    (" · 주변 함수 문맥 포함" if used_context else "")}
+                    "chunk_count": chunk_count,
+                    "source_status": status or (("선택 원문" if selection is not None else "현재 파일 원문") + " · 생략 없이 전달" +
+                    (" · 주변 함수 문맥 포함" if used_context else ""))}
 
     def quick_chat(self, team, primary, question, source, sample, history, style):
         from app.chrome_policy import chrome_request, instruction
