@@ -927,7 +927,7 @@ async function prepareAnswerMerge(msg,button){
     msg.mergeRequest=null;msg.bubble=null;
     agentMessages.push(bot);
     drawThread();
-    if($("autoMerge").checked)applyMergeProposal(bot);
+    if($("autoMerge").checked&&!bot.merge.warnings?.length)applyMergeProposal(bot);
   }catch(error){notice(error.message);button.disabled=false;}
   finally{finishChatWait(waiting);}
 }
@@ -1339,7 +1339,7 @@ function checkedMerge(data,payload){
   if(payload.source_scope==="selection"&&spans.some(span=>span.start<payload.selection.from||span.end>payload.selection.to))throw Error("선택 범위를 벗어났습니다.");
   const merged=mergeAtSpans(base,spans);
   if(!merged.trim()||merged===base)throw Error("유효한 변경 내용이 없습니다.");
-  return {base,merged,target:data.target,spans,scope:payload.source_scope,selection:payload.selection};
+  return {base,merged,target:data.target,spans,scope:payload.source_scope,selection:payload.selection,warnings:data.merge_warnings||[]};
 }
 function writeMergedBuffer(text, position){
   const view=$("codeview"),top=view.scrollTop,left=view.scrollLeft;
@@ -1894,7 +1894,7 @@ $("composer").onsubmit=async e=>{
   if(!bot.merge&&!bot.proposal&&bot.ai&&!consoleText&&!Array.isArray(data.merge_changes)&&["file","selection"].includes(payload.source_scope))bot.mergeRequest=payload;
   agentMessages.push(bot);
   drawThread();
-  if(bot.merge&&$("autoMerge").checked)applyMergeProposal(bot);
+  if(bot.merge&&$("autoMerge").checked&&!bot.merge.warnings?.length)applyMergeProposal(bot);
 };
 $("paletteForm").onsubmit=event=>{
   event.preventDefault();
