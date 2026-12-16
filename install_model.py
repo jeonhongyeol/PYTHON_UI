@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import time
@@ -12,7 +13,7 @@ import zipfile
 from http.client import IncompleteRead
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
@@ -35,6 +36,53 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def windows_fetch(url, part, size):
+    curl = Path(os.environ["SystemRoot"]) / "System32" / "curl.exe"
+    if not curl.is_file():
+        raise ValueError(
+            "Windows curl.exe를 찾을 수 없습니다. 인증서 관리자에게 문의하세요."
+        )
+    print(
+        "인증서 호환성 문제 · Windows curl로 HTTPS 검증 후 다시 받습니다.", flush=True
+    )
+    if part.exists() and part.stat().st_size > size:
+        part.unlink()
+    command = [
+        str(curl),
+        "-q",
+        "--fail",
+        "--location",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--connect-timeout",
+        "30",
+        "--speed-limit",
+        "1",
+        "--speed-time",
+        "90",
+        "--max-filesize",
+        str(size),
+        "--progress-bar",
+        "--continue-at",
+        "-",
+        "--output",
+        str(part),
+        "--url",
+        url,
+    ]
+    result = subprocess.run(command, check=False)
+    if result.returncode == 60:
+        raise ValueError(
+            "Windows에서도 인증서 확인 실패 · 회사 IT 담당자에게 인증서 체인 확인을 요청하세요."
+        )
+    if result.returncode:
+        if result.returncode == 33:
+            part.unlink(missing_ok=True)
+        raise OSError(f"Windows curl 다운로드 실패 (코드 {result.returncode})")
+
+
 def fetch(url, part, size):
     offset = part.stat().st_size if part.exists() else 0
     if offset == size:
@@ -44,7 +92,20 @@ def fetch(url, part, size):
     if shutil.disk_usage(part.parent).free < size - offset + 64 * 1024**2:
         raise OSError("다운로드할 디스크 공간이 부족합니다.")
     request = Request(url, headers={"Range": f"bytes={offset}-"} if offset else {})
-    with urlopen(request, timeout=45) as src:
+    try:
+        response = urlopen(request, timeout=45)
+    except (URLError, ssl.SSLCertVerificationError) as exc:
+        reason = getattr(exc, "reason", exc)
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            reason = exc
+        if (
+            sys.platform == "win32"
+            and isinstance(reason, ssl.SSLCertVerificationError)
+            and "missing authority key identifier" in str(reason).lower()
+        ):
+            return windows_fetch(url, part, size)
+        raise
+    with response as src:
         if src.status == 206:
             if not src.headers.get("Content-Range", "").startswith(f"bytes {offset}-"):
                 raise OSError("이어받기 위치가 맞지 않습니다.")

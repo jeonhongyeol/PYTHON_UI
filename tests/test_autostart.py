@@ -111,6 +111,51 @@ class Recovery(unittest.TestCase):
             self.path, "https://example.org/m", self.sha, 6, verified, **kw
         )
 
+    def test_windows_aki_download(self):
+        import ssl
+        from urllib.error import URLError
+
+        curl = Path.cwd() / "System32" / "curl.exe"
+        curl.parent.mkdir()
+        curl.touch()
+        os.environ["SystemRoot"] = str(Path.cwd())
+        error = URLError(
+            ssl.SSLCertVerificationError("Missing Authority Key Identifier")
+        )
+
+        def deliver(args, **kw):
+            self.assertEqual(args[0], str(curl))
+            self.assertNotIn("--insecure", args)
+            self.assertNotIn("-k", args)
+            self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
+            Path(args[args.index("--output") + 1]).write_bytes(b"abcdef")
+            return Mock(returncode=0)
+
+        with (
+            patch("install_model.sys.platform", "win32"),
+            patch("install_model.urlopen", side_effect=error),
+            patch("install_model.subprocess.run", side_effect=deliver),
+        ):
+            self.ensure({})
+        self.assertEqual(self.path.read_bytes(), b"abcdef")
+
+    def test_unrelated_certificate_failure(self):
+        import ssl
+        from urllib.error import URLError
+
+        with (
+            patch("install_model.sys.platform", "win32"),
+            patch(
+                "install_model.urlopen",
+                side_effect=URLError(ssl.SSLCertVerificationError("hostname mismatch")),
+            ),
+            patch("install_model.subprocess.run") as run,
+            self.assertRaises(URLError),
+        ):
+            self.ensure({})
+        run.assert_not_called()
+        self.assertFalse(self.path.exists())
+
     def test_resume_and_cache(self):
         verified = {}
         with patch(
