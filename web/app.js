@@ -77,6 +77,7 @@ async function refresh(){
     .map(([k,v])=>node("span",`${k} ${v.toLocaleString()}`)));
   $("scanInfo").textContent=data.busy?`학습 중 · ${data.progress}개 파일 확인`:data.error||
     (s.updated?`${new Date(s.updated).toLocaleString("ko-KR")} 갱신 · 재사용 ${s.reused} · 크기 초과 ${s.large} · 옵션 제외 ${s.disabled} · 오류 ${s.errors}`:"아직 색인이 없습니다. 아래에서 학습을 시작하세요.");
+  if(data.knowledge?.stage) $("scanInfo").textContent += " · "+data.knowledge.stage+(data.knowledge.faq!==undefined?" · FAQ "+data.knowledge.faq+"건":"")+(data.knowledge.ocr?" · OCR "+Object.entries(data.knowledge.ocr).map(([k,v])=>k+" "+v).join(", "):"");
   if(!initialized){
     if(sessionStorage.getItem("pynote-local")===null && data.local_model) $("localModel").checked=true;
     localNote();
