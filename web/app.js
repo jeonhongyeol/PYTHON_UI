@@ -1185,8 +1185,10 @@ function beginChatWait(label, canStop=true, requestId=""){
     try{
       const state=await api("engine-phi-status",{request_id:requestId,brief:true,preview:task.display!=="complete"});
       if(chatWait===task&&!task.stopping){
-        $("teamStage").textContent=state.phase||state.stage||label;
-        if(state.phase)task.title.textContent=state.phase;
+        const split=state.stage?.includes(" · 분할 ") ? state.stage.slice(state.stage.indexOf(" · 분할 ")+3):"";
+        const phase=[split,state.phase].filter(Boolean).join(" · ");
+        $("teamStage").textContent=phase||state.stage||label;
+        if(phase)task.title.textContent=phase;
         const metrics=state.metrics||{};
         if(Number.isFinite(metrics.generation_id)&&metrics.generation_id!==task.generationId){
           task.generationId=metrics.generation_id;
@@ -1547,7 +1549,7 @@ function mergeExactEdits(base, changes){
   return result+base.slice(last);
 }
 function mergeAtSpans(base, spans){
-  if(typeof base!=="string"||!Array.isArray(spans)||!spans.length||spans.length>20)throw Error("잘못된 병합 요청입니다.");
+  if(typeof base!=="string"||!Array.isArray(spans)||!spans.length||spans.length>500)throw Error("잘못된 병합 요청입니다.");
   let result="",last=0;
   for(const span of [...spans].sort((a,b)=>a.start-b.start)){
     if(!Number.isSafeInteger(span.start)||!Number.isSafeInteger(span.end)||span.start<last||span.end<=span.start||span.end>base.length||
