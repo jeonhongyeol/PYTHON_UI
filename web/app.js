@@ -1048,7 +1048,7 @@ function drawThread(forceBottom=false){
     if(msg.diff) box.append(diffNode(msg.diff));
     if(msg.merge){
       const controls=node("div","","mergeActions");
-      controls.append(node("small",msg.applied?"편집기 병합 완료 · 저장은 Ctrl+S":"검증된 변경안 · "+msg.merge.target,"aiLabel"));
+      controls.append(node("small",msg.applied?"편집기 병합 완료 · 저장은 Ctrl+S":"원문·문법 검사 통과 · 동작 미검증 · "+msg.merge.target,"aiLabel"));
       const apply=node("button",msg.applied?"병합 되돌리기":"편집기에 병합",msg.applied?"":"solid");
       apply.type="button";
       apply.onclick=()=>msg.applied?undoMergeProposal(msg):applyMergeProposal(msg);
@@ -1768,6 +1768,7 @@ function newAgentChat(){
   $("pyLogFile").value="";
   $("manualModel").value="";
   $("chatMode").value="ai";
+  $("codeIntent").value="auto";
   $("sourceScope").value="none";
   $("speedResult").textContent="";
   $("agencyTag").value="";
@@ -1834,6 +1835,7 @@ $("composer").onsubmit=async e=>{
     payload.chat_model=$("chatModel").value;
     payload.request_id=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2);
     payload.source_scope=scope;
+    payload.code_intent=$("codeIntent").value;
     if(scope==="selection"&&chosen){
       payload.focus=chosen.path;
       payload.code=chosen.text;
