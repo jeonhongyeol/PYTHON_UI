@@ -300,11 +300,19 @@ class Workspace:
             indexed_bounds = None
             indexed_refs = []
             if scope == "indexed":
-                if not focus or not code.strip() or not focus.lower().endswith(".py"):
+                if not focus or not focus.lower().endswith(".py"):
                     raise ValueError("빠른 코드 검색은 전체 Python 파일을 열어 사용하세요.")
                 current = self.view(focus)
                 if current.get("clipped") or not current.get("editable"):
                     raise ValueError("전체 파일을 편집할 수 없습니다.")
+                revision = body.get("source_revision")
+                if revision is not None:
+                    if not isinstance(revision, str) or revision != current.get("revision"):
+                        raise ValueError("디스크 원본이 변경되었습니다. 파일을 다시 열고 질문하세요.")
+                    if not code:
+                        code = current["code"].replace("\r\n", "\n").replace("\r", "\n")
+                if not code.strip():
+                    raise ValueError("검색할 Python 원문이 없습니다.")
                 indexed_bounds, indexed_refs, indexed_status = self.source_index.retrieve(
                     focus, code, question, body.get("cursor_line"), self.studio.phi.context)
                 full_source = code
@@ -312,9 +320,10 @@ class Workspace:
                 code = full_source[lo:hi]
                 start = full_source.count("\n", 0, lo) + 1
                 end = full_source.count("\n", 0, hi - 1) + 1
-                body = {**body, "editor_base": full_source, "code": code, "selection": {
+                # Keep the original request object so journal privacy flags propagate.
+                body.update(editor_base=full_source, code=code, selection={
                     "start": start, "end": end, "from": len(full_source[:lo].encode("utf-16-le")) // 2,
-                    "to": len(full_source[:hi].encode("utf-16-le")) // 2}}
+                    "to": len(full_source[:hi].encode("utf-16-le")) // 2})
                 scope = "selection"
             attached_body = body
             label = focus
@@ -384,6 +393,7 @@ class Workspace:
                 # Ambiguous requests require review even when auto-merge is on.
                 if indexed_status:
                     result["source_status"] = indexed_status + " · " + result.get("source_status", "")
+                    result["indexed_selection"] = {k: body["selection"][k] for k in ("from", "to")}
                 return {**result, "merge_auto_allowed": not indexed_status and not result.get("chunk_count") and (intent == "edit" or wants_edit(question))}
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
