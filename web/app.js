@@ -77,6 +77,8 @@ async function refresh(){
     .map(([k,v])=>node("span",`${k} ${v.toLocaleString()}`)));
   $("scanInfo").textContent=data.busy?`학습 중 · ${data.progress}개 파일 확인`:data.error||
     (s.updated?`${new Date(s.updated).toLocaleString("ko-KR")} 갱신 · 재사용 ${s.reused} · 크기 초과 ${s.large} · 옵션 제외 ${s.disabled} · 오류 ${s.errors}`:"아직 색인이 없습니다. 아래에서 학습을 시작하세요.");
+  if(data.knowledge?.auto) $("scanInfo").textContent += " · "+data.knowledge.auto;
+  if(data.knowledge?.documents!==undefined) $("scanInfo").textContent += " · 문서 "+data.knowledge.documents+"건 · 원본 학습 (FAQ 보류)";
   if(data.knowledge?.stage) $("scanInfo").textContent += " · "+data.knowledge.stage+(data.knowledge.faq!==undefined?" · FAQ "+data.knowledge.faq+"건":"")+(data.knowledge.ocr?" · OCR "+Object.entries(data.knowledge.ocr).map(([k,v])=>k+" "+v).join(", "):"");
   if(!initialized){
     if(sessionStorage.getItem("pynote-local")===null && data.local_model) $("localModel").checked=true;
@@ -91,7 +93,7 @@ async function refresh(){
   const styleLabel={api:"requests API",html:"HTML 파싱",selenium:"das_common 셀레늄"};
   $("projects").replaceChildren(...(projects.length?projects:[{name:"학습하기를 누르면 프로젝트 구조가 표시됩니다.",role:""}]).slice(0,40).map(item=>node("li",item.role?`${item.name} · ${item.role}${item.style?" · "+(styleLabel[item.style]||item.style):""}${(item.periods||[]).length?" · 기간 "+item.periods.length+"건":""}${item.pair?" · 비교 "+item.pair:""}`:item.name)));
   $("start").textContent=data.busy?"분석 중…":s.updated?"다시 학습":"학습하기";
-  if(data.busy) statusTimer=setTimeout(refresh,800);
+  statusTimer=setTimeout(refresh,data.busy?800:5000);
 }
 $("scan").onsubmit=async e=>{
   e.preventDefault();
