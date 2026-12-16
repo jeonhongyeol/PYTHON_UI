@@ -1447,6 +1447,91 @@ if(savedTree) setPane("--tree-w", savedTree);
 if(savedChat) setPane("--chat-w", savedChat);
 dragSplit($("splitTree"), "tree");
 dragSplit($("splitChat"), "chat");
+
+/* Keep the user's chat layout for the current browser session. */
+const chatResizeHandle=$("chatResize");
+function chatHeightBounds(){
+  const pane=$("chatpane").clientHeight;
+  const title=$("chatpane").querySelector(".chat-title").offsetHeight;
+  const available=Math.max(0,pane-title-chatResizeHandle.offsetHeight-60);
+  const max=Math.max(0,Math.min(available,pane-104));
+  const minimum=$("teamProgress").hidden?116:152;
+  return {min:Math.min(minimum,max),max};
+}
+function syncChatHeightAria(){
+  const {min,max}=chatHeightBounds();
+  chatResizeHandle.setAttribute("aria-valuemin",String(Math.round(min)));
+  chatResizeHandle.setAttribute("aria-valuemax",String(Math.round(max)));
+  chatResizeHandle.setAttribute("aria-valuenow",String(Math.round($("composer").getBoundingClientRect().height)));
+}
+function setChatHeight(height, remember=true){
+  const {min,max}=chatHeightBounds();
+  const value=Math.round(Math.max(min,Math.min(max,height)));
+  const rule=workspaceRule();
+  if(rule)rule.style.setProperty("--composer-h",value+"px");
+  if(remember)sessionStorage.setItem("pynote-chat-height",String(value));
+  syncChatHeightAria();
+}
+function resetChatHeight(){
+  const rule=workspaceRule();
+  if(rule)rule.style.removeProperty("--composer-h");
+  sessionStorage.removeItem("pynote-chat-height");
+  syncChatHeightAria();
+}
+function toggleChatSection(buttonId,sectionId,open,persist=true){
+  const button=$(buttonId), section=$(sectionId);
+  section.hidden=!open;
+  button.setAttribute("aria-expanded",String(open));
+  if(sectionId==="chatExtras")button.textContent=open?"부가 옵션 ▴":"부가 옵션 ▾";
+  else button.textContent=open?"설정 접기":"설정 펼치기";
+  if(persist)sessionStorage.setItem("pynote-"+sectionId,open?"1":"0");
+  if(open&&sessionStorage.getItem("pynote-chat-height")){
+    const current=$("composer").getBoundingClientRect().height;
+    setChatHeight(Math.max(current,sectionId==="chatExtras"?360:240));
+  }
+  syncChatHeightAria();
+}
+toggleChatSection("chatSettingsToggle","chatInputSettings",sessionStorage.getItem("pynote-chatInputSettings")!=="0",false);
+toggleChatSection("chatExtrasToggle","chatExtras",sessionStorage.getItem("pynote-chatExtras")==="1",false);
+$("chatSettingsToggle").onclick=()=>toggleChatSection("chatSettingsToggle","chatInputSettings",$("chatInputSettings").hidden);
+$("chatExtrasToggle").onclick=()=>toggleChatSection("chatExtrasToggle","chatExtras",$("chatExtras").hidden);
+const savedChatHeight=Number.parseFloat(sessionStorage.getItem("pynote-chat-height")||"");
+if(Number.isFinite(savedChatHeight))setChatHeight(savedChatHeight,false);
+let chatDrag=null;
+chatResizeHandle.addEventListener("pointerdown",event=>{
+  if(event.button!==0)return;
+  event.preventDefault();
+  chatDrag={id:event.pointerId,y:event.clientY,height:$("composer").getBoundingClientRect().height};
+  chatResizeHandle.setPointerCapture(event.pointerId);
+  chatResizeHandle.classList.add("dragging");
+});
+chatResizeHandle.addEventListener("pointermove",event=>{
+  if(!chatDrag||event.pointerId!==chatDrag.id)return;
+  setChatHeight(chatDrag.height+chatDrag.y-event.clientY,false);
+});
+function endChatDrag(event){
+  if(!chatDrag||event.pointerId!==chatDrag.id)return;
+  chatDrag=null;
+  chatResizeHandle.classList.remove("dragging");
+  setChatHeight($("composer").getBoundingClientRect().height);
+  if(chatResizeHandle.hasPointerCapture(event.pointerId))chatResizeHandle.releasePointerCapture(event.pointerId);
+}
+for(const type of ["pointerup","pointercancel","lostpointercapture"])chatResizeHandle.addEventListener(type,endChatDrag);
+chatResizeHandle.addEventListener("dblclick",resetChatHeight);
+chatResizeHandle.addEventListener("keydown",event=>{
+  if(!["ArrowUp","ArrowDown","Home","End"].includes(event.key))return;
+  event.preventDefault();
+  const current=$("composer").getBoundingClientRect().height,{min,max}=chatHeightBounds();
+  setChatHeight(event.key==="Home"?min:event.key==="End"?max:current+(event.key==="ArrowUp"?24:-24));
+});
+if(typeof ResizeObserver!=="undefined"){
+  const chatObserver=new ResizeObserver(syncChatHeightAria);
+  chatObserver.observe($("chatpane"));
+  chatObserver.observe($("composer"));
+}
+window.addEventListener("resize",syncChatHeightAria);
+syncChatHeightAria();
+
 $("runDiag").onclick=async()=>{
   const data=await api("diagnose");
   agentMessages.push({role:"bot", text:data.text||"점검 완료"});
