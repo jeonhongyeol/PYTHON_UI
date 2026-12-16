@@ -19,7 +19,7 @@ from engine.model_profiles import defaults
 
 GIB = 1024**3
 OPTIONS = {
-    "threads": [1, 2],
+    "threads": [1, 2, 4, 6],
     "start": [65, 50, 55, 60, 70, 75],
     "stop": [90, 80, 85, 95],
     "seconds": [3, 2, 5, 8],
@@ -33,8 +33,9 @@ DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
 class ResponseLimitError(ValueError):
     """A model response reached its output limit, not a download or RAM error."""
 
-    def __init__(self, model, stage, context, input_tokens, output_limit, generated=None):
+    def __init__(self, model, stage, context, input_tokens, output_limit, generated=None, partial=""):
         self.output_limit = output_limit
+        self.partial = partial if isinstance(partial, str) else ""
         actual = str(input_tokens) if input_tokens is not None else "미제공"
         produced = f" · 생성 {generated}토큰" if type(generated) is int else ""
         super().__init__(
@@ -42,6 +43,10 @@ class ResponseLimitError(ValueError):
             f"컨텍스트 {context} · 입력 {actual}토큰 · 출력 한도 {output_limit}토큰{produced} "
             "(finish_reason=length). 요청 또는 참고 코드 범위를 줄여 다시 질문하세요. 원본은 유지됩니다."
         )
+
+
+class InputContextError(ValueError):
+    """The tokenized prompt leaves insufficient room for a reply."""
 
 
 def validated(values):
@@ -294,7 +299,7 @@ class Phi:
                 "-t",
                 str(self.threads),
                 "--threads-batch",
-                "1",
+                str(self.threads),
                 "--batch-size",
                 "64",
                 "--ubatch-size",
@@ -388,7 +393,7 @@ class Phi:
         if body.get("done_reason") == "length":
             raise ResponseLimitError(self.current, self.stage, self.context,
                                      body.get("prompt_eval_count"), payload["options"]["num_predict"],
-                                     body.get("eval_count"))
+                                     body.get("eval_count"), partial=content)
         if not content.strip():
             raise ValueError("Ollama가 빈 응답을 반환했습니다. 원본은 유지됩니다.")
         return content
@@ -478,7 +483,7 @@ class Phi:
         )
         budget = min(self.context // 2, self.context - count - 64)
         if budget < 256:
-            raise ValueError(f"AI 입력 컨텍스트 부족 · 모델 {self.current} · 단계 {self.stage or '답변'} · 컨텍스트 {self.context} · 입력 {count}토큰 · 남은 출력 예산 {budget}토큰. 선택 범위를 줄이거나 메모리가 충분할 때 8192로 변경하세요.")
+            raise InputContextError(f"AI 입력 컨텍스트 부족 · 모델 {self.current} · 단계 {self.stage or '답변'} · 컨텍스트 {self.context} · 입력 {count}토큰 · 남은 출력 예산 {budget}토큰. 선택 범위를 줄이거나 메모리가 충분할 때 8192로 변경하세요.")
         output_limit = min(limit or budget, budget)
         response = self.request(
             "/v1/chat/completions",
@@ -501,7 +506,8 @@ class Phi:
         item = response["choices"][0]
         if item["finish_reason"] == "length":
             generated = (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n"))
-            raise ResponseLimitError(self.current, self.stage, self.context, count, output_limit, generated)
+            raise ResponseLimitError(self.current, self.stage, self.context, count, output_limit, generated,
+                                     partial=item["message"].get("content") or "")
         if item["finish_reason"] != "stop" or not item["message"]["content"]:
             raise ValueError(f"AI 응답 종료 이상 · 모델 {self.current} · 단계 {self.stage or '답변'} · 종료 사유 {item['finish_reason']} 또는 빈 응답. 원본을 유지합니다.")
         return item["message"]["content"]
