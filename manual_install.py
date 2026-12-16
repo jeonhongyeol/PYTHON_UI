@@ -20,7 +20,7 @@ def matches(path, size, sha):
     )
 
 
-def import_file(target, source_names, folder, size, sha, url):
+def import_file(target, source_names, folders, size, sha, url):
     if target.is_symlink():
         raise ValueError(f"Symlink not allowed: {target}")
     if matches(target, size, sha):
@@ -28,8 +28,9 @@ def import_file(target, source_names, folder, size, sha, url):
         return True
     if target.exists() and not target.is_file():
         raise ValueError(f"Not a file: {target}")
-    for name in source_names:
-        source = folder / name
+    for source in (folder / name for folder in folders for name in source_names):
+        if source.absolute() == target.absolute():
+            continue
         if not matches(source, size, sha):
             if source.exists():
                 print(f"Size or SHA-256 mismatch: {source}", flush=True)
@@ -53,19 +54,21 @@ def import_file(target, source_names, folder, size, sha, url):
                 raise
         print(f"Installed: {target}", flush=True)
         return True
-    print(f"Required: {target.name}\nDownload: {url}\nSave to: {folder}", flush=True)
+    print(f"Required: {target.name}\nDownload: {url}\nSave to: {folders[0]}", flush=True)
     return False
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--full", action="store_true", help="Install all three models")
-    parser.add_argument("--downloads", type=Path, default=Path.home() / "Downloads")
+    parser.add_argument("--downloads", type=Path, help="Optional additional download folder")
+    parser.add_argument("--open", action="store_true", help="Open the Model folder and local download guide")
     parser.add_argument("--links", action="store_true", help="Print pinned download URLs only")
     parser.add_argument("--start", action="store_true", help="Start PyNote offline after verification")
     args = parser.parse_args()
     os.chdir(model.ROOT)
-    folder = args.downloads.expanduser().resolve()
+    folder = model.ROOT / "Model"
+    folders = tuple(dict.fromkeys((folder, (args.downloads or Path.home() / "Downloads").expanduser().resolve())))
     rows = [
         row for row in model.defaults()
         if args.full or row["id"] == "phi4-mini"
@@ -77,14 +80,21 @@ def main():
         for row in rows
     }
     if args.links:
+        print(f"Save files to: {folder}")
         print(f"Windows CPU ZIP: {model.RUNTIME}")
         for row in rows:
             print(f"{row['filename']} ({row['bytes']} bytes): {urls[row['id']]}")
         return 0
     if os.name != "nt":
         raise OSError("This installer is for Windows.")
+    folder.mkdir(exist_ok=True)
+    if args.open:
+        os.startfile(str(folder))
+        os.startfile(str(folder / "download.html"))
+        print(f"Save downloads to: {folder}", flush=True)
+        print("After downloading, run: python manual_install.py --start", flush=True)
+        return 0
     model.CACHE.mkdir(exist_ok=True)
-    Path("Model").mkdir(exist_ok=True)
     with autostart.exclusive():
         # Reuse a working runtime where possible. The existing prepare()
         # performs the final runtime integrity check and offline extraction.
@@ -94,18 +104,18 @@ def main():
         if (
             not binary
             or not model.probe(binary)
-            or any((folder / name).is_file() for name in zip_names)
+            or any((source_folder / name).is_file() for source_folder in folders for name in zip_names)
         ):
             if not import_file(
-                runtime_zip, zip_names, folder,
+                runtime_zip, zip_names, folders,
                 model.RUNTIME_BYTES, model.RUNTIME_SHA, model.RUNTIME,
             ):
                 return 1
         ready = True
         for row in rows:
             if not import_file(
-                Path("Model") / row["filename"], (row["filename"],),
-                folder, row["bytes"], row["sha256"], urls[row["id"]],
+                folder / row["filename"], (row["filename"],),
+                folders, row["bytes"], row["sha256"], urls[row["id"]],
             ):
                 ready = False
         if not ready:
