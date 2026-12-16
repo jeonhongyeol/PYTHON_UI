@@ -180,7 +180,7 @@ class Studio:
                 # be represented as complete code or automatically applied.
                 if not exc.partial.strip() or not self.phi.stage.startswith("AI 채팅"):
                     raise
-                text = exc.partial.rstrip() + "\n\n[답변 일부 · 출력 제한에 도달했습니다. 필요한 부분을 이어서 질문해 주세요. 코드가 완전하지 않을 수 있습니다.]"
+                text = "[답변 일부 · 코드가 완전하지 않을 수 있습니다.]\n" + str(exc) + "\n\n" + exc.partial.rstrip()
             if not text.strip():
                 raise ValueError("로컬 AI가 빈 답변을 반환했습니다. 다시 요청하세요.")
             if summarized:
