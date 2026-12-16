@@ -146,7 +146,7 @@ class SourceIndex:
         """Resolve only explicitly imported local modules; never import/execute them."""
         if load is None or budget < 180:
             return []
-        result, seen = [], set()
+        result, seen, loaded_cache = [], set(), {}
         names = set(re.findall(r"\b[^\W\d]\w*\b", target))
         parent = PurePosixPath(path.replace("\\", "/")).parent
         for local, module, member, level, line in entry["bindings"]:
@@ -178,28 +178,33 @@ class SourceIndex:
                 candidates.update([str(stem.with_suffix(".py")), str(stem / "__init__.py")])
             loaded = []
             for candidate in sorted(candidates):
-                if candidate == path or candidate in seen:
+                if candidate == path:
                     continue
-                value = load(candidate)
+                if candidate not in loaded_cache:
+                    loaded_cache[candidate] = load(candidate)
+                value = loaded_cache[candidate]
                 if value is not None:
                     loaded.append((candidate, value))
             # Ambiguous imports are not guessed.
             if len(loaded) != 1:
                 continue
             candidate, code = loaded[0]
-            seen.add(candidate)
             dep, _ = self.sync(candidate, code, persist=True)
             for name in sorted(wanted):
+                if (candidate, name) in seen:
+                    continue
+                seen.add((candidate, name))
                 matches = [(n, a, b) for n, a, b in dep["definitions"] if n == name]
                 if len(matches) != 1:
                     continue
                 _, a, b = matches[0]
                 item = {"path": candidate, "start_line": a, "end_line": b,
-                        "code": self.text_at(code, dep, a, b)}
+                        "code": self.text_at(code, dep, a, b), "reference": "로컬 import 후보 · 실행 경로 미검증"}
                 if cost([*result, item]) > budget:
                     b = dep["headers"].get(str(a), a)
                     item = {"path": candidate, "start_line": a, "end_line": b,
-                            "code": self.text_at(code, dep, a, b), "partial": "정의 헤더만"}
+                            "code": self.text_at(code, dep, a, b), "partial": "정의 헤더만",
+                            "reference": "로컬 import 후보 · 실행 경로 미검증"}
                 if cost([*result, item]) <= budget:
                     result.append(item)
         return result
