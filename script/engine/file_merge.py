@@ -128,10 +128,22 @@ def merge_reply(source, reply, path, references, *, selection=None):
     if not merged.strip():
         raise ValueError("빈 파일로 변경하지 않습니다.")
     ext = PurePosixPath(path).suffix.lower()
+    warnings = []
     try:
         if ext in {".py", ".pyw", ".pyi"}:
-            ast.parse(merged)
+            tree = ast.parse(merged)
             compile(merged, "merged.py", "exec")
+            # This is a heuristic, not a scope-aware proof. Flag only newly
+            # unresolved names and leave the final decision to the user.
+            from engine.code_validator import undefined
+            try:
+                baseline = ast.parse(source)
+            except SyntaxError:
+                baseline = None
+            if baseline is not None:
+                new_names = sorted(set(undefined(tree)) - set(undefined(baseline)))
+                if new_names:
+                    warnings.append("새로 추가된 미정의 이름 가능성: " + ", ".join(new_names[:12]))
         elif ext in {".json", ".ipynb"}:
             json.loads(merged)
     except (SyntaxError, ValueError) as exc:
@@ -144,4 +156,4 @@ def merge_reply(source, reply, path, references, *, selection=None):
               "old": old, "new": new}
              for start, end, old, new in sorted(operations)]
     return {"message": message, "changes": [{"old": old, "new": new} for _, _, old, new in sorted(operations)],
-            "spans": spans, "diff": diff}
+            "spans": spans, "diff": diff, "warnings": warnings}
