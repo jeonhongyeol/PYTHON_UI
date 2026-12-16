@@ -249,6 +249,9 @@ class Workspace:
                 self.knowledge_stats = {"stage": "프로젝트 원본 학습", "ocr": ocr}
                 learned = self.project_knowledge.learn_sources(self.learning_stop.is_set)
                 self.knowledge_stats = {"stage": "완료", "ocr": ocr, **learned}
+            except InterruptedError:
+                self.knowledge_stats = {**self.knowledge_stats, "stage": "중단"}
+                self.error = "학습 중단 · 완료되지 않은 자료는 다음 학습에서 확인합니다."
             except (OSError, ValueError) as exc:
                 self.error = f"학습 실패: {exc}"
             except Exception:
@@ -404,6 +407,7 @@ class Workspace:
                 self.source_index.clear()
                 self.project_knowledge.clear()
                 self.project_guide.ocr.clear()
+                (self.project_knowledge.db.parent / "auto-learning.json").unlink(missing_ok=True)
                 self.knowledge_stats = {}
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
