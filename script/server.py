@@ -172,6 +172,7 @@ class Workspace:
             return self._handle(action, body)
         body = dict(body)
         body.pop("_past", None)
+        body.pop("_skip_journal", None)
         selected = str(body.get("journal_id") or "")
         question = str(body.get("question") or "")
         if selected or action == "engine-edit" or (body.get("chat_mode") != "ai" and (body.get("auto_roles") or body.get("local_model"))):
@@ -270,10 +271,6 @@ class Workspace:
                 text = item.get("content")
                 if not isinstance(text, str) or len(text) > 2500:
                     raise ValueError("대화 맥락 길이를 확인하세요.")
-                try:
-                    check(text)
-                except ValueError:
-                    continue
                 recent.append({"role": item["role"], "content": text})
             while recent and cost(recent) > 6000:
                 recent.pop(0)
@@ -303,6 +300,12 @@ class Workspace:
             source = "\n\n".join(item["path"] + ("\n(앞부분만)\n" if item["clipped"] else "\n") + item["code"] for item in attached)
             if code and not any(item["path"] == focus for item in attached):
                 source = "\n\n".join(part for part in (source, label + "\n" + code if label else code) if part)
+            # Local inference may inspect auth-related text. Do not persist a
+            # conversation that the existing conservative storage filter flags.
+            try:
+                check("\n".join([question, source, sample, *(item["content"] for item in recent)]))
+            except ValueError:
+                body["_skip_journal"] = True
             return self.studio.chat(question, source, past=body.get("_past"), history=recent, sample=sample)
         if action == "ask" and question:
             paths = body.get("mentions") or [body.get("focus")]
