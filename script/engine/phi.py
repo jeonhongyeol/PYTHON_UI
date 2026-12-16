@@ -36,8 +36,9 @@ DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
 class ResponseLimitError(ValueError):
     """A model response reached its output limit, not a download or RAM error."""
 
-    def __init__(self, model, stage, context, input_tokens, output_limit, generated=None, partial=""):
+    def __init__(self, model, stage, context, input_tokens, output_limit, generated=None, partial="", available_output=None):
         self.output_limit = output_limit
+        self.available_output = available_output
         self.partial = partial if isinstance(partial, str) else ""
         actual = str(input_tokens) if input_tokens is not None else "미제공"
         produced = f" · 생성 {generated}토큰" if type(generated) is int else ""
@@ -619,7 +620,10 @@ class Phi:
                 "tokens"
             ]
         )
-        budget = min(self.context // 2, self.context - count - 64)
+        # User-facing code replies may use more than half the context, but
+        # never exceed the actual remaining context or bypass memory checks.
+        max_output = self.context * 3 // 4 if live or structured or self.stage.startswith("AI 채팅") else self.context // 2
+        budget = min(max_output, self.context - count - 64)
         if budget < 256:
             raise InputContextError(f"AI 입력 컨텍스트 부족 · 모델 {self.current} · 단계 {self.stage or '답변'} · 컨텍스트 {self.context} · 입력 {count}토큰 · 남은 출력 예산 {budget}토큰. 선택 범위를 줄이거나 메모리가 충분할 때 8192로 변경하세요.")
         output_limit = min(limit or budget, budget)
@@ -644,10 +648,12 @@ class Phi:
                                  "prompt_seconds": timing["prompt_ms"] / 1000 if isinstance(timing.get("prompt_ms"), (int, float)) else None,
                                  "generation_seconds": timing["predicted_ms"] / 1000 if isinstance(timing.get("predicted_ms"), (int, float)) else None}
         item = response["choices"][0]
+        if live:
+            self.chat_metrics = {**self.chat_metrics, "finish_reason": item.get("finish_reason")}
         if item["finish_reason"] == "length":
             generated = (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n"))
             raise ResponseLimitError(self.current, self.stage, self.context, count, output_limit, generated,
-                                     partial=item["message"].get("content") or "")
+                                     partial=item["message"].get("content") or "", available_output=budget)
         if item["finish_reason"] != "stop" or not item["message"]["content"]:
             raise ValueError(f"AI 응답 종료 이상 · 모델 {self.current} · 단계 {self.stage or '답변'} · 종료 사유 {item['finish_reason']} 또는 빈 응답. 원본을 유지합니다.")
         return item["message"]["content"]
