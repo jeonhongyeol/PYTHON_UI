@@ -17,3 +17,11 @@ python manual_install.py --start
 ```
 
 첫 명령은 로컬 다운로드 안내 페이지 및 Model 폴더를 열고, 두 번째 명령은 파일 검증 후 오프라인 설치 및 실행합니다. 다운로드 경로는 브라우저에서 직접 선택합니다. [전체 설명](../MANUAL_INSTALL.md)
+
+
+## Gemma 4 12B — RAM 16GB 수동 테스트
+
+- 다른 프로그램을 종료한 뒤 GGUF 등록에서 Google Gemma 4 12B를 선택합니다. [Q4_K_M GGUF 후보](https://huggingface.co/lmstudio-community/gemma-4-12B-it-GGUF)의 파일과 호환 llama-server를 수동으로 준비합니다. 자동 다운로드 대상이 아닙니다.
+- 채팅에서 Gemma 4 12B를 선택하고 속도 검사를 실행합니다. CPU 1스레드, 컨텍스트 2048, batch 64, ubatch 32, thinking off, 낮은 프로세스 우선순위가 적용됩니다.
+- 모델 파일은 최대 10GiB, 로드 전 예상 메모리 검사 유지, 12B 전용 앱 RSS 상한 해제. RAM 또는 측정 가능한 Windows 커밋 여유 512MiB 이하에서 자체 llama-server를 강제 종료합니다. 기존 저메모리 모드의 RAM 비상 기준도 512MiB로 높였습니다. 일반 프로파일의 별도 보호 한도는 유지합니다.
+- 감시 루프 대기 250ms이며 실제 검사 간격은 측정 시간에 따라 달라집니다. 메모리 보호 종료 시 자동 재시도하지 않습니다. 수동 요청 종료 후 모델을 해제합니다. 16GB 실기기 구동 및 무응답 방지는 보장하지 않습니다.
