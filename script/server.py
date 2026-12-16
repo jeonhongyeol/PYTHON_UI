@@ -92,6 +92,8 @@ class Workspace:
         self.count = 0
         self.stats = self.catalogue.stats()
         self.knowledge_stats = {}
+        self.learning_stop = threading.Event()
+        self.learning_thread = None
 
     def status(self):
         from app.runtime import snapshot
@@ -238,14 +240,14 @@ class Workspace:
                     raise ValueError("지정한 폴더를 확인하세요.")
                 self.knowledge_stats = {"stage": "코드 색인"}
                 self.catalogue.scan(self.root, progress=lambda n: setattr(self, "count", n),
-                                    allow_empty=True, **settings)
+                                    allow_empty=True, cancelled=self.learning_stop.is_set, **settings)
                 self.source_index.prune_deleted(lambda name: name.replace('\\', '/').split('/')[0].casefold() == 'dl')
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
                 self.knowledge_stats = {"stage": "CHECKLIST 이미지 학습"}
-                ocr = self.project_guide.learn_checklist_images()
-                self.knowledge_stats = {"stage": "프로젝트 FAQ 생성", "ocr": ocr}
-                learned = self.project_knowledge.learn()
+                ocr = self.project_guide.learn_checklist_images(self.learning_stop.is_set)
+                self.knowledge_stats = {"stage": "프로젝트 원본 학습", "ocr": ocr}
+                learned = self.project_knowledge.learn_sources(self.learning_stop.is_set)
                 self.knowledge_stats = {"stage": "완료", "ocr": ocr, **learned}
             except (OSError, ValueError) as exc:
                 self.error = f"학습 실패: {exc}"
@@ -258,6 +260,20 @@ class Workspace:
         else:
             run()
         return self.status()
+
+    def start_auto_learning(self):
+        """One app-owned worker; no FAQ generation or model inference."""
+        if self.learning_thread is not None:
+            return
+        from engine.auto_learning import AutoLearning
+        worker = AutoLearning(self)
+        self.learning_thread = threading.Thread(target=worker.run, daemon=True, name="pynote-learning")
+        self.learning_thread.start()
+
+    def stop_auto_learning(self):
+        self.learning_stop.set()
+        if self.learning_thread is not None:
+            self.learning_thread.join(timeout=2)
 
     def handle(self, action, body):
         if action == "journal":
@@ -275,9 +291,7 @@ class Workspace:
         body.pop("_past", None)
         body.pop("_skip_journal", None)
         if action == "ask" and not self.busy and not body.get("console") and not body.get("sample") and not body.get("manual_model") and not body.get("merge_request") and body.get("code_intent") != "edit" and not body.get("mentions"):
-            guide_answer = self.project_knowledge.cached_answer(str(body.get("question") or ""))
-            if guide_answer is None:
-                guide_answer = self.project_knowledge.answer(str(body.get("question") or ""))
+            guide_answer = self.project_knowledge.answer(str(body.get("question") or ""))
             if guide_answer is None:
                 guide_answer = self.project_guide.answer(str(body.get("question") or ""))
             if guide_answer is not None:
@@ -374,7 +388,7 @@ class Workspace:
         if action.startswith("engine-"):
             return self.studio.dispatch(action, body)
         if action == "knowledge-questions":
-            return {"questions": self.project_knowledge.questions()}
+            return {"questions": [], "deferred": True}
         if action == "checklist-learn":
             with self.lock:
                 if self.busy:
@@ -873,6 +887,7 @@ def main():
     parser.add_argument("--port", type=int, default=8731)
     parser.add_argument("--auto-port", action="store_true")
     parser.add_argument("--scan", action="store_true", help="서버 시작 시 분석")
+    parser.add_argument("--no-auto-learn", action="store_true", help="자동 원본 학습 끄기")
     parser.add_argument("--scan-only", action="store_true", help="색인만 갱신하고 종료")
     parser.add_argument("--include-json", action="store_true")
     parser.add_argument("--include-csv", action="store_true")
@@ -911,6 +926,8 @@ def main():
             layout = prepare(HOME, WEB, port=args.port)
         server.workspace = workspace
         server.web_root = layout.web
+        if not args.no_auto_learn:
+            workspace.start_auto_learning()
         print("PyNote 오프라인 작업 · Python 외부 소켓/DNS 차단 · 모델은 로컬 파일만 사용", flush=True)
         if args.browser:
             import webbrowser
@@ -924,6 +941,7 @@ def main():
         try:
             server.serve_forever()
         finally:
+            workspace.stop_auto_learning()
             workspace.studio.phi.close()
 
 
