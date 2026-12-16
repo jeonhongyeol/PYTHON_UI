@@ -77,7 +77,7 @@ def reference_parts(source, question, budget):
     return grouped(chosen), True
 
 
-def merge_reply(source, reply, path, references):
+def merge_reply(source, reply, path, references, *, selection=None):
     """Return verified, non-overlapping text edits; no filesystem writes."""
     clean = re.sub(r"^\s*\x60\x60\x60(?:json)?[ \t]*\r?\n|\r?\n\x60\x60\x60\s*$", "", reply.strip(), flags=re.I)
     try:
@@ -89,6 +89,10 @@ def merge_reply(source, reply, path, references):
     message, changes = result["message"], result["changes"]
     if not isinstance(message, str) or len(message) > 2000 or not isinstance(changes, list) or len(changes) > 20:
         raise ValueError("수정안의 설명 또는 변경 목록이 올바르지 않습니다.")
+    lo, hi = selection if selection is not None else (0, len(source))
+    if not 0 <= lo < hi <= len(source):
+        raise ValueError("선택 범위가 원본과 일치하지 않습니다.")
+    anchor = source[lo:hi]
     operations = []
     for item in changes:
         if not isinstance(item, dict) or set(item) != {"old", "new"}:
@@ -98,11 +102,12 @@ def merge_reply(source, reply, path, references):
             raise ValueError("수정안 문자열이 올바르지 않습니다.")
         if old == new:
             continue
-        start = source.find(old)
-        if start < 0 or source.find(old, start + 1) != -1 or not any(old in ref for ref in references):
+        relative = anchor.find(old)
+        if relative < 0 or anchor.find(old, relative + 1) != -1 or not any(old in ref for ref in references):
             raise ValueError("수정 원문이 없거나 중복됩니다. 함수명과 원문 범위를 지정해 다시 요청하세요.")
+        start = lo + relative
         end = start + len(old)
-        if start == 0 and end == len(source) and len(source.splitlines()) > 1:
+        if selection is None and start == 0 and end == len(source) and len(source.splitlines()) > 1:
             raise ValueError("전체 파일 재작성은 자동 병합하지 않습니다. 변경 부분만 요청하세요.")
         # Anchor on complete lines to prevent accidental edits inside names/strings.
         if (start and source[start-1] != "\n") or (end < len(source) and source[end-1] != "\n" and source[end] != "\n"):
@@ -133,5 +138,10 @@ def merge_reply(source, reply, path, references):
         raise ValueError("병합 후 문법 검증 실패. 원본은 유지됩니다: " + str(exc)[:160]) from exc
     diff = "".join(difflib.unified_diff(source.splitlines(True), merged.splitlines(True),
                                        fromfile="원본", tofile="수정", n=2))
+    # Offsets use UTF-16 code units to match browser textarea indices.
+    spans = [{"start": len(source[:start].encode("utf-16-le")) // 2,
+              "end": len(source[:end].encode("utf-16-le")) // 2,
+              "old": old, "new": new}
+             for start, end, old, new in sorted(operations)]
     return {"message": message, "changes": [{"old": old, "new": new} for _, _, old, new in sorted(operations)],
-            "diff": diff}
+            "spans": spans, "diff": diff}
