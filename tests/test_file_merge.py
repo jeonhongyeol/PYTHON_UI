@@ -250,6 +250,30 @@ class FileMergeTests(unittest.TestCase):
             self.assertTrue(result["merge_spans"])
             self.assertIn("@@", result["diff"])
 
+    def test_patch_releases_worker_before_merge(self):
+        from unittest.mock import Mock
+        from engine.studio import Studio
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        studio = Studio(base)
+        child = Mock()
+        child.poll.return_value = None
+
+        def generate(*args, **kwargs):
+            studio.phi.child = child
+            return self.reply("    return df", "    return df.drop_duplicates()")
+
+        with (
+            patch.object(studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(studio.phi, "run", side_effect=generate) as run,
+        ):
+            result = studio.file_edit("중복 제거", self.source, "test.py")
+            run.assert_called_once()
+            self.assertTrue(result["merge_spans"])
+            child.terminate.assert_called_once()
+            child.wait.assert_called_once()
+            self.assertIsNone(studio.phi.child)
+
     def test_diff_preserves_rows_without_trailing_newline(self):
         from server import unified
 
