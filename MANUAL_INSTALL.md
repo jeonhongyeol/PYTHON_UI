@@ -4,6 +4,8 @@
 
 ## 1. 파일 다운로드
 
+PyNote가 실행 중이면 상단 **모델 다운로드** 버튼을 누르세요. 실행되지 않는 상태에서도 `Model/download.html`을 브라우저에서 직접 열 수 있습니다.
+
 저장소의 [Model 폴더](Model/README.md)에서 링크를 열거나 아래 명령으로 파일 탐색기와 다운로드 안내 페이지를 열 수 있습니다.
 
 ```cmd
@@ -19,7 +21,7 @@ python manual_install.py --open
 
 ## 2. 설치 및 실행
 
-기존 PyNote 창을 Ctrl+C로 종료한 후 Anaconda Prompt에서 업데이트된 저장소의 폴더로 이동합니다.
+기존 PyNote 창을 Ctrl+C로 종료한 후 저장소 루트의 `manual_install_windows.bat`를 더블클릭하거나 Anaconda Prompt에서 아래 명령을 실행합니다. 배치 파일은 기존 Python 환경을 찾아 Phi-4-mini 단독 모드로 검증·설치한 뒤 오프라인 실행합니다.
 
 ```cmd
 cd /d D:\das\PYTHON_UI
