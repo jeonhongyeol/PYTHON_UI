@@ -227,3 +227,14 @@ section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome 
 #commentBox{background:#202125;color:#eee;border:1px solid #555;border-radius:10px;width:min(580px,85vw);max-height:70vh}
 #commentBox::backdrop{background:#0008}
 #commentList button{display:block;text-align:left;width:100%;margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+
+#perfDialog{width:min(430px,88vw);max-height:85vh;padding:22px;background:#202226;color:#eee;border:1px solid #51545a;border-radius:10px}
+#perfDialog::backdrop{background:#0008}
+#perfDialog h2{margin:0;font-size:18px}
+#perfDialog p{color:#bfc5ce;line-height:1.6}
+#perfStats{padding:10px;background:#16181b;border-radius:5px}
+#perfFields label{display:flex;align-items:center;justify-content:space-between;padding:5px 0}
+#perfFields select{width:115px;padding:5px}
+#perfError{color:#ffac95;margin-bottom:10px}
+#perfDialog .row{display:flex;gap:8px}
+#perfReset{margin-right:auto}

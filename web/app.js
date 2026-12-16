@@ -407,7 +407,7 @@ async function engineStatus(){
   await phiStatus();
   const data=await api("engine-status");
   const board=data.models||{profiles:[],backend:"rule",resident:null};
-  $("engineState").textContent=`등록 ${data.implemented.length}개 · 준비 중 ${data.pending.length}개 · 앱 감시 기준 4.5 GiB · 여유 15% 이상 (최소 2.5 GiB)`;
+  $("engineState").textContent=`등록 ${data.implemented.length}개 · 준비 중 ${data.pending.length}개`;
   if(!modelProfiles.length && board.profiles){
     modelProfiles=board.profiles;
     $("modelProfile").replaceChildren(...board.profiles.map(item=>{
@@ -471,7 +471,7 @@ async function showWeights(){
   const memory=resource.available==null?"메모리 측정 불가":`여유 ${Math.round(resource.available/1024/1024)}MiB`;
   const rss=resource.rss==null?"RSS 측정 불가":`앱 RSS ${Math.round(resource.rss/1024/1024)}MiB`;
   const cpu=resource.cpu==null?"CPU 측정 불가":`CPU ${resource.cpu}%`;
-  $("routeResource").textContent=`${resource.progress} · 올라온 모델 ${resource.loaded||"없음"} · ${cpu} · ${memory} · ${rss} · 앱 감시 기준 4.5 GiB · 여유 15% 이상 (최소 2.5 GiB) · 성공 사례는 업무 코드에서 검색하세요.`;
+  $("routeResource").textContent=`${resource.progress} · 올라온 모델 ${resource.loaded||"없음"} · ${cpu} · ${memory} · ${rss} · 성공 사례는 업무 코드에서 검색하세요.`;
   $("sitePaths").textContent=`모델 폴더 ${data.model_dir} · 웹 페이지 ${data.web_dir||"이 서버"} · 경량 ${data.light} · 호출 ${API||""}/api/`;
   if(!$("routeModel").options.length){
     $("routeModel").replaceChildren(...data.models.map(item=>{
@@ -509,7 +509,7 @@ for(const stop of [true,false]){
   $(stop?"qStop":"qStart").onclick=async()=>{
     $("qStatus").textContent=stop?"중지 중":"준비 중";
     try{
-      $("qStatus").textContent=(await api("engine-phi",{stop,context:$("ctx").value})).status;
+      $("qStatus").textContent=(await api("engine-phi",{stop})).status;
     }catch(err){$("qStatus").textContent=err.message;}
   };
 }
@@ -1387,3 +1387,42 @@ window.addEventListener("keydown",event=>{
 newChat();
 refresh().then(loadTree).catch(()=>{$("state").textContent="연결 실패";notice("Python 서버 상태를 확인하세요.");});
 drawThread();
+
+const perfLabels={
+  threads:["추론 스레드","개"],start:["CPU 시작 보류 기준","%"],
+  stop:["CPU 중지 기준","%"],seconds:["고부하 지속 시간","초"],
+  reserve:["최소 여유 메모리"," GiB"],limit:["앱 메모리 중지 기준"," GiB"],
+  context:["컨텍스트"," 토큰"]
+};
+$("perfOpen").onclick=$("perfStudio").onclick=async()=>{
+  const data=await api("engine-performance");
+  const gib=value=>value?(value/1073741824).toFixed(2)+" GiB":"미측정";
+  $("perfStats").textContent="현재 여유 "+gib(data.ram.available)+" · 앱 사용 "+gib(data.ram.rss)+" · 추론 중 앱 최대 "+gib(data.peak);
+  $("perfFields").replaceChildren();
+  for(const [key,[label,unit]] of Object.entries(perfLabels)){
+    const field=node("label",label), select=document.createElement("select");
+    select.name=key;
+    for(const n of [...data.options[key]].sort((a,b)=>a-b))select.add(new Option(n+unit,n));
+    select.value=data.values[key];
+    field.append(select);
+    $("perfFields").append(field);
+  }
+  $("perfError").textContent=data.warning;
+  $("perfReset").onclick=()=>{
+    for(const [key,value] of Object.entries(data.defaults))$("perfForm").elements.namedItem(key).value=value;
+    $("perfError").textContent="저장하면 기본값으로 돌아갑니다.";
+  };
+  $("perfDialog").showModal();
+};
+$("perfCancel").onclick=()=>$("perfDialog").close();
+$("perfForm").onsubmit=async event=>{
+  event.preventDefault();
+  const values=Object.fromEntries(Array.from(new FormData(event.target),([k,v])=>[k,Number(v)]));
+  $("perfSave").disabled=true;
+  try{
+    await api("engine-performance",{values});
+    $("perfDialog").close();
+    notice("저장했습니다. 다음 AI 요청부터 적용됩니다.");
+  }catch(error){$("perfError").textContent=error.message;}
+  finally{$("perfSave").disabled=false;}
+};

@@ -14,7 +14,7 @@ import install_model
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".pynote"
-DEPS = CACHE / "deps"
+DEPS = CACHE / ("deps313" if sys.version_info[:2] == (3, 13) else "deps")
 WHEELS = CACHE / "wheels"
 PY = [sys.executable, "-X", "utf8"]
 
@@ -213,13 +213,16 @@ def project_path(configure=False):
             )
     while True:
         answer = (
-            input(f"기존 Python 소스 폴더 또는 .py 경로 [Enter = {default}] : ")
+            input(f"업무 코드 폴더 또는 .py 파일 (예: D:/das, python.exe 제외) [Enter = {default}] : ")
             .strip()
             .strip('"')
             if configure
             else ""
         )
         root = Path(os.path.expandvars(answer)).expanduser() if answer else default
+        if root.name.lower() == "python.exe":
+            print("Python 실행 환경은 이미 선택됐습니다. 작업할 .py 파일이 있는 폴더를 입력하세요.")
+            continue
         if root.is_file() and root.suffix.lower() == ".py":
             root = root.parent
         if not answer:

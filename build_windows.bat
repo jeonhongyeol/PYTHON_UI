@@ -12,6 +12,6 @@ echo Ready: dist\PyNote\PyNote.exe
 pause
 exit /b 0
 :fail
-echo Build failed. Check Python 3.14.3 and the messages above.
+echo Build failed. Check Python 3.13.5+ or 3.14.3+ and the messages above.
 pause
 exit /b 1

@@ -92,6 +92,26 @@ class QuietTests(unittest.TestCase):
             self.assertIn("run_months", answer["example"])
             run.assert_not_called()
 
+    def test_saved_performance(self):
+        from engine.studio import Studio
+
+        studio = Studio(self.base)
+        key = "engine-performance"
+        initial = studio.dispatch(key, {})["values"]
+        prefs = dict(initial, start=50, threads=2, reserve=4, context=8192)
+        studio.dispatch(key, {"values": prefs})
+        restored = Studio(self.base).phi
+        self.assertEqual(restored.settings, prefs)
+        self.assertEqual((restored.context, restored.threads), (8192, 2))
+        self.assertTrue(pressure({"total": 16 * GIB, "available": 3 * GIB}, prefs))
+        with self.assertRaises(ValueError):
+            studio.dispatch(key, {"values": dict(prefs, threads=True)})
+        with studio.phi.workflow(), self.assertRaises(ValueError):
+            studio.dispatch(key, {"values": initial})
+        self.assertEqual(studio.phi.settings, prefs)
+        studio.settings_path.write_text("{", encoding="utf8")
+        self.assertEqual(Studio(self.base).phi.settings, initial)
+
     def test_memory_margin(self):
         self.assertTrue(pressure({"available": 3 * GIB}))
         self.assertTrue(pressure({"rss": 6 * GIB}))

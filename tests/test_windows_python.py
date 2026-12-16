@@ -9,9 +9,11 @@ from windows_check import check
 
 class WindowsPythonTests(unittest.TestCase):
     def test_version(self):
+        check((3, 13, 5), 2**63 - 1)
+        check((3, 13, 12), 2**63 - 1)
         check((3, 14, 3), 2**63 - 1)
         check((3, 14, 4), 2**63 - 1)
-        for version in ((3, 12, 9), (3, 14, 2), (3, 15, 0)):
+        for version in ((3, 12, 9), (3, 13, 4), (3, 14, 2), (3, 15, 0)):
             with self.assertRaises(SystemExit):
                 check(version, 2**63 - 1)
         with self.assertRaises(SystemExit):

@@ -6,10 +6,14 @@ from tempfile import TemporaryDirectory
 
 
 def check(version, maxsize):
-    if tuple(version[:2]) != (3, 14) or version[2] < 3 or maxsize <= 2**32:
+    if maxsize <= 2**32:
+        raise SystemExit("32비트 Python입니다. 64비트 Python이 필요합니다.")
+    minimum = {(3, 13): 5, (3, 14): 3}.get(tuple(version[:2]))
+    if minimum is None or version[2] < minimum:
+        actual = ".".join(map(str, version[:3]))
         raise SystemExit(
-            "Expected Python 3.14.3 x64 or a later 3.14 patch. "
-            "Activate the correct environment in Anaconda Prompt."
+            f"버전 불일치 · 현재 Python {actual} · 필요 버전 3.13.5 이상 3.13.x 또는 3.14.3 이상 3.14.x 64비트. "
+            "기존 환경을 유지하려면 Enter로 다른 호환 환경을 자동 검색하세요."
         )
 
 
@@ -37,7 +41,7 @@ def smoke():
 
     if not psutil.virtual_memory().total or parse("<p>한글</p>").p.text != "한글":
         raise SystemExit("Dependency check failed.")
-    source = 'title = t"PyNote"\n'
+    source = 'title = t"PyNote"\n' if sys.version_info >= (3, 14) else 'title = f"PyNote {1}"\n'
     compile(source, "check.py", "exec")
     if _ruff(source)["status"] != "통과":
         raise SystemExit("Ruff check failed. Run install_windows.bat.")
@@ -61,7 +65,12 @@ def smoke():
 if __name__ == "__main__":
     print(f"PyNote Python {sys.version.split()[0]} ({sys.executable})")
     check(sys.version_info, sys.maxsize)
-    import sqlite3
+    try:
+        import sqlite3
+    except (ImportError, OSError) as exc:
+        raise SystemExit(
+            f"SQLite 로드 실패 · {exc} · Anaconda Prompt에서 환경을 활성화한 뒤 다시 실행하세요."
+        ) from exc
 
     print(f"SQLite {sqlite3.sqlite_version}")
     if "--smoke" in sys.argv:

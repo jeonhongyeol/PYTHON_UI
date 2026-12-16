@@ -34,7 +34,20 @@ class BrowserTests(unittest.TestCase):
 
         from unittest.mock import patch
 
+        from selenium.webdriver.support.ui import Select
+
         runtime = server.workspace.studio.phi
+        el("perfOpen").click()
+        wait.until(lambda _: el("perfDialog").is_displayed())
+        Select(browser.find_element("name", "threads")).select_by_value("2")
+        el("perfSave").click()
+        wait.until(lambda _: runtime.threads == 2 and not el("perfDialog").is_displayed())
+        el("perfOpen").click()
+        wait.until(lambda _: el("perfDialog").is_displayed())
+        self.assertEqual(browser.find_element("name", "threads").get_attribute("value"), "2")
+        el("perfReset").click()
+        el("perfSave").click()
+        wait.until(lambda _: runtime.threads == 1 and not el("perfDialog").is_displayed())
         self.assertIsNone(el("prompt").get_dom_attribute("maxlength"))
         with (
             patch.object(runtime, "available", return_value=["phi4-mini"]),

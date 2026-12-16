@@ -2,6 +2,7 @@
 import ast
 import shutil
 import subprocess
+import sys
 import textwrap
 
 from engine.patch import only_span_changed
@@ -71,7 +72,7 @@ def _ruff(source):
     if not shutil.which("ruff"):
         return {"name": "Ruff", "status": "미실행"}
     try:
-        result = subprocess.run(["ruff", "check", "--isolated", "--target-version", "py314", "--select", "E9,F63,F7,F82", "--no-cache", "-"], input=source, text=True, encoding="utf-8",
+        result = subprocess.run(["ruff", "check", "--isolated", "--target-version", f"py{sys.version_info.major}{sys.version_info.minor}", "--select", "E9,F63,F7,F82", "--no-cache", "-"], input=source, text=True, encoding="utf-8",
                                 capture_output=True, timeout=8, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return {"name": "Ruff", "status": "미실행"}

@@ -118,3 +118,6 @@ Linux x64 CPython 3.14.3에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1로 전체 unitt
 
 ## 자원 보호
 Chrome 통합 포함 224개 통과 (38.695초). 16 GiB 중 63% 사용을 가정한 모델 진입 조건과 순간·지속 CPU 부하를 모의 검사했다. 실제 Windows i7-8700과 PyCharm 동시 구동은 미측정이다.
+
+## Python 3.13.5 호환성
+Linux CPython 3.13.5에서 Chrome과 로컬 HTTP 서버를 포함한 225개 중 224개 통과, 3.14 전용 문법 1개 제외. 별도 가상환경에서 기존 psutil 재사용과 캐시 설치 후 자체 진단 통과. 3.14.3에서도 자체 진단과 전용 문법 테스트 통과. Windows Anaconda 실기기 미검증.

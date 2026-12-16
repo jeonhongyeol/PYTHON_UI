@@ -2,6 +2,7 @@
 
 import hashlib
 import inspect
+import json
 import secrets
 import time
 from pathlib import Path
@@ -13,7 +14,7 @@ from engine.knowledge import Knowledge
 from engine.memory_manager import snapshot
 from engine.model_manager import Hub
 from engine.patch import Versions, describe, propose
-from engine.phi import Phi
+from engine.phi import DEFAULTS, OPTIONS, Phi
 from engine.pipeline import product_rows
 from engine.planner import plan_request, read_sample, render
 from engine.preview import preview
@@ -26,6 +27,13 @@ class Studio:
     def __init__(self, state, model_dir=None, web_dir=None, key="", catalogue=None):
         self.catalogue = catalogue
         self.phi = Phi(model_dir or "Model")
+        self.settings_path = Path(state) / "performance.json"
+        self.settings_warning = ""
+        if self.settings_path.exists():
+            try:
+                self.phi.configure(json.loads(self.settings_path.read_text(encoding="utf8")))
+            except (ValueError, OSError):
+                self.settings_warning = "저장한 설정을 읽지 못해 기본값을 적용했습니다."
         self.knowledge = Knowledge(Path(state) / f"knowledge-{key}.db")
         self.review = None
         self.versions = Versions(
@@ -75,6 +83,12 @@ class Studio:
             return result
 
     def dispatch(self, action, body):
+        if action == "engine-performance":
+            if "values" in body:
+                self.phi.configure(body["values"], self.settings_path)
+                self.settings_warning = ""
+            return {"values": self.phi.settings, "options": OPTIONS, "defaults": DEFAULTS,
+                    "ram": snapshot(), "peak": self.phi.peak, "warning": self.settings_warning}
         if action == "engine-status":
             return self.status()
         if action == "engine-library":
@@ -119,7 +133,7 @@ class Studio:
                     if self.phi.ollama
                     else "중지"
                 }
-            context = int(body.get("context", 4096))
+            context = int(body.get("context", self.phi.settings["context"]))
             if context not in (4096, 8192):
                 raise ValueError("컨텍스트 설정 오류")
             if self.phi.workflow_active:

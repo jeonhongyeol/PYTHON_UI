@@ -15,10 +15,23 @@
   <span id="projectName">프로젝트 불러오는 중</span>
   <button type="button" id="backAgent">작업 화면</button>
   <span id="state">서버 연결 중</span>
+  <button type="button" id="perfOpen">성능 설정</button>
   <button type="button" id="runDiag">점검</button>
   <button type="button" id="openLearn">학습</button>
   <button type="button" id="openStudio">업무 코드</button>
 </header>
+<dialog id="perfDialog" aria-labelledby="perfTitle">
+  <form id="perfForm">
+    <h2 id="perfTitle">성능 설정</h2>
+    <p id="perfStats"></p>
+    <div id="perfFields"></div>
+    <p>PyCharm이 느려지면 CPU 시작 기준을 낮추거나 최소 여유 메모리를 높이세요. 여유 메모리는 전체의 15% 이상을 확보합니다. GGUF 실행 중에는 CPU 고부하가 지속되거나 메모리 기준을 넘으면 추론을 중지합니다.</p>
+    <div role="alert" id="perfError"></div>
+    <div class="row"><button type="button" id="perfReset">기본값 복원</button>
+      <button type="button" id="perfCancel">취소</button>
+      <button class="solid" id="perfSave" type="submit">저장</button></div>
+  </form>
+</dialog>
 <div id="workspace">
   <aside id="filetree">
     <div class="pane-title">디렉터리</div>
@@ -281,7 +294,7 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <strong>Microsoft Phi-4-mini 3.8B · MIT</strong>
       <p>Ollama 옵션은 phi4-mini 단독 모드입니다. Microsoft 원본 저장소에 GGUF가 없어 로컬 파일 방식은 bartowski Q4_K_M 변환본(약 2.49GB)을 사용합니다.</p>
       <p>예제와 규칙 수정은 모델 없이 동작합니다. 규칙으로 처리하지 못하는 수정에 로컬 모델을 사용합니다.</p>
-      <div class="row"><select id="ctx" aria-label="컨텍스트"><option>4096</option><option>8192</option></select>
+      <div class="row"><button type="button" id="perfStudio">성능 설정</button>
       <button id="qStart">모델 준비</button><button id="qStop">중지</button><span id="qStatus"></span></div>
     </div>
     <div class="row"><button id="studioNew" class="solid">새 코드</button><button id="studioEdit">기존 코드 수정</button></div>

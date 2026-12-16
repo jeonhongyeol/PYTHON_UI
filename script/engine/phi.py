@@ -18,47 +18,69 @@ from engine.memory_manager import snapshot
 from engine.model_profiles import defaults
 
 GIB = 1024**3
-SOFT_LIMIT = 9 * GIB // 2
+OPTIONS = {
+    "threads": [1, 2],
+    "start": [65, 50, 55, 60, 70, 75],
+    "stop": [90, 80, 85, 95],
+    "seconds": [3, 2, 5, 8],
+    "reserve": [2.5, 3, 3.5, 4],
+    "limit": [4.5, 3.5, 4, 5, 5.5, 6],
+    "context": [4096, 8192],
+}
+DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
 
 
-def reserve(mem):
+def validated(values):
+    if (
+        not isinstance(values, dict)
+        or values.keys() != OPTIONS.keys()
+        or any(
+            type(values[k]) not in (int, float) or values[k] not in options
+            for k, options in OPTIONS.items()
+        )
+    ):
+        raise ValueError("지원하지 않는 성능 설정입니다.")
+    return {k: options[options.index(values[k])] for k, options in OPTIONS.items()}
+
+
+def reserve(mem, settings=DEFAULTS):
     # Leave at least 15% free, retaining the conservative fallback if unknown.
     total = mem.get("total")
-    return max(5 * GIB // 2, total * 15 // 100) if total else 4 * GIB
+    return max(settings["reserve"] * GIB, total * 15 // 100) if total else 4 * GIB
 
 
-def pressure(mem):
-    return (mem.get("available") or 0) < reserve(mem) or (
+def pressure(mem, settings=DEFAULTS):
+    return (mem.get("available") or 0) < reserve(mem, settings) or (
         mem.get("rss") or 0
-    ) >= SOFT_LIMIT
+    ) >= settings["limit"] * GIB
 
 
-def check_budget(mem, size, context):
+def check_budget(mem, size, context, settings=DEFAULTS):
     # Include context/cache overhead once. Do not count already resident RAM twice.
     extra = size + GIB * max(4096, context) // 4096
     free = mem.get("available") or 0
-    needed = extra + reserve(mem)
-    if free < needed or (mem.get("rss") or 0) + extra >= SOFT_LIMIT:
+    needed = extra + reserve(mem, settings)
+    if free < needed or (mem.get("rss") or 0) + extra >= settings["limit"] * GIB:
         raise ValueError(
             f"메모리 보호로 추론 보류 · 여유 {free / GIB:.2f} GiB, 필요 {needed / GIB:.2f} GiB, "
-            "앱 한도 4.5 GiB. 다른 작업이 끝난 후 다시 요청하세요."
+            f"앱 한도 {settings['limit']} GiB. 다른 작업이 끝난 후 다시 요청하세요."
         )
 
 
-def cpu_busy():
+def cpu_busy(threshold=65):
     try:
         import psutil
 
-        return psutil.cpu_percent(interval=0.25) >= 65
+        return psutil.cpu_percent(interval=0.25) >= threshold
     except (ImportError, OSError):
         return False
 
 
-def wait_for_headroom(cancel):
+def wait_for_headroom(cancel, threshold=65):
     for _ in range(12):
         if cancel.is_set():
             raise ValueError("처리를 중지했습니다.")
-        if not cpu_busy():
+        if not cpu_busy(threshold):
             return
         if cancel.wait(1):
             raise ValueError("처리를 중지했습니다.")
@@ -74,6 +96,7 @@ class Phi:
         self.current = "phi4-mini"
         self.stage = ""
         self.workflow_active = False
+        self.settings = DEFAULTS.copy()
         self.context = 4096
         self.threads = 1
         self.ollama = False
@@ -89,6 +112,24 @@ class Phi:
         self.active = False
         self.override = threading.local()
         self.speed = None
+
+    def configure(self, values, path=None):
+        values = validated(values)
+        if not self.gate.acquire(False):
+            raise ValueError("AI 작업이 끝난 후 저장하세요.")
+        try:
+            if self.workflow_active or self.active:
+                raise ValueError("AI 작업이 끝난 후 저장하세요.")
+            if path is not None:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(values), encoding="utf8")
+                tmp.replace(path)
+            self.close(switching=True)
+            self.settings = values
+            self.threads = values["threads"]
+            self.context = values["context"]
+        finally:
+            self.gate.release()
 
     @contextmanager
     def manual(self, row):
@@ -166,8 +207,15 @@ class Phi:
                     return
                 mem = snapshot()
                 self.peak = max(self.peak, mem["rss"] or 0)
-                busy_samples = busy_samples + 1 if (mem.get("cpu") or 0) >= 90 else 0
-                self.pressure_stop = pressure(mem) or busy_samples >= 6
+                busy_samples = (
+                    busy_samples + 1
+                    if (mem.get("cpu") or 0) >= self.settings["stop"]
+                    else 0
+                )
+                self.pressure_stop = (
+                    pressure(mem, self.settings)
+                    or busy_samples >= 2 * self.settings["seconds"]
+                )
                 if self.pressure_stop or (
                     not self.active and time.monotonic() - self.used >= self.idle
                 ):
@@ -209,7 +257,7 @@ class Phi:
                     f"{self.current} 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
                 )
             mem = snapshot()
-            check_budget(mem, model.stat().st_size, self.context)
+            check_budget(mem, model.stat().st_size, self.context, self.settings)
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 port = s.getsockname()[1]
@@ -286,7 +334,7 @@ class Phi:
         )
 
     def ollama_run(self, system, prompt, limit=None):
-        check_budget(snapshot(), 2491874688, self.context)
+        check_budget(snapshot(), 2491874688, self.context, self.settings)
         payload = {
             "model": "phi4-mini",
             "stream": False,
@@ -347,7 +395,7 @@ class Phi:
             stage = self.stage
             self.stage = "CPU 여유 확인 · " + (stage or self.current)
             try:
-                wait_for_headroom(self.cancel)
+                wait_for_headroom(self.cancel, self.settings["start"])
             finally:
                 self.stage = stage
             if self.cancel.is_set():
@@ -367,12 +415,12 @@ class Phi:
                         and exc.code < 500
                         or self.cancel.is_set()
                         or self.pressure_stop
-                        or pressure(snapshot())
+                        or pressure(snapshot(), self.settings)
                     ):
                         raise
                     self.stage = "모델 연결 복구 · 1회 재시도"
                     self.close(switching=True)
-                    wait_for_headroom(self.cancel)
+                    wait_for_headroom(self.cancel, self.settings["start"])
                     if self.cancel.is_set():
                         raise ValueError("처리를 중지했습니다.") from exc
         except (KeyError, OSError, IndexError, json.JSONDecodeError) as err:
@@ -391,7 +439,7 @@ class Phi:
 
     def _generate(self, system, prompt, limit):
         self.start()
-        if pressure(snapshot()):
+        if pressure(snapshot(), self.settings):
             self.close()
             raise ValueError("앱 메모리 사용량이 높아 추론을 보류합니다.")
         if not prompt:
