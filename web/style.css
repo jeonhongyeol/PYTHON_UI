@@ -381,3 +381,13 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #thread .mergeActions{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:9px;padding-top:8px;border-top:1px solid #3b4046}#thread .mergeActions button{padding:6px 12px;border:1px solid #5c6570;border-radius:5px;color:#e3e8ed}#thread .mergeActions button.solid{background:#0e639c;border-color:#0e639c;color:#fff}#chatInputSettings #autoMerge{flex:0 0 auto;width:15px;height:15px;margin:0}
 
 #chatInputSettings #chatDisplay,#chatInputSettings #codeIntent{flex:1;min-width:0;color-scheme:dark;background:#30343b;color:#f1f3f5;border:1px solid #737b87;border-radius:5px;padding:4px}#chatInputSettings #chatDisplay option,#chatInputSettings #codeIntent option{background:#30343b;color:#f1f3f5}
+
+/* Diagnostics are visual annotations only; never modify the source. */
+#codeHighlight .syntax-error,#thread .chatCode pre .syntax-error{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#ff626e;text-decoration-thickness:1.5px;text-underline-offset:2px}
+#linenos .errorLine{color:#ff737d;background:#49292e;border-radius:3px;font-weight:600}
+#editorDiagnostic{max-width:60%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;padding:2px 5px;border:0;background:transparent;color:#a9c6ae;text-align:left}
+#editorDiagnostic.error{color:#ff8c95;background:#402529;cursor:pointer}
+#editorDiagnostic:disabled{opacity:1}
+#thread .codeDiagnostic{font-size:11px;padding:6px 9px;color:#a9c6ae;background:#22272a;white-space:normal}
+#thread .codeDiagnostic.error{color:#ff9aa1;background:#3d2528}
+#thread .incompleteCode{border-color:#d86570}
