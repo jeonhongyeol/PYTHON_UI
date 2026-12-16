@@ -341,3 +341,32 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 @media(forced-colors:active){#codePaint{display:none!important}#codeview.syntax-on{color:CanvasText}#codeview.syntax-on::selection{color:HighlightText;background:Highlight}#codeview{caret-color:CanvasText}}
 
 .offlineState{color:#9bcf9c;font-size:11px;white-space:nowrap;flex-shrink:0}
+
+/* Vertical chat split: keep the message list, configuration and input independent. */
+#chatpane .chat-title{min-height:34px;gap:3px;padding:4px 6px}
+#chatpane .chat-title>span{font-weight:600;margin-right:auto}
+#chatpane .chat-title button{padding:4px 5px;border-radius:4px;font-size:11px}
+#chatpane .chat-title button:hover,#chatpane .chat-title button[aria-expanded="true"]{background:#30343b;color:#fff}
+#chatpane #thread{min-height:60px}
+#chatResize{position:relative;flex:0 0 10px;display:flex;align-items:center;justify-content:center;background:#252526;border-top:1px solid #3c3c3c;cursor:row-resize;touch-action:none;user-select:none}
+#chatResize span{display:block;width:42px;height:3px;border-radius:4px;background:#7b8188;pointer-events:none}
+#chatResize:hover,#chatResize.dragging{background:#164d74}
+#chatResize:focus-visible{outline:2px solid #8ac8ff;outline-offset:-2px}
+#chatpane #composer{flex:0 1 auto;height:var(--composer-h,auto);min-height:0;max-height:calc(100% - 104px);gap:5px;padding:7px 8px;overflow:hidden}
+#composerOptions{display:flex;flex-direction:column;flex:0 1 auto;min-height:0;gap:4px;overflow:auto;scrollbar-color:#555 #252526}
+#chatExtras{display:flex;flex-direction:column;gap:6px;padding:7px;background:#252526;border:1px solid #3a3d42;border-radius:6px;flex-shrink:0}
+#chatExtras .chatRoleOption{display:flex;align-items:center;gap:6px;font-size:12px}
+#chatExtras .chatRoleOption input{width:15px;height:15px;margin:0}
+#chatExtras summary{color:#d0d5dc;font-size:12px;padding:3px 0}
+#chatExtras input:not([type="checkbox"]),#chatExtras select,#chatExtras textarea{max-width:100%;min-width:0;background:#1e1e1e;color:#e1e5e9;border:1px solid #555;border-radius:5px;padding:6px;color-scheme:dark}
+#chatExtras textarea{width:100%;resize:vertical}
+#chatExtras button{font-size:12px;padding:5px 7px;color:#ddd}
+#chatExtras button:hover{background:#37373d}
+#mentions:empty,#composerOptions small:empty{display:none}
+#composerInput{flex:1 1 auto;min-height:0;overflow:hidden;gap:5px}
+#chatInputSettings{display:flex;flex-direction:column;gap:4px;flex:0 1 auto;min-height:0;overflow:auto;scrollbar-color:#555 #252526}
+#chatInputSettings select{min-height:25px}
+#composerInput #teamProgress{flex:0 0 auto}
+#composerInput #prompt{flex:1 1 auto;min-height:44px;height:auto;max-height:none;resize:none;overflow:auto;padding:7px 9px}
+#composerInput #chatSend{flex:0 0 auto;padding:6px 14px}
+@media(max-height:620px){#chatpane #composer{padding:5px 6px;gap:3px}#composerInput,#chatInputSettings{gap:3px}#composerInput #prompt{min-height:38px}#chatpane #thread{min-height:48px}}
