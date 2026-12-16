@@ -247,6 +247,24 @@ class QuietTests(unittest.TestCase):
             self.assertEqual(status()["partial"], "")
             self.assertEqual(studio.dispatch("engine-phi-status", {"brief": True, "request_id": "other"})["metrics"], {})
 
+    def test_large_model_low_memory_mode(self):
+        from engine.phi import DEFAULTS, low_memory_mode, pressure_reason, validated
+
+        prefs = validated(dict(DEFAULTS, start=0, stop=0, limit=0, reserve=0.25, context=3072))
+        self.assertTrue(low_memory_mode(prefs))
+        mem = {"total": 16 * GIB, "available": int(0.91 * GIB),
+               "rss": 7 * GIB, "commit_available": 10 * GIB}
+        self.assertFalse(pressure(mem, prefs))
+        self.assertTrue(pressure(mem, dict(prefs, reserve=2.5)))
+        self.assertTrue(pressure(dict(mem, available=GIB // 8), prefs))
+        self.assertIn("커밋", pressure_reason(dict(mem, commit_available=GIB // 4), prefs))
+        self.assertTrue(pressure(dict(mem, commit_available=None), prefs))
+        check_budget(mem, 5198911904, 3072, prefs)
+        with self.assertRaisesRegex(ValueError, "커밋"):
+            check_budget(dict(mem, commit_available=2 * GIB), 5198911904, 3072, prefs)
+        with self.assertRaisesRegex(ValueError, "RAM"):
+            check_budget(dict(mem, available=GIB // 2), 5198911904, 3072, prefs)
+
     def test_memory_margin(self):
         self.assertTrue(pressure({"available": 3 * GIB}))
         self.assertTrue(pressure({"rss": 6 * GIB}))
