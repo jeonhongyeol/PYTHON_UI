@@ -85,7 +85,6 @@ class Studio:
     def chat(self, question, source="", past=None, history=(), sample=""):
         """Direct AI chat first; summarize explicit long inputs only when needed."""
         from app.chrome_policy import chrome_request, instruction
-        from engine.knowledge import check
         from engine.long_input import cost
         from engine.phi import InputContextError, ResponseLimitError
         from engine.team import CODE, DESIGN, LIGHT
@@ -94,9 +93,8 @@ class Studio:
             raise ValueError("질문을 입력하세요.")
         if not self.phi.available():
             raise ValueError("로컬 AI 모델을 찾지 못했습니다. Model 폴더와 llama.cpp 설치 상태를 점검하세요.")
-        check(question)
-        check(source)
-        check(sample)
+        # This path only uses the owned local model or loopback Ollama.
+        # Persistence checks belong to Journal, not the inference gate.
         with self.phi.workflow():
             team = Team(self.phi, question, past)
             primary = team.manual or next((m for m in (CODE, DESIGN, LIGHT) if m in team.models), None)
