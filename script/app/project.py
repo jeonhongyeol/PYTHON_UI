@@ -23,6 +23,8 @@ SKIP = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "node_modules",
         ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages"}
 HEAVY = {"model", "models", "weights", "gguf"}
 PREVIEW = 96_000
+DATA_PREVIEW = 2_000_000
+EDITABLE_SUFFIXES = {".py", ".csv", ".json", ".txt", ".md", ".html", ".htm", ".css", ".js", ".ts", ".sql", ".xml", ".yaml", ".yml", ".ini", ".cfg", ".toml", ".log", ".tsv", ".bat", ".cmd", ".ps1", ".sh", ".ipynb"}
 TERMS = {
     "클릭": ("click", "click_element"), "입력": ("set_input_value", "send_keys"),
     "대기": ("wait", "sleep", "timeout"), "다운로드": ("download", "file_save"),
@@ -87,10 +89,15 @@ def linked(path):
     return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
-def list_dir(root, relative="", limit=300):
+def list_dir(root, relative="", limit=300, offset=0):
     """One folder level. The open window keeps only this level, not the whole project."""
     root = Path(root).resolve()
-    relative = str(relative or "").replace("\\", "/").strip("/")
+    relative = str(relative or "").replace("\\", "/")
+    if Path(relative).is_absolute() or any(part in {".", ".."} or ":" in part for part in relative.split("/")):
+        raise ValueError("잘못된 폴더 경로입니다.")
+    relative = relative.strip("/")
+    if type(offset) is not int or offset < 0:
+        raise ValueError("잘못된 목록 위치입니다.")
     base = root
     if relative:
         base = root / relative
@@ -99,7 +106,7 @@ def list_dir(root, relative="", limit=300):
         part = root
         for component in Path(relative).parts:
             part = part / component
-            if component.startswith(".") or component.casefold() in SKIP or component.casefold() in HEAVY or linked(part):
+            if component.startswith(".") or component.casefold() in SKIP or linked(part):
                 raise ValueError("숨김 또는 링크 경로")
         if not base.is_dir() or linked(base) or not base.resolve().is_relative_to(root):
             raise ValueError("폴더를 확인하세요.")
@@ -110,17 +117,17 @@ def list_dir(root, relative="", limit=300):
         raise ValueError("폴더를 열 수 없습니다.") from exc
     for child in children:
         name = child.name
-        if name.startswith(".") or name.casefold() in SKIP or name.casefold() in HEAVY or linked(child):
+        if name.startswith(".") or linked(child) or (child.is_dir() and name.casefold() in SKIP):
             continue
         rel = f"{relative}/{name}" if relative else name
         if child.is_dir():
             dirs.append({"path": rel, "kind": "dir"})
-        elif child.is_file() and name.lower().endswith(".py"):
+        elif child.is_file():
             files.append({"path": rel, "kind": "file"})
     dirs.sort(key=lambda item: item["path"].casefold())
     files.sort(key=lambda item: item["path"].casefold())
     entries = dirs + files
-    return entries[:limit], len(entries) > limit
+    return entries[offset:offset + limit], len(entries) > offset + limit
 
 
 def list_tree(root, limit=4000):
@@ -208,26 +215,107 @@ def read_preview(root, name, max_bytes=PREVIEW):
     return raw, clipped
 
 
-def write_file(root, name, text, max_bytes=PREVIEW, *, expected=None):
+def editor_file(root, name):
+    """Resolve an existing regular project file, never an external or linked path."""
+    root = Path(root).resolve()
+    name = str(name or "").replace("\\", "/")
+    relative = Path(name)
+    if not name or relative.is_absolute() or any(
+        component in {"", ".", ".."} or ":" in component
+        for component in name.split("/")
+    ):
+        raise ValueError("잘못된 파일 경로입니다.")
+    file = root / relative
+    part = root
+    for component in relative.parts:
+        part = part / component
+        if component.startswith(".") or component.casefold() in SKIP or linked(part):
+            raise ValueError("숨김 또는 링크 경로")
+    if not file.resolve().is_relative_to(root):
+        raise ValueError("잘못된 파일 경로입니다.")
+    info = file.stat()
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("일반 파일이 아닙니다.")
+    return file, info
+
+
+def editor_limit(file):
+    return PREVIEW if file.suffix.lower() == ".py" else DATA_PREVIEW
+
+
+def editable_file(file, root):
+    return (file.suffix.lower() in EDITABLE_SUFFIXES
+            and not any(part.casefold() in HEAVY for part in file.relative_to(Path(root).resolve()).parts[:-1]))
+
+
+def editor_decode(raw, suffix):
+    # Python coding cookies apply only to Python source, not CSV/JSON data.
+    if b"\\x00" in raw:
+        raise ValueError("바이너리 파일은 텍스트 편집할 수 없습니다.")
+    if suffix == ".py":
+        try:
+            encoding = source_encoding(raw)
+            return raw.decode(encoding), encoding
+        except (UnicodeDecodeError, SyntaxError):
+            pass
+    encoding = "utf-8-sig" if raw.startswith(b"\\xef\\xbb\\xbf") else "utf-8"
+    try:
+        return raw.decode(encoding), encoding
+    except UnicodeDecodeError:
+        return raw.decode("cp949"), "cp949"
+
+
+def editor_preview(root, name):
+    file, info = editor_file(root, name)
+    editable = editable_file(file, root)
+    if not editable:
+        return {"code": "", "clipped": False, "editable": False, "bytes": info.st_size,
+                "revision": None, "note": "텍스트 편집 미지원 또는 보호된 모델 폴더입니다."}
+    limit = editor_limit(file)
+    with file.open("rb") as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            raise ValueError("읽는 동안 파일이 바뀌었습니다.")
+        raw = stream.read(limit + 1)
+    clipped = len(raw) > limit
+    if clipped:
+        raw = raw[:limit]
+        cut = raw.rfind(b"\\n")
+        if cut >= 0:
+            raw = raw[:cut + 1]
+    try:
+        text, encoding = editor_decode(raw, file.suffix.lower())
+    except (UnicodeError, ValueError, SyntaxError):
+        return {"code": "", "clipped": False, "editable": False, "bytes": info.st_size,
+                "revision": None, "note": "지원하지 않는 인코딩 또는 바이너리 파일입니다."}
+    return {"code": text, "clipped": clipped, "editable": not clipped,
+            "bytes": info.st_size, "encoding": encoding,
+            "revision": hashlib.sha256(raw).hexdigest()}
+
+
+def write_file(root, name, text, max_bytes=None, *, expected=None):
     """Replace an existing source file that already fits in the editor."""
     if not isinstance(text, str) or "\x00" in text:
         raise ValueError("저장할 내용을 확인하세요.")
-    file, info = python_file(root, name)
+    file, info = editor_file(root, name)
+    if not editable_file(file, root):
+        raise ValueError("텍스트 편집 미지원 또는 보호된 모델 폴더입니다.")
+    max_bytes = editor_limit(file) if max_bytes is None else min(max_bytes, editor_limit(file))
     if info.st_size > max_bytes:
         raise ValueError("파일 전체가 열려 있지 않아 저장하지 않습니다.")
-    original, clipped = read_preview(root, name, max_bytes)
+    with file.open("rb") as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            raise ValueError("읽는 동안 파일이 바뀌었습니다.")
+        original = stream.read(max_bytes + 1)
+    clipped = len(original) > max_bytes
     revision = hashlib.sha256(original).hexdigest()
     if clipped or (expected is not None and revision != expected):
         raise ValueError("PyCharm 등에서 원본이 변경됐습니다. 파일을 다시 열고 수정안을 요청하세요.")
-    try:
-        encoding = source_encoding(original)
-        before = original.decode(encoding)
-    except UnicodeDecodeError:
-        encoding = "cp949"
-        before = original.decode(encoding)
+    before, encoding = editor_decode(original, file.suffix.lower())
+    if file.suffix.lower() in {".json", ".ipynb"}:
+        json.loads(text)
     data = restore_endings(before, text).encode(encoding)
     if len(data) > max_bytes:
-        raise ValueError("저장은 96KB 이하입니다.")
+        raise ValueError(f"저장은 {max_bytes:,} 바이트 이하입니다.")
     if data == original:
         return len(data)
     with tempfile.NamedTemporaryFile(dir=file.parent,delete=False) as stream:
@@ -235,8 +323,10 @@ def write_file(root, name, text, max_bytes=PREVIEW, *, expected=None):
     try:
         temporary.write_bytes(data)
         os.chmod(temporary, stat.S_IMODE(info.st_mode))
-        raw, clipped = read_preview(root, name, max_bytes)
-        if clipped or hashlib.sha256(raw).hexdigest() != revision:
+        current, _ = editor_file(root, name)
+        with current.open("rb") as stream:
+            raw = stream.read(max_bytes + 1)
+        if len(raw) > max_bytes or hashlib.sha256(raw).hexdigest() != revision:
             raise ValueError("PyCharm 등에서 원본이 변경됐습니다. 파일을 다시 열고 수정안을 요청하세요.")
         os.replace(temporary, file)
     finally:
