@@ -306,7 +306,13 @@ class Workspace:
                 check("\n".join([question, source, sample, *(item["content"] for item in recent)]))
             except ValueError:
                 body["_skip_journal"] = True
-            return self.studio.chat(question, source, past=body.get("_past"), history=recent, sample=sample)
+            style = body.get("chat_style", "fast")
+            model = body.get("chat_model", "")
+            request_id = body.get("request_id", "")
+            if not isinstance(request_id, str) or len(request_id) > 80:
+                raise ValueError("AI 요청 ID를 확인하세요.")
+            return self.studio.chat(question, source, past=body.get("_past"), history=recent,
+                                    sample=sample, style=style, model=model, request_id=request_id)
         if action == "ask" and question:
             paths = body.get("mentions") or [body.get("focus")]
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
