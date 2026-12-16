@@ -230,6 +230,35 @@ class FileMergeTests(unittest.TestCase):
             self.assertFalse(result["merge_auto_allowed"])
             self.assertEqual((root / "test.py").read_text(encoding="utf8"), source)
 
+    def test_fast_patch_uses_first_available_budget_without_unrelated_history(self):
+        from engine.studio import Studio
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        studio = Studio(base)
+        with (
+            patch.object(studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(studio.phi, "run", return_value=self.reply("    return df", "    return df.drop_duplicates()")) as run,
+        ):
+            result = studio.file_edit("중복 제거 기능을 추가해 주세요", self.source, "test.py",
+                                      style="fast", history=[{"role": "user", "content": "unrelated previous topic"}])
+            run.assert_called_once()
+            self.assertIsNone(run.call_args.kwargs["limit"])
+            payload = json.loads(run.call_args.args[1])
+            self.assertEqual(payload["source_parts"], [self.source])
+            self.assertNotIn("conversation", payload)
+            self.assertIn("변경만 반환", run.call_args.args[0])
+            self.assertTrue(result["merge_spans"])
+            self.assertIn("@@", result["diff"])
+
+    def test_diff_preserves_rows_without_trailing_newline(self):
+        from server import unified
+
+        for diff in (unified("x = 1", "x = 2"),
+                     merge_reply("x = 1", self.reply("x = 1", "x = 2"),
+                                 "test.py", ["x = 1"])["diff"]):
+            self.assertIn("-x = 1\n", diff)
+            self.assertIn("+x = 2\n", diff)
+
     def test_full_file_route_returns_patch_without_writing(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         root = base / "src"
