@@ -57,7 +57,7 @@ class BrowserTests(unittest.TestCase):
             elements = browser.find_elements("css selector", "#codeHighlight .syntax-" + kind)
             self.assertIn(value, [item.get_attribute("textContent") for item in elements])
         self.assertFalse(browser.find_elements("css selector", "#codeHighlight script"))
-        browser.execute_script("""
+        browser.execute_script(r"""
             const view=document.getElementById("codeview");
             view.setRangeText("# 추가 주석\n",view.value.length,view.value.length,"end");
             view.dispatchEvent(new Event("input"));
