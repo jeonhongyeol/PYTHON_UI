@@ -360,7 +360,7 @@ class Workspace:
                                              request_id=request_id, references=references, sample=sample,
                                              selection=bounds, history=recent, surrounding=surroundings)
                 # Ambiguous requests require review even when auto-merge is on.
-                return {**result, "merge_auto_allowed": intent == "edit" or wants_edit(question)}
+                return {**result, "merge_auto_allowed": not result.get("chunk_count") and (intent == "edit" or wants_edit(question))}
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
             return self.studio.chat(question, source, past=body.get("_past"), history=recent,
