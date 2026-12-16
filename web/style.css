@@ -415,3 +415,6 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #fixImports{flex-shrink:0;padding:3px 7px;background:#174d76;border:1px solid #578ec1;border-radius:4px;color:#e6f2ff;font:inherit;white-space:nowrap}
 #fixImports:hover{background:#23648f}
 #clearChangeMarks{font-size:11px;white-space:nowrap}
+
+/* Chat prose must wrap within the chat pane even when the model emits a long line. */
+#thread .bubble{min-width:0;max-width:100%}#thread .chatProse,#thread .waitingPreview{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}#thread .chatProse{margin-bottom:10px}
