@@ -27,7 +27,7 @@
     <div id="perfFields"></div>
     <p>PyCharm이 느려지면 CPU 시작 기준을 낮추거나 최소 여유 메모리를 높이세요. 여유 메모리는 전체의 15% 이상을 확보합니다. GGUF 실행 중에는 CPU 고부하가 지속되거나 메모리 기준을 넘으면 추론을 중지합니다.</p>
     <div role="alert" id="perfError"></div>
-    <div class="row"><button type="button" id="perfReset">기본값 복원</button>
+    <div class="row"><button type="button" id="perfFocus">AI 집중 설정</button><button type="button" id="perfReset">기본값 복원</button>
       <button type="button" id="perfCancel">취소</button>
       <button class="solid" id="perfSave" type="submit">저장</button></div>
   </form>
@@ -62,7 +62,7 @@
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
   <aside id="chatpane">
-    <div class="pane-title chat-title"><span>채팅</span><button type="button" id="agentNew">+ 새 채팅</button><button type="button" id="journalOpen">대화 기록</button><label><input type="checkbox" id="autoRoles" checked> 역할 자동 분담</label></div>
+    <div class="pane-title chat-title"><span>채팅</span><button type="button" id="agentNew">+ 새 채팅</button><button type="button" id="journalOpen">대화 기록</button><label><input type="checkbox" id="autoRoles" checked> 도구 역할 분담</label></div>
     <datalist id="agencyChoices"></datalist><datalist id="folderChoices"></datalist>
     <dialog id="journalBox">
       <form id="journalForm"><input id="journalQuery" placeholder="날짜 또는 키워드" aria-label="대화 기록 검색"><button>검색</button><button type="button" id="journalClose">닫기</button></form>
@@ -107,6 +107,7 @@
       <div id="composerInput">
         <div id="teamProgress" hidden><span id="teamStage" role="status"></span> <button type="button" id="teamStop">중지</button></div>
         <label class="chatMode">답변 방식 <select id="chatMode" aria-label="답변 방식"><option value="ai" selected>AI 채팅 (기본)</option><option value="tools">내장 도구 · 코드 검증</option></select></label>
+        <label class="chatMode">참고 코드 <select id="sourceScope" aria-label="참고 코드 범위"><option value="none">질문만 (기본)</option><option value="selection">선택한 코드</option><option value="file">현재 파일 전체</option></select></label>
         <textarea id="prompt" rows="3" aria-label="새 채팅 질문" placeholder="무엇이든 질문하세요 · Enter 전송 · Shift+Enter 줄바꿈"></textarea>
         <button id="chatSend" class="solid" type="submit">보내기</button>
       </div>
