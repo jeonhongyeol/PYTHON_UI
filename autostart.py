@@ -298,6 +298,9 @@ def recover_catalog():
 
 
 def main(mode):
+    # Normal use is offline; only explicitly requested installation/repair may fetch assets.
+    if not mode and os.environ.get("PYNOTE_CONFIGURE") != "1":
+        mode = "offline"
     os.chdir(ROOT)
     CACHE.mkdir(exist_ok=True)
     if mode == "check":
