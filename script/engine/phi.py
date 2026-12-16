@@ -18,7 +18,7 @@ from urllib.request import Request
 from app.offline import local_opener, require_local_url
 
 from engine.memory_manager import snapshot
-from engine.model_profiles import defaults, optional, QWEN_ID
+from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID
 
 GIB = 1024**3
 OPTIONS = {
@@ -304,7 +304,7 @@ class Phi:
                 return
             root = Path(__file__).resolve().parents[2]
             bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
-            binary = bundled or (shutil.which("llama-server") if self.current != QWEN_ID else None)
+            binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, GRANITE_8B_ID) else None)
             row = getattr(self.override, "row", None) or self.profiles[self.current]
             model = (
                 Path(row["path"]) if "path" in row else self.folder / row["filename"]
@@ -319,18 +319,18 @@ class Phi:
                 )
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)
-            if self.current == QWEN_ID:
+            if self.current in (QWEN_ID, GRANITE_8B_ID):
                 if model.is_symlink():
-                    raise ValueError("Qwen 모델은 일반 로컬 GGUF 파일이어야 합니다.")
+                    raise ValueError("선택 모델은 일반 로컬 GGUF 파일이어야 합니다.")
                 stat = model.stat()
                 stamp = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
                 if self.verified_optional.get(model) != stamp:
-                    self.chat_phase = "Qwen 모델 SHA-256 검증 중"
+                    self.chat_phase = f"{self.current} 모델 SHA-256 검증 중"
                     with model.open("rb") as stream:
                         actual = hashlib.file_digest(stream, "sha256").hexdigest()
                     after = model.stat()
                     if actual != row["sha256"] or stamp != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-                        raise ValueError("Qwen 모델 파일 SHA-256 불일치. 수동 설치를 다시 진행하세요.")
+                        raise ValueError("선택 모델 파일 SHA-256 불일치. 수동 설치를 다시 진행하세요.")
                     self.verified_optional[model] = stamp
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
