@@ -1,6 +1,10 @@
 """Cached current-file symbol retrieval. No model training or source execution."""
 import ast
 import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from pathlib import PurePosixPath
 import re
 import threading
 from collections import OrderedDict
@@ -9,44 +13,199 @@ from engine.long_input import cost
 
 
 class SourceIndex:
-    def __init__(self):
+    """Persist symbol metadata for verified saved revisions, never draft source."""
+    def __init__(self, db=None):
+        self.db = db
         self.cache = OrderedDict()
-        self.lock = threading.Lock()
-
-    def sync(self, path, source):
-        digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
-        with self.lock:
-            previous = self.cache.get(path)
-            if previous and previous["digest"] == digest:
-                self.cache.move_to_end(path)
-                return previous, True
-            lines = source.split("\n")
-            offsets = [0]
-            for line in lines[:-1]:
-                offsets.append(offsets[-1] + len(line) + 1)
-            definitions, imports = [], []
+        self.lock = threading.RLock()
+        self.storage_error = False
+        if db is not None:
             try:
-                tree = ast.parse(source)
-            except (SyntaxError, ValueError, RecursionError):
-                tree = None
-            if tree:
-                for node in ast.walk(tree):
-                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                        start = min([node.lineno] + [d.lineno for d in node.decorator_list])
-                        definitions.append((node.name, start, node.end_lineno))
-                for node in tree.body:
-                    if isinstance(node, (ast.Import, ast.ImportFrom)):
-                        imports.append((node.lineno, node.end_lineno))
-            entry = {"digest": digest, "source": source, "lines": lines,
-                     "offsets": offsets, "definitions": definitions, "imports": imports}
-            self.cache[path] = entry
-            self.cache.move_to_end(path)
-            while len(self.cache) > 20:
-                self.cache.popitem(last=False)
-            return entry, False
+                with closing(sqlite3.connect(db)) as con, con:
+                    con.execute("""CREATE TABLE IF NOT EXISTS source_symbols
+                        (path TEXT PRIMARY KEY, digest TEXT NOT NULL, metadata TEXT NOT NULL)""")
+            except (OSError, sqlite3.Error):
+                self.storage_error = True
 
-    def retrieve(self, path, source, question, cursor, context):
-        entry, reused = self.sync(path, source)
+    @staticmethod
+    def analyze(source):
+        definitions, imports, bindings, assignments, headers = [], [], [], [], {}
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError, RecursionError):
+            tree = None
+        if tree:
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    start = min([node.lineno] + [d.lineno for d in node.decorator_list])
+                    definitions.append((node.name, start, node.end_lineno))
+                    headers[str(start)] = max(node.lineno, node.body[0].lineno - 1)
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    names = []
+                    for alias in node.names:
+                        if isinstance(node, ast.Import):
+                            local = alias.asname or alias.name.split(".")[0]
+                            module = alias.name if alias.asname else local
+                            member = ""
+                            level = 0
+                        else:
+                            local = alias.asname or alias.name
+                            module = node.module or ""
+                            member = alias.name
+                            level = node.level
+                        names.append(local)
+                        if member != "*":
+                            bindings.append((local, module, member, level, node.lineno))
+                    imports.append((node.lineno, node.end_lineno, names))
+            for node in tree.body:
+                if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    names = [t.id for t in targets if isinstance(t, ast.Name)]
+                    if names:
+                        assignments.append((node.lineno, node.end_lineno, names))
+        return {"definitions": definitions, "imports": imports, "bindings": bindings,
+                "assignments": assignments, "headers": headers, "parsed": tree is not None}
+
+    def sync(self, path, source, *, persist=False):
+        digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        path = path.replace("\\", "/")
+        key = (path, digest)
+        with self.lock:
+            previous = self.cache.get(key)
+            if previous is not None:
+                self.cache.move_to_end(key)
+                metadata = previous["metadata"]
+            else:
+                metadata = None
+                if persist and self.db is not None:
+                    try:
+                        with closing(sqlite3.connect(self.db)) as con:
+                            row = con.execute("SELECT metadata FROM source_symbols WHERE path=? AND digest=?",
+                                              (path, digest)).fetchone()
+                        if row:
+                            metadata = json.loads(row[0])
+                            if not isinstance(metadata, dict) or not {"definitions", "imports", "bindings", "assignments", "headers", "parsed"} <= metadata.keys():
+                                metadata = None
+                    except (OSError, sqlite3.Error, ValueError, TypeError):
+                        self.storage_error = True
+                reused = metadata is not None
+                if metadata is None:
+                    metadata = self.analyze(source)
+                lines = source.split("\n")
+                offsets = [0]
+                for line in lines[:-1]:
+                    offsets.append(offsets[-1] + len(line) + 1)
+                previous = {"digest": digest, "lines": lines, "offsets": offsets,
+                            "metadata": metadata, **metadata}
+                self.cache[key] = previous
+                while len(self.cache) > 20:
+                    self.cache.popitem(last=False)
+                if not reused:
+                    previous["new_index"] = True
+            reused = not previous.pop("new_index", False)
+            if persist and self.db is not None:
+                try:
+                    with closing(sqlite3.connect(self.db)) as con, con:
+                        # Same digest needs no disk write. Drafts never enter this table.
+                        con.execute("""INSERT INTO source_symbols(path,digest,metadata) VALUES (?,?,?)
+                            ON CONFLICT(path) DO UPDATE SET digest=excluded.digest,metadata=excluded.metadata
+                            WHERE source_symbols.digest != excluded.digest""",
+                            (path, digest, json.dumps(metadata, ensure_ascii=False)))
+                    self.storage_error = False
+                except (OSError, sqlite3.Error):
+                    self.storage_error = True
+            return previous, reused
+
+    def clear(self):
+        with self.lock:
+            self.cache.clear()
+            if self.db is not None:
+                with closing(sqlite3.connect(self.db)) as con, con:
+                    con.execute("DELETE FROM source_symbols")
+
+    def forget_missing(self, paths):
+        with self.lock:
+            if self.db is not None:
+                try:
+                    with closing(sqlite3.connect(self.db)) as con, con:
+                        old = [row[0] for row in con.execute("SELECT path FROM source_symbols")]
+                        con.executemany("DELETE FROM source_symbols WHERE path=?",
+                                        [(path,) for path in old if path not in paths])
+                except (OSError, sqlite3.Error):
+                    self.storage_error = True
+            for key in list(self.cache):
+                if key[0] not in paths:
+                    del self.cache[key]
+
+    @staticmethod
+    def text_at(source, entry, first, last):
+        offsets = entry["offsets"]
+        return source[offsets[first - 1]:offsets[last] if last < len(offsets) else len(source)]
+
+    def dependency_refs(self, path, source, entry, target, first, last, load, budget):
+        """Resolve only explicitly imported local modules; never import/execute them."""
+        if load is None or budget < 180:
+            return []
+        result, seen = [], set()
+        names = set(re.findall(r"\b[^\W\d]\w*\b", target))
+        parent = PurePosixPath(path.replace("\\", "/")).parent
+        for local, module, member, level, line in entry["bindings"]:
+            if local not in names:
+                continue
+            if member:
+                wanted = {member}
+            else:
+                wanted = set(re.findall(r"\b" + re.escape(local) + r"\s*\.\s*(\w+)", target))
+            if not wanted or len(wanted) > 12:
+                continue
+            if level:
+                if level > len(parent.parts) + 1:
+                    continue
+                base = parent
+                for _ in range(level - 1):
+                    base = base.parent
+                roots = [base]
+            else:
+                roots = list(dict.fromkeys([parent, PurePosixPath(".")]))
+            if not module and member:
+                module, member = member, ""
+                wanted = set(re.findall(r"\b" + re.escape(local) + r"\s*\.\s*(\w+)", target))
+            if not module or not wanted or not all(p.isidentifier() for p in module.split(".")):
+                continue
+            candidates = set()
+            for root in roots:
+                stem = root.joinpath(*module.split("."))
+                candidates.update([str(stem.with_suffix(".py")), str(stem / "__init__.py")])
+            loaded = []
+            for candidate in sorted(candidates):
+                if candidate == path or candidate in seen:
+                    continue
+                value = load(candidate)
+                if value is not None:
+                    loaded.append((candidate, value))
+            # Ambiguous imports are not guessed.
+            if len(loaded) != 1:
+                continue
+            candidate, code = loaded[0]
+            seen.add(candidate)
+            dep, _ = self.sync(candidate, code, persist=True)
+            for name in sorted(wanted):
+                matches = [(n, a, b) for n, a, b in dep["definitions"] if n == name]
+                if len(matches) != 1:
+                    continue
+                _, a, b = matches[0]
+                item = {"path": candidate, "start_line": a, "end_line": b,
+                        "code": self.text_at(code, dep, a, b)}
+                if cost([*result, item]) > budget:
+                    b = dep["headers"].get(str(a), a)
+                    item = {"path": candidate, "start_line": a, "end_line": b,
+                            "code": self.text_at(code, dep, a, b), "partial": "정의 헤더만"}
+                if cost([*result, item]) <= budget:
+                    result.append(item)
+        return result
+
+    def retrieve(self, path, source, question, cursor, context, *, persist=False, load=None):
+        entry, reused = self.sync(path, source, persist=persist)
         lines, offsets, definitions = entry["lines"], entry["offsets"], entry["definitions"]
         count = len(lines)
         if type(cursor) is not int or not 1 <= cursor <= count:
@@ -109,18 +268,36 @@ class SourceIndex:
         if not source[lo:hi].strip():
             raise ValueError("관련 코드가 없습니다. 코드가 있는 행을 선택하세요.")
         references = []
-        names = set(re.findall(r"\b[^\W\d]\w*\b", source[lo:hi]))
-        # Imports and referenced helper definitions from the current revision only.
-        for name, a, b in [("", a, b) for a,b in entry["imports"]] + definitions:
-            if name and name not in names:
-                continue
+        target = source[lo:hi]
+        names = set(re.findall(r"\b[^\W\d]\w*\b", target))
+        # Include related imports and global assignments, not every import.
+        ref_budget = min(1800, context // 2)
+        local_budget = min(900, ref_budget)
+        def include(a, b, partial=None):
             if not (b < first or a > last):
-                continue
-            start, end = region(a, b)
-            item = {"start_line": a, "end_line": b, "code": source[start:end]}
-            if cost([*references, item]) <= min(1400, context // 2):
+                return
+            item = {"start_line": a, "end_line": b, "code": self.text_at(source, entry, a, b)}
+            if partial:
+                item["partial"] = partial
+            if cost([*references, item]) <= local_budget and item not in references:
                 references.append(item)
+        for a, b, aliases in [*entry["imports"], *entry["assignments"]]:
+            if names.intersection(aliases) or "*" in aliases:
+                include(a, b)
+        for name, a, b in definitions:
+            if name in names:
+                include(a, b)
+            elif a < first <= b:
+                include(a, entry["headers"].get(str(a), a), "상위 정의 헤더")
+        remaining = max(0, ref_budget - cost(references))
+        references.extend(self.dependency_refs(path, source, entry, target, first, last, load, remaining))
         status = f"빠른 코드 검색 · {reason} · {first}~{last}행 / 전체 {count}행 · " + ("색인 재사용" if reused else "현재 원문 색인 갱신")
+        if persist and self.storage_error:
+            status += " · DB 오류: 메모리 색인 사용"
+        if not entry["parsed"]:
+            status += " · 문법 오류: 행 기준 검색"
+        if any("path" in ref for ref in references):
+            status += " · 관련 모듈 정의 포함"
         if requested != (first,last):
             status += " · 큰 함수 일부(커서 주변)"
         return (lo, hi), references, status
