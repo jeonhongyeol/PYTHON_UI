@@ -193,9 +193,24 @@ class Team:
             # Keep the current question last, after the code and optional older context.
             # The exact raw source value remains unchanged.
             payload = {**{k: v for k, v in payload.items() if k != "request"}, "request": payload["request"]}
-        reply = self.runtime.run(
-            system, json.dumps(payload, ensure_ascii=False), model=model, limit=limit
-        )
+        prompt = json.dumps(payload, ensure_ascii=False)
+        try:
+            reply = self.runtime.run(system, prompt, model=model, limit=limit)
+        except ResponseLimitError as exc:
+            # Retry at most once when a code block or a structured edit is cut
+            # off by a configurable cap and the tokenizer found room to grow.
+            code_cut = role == "파일 부분 수정" or (
+                role.startswith("AI 채팅") and exc.partial.count("\x60\x60\x60") % 2 == 1
+            )
+            available = exc.available_output or 0
+            retry_limit = min(available, max(exc.output_limit + 512, exc.output_limit * 2))
+            if not code_cut or self.runtime.cancel.is_set() or retry_limit - exc.output_limit < 256:
+                raise
+            self.trace.append("미완성 코드 · 출력 한도 확대 1회 재생성")
+            self.runtime.chat_partial = ""
+            self.runtime.chat_phase = "잘린 코드 다시 생성 중"
+            self.runtime.stage = label
+            reply = self.runtime.run(system, prompt, model=model, limit=retry_limit)
         if self.runtime.cancel.is_set():
             raise ValueError("자동 처리를 중지했습니다.")
         if not reply.strip():
