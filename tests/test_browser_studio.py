@@ -126,6 +126,14 @@ class BrowserTests(unittest.TestCase):
         Select(el("chatMode")).select_by_value("tools")
         el("perfOpen").click()
         wait.until(lambda _: el("perfDialog").is_displayed())
+        # Global light form styles must not make dark-dialog text unreadable.
+        for selector in ("#perfFields select", "#perfFields select option"):
+            colors = browser.execute_script("""
+                const style=getComputedStyle(document.querySelector(arguments[0]));
+                return [style.backgroundColor, style.color];
+            """, selector)
+            self.assertEqual(colors, ["rgb(48, 52, 59)", "rgb(241, 243, 245)"])
+        self.assertIn("dark", el("perfDialog").value_of_css_property("color-scheme"))
         Select(browser.find_element("name", "threads")).select_by_value("2")
         el("perfSave").click()
         wait.until(lambda _: runtime.threads == 2 and not el("perfDialog").is_displayed())
