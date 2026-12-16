@@ -75,6 +75,8 @@ class Workspace:
         self.assistant = LocalAssistant(self.catalogue)
         self.local = LocalModel(local_url, local_model)
         self.studio = Studio(state, model_dir, web_dir, key, self.catalogue)
+        from engine.project_style import ProjectStyle
+        self.studio.phi.project_style = ProjectStyle(self.catalogue, self.source_index, self.indexed_dependency)
         self.studio.phi.ollama = local_url=="http://127.0.0.1:11434/api/chat" and local_model=="phi4-mini"
         self.model_note = "대기" if local_url else "미설치"
         self.studio.model = self.model_note
@@ -288,6 +290,9 @@ class Workspace:
             status = "로컬 DB 기록 저장" if ident else "인증값·개인정보 가능성으로 로컬 기록 제외"
         except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
             ident, status = "", "대화 기록 저장 실패"
+        style_note = next((item for item in result.get("trace", []) if item.startswith("학습 관례 · ")), "")
+        if style_note:
+            result["source_status"] = " · ".join(filter(None, (result.get("source_status"), style_note)))
         return {**result, "journal_status": status, "record_id": ident}
 
     def _handle(self, action, body):

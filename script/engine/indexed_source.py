@@ -24,6 +24,14 @@ class SourceIndex:
                 with closing(sqlite3.connect(db)) as con, con:
                     con.execute("""CREATE TABLE IF NOT EXISTS source_symbols
                         (path TEXT PRIMARY KEY, digest TEXT NOT NULL, metadata TEXT NOT NULL)""")
+                    con.executescript("""
+                        CREATE TABLE IF NOT EXISTS project_calls(
+                            path TEXT NOT NULL, name TEXT NOT NULL, line INTEGER NOT NULL,
+                            leaf TEXT NOT NULL, PRIMARY KEY(path,name));
+                        CREATE INDEX IF NOT EXISTS project_calls_leaf ON project_calls(leaf);
+                        CREATE TRIGGER IF NOT EXISTS forget_project_calls AFTER DELETE ON source_symbols
+                        BEGIN DELETE FROM project_calls WHERE path=OLD.path; END;
+                    """)
             except (OSError, sqlite3.Error):
                 self.storage_error = True
 
@@ -63,7 +71,8 @@ class SourceIndex:
                     names = [t.id for t in targets if isinstance(t, ast.Name)]
                     if names:
                         assignments.append((node.lineno, node.end_lineno, names))
-        return {"definitions": definitions, "imports": imports, "bindings": bindings,
+        from engine.project_style import call_rows
+        return {"calls": call_rows(tree) if tree else {}, "definitions": definitions, "imports": imports, "bindings": bindings,
                 "assignments": assignments, "headers": headers, "parsed": tree is not None}
 
     def sync(self, path, source, *, persist=False):
@@ -85,7 +94,7 @@ class SourceIndex:
                                               (path, digest)).fetchone()
                         if row:
                             metadata = json.loads(row[0])
-                            if not isinstance(metadata, dict) or not {"definitions", "imports", "bindings", "assignments", "headers", "parsed"} <= metadata.keys():
+                            if not isinstance(metadata, dict) or not {"calls", "definitions", "imports", "bindings", "assignments", "headers", "parsed"} <= metadata.keys():
                                 metadata = None
                     except (OSError, sqlite3.Error, ValueError, TypeError):
                         self.storage_error = True
@@ -105,10 +114,16 @@ class SourceIndex:
                 try:
                     with closing(sqlite3.connect(self.db)) as con, con:
                         # Same digest needs no disk write. Drafts never enter this table.
-                        con.execute("""INSERT INTO source_symbols(path,digest,metadata) VALUES (?,?,?)
+                        changed = con.execute("""INSERT INTO source_symbols(path,digest,metadata) VALUES (?,?,?)
                             ON CONFLICT(path) DO UPDATE SET digest=excluded.digest,metadata=excluded.metadata
                             WHERE source_symbols.digest != excluded.digest OR source_symbols.metadata != excluded.metadata""",
                             (path, digest, json.dumps(metadata, ensure_ascii=False)))
+                        if changed.rowcount:
+                            con.execute("DELETE FROM project_calls WHERE path=?", (path,))
+                            # An empty marker supersedes stale training rows even after the last call is removed.
+                            con.executemany("INSERT INTO project_calls VALUES (?,?,?,?)",
+                                            ((path, name, line, name.rsplit(".", 1)[-1].casefold())
+                                             for name, line in (metadata["calls"] or {"": 0}).items()))
                     self.storage_error = False
                 except (OSError, sqlite3.Error):
                     self.storage_error = True
