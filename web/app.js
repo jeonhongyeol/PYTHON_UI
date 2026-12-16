@@ -668,21 +668,113 @@ function syntaxTokens(text, language){
   if(offset<text.length)tokens.push({text:text.slice(offset),kind:""});
   return tokens;
 }
-function renderSyntax(text,language,target){
+function renderSyntax(text,language,target,errors=[]){
   if(text.length>160000)return false;
-  const tokens=syntaxTokens(text,language);
+  let tokens=syntaxTokens(text,language);
   if(tokens.length>30000)return false;
+  const marks=errors.filter(e=>Number.isInteger(e.start)&&Number.isInteger(e.end)&&e.start>=0&&e.end>e.start&&e.end<=text.length)
+    .sort((a,b)=>a.start-b.start);
   const fragment=document.createDocumentFragment();
-  for(const token of tokens){
-    if(token.kind){
+  let offset=0;
+  function append(value,kind,error){
+    if(!value)return;
+    if(kind||error){
       const span=document.createElement("span");
-      span.className="syntax-"+token.kind;
-      span.textContent=token.text;
+      span.className=[kind?"syntax-"+kind:"",error?"syntax-error":""].filter(Boolean).join(" ");
+      span.textContent=value;
+      if(error)span.title=error.message+" · "+error.detail;
       fragment.append(span);
-    }else fragment.append(document.createTextNode(token.text));
+    }else fragment.append(document.createTextNode(value));
+  }
+  for(const token of tokens){
+    const end=offset+token.text.length;
+    const boundaries=[offset,end];
+    for(const mark of marks){
+      if(mark.start>offset&&mark.start<end)boundaries.push(mark.start);
+      if(mark.end>offset&&mark.end<end)boundaries.push(mark.end);
+    }
+    boundaries.sort((a,b)=>a-b);
+    for(let i=1;i<boundaries.length;i++){
+      const l=boundaries[i-1],h=boundaries[i];
+      append(token.text.slice(l-offset,h-offset),token.kind,marks.find(e=>e.start<h&&e.end>l));
+    }
+    offset=end;
   }
   target.replaceChildren(fragment);
   return true;
+}
+let editorDiagnostic=null, diagnosticTimer=null, diagnosticSerial=0, diagnosticBusy=false, diagnosticPending=null;
+function editorErrors(text){
+  return editorDiagnostic?.path===openPath&&editorDiagnostic.text===text?editorDiagnostic.errors:[];
+}
+function paintGutter(text){
+  const count=Math.max(1,text.split("\n").length);
+  const errors=editorErrors(text);
+  const bad=new Set(errors.map(e=>e.line));
+  const fragment=document.createDocumentFragment();
+  for(let i=1;i<=count;i++){
+    if(i>1)fragment.append(document.createTextNode("\n"));
+    if(bad.has(i)){
+      const span=node("span",String(i),"errorLine");
+      fragment.append(span);
+    }else fragment.append(document.createTextNode(String(i)));
+  }
+  $("linenos").replaceChildren(fragment);
+}
+function diagnosticStatus(label,error=null){
+  const status=$("editorDiagnostic");
+  status.hidden=!label;
+  status.textContent=label;
+  status.classList.toggle("error",!!error);
+  status.disabled=!error;
+  status.title=error?error.message+" · "+error.detail:"로컬 문법 검사 · 실행하지 않음";
+  $("codeview").setAttribute("aria-invalid",String(!!error));
+}
+function scheduleSyntaxCheck(text){
+  const language=editorLanguage(openPath);
+  const supported=!!openPath&&!fileClipped&&["Python","JSON"].includes(language);
+  clearTimeout(diagnosticTimer);
+  const serial=++diagnosticSerial;
+  diagnosticPending=null;
+  if(!supported||syntaxComposing){
+    editorDiagnostic=null;
+    diagnosticStatus("");
+    return;
+  }
+  if(editorDiagnostic?.path===openPath&&editorDiagnostic.text===text){
+    const e=editorDiagnostic.errors[0];
+    diagnosticStatus(e?e.line+"행 · "+e.message:"문법 오류 없음",e);
+    return;
+  }
+  editorDiagnostic=null;
+  diagnosticStatus("문법 검사 대기");
+  const job={serial,path:openPath,text};
+  diagnosticTimer=setTimeout(()=>{
+    if(serial!==diagnosticSerial)return;
+    diagnosticPending=job;
+    runSyntaxCheck();
+  },450);
+}
+async function runSyntaxCheck(){
+  if(diagnosticBusy||!diagnosticPending)return;
+  const job=diagnosticPending;
+  diagnosticPending=null;
+  diagnosticBusy=true;
+  try{
+    const result=await api("syntax-check",{path:job.path,code:job.text});
+    if(job.serial!==diagnosticSerial||job.path!==openPath||job.text!==editorText()||syntaxComposing)return;
+    const errors=Array.isArray(result.errors)?result.errors:[];
+    editorDiagnostic={path:job.path,text:job.text,errors};
+    paintGutter(job.text);
+    paintEditor(job.text);
+    const e=errors[0];
+    diagnosticStatus(e?e.line+"행 · "+e.message:result.supported?"문법 오류 없음":"",e);
+  }catch{
+    if(job.serial===diagnosticSerial)diagnosticStatus("문법 검사 실패");
+  }finally{
+    diagnosticBusy=false;
+    if(diagnosticPending)runSyntaxCheck();
+  }
 }
 function syncCodeScroll(){
   const view=$("codeview"),paint=$("codePaint"),highlight=$("codeHighlight");
@@ -702,7 +794,7 @@ function paintEditor(text){
   const language=editorLanguage(openPath);
   let enabled=false;
   if(openPath&&text&&!syntaxComposing&&language!=="일반 텍스트"){
-    try{enabled=renderSyntax(text,language,highlight);}catch{enabled=false;}
+    try{enabled=renderSyntax(text,language,highlight,editorErrors(text));}catch{enabled=false;}
   }
   if(!enabled)highlight.replaceChildren();
   view.classList.toggle("syntax-on",enabled);
@@ -712,11 +804,10 @@ function paintEditor(text){
   updateEditorPosition();
 }
 function lineNumbers(text){
-  const count=Math.max(1,(text||"").split("\n").length);
-  let numbers="";
-  for(let index=1;index<=count;index+=1) numbers+=index+"\n";
-  $("linenos").textContent=numbers.trimEnd();
-  paintEditor(text||"");
+  text=text||"";
+  paintGutter(text);
+  paintEditor(text);
+  scheduleSyntaxCheck(text);
 }
 let tabs=[];
 function markTab(){
@@ -884,7 +975,7 @@ function formatChatProse(text){
 function chatAnswer(text){
   const content=node("div","","msg");
   // Render fenced code with DOM text nodes only; model HTML is never executed.
-  const pattern=/```([^\n`]*)\r?\n([\s\S]*?)```/g;
+  const pattern=/```([^\n`]*)\r?\n([\s\S]*?)(```|$)/g;
   let last=0;
   for(const match of text.matchAll(pattern)){
     if(match.index>last)content.append(node("div",formatChatProse(text.slice(last,match.index)),"chatProse"));
@@ -893,7 +984,10 @@ function chatAnswer(text){
     header.append(node("small",match[1].trim()||"코드"));
     const copy=node("button","복사");
     copy.type="button";
+    const closed=match[3]==="```";
+    if(!closed){copy.disabled=true;copy.textContent="미완성 코드";}
     copy.onclick=async()=>{
+      if(!closed)return;
       try{await navigator.clipboard.writeText(match[2]);copy.textContent="복사 완료";}
       catch(error){notice(error.message);}
     };
@@ -903,6 +997,24 @@ function chatAnswer(text){
     const language=aliases[match[1].trim().toLowerCase()];
     if(language){try{renderSyntax(match[2],language,code);}catch{code.textContent=match[2];}}
     panel.append(header,code);
+    if(!closed){
+      panel.classList.add("incompleteCode");
+      panel.append(node("div","코드 블록이 끝나지 않았습니다. 완성된 코드로 사용하지 마세요.","codeDiagnostic error"));
+    }
+    if(["Python","JSON"].includes(language)&&match[2].length<=160000){
+      const status=node("div","독립 코드 문법 검사 중…","codeDiagnostic");
+      panel.append(status);
+      api("syntax-check",{path:language==="Python"?"reply.py":"reply.json",code:match[2]}).then(result=>{
+        const errors=result.errors||[];
+        const e=errors[0];
+        if(e){
+          renderSyntax(match[2],language,code,errors);
+          status.classList.add("error");
+          status.textContent=e.line+"행 · "+e.message+" (독립 코드 기준)";
+          status.title=e.detail;
+        }else status.textContent=closed?"문법 오류 없음 · 실행 미검증":"미완성 코드 · 사용 전 재생성 필요";
+      }).catch(()=>{status.textContent="문법 검사 미완료";});
+    }
     content.append(panel);
     last=match.index+match[0].length;
   }
@@ -1412,8 +1524,18 @@ $("codeview").addEventListener("input",()=>{
 });
 $("codeview").addEventListener("scroll",syncCodeScroll);
 for(const event of ["click","keyup","select","focus"])$("codeview").addEventListener(event,updateEditorPosition);
-$("codeview").addEventListener("compositionstart",()=>{syntaxComposing=true;paintEditor(editorText());});
-$("codeview").addEventListener("compositionend",()=>{syntaxComposing=false;paintEditor(editorText());});
+$("codeview").addEventListener("compositionstart",()=>{syntaxComposing=true;scheduleSyntaxCheck(editorText());paintEditor(editorText());});
+$("codeview").addEventListener("compositionend",()=>{syntaxComposing=false;lineNumbers(editorText());});
+$("editorDiagnostic").onclick=()=>{
+  const e=editorErrors(editorText())[0];
+  if(!e)return;
+  const view=$("codeview");
+  view.focus();
+  view.setSelectionRange(e.start,e.end);
+  const height=parseFloat(getComputedStyle(view).lineHeight)||20;
+  view.scrollTop=Math.max(0,(e.line-3)*height);
+  syncCodeScroll();updateEditorPosition();
+};
 if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncCodeScroll).observe($("codeSurface"));
 $("codeview").addEventListener("keydown",event=>{
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="s"){
