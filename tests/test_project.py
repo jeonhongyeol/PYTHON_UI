@@ -38,6 +38,24 @@ def collect(url):
         (inner / ".venv").mkdir()
         (inner / ".venv" / "library.py").write_text("x=1")
 
+    def test_existing_chat_index_upgrade(self):
+        import sqlite3
+        from contextlib import closing
+        from engine.knowledge import Knowledge
+
+        self.index.scan(self.folder)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("DROP INDEX symbols_path_line")
+        reopened = Catalogue(self.db)
+        with closing(sqlite3.connect(self.db)) as db:
+            columns = [row[2] for row in db.execute("PRAGMA index_info(symbols_path_line)")]
+        self.assertEqual(columns, ["path", "line"])
+        knowledge = Knowledge(self.db.with_name("examples.db"))
+        hits = knowledge.lookup("requests.get", reopened)
+        self.assertTrue(any("jobs/강남/download.py:3" in hit["origin"]
+                            and "def collect" in hit["excerpt"] for hit in hits))
+        self.assertFalse(self.marker.exists())
+
     def test_local_knowledge(self):
         self.assertEqual(self.index.scan(self.folder), (3, 0, 1))
         self.assertFalse(self.marker.exists())

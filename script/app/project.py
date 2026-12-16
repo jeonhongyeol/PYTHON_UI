@@ -610,6 +610,8 @@ class Catalogue:
                     path TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
                     line INTEGER NOT NULL, end INTEGER NOT NULL, context TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS symbols_kind_name ON symbols(kind, name);
+                -- Find calls inside each function without scanning every project symbol.
+                CREATE INDEX IF NOT EXISTS symbols_path_line ON symbols(path, line);
             """)
             version = con.execute("PRAGMA user_version").fetchone()[0]
             if version < 2:
