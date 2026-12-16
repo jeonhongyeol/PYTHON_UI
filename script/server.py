@@ -367,7 +367,7 @@ class Workspace:
                     if not isinstance(revision, str) or revision != current.get("revision"):
                         self.source_index.sync(focus, saved_source, persist=True)
                         raise ValueError("디스크 원본이 변경되었습니다. 현재 파일 동기화 후 행 번호를 확인하고 질문하세요.")
-                    if not code:
+                    if "code" not in body:
                         code = saved_source
                 if code != saved_source:
                     # Persist the actual disk revision; keep a separate draft entry.
