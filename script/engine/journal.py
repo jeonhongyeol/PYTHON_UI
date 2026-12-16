@@ -198,6 +198,8 @@ class Journal:
             )
 
     def save(self, body, result, failed=False):
+        if body.get("_skip_journal"):
+            return ""
         q = str(body.get("question") or "")
         error = diagnosis(str(body.get("console") or q))
         if not body.get("console") and (
