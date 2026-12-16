@@ -39,11 +39,19 @@ class Studio:
         self.model = "미설치"
 
     def status(self):
-        rows = catalog()
+        import csv
+
+        warning = ""
+        try:
+            rows = catalog()
+        except (OSError, ValueError, csv.Error):
+            rows = []
+            warning = "CursorKit/modules.csv 오류 · 등록된 함수만 사용합니다."
         done = list(IMPLEMENTED)
         board = self.models.summary()
         return {
             "model": self.model,
+            "catalog_warning": warning,
             "implemented": done,
             "pending": [row["id"] for row in rows if row["id"] not in done],
             "memory_measured": board["memory_measured"],

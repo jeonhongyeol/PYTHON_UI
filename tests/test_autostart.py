@@ -1,0 +1,189 @@
+import errno
+import hashlib
+import io
+import os
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import chdir
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+
+from engine.phi import Phi
+from server import bind_server
+
+import autostart
+import install_model
+
+
+class Reply(io.BytesIO):
+    def __init__(self, data, start=None):
+        super().__init__(data)
+        self.status = 200 if start is None else 206
+        self.headers = {"Content-Range": f"bytes {start}-5/6"}
+
+
+class Recovery(unittest.TestCase):
+    def test_catalog_cache(self):
+        original = (autostart.ROOT / "CursorKit/modules.csv").read_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "CursorKit/modules.csv"
+            source.parent.mkdir()
+            source.write_bytes(original)
+            with patch.multiple(autostart, ROOT=root, CACHE=root):
+                autostart.recover_catalog()
+                source.unlink()
+                autostart.recover_catalog()
+                self.assertEqual(source.read_bytes(), original)
+                source.write_bytes(b"custom")
+                autostart.recover_catalog()
+                self.assertEqual(source.read_bytes(), b"custom")
+
+    def test_missing_catalog(self):
+        from engine.studio import Studio
+
+        with patch("engine.studio.catalog", side_effect=FileNotFoundError):
+            studio = Mock()
+            studio.models.summary.return_value = {"memory_measured": False}
+            status = Studio.status(studio)
+            self.assertTrue(status["catalog_warning"])
+            self.assertTrue(status["implemented"])
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(chdir(root))
+        self.enterContext(patch.dict(os.environ))
+        self.enterContext(patch.object(autostart, "CACHE", root / ".pynote"))
+        Path(".pynote").mkdir()
+        self.path = Path("weight.gguf")
+        self.sha = hashlib.sha256(b"abcdef").hexdigest()
+        self.enterContext(patch("install_model.time.sleep"))
+
+    def ensure(self, verified, **kw):
+        install_model.ensure_file(
+            self.path, "https://example.org/m", self.sha, 6, verified, **kw
+        )
+
+    def test_resume_and_cache(self):
+        verified = {}
+        with patch(
+            "install_model.urlopen", side_effect=[Reply(b"abc"), Reply(b"def", 3)]
+        ) as get:
+            self.ensure(verified)
+            self.assertEqual(get.call_args.args[0].get_header("Range"), "bytes=3-")
+        self.assertEqual(self.path.read_bytes(), b"abcdef")
+        with (
+            patch("install_model.digest", side_effect=AssertionError),
+            patch("install_model.urlopen", side_effect=AssertionError),
+        ):
+            self.ensure(verified, offline=True)
+
+    def test_mismatch_and_clean_retry(self):
+        self.path.write_bytes(b"broken")
+        with patch(
+            "install_model.urlopen", side_effect=[Reply(b"xxxxxx"), Reply(b"abcdef")]
+        ):
+            self.ensure({})
+        self.assertEqual(self.path.read_bytes(), b"abcdef")
+        self.assertEqual(next(Path(".pynote").glob("*.bak")).read_bytes(), b"broken")
+
+    def test_no_bad_publication(self):
+        with (
+            patch("install_model.urlopen", side_effect=OSError("network")) as get,
+            self.assertRaises(OSError),
+        ):
+            self.ensure({})
+        self.assertEqual(get.call_count, 3)
+        self.assertFalse(self.path.exists())
+        with (
+            patch("install_model.urlopen", side_effect=AssertionError),
+            self.assertRaises(OSError),
+        ):
+            self.ensure({}, offline=True)
+
+    def test_runtime_rollback(self):
+        Path("runtime").mkdir()
+        old = Path("runtime/llama-server.exe")
+        old.write_bytes(b"previous")
+        archive = Path(".pynote/llama-b13358.zip")
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("llama-server.exe", b"new")
+        with (
+            patch("install_model.RUNTIME_BYTES", archive.stat().st_size),
+            patch("install_model.RUNTIME_SHA", install_model.digest(archive)),
+            patch("install_model.probe", return_value=False),
+            self.assertRaises(OSError),
+        ):
+            install_model.runtime({}, offline=True)
+        self.assertEqual(old.read_bytes(), b"previous")
+
+    def test_server_retry_once(self):
+        with patch("autostart.subprocess.call", side_effect=[1, 0]) as run:
+            autostart.launch()
+            self.assertEqual(run.call_count, 2)
+
+    def test_port(self):
+        with patch(
+            "server.ThreadingHTTPServer",
+            side_effect=[OSError(errno.EADDRINUSE, "busy"), Mock()],
+        ) as bind:
+            bind_server(8731, True)
+            self.assertEqual(bind.call_args.args[0], ("127.0.0.1", 0))
+        with (
+            patch(
+                "server.ThreadingHTTPServer",
+                side_effect=OSError(errno.EACCES, "denied"),
+            ),
+            self.assertRaises(OSError),
+        ):
+            bind_server(8731, True)
+
+    def test_real_port_conflict(self):
+        with bind_server(0) as first, bind_server(first.server_port, True) as second:
+            self.assertEqual(second.server_address[0], "127.0.0.1")
+            self.assertNotEqual(first.server_port, second.server_port)
+
+    def test_inference_recovery(self):
+        runtime = Phi(Path("Model"))
+        with (
+            patch("engine.phi.wait_for_headroom"),
+            patch("engine.phi.pressure", return_value=False),
+            patch.object(
+                runtime, "_generate", side_effect=[ConnectionResetError(), "ok"]
+            ) as generate,
+        ):
+            self.assertEqual(runtime.run("test", "hello"), "ok")
+            self.assertEqual(generate.call_count, 2)
+        with (
+            patch("engine.phi.wait_for_headroom"),
+            patch("engine.phi.pressure", return_value=True),
+            patch.object(
+                runtime, "_generate", side_effect=ConnectionResetError()
+            ) as generate,
+            self.assertRaises(ValueError),
+        ):
+            runtime.run("test", "hello")
+        self.assertEqual(generate.call_count, 1)
+
+    def test_offline_or_failed_assets(self):
+        with (
+            patch("autostart.ROOT", Path.cwd()),
+            patch("autostart.dependencies") as deps,
+            patch("install_model.prepare", return_value=["missing"]) as assets,
+            patch("autostart.launch") as start,
+        ):
+            self.assertEqual(autostart.main("offline"), 0)
+            deps.assert_called_once_with(True)
+            self.assertTrue(assets.call_args.kwargs["offline"])
+            start.assert_called_once()
+
+    def test_installer_hash_and_auto_entry(self):
+        root = Path(__file__).resolve().parents[1]
+        selector = (root / "windows_python.bat").read_text()
+        self.assertLess(selector.index("Get-FileHash"), selector.index("/quiet"))
+        for name in ("install", "start"):
+            self.assertIn("autostart.py", (root / (name + "_windows.bat")).read_text())

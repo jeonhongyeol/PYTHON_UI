@@ -86,6 +86,7 @@ class Workspace:
         display = "예시 · examples/das" if self.root == WEB.parent / "examples/das" else str(self.root)
         health = snapshot(HOME, self.root, self.web_dir, self.state_dir or (HOME / ".state"))
         return dict(app="pynote", root=display, stats=self.stats, busy=self.busy,
+                    startup_warning=os.environ.get("PYNOTE_STARTUP_WARNING", ""),
                     error=self.error, progress=self.count, topics=len(guide.TOPICS),
                     local_model=bool(self.local.url), local_name=self.local.model, health=health)
 
@@ -210,6 +211,9 @@ class Workspace:
         if action == "status":
             data = self.status()
             data["engine"] = self.studio.status()
+            warning = data["engine"].get("catalog_warning")
+            if warning:
+                data["startup_warning"] = (warning + " " + data["startup_warning"]).strip()
             return data
         if action == "diagnose":
             return self.diagnose()
@@ -517,6 +521,16 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, result)
 
 
+def bind_server(port, auto_port=False):
+    import errno
+    try:
+        return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    except OSError as exc:
+        if not auto_port or exc.errno not in (errno.EADDRINUSE, 10048):
+            raise
+        return ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+
+
 def main():
     parser = argparse.ArgumentParser(description="PyNote · 로컬 프로젝트 학습")
     if os.name == "nt" and Path("D:/das").is_dir():
@@ -530,6 +544,7 @@ def main():
     parser.add_argument("--browser", action="store_true")
     parser.add_argument("--state", type=Path, default=Path.home() / ".local/share/pynote")
     parser.add_argument("--port", type=int, default=8731)
+    parser.add_argument("--auto-port", action="store_true")
     parser.add_argument("--scan", action="store_true", help="서버 시작 시 분석")
     parser.add_argument("--scan-only", action="store_true", help="색인만 갱신하고 종료")
     parser.add_argument("--include-json", action="store_true")
@@ -558,7 +573,11 @@ def main():
             parser.error(workspace.error)
         print(json.dumps(workspace.stats, ensure_ascii=False))
         return
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    with bind_server(args.port, args.auto_port) as server:
+        if server.server_port != args.port:
+            print(f"포트 {args.port} 사용 중 · {server.server_port}로 자동 변경", flush=True)
+            args.port = server.server_port
+            layout = prepare(HOME, WEB, port=args.port)
         server.workspace = workspace
         server.web_root = layout.web
         if os.environ.get("PYNOTE_AUTO_DOWNLOAD", "0") == "1":

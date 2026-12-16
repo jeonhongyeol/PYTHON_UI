@@ -101,3 +101,11 @@ Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 unittest 195개 통과(37.1
 Linux x64 CPython 3.14.3에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1로 전체 unittest 205개 통과(37.456초). Chrome으로 CP949 TXT 입력과 JSON 출력, 자동완성 선택, 주석 전환·목록 표시를 검사했다. 옵션 순서·중복·빈 값, HTML 구간 변경, 표본 기반 Python 수정안, SQL 기본 생성, Gemma 요청 종료 시 설정 복구 및 메모리 부족 시 실행 보류를 확인했다. GGUF 헤더와 모델 HTTP 응답은 시험용 데이터로 대체했다. Windows 실제 모델 추론 속도와 메모리는 미측정이다.
 
 옵션 1,000개를 JSON으로 변환하고 임시 SQLite에 기록하는 서버 요청을 11회 실행했다. 중앙값은 경과 시간 22.25ms, CPU 시간 21.02ms였다. 요청 직후 측정한 프로세스 RSS 중 최댓값은 34.69MiB로 시작 대비 2.84MiB 증가했다. 순간 피크와 브라우저 렌더링, 모델 추론은 포함하지 않았다.
+
+## Windows 자동 설치와 복구 경로
+
+- Linux CPython 3.14.3 환경에서 편집기 패키지가 없는 별도 환경에 의존성을 설치했다. 임시 복사본에서 bs4를 제거한 뒤 오프라인 캐시 복구와 자체 진단에 성공했다.
+- 임시 배포본에서 기본 포트를 점유한 채 오프라인으로 실행했다. 대체 포트에서 HTML과 상태 API, 모델 누락 경고를 확인했다. CursorKit 폴더가 없을 때 발생하던 상태 API 오류를 수정하고 동일 조건으로 재검증했다.
+- Python 설치 파일과 Windows CPU용 llama.cpp ZIP을 내려받아 SHA-256을 대조했다. 기본 GGUF 세 개는 원격 메타데이터를 확인했다. 다운로드 중단, 잘못된 해시, 추론 재시도는 모의 응답으로 확인했다.
+- Windows 배치와 Anaconda 실제 설치, 대용량 모델 전체 다운로드 및 실기기 추론은 미검증이다.
+- Chrome 및 로컬 HTTP 테스트를 포함한 전체 217개 통과 (37.694초). node --check web/app.js 및 git diff --cached --check 통과.

@@ -2,6 +2,7 @@
 
 import atexit
 import json
+import os
 import secrets
 import shutil
 import socket
@@ -10,6 +11,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 from engine.memory_manager import fits, snapshot
@@ -94,6 +96,8 @@ class Phi:
                 self.gate.release()
 
     def available(self):
+        if not self.ollama and os.environ.get("PYNOTE_RUNTIME_FAILED") == "1":
+            return []
         manual = getattr(self.override, "row", None)
         if manual:
             return [manual["id"]]
@@ -162,6 +166,8 @@ class Phi:
             return json.loads(response.read(1_000_000))
 
     def start(self):
+        if os.environ.get("PYNOTE_RUNTIME_FAILED") == "1":
+            raise ValueError("실행기 준비 실패. repair_windows.bat로 다시 진단하세요.")
         with self.lock:
             if self.cancel.is_set():
                 raise ValueError("모델 작업이 취소됐습니다.")
@@ -325,56 +331,25 @@ class Phi:
                 raise ValueError("처리를 중지했습니다.")
             if self.ollama:
                 return self.ollama_run(system, prompt, limit)
-            self.start()
-            if pressure(snapshot()):
-                self.close()
-                raise ValueError("앱 메모리 사용량이 높아 추론을 보류합니다.")
-            if not prompt:
-                return "준비 완료"
-            messages = [
-                {"role": "system", "content": system},
-                {"role": "user", "content": prompt},
-            ]
-            opts = {
-                "messages": messages,
-                "chat_template_kwargs": {"enable_thinking": False},
-            }
-            rendered = self.request("/apply-template", opts)["prompt"]
-            count = len(
-                self.request("/tokenize", {"content": rendered, "parse_special": True})[
-                    "tokens"
-                ]
-            )
-            budget = min(self.context // 2, self.context - count - 64)
-            if budget < 256:
-                raise ValueError(
-                    "선택 범위가 큽니다. 함수를 나누거나 8192로 변경하세요."
-                )
-            response = self.request(
-                "/v1/chat/completions",
-                dict(
-                    **opts,
-                    model=self.current,
-                    temperature=0.15,
-                    max_tokens=min(limit or budget, budget),
-                ),
-                360,
-            )
-            timing = response.get("timings") or {}
-            self.speed = timing.get("predicted_per_second")
-            if (
-                self.speed is None
-                and timing.get("predicted_ms")
-                and timing.get("predicted_n")
-            ):
-                self.speed = timing["predicted_n"] * 1000 / timing["predicted_ms"]
-            item = response["choices"][0]
-            if limit and item["finish_reason"] == "length":
-                raise ValueError("중간 응답이 잘려 취합을 중지했습니다.")
-            if item["finish_reason"] != "stop" or not item["message"]["content"]:
-                raise ValueError("AI 응답이 잘리거나 비어 있습니다. 원본을 유지합니다.")
-            return item["message"]["content"]
-        except (KeyError, OSError, IndexError) as err:
+            for attempt in range(2):
+                try:
+                    return self._generate(system, prompt, limit)
+                except (ConnectionError, URLError, json.JSONDecodeError) as exc:
+                    if (
+                        attempt
+                        or isinstance(exc, HTTPError)
+                        and exc.code < 500
+                        or self.cancel.is_set()
+                        or self.pressure_stop
+                        or pressure(snapshot())
+                    ):
+                        raise
+                    self.stage = "모델 연결 복구 · 1회 재시도"
+                    self.close(switching=True)
+                    wait_for_headroom(self.cancel)
+                    if self.cancel.is_set():
+                        raise ValueError("처리를 중지했습니다.") from exc
+        except (KeyError, OSError, IndexError, json.JSONDecodeError) as err:
             self.close()
             if self.pressure_stop:
                 raise ValueError(
@@ -387,3 +362,52 @@ class Phi:
             self.used = time.monotonic()
             self.active = False
             self.gate.release()
+
+    def _generate(self, system, prompt, limit):
+        self.start()
+        if pressure(snapshot()):
+            self.close()
+            raise ValueError("앱 메모리 사용량이 높아 추론을 보류합니다.")
+        if not prompt:
+            return "준비 완료"
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": prompt},
+        ]
+        opts = {
+            "messages": messages,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        rendered = self.request("/apply-template", opts)["prompt"]
+        count = len(
+            self.request("/tokenize", {"content": rendered, "parse_special": True})[
+                "tokens"
+            ]
+        )
+        budget = min(self.context // 2, self.context - count - 64)
+        if budget < 256:
+            raise ValueError("선택 범위가 큽니다. 함수를 나누거나 8192로 변경하세요.")
+        response = self.request(
+            "/v1/chat/completions",
+            dict(
+                **opts,
+                model=self.current,
+                temperature=0.15,
+                max_tokens=min(limit or budget, budget),
+            ),
+            360,
+        )
+        timing = response.get("timings") or {}
+        self.speed = timing.get("predicted_per_second")
+        if (
+            self.speed is None
+            and timing.get("predicted_ms")
+            and timing.get("predicted_n")
+        ):
+            self.speed = timing["predicted_n"] * 1000 / timing["predicted_ms"]
+        item = response["choices"][0]
+        if limit and item["finish_reason"] == "length":
+            raise ValueError("중간 응답이 잘려 취합을 중지했습니다.")
+        if item["finish_reason"] != "stop" or not item["message"]["content"]:
+            raise ValueError("AI 응답이 잘리거나 비어 있습니다. 원본을 유지합니다.")
+        return item["message"]["content"]

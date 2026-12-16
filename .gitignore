@@ -17,3 +17,4 @@ source/
 *.part
 runtime.zip
 *.sqlite3*
+.pynote/

@@ -233,3 +233,8 @@ windows_python.bat에서 활성 Conda 환경을 먼저 확인하고 script/windo
 ## 화면 표본과 수동 모델
 
 engine.web_tasks가 옵션 추출, HTML 구간 수정과 표본 기반 코드 요청을 처리한다. app.sql_coach에 집계, 같은 이름의 키 조인, 매개변수 INSERT, 단일 조건 UPDATE를 추가했다. engine.runtime.manager는 Gemma 4 파일 메타데이터 및 등록 시점과의 차이를 검사한다. engine.phi는 수동 요청 종료 시 모델을 내리고 기존 설정을 복구한다.
+
+
+## 자동 설치와 복구
+
+windows_python.bat가 호환 Python을 선택하거나 사용자용 Python을 설치한다. autostart.py는 패키지 자체 검사, 캐시 복구와 서버 실행을 담당한다. install_model.py는 고정된 배포판과 모델의 해시를 검사한다. server.bind_server는 포트 충돌을 처리하며 Phi.run은 일시적인 통신 오류에 한 번 재시도한다.

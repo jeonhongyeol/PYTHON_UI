@@ -29,9 +29,21 @@ class PhiDeliveryTests(unittest.TestCase):
         from engine.model_profiles import defaults
 
         row = next(item for item in defaults() if item["id"] == "phi4-mini")
-        code = Path("install_model.py").read_text(encoding="utf8")
-        for key in ("filename", "repo", "sha256"):
-            self.assertIn(row[key], code)
+        import tempfile
+        from contextlib import chdir
+        from unittest.mock import patch
+
+        import install_model
+
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.object(
+            install_model, "runtime"
+        ), patch.object(install_model, "ensure_file") as ensure:
+            self.assertFalse(install_model.prepare(single=True))
+            ensure.assert_called_once()
+            path, url, sha, size = ensure.call_args.args[:4]
+            self.assertEqual(path.name, row["filename"])
+            self.assertEqual(url, f"https://huggingface.co/{row['repo']}/resolve/{install_model.REVISIONS['phi4-mini']}/{row['filename']}")
+            self.assertEqual((sha, size), (row["sha256"], row["bytes"]))
         self.assertEqual(row["license"], "MIT")
         self.assertEqual(row["bytes"], 2491874688)
         self.assertEqual(row["architecture"], "phi3")

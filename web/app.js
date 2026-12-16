@@ -63,6 +63,7 @@ let statusTimer,initialized=false;
 async function refresh(){
   clearTimeout(statusTimer);
   const data=await api("status");
+  if(data.startup_warning&&!initialized)notice(data.startup_warning);
   const s=data.stats;
   document.querySelectorAll(".path").forEach(el=>{
     el.textContent=data.root+"/";
