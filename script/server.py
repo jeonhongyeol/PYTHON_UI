@@ -174,7 +174,7 @@ class Workspace:
         body.pop("_past", None)
         selected = str(body.get("journal_id") or "")
         question = str(body.get("question") or "")
-        if selected or action == "engine-edit" or body.get("auto_roles") or body.get("local_model"):
+        if selected or action == "engine-edit" or (body.get("chat_mode") != "ai" and (body.get("auto_roles") or body.get("local_model"))):
             try:
                 hits = self.journal.recall(body)
             except (OSError, sqlite3.Error):
@@ -231,7 +231,7 @@ class Workspace:
             return self.diff(body.get("path"), body.get("code") if isinstance(body.get("code"), str) else "")
         if action=="ask" and body.get("console"):
             return repair(self.studio,body)
-        if action=="ask" and not body.get("sample") and body.get("focus") and body.get("code") and body.get("auto_roles") is True:
+        if action=="ask" and body.get("chat_mode") != "ai" and not body.get("sample") and body.get("focus") and body.get("code") and body.get("auto_roles") is True:
             parsed=inline_feedback(body.get("question",""))
             if parsed:
                 return repair(self.studio,{**body,**parsed})
@@ -257,6 +257,34 @@ class Workspace:
             raise ValueError("입력에 잘못된 문자가 있습니다.")
         if not isinstance(code, str) or len(code.encode()) > LIMIT:
             raise ValueError("별도 코드 파일은 2 MB 이하로 입력하세요.")
+        if action == "ask" and body.get("chat_mode") == "ai":
+            from engine.knowledge import check
+            from engine.long_input import cost
+            history = body.get("conversation", [])
+            if not isinstance(history, list) or len(history) > 8:
+                raise ValueError("대화 맥락 형식을 확인하세요.")
+            recent = []
+            for item in history:
+                if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
+                    raise ValueError("대화 맥락 형식을 확인하세요.")
+                text = item.get("content")
+                if not isinstance(text, str) or len(text) > 2500:
+                    raise ValueError("대화 맥락 길이를 확인하세요.")
+                try:
+                    check(text)
+                except ValueError:
+                    continue
+                recent.append({"role": item["role"], "content": text})
+            while recent and cost(recent) > 6000:
+                recent.pop(0)
+            sample = body.get("sample", "")
+            if not isinstance(sample, str) or "\x00" in sample or len(sample.encode()) > LIMIT:
+                raise ValueError("첨부 표본은 2 MB 이하의 텍스트여야 합니다.")
+            attached = self.attachments(body)
+            source = "\n\n".join(item["path"] + ("\n(앞부분만)\n" if item["clipped"] else "\n") + item["code"] for item in attached)
+            if code and not any(item["path"] == body.get("focus") for item in attached):
+                source = "\n\n".join(part for part in (source, code) if part)
+            return self.studio.chat(question, source, past=body.get("_past"), history=recent, sample=sample)
         if action == "ask" and question:
             paths = body.get("mentions") or [body.get("focus")]
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
