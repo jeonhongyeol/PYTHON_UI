@@ -25,7 +25,7 @@
     <h2 id="perfTitle">성능 설정</h2>
     <p id="perfStats"></p>
     <div id="perfFields"></div>
-    <p>PyCharm이 느려지면 CPU 시작 기준을 낮추거나 최소 여유 메모리를 높이세요. 여유 메모리는 전체의 15% 이상을 확보합니다. GGUF 실행 중에는 CPU 고부하가 지속되거나 메모리 기준을 넘으면 추론을 중지합니다.</p>
+    <p>다른 작업을 하지 않을 때는 AI 집중 설정을 선택하고 저장하세요. CPU 시작·중지 기준과 앱 메모리 상한을 해제합니다. 시스템 전체 여유 메모리는 최소 1GiB 또는 전체 RAM의 5% 중 큰 값을 확보합니다. 모델 로드 전 예상 필요 메모리 검사도 유지합니다. 기본값 복원은 기존 보수적인 보호 설정으로 돌아갑니다.</p>
     <div role="alert" id="perfError"></div>
     <div class="row"><button type="button" id="perfFocus">AI 집중 설정</button><button type="button" id="perfReset">기본값 복원</button>
       <button type="button" id="perfCancel">취소</button>
