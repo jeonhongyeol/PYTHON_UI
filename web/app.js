@@ -711,6 +711,7 @@ function paintGutter(text){
   const count=Math.max(1,text.split("\n").length);
   const errors=editorErrors(text);
   const bad=new Set(errors.map(e=>e.line));
+  if(!bad.size){$("linenos").textContent=Array.from({length:count},(_,i)=>i+1).join("\n");return;}
   const fragment=document.createDocumentFragment();
   for(let i=1;i<=count;i++){
     if(i>1)fragment.append(document.createTextNode("\n"));
@@ -1092,6 +1093,14 @@ function beginChatWait(label, canStop=true, requestId=""){
         $("teamStage").textContent=state.phase||state.stage||label;
         if(state.phase)task.title.textContent=state.phase;
         const metrics=state.metrics||{};
+        if(Number.isFinite(metrics.generation_id)&&metrics.generation_id!==task.generationId){
+          task.generationId=metrics.generation_id;
+          task.shown=0;
+          task.lastReveal=performance.now();
+          task.preview.textContent="";
+          task.preview.hidden=true;
+          task.progress.textContent="";
+        }
         if(Number.isFinite(metrics.generated_chars)){
           task.progress.textContent=metrics.structured?"수정안 작성 중":metrics.generated_chars.toLocaleString()+"자 생성";
         }
@@ -2031,7 +2040,7 @@ $("composer").onsubmit=async e=>{
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
   const bot={role:"bot", ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
-  if(!bot.merge&&!bot.proposal&&bot.ai&&!consoleText&&!Array.isArray(data.merge_changes)&&["file","selection"].includes(payload.source_scope))bot.mergeRequest=payload;
+  if(!bot.merge&&!bot.proposal&&bot.ai&&!consoleText&&!Array.isArray(data.merge_changes)&&data.metrics?.finish_reason!=="length"&&!bot.text.startsWith("[답변 일부")&&["file","selection"].includes(payload.source_scope))bot.mergeRequest=payload;
   agentMessages.push(bot);
   drawThread();
   if(bot.merge&&$("autoMerge").checked&&!bot.merge.warnings?.length)applyMergeProposal(bot);
