@@ -91,3 +91,11 @@ python manual_install.py --granite8b --start
 ```
 
 Qwen은 필요하지 않습니다. 기존 Phi와 정상 CPU 엔진을 재사용합니다. 고정 리비전 및 SHA-256을 검증하며, 채팅 모델에서 IBM Granite 4.2 8B를 직접 선택하세요. 컨텍스트 4096부터 시험합니다. 16GB RAM에서도 실제 여유 RAM 및 엔진 호환성에 따라 로딩이 실패할 수 있습니다. OS 방화벽을 자동 변경하지 않으며, 기존 오프라인 실행 및 메모리 보호 설정을 유지합니다.
+
+
+## Gemma 4 12B — RAM 16GB 수동 테스트
+
+- 다른 프로그램을 종료한 뒤 GGUF 등록에서 Google Gemma 4 12B를 선택합니다. [Q4_K_M GGUF 후보](https://huggingface.co/lmstudio-community/gemma-4-12B-it-GGUF)의 파일과 호환 llama-server를 수동으로 준비합니다. 자동 다운로드 대상이 아닙니다.
+- 채팅에서 Gemma 4 12B를 선택하고 속도 검사를 실행합니다. CPU 1스레드, 컨텍스트 2048, batch 64, ubatch 32, thinking off, 낮은 프로세스 우선순위가 적용됩니다.
+- 모델 파일은 최대 10GiB, 로드 전 예상 메모리 검사 유지, 12B 전용 앱 RSS 상한 해제. RAM 또는 측정 가능한 Windows 커밋 여유 512MiB 이하에서 자체 llama-server를 강제 종료합니다. 기존 저메모리 모드의 RAM 비상 기준도 512MiB로 높였습니다. 일반 프로파일의 별도 보호 한도는 유지합니다.
+- 감시 루프 대기 250ms이며 실제 검사 간격은 측정 시간에 따라 달라집니다. 메모리 보호 종료 시 자동 재시도하지 않습니다. 수동 요청 종료 후 모델을 해제합니다. 16GB 실기기 구동 및 무응답 방지는 보장하지 않습니다.
