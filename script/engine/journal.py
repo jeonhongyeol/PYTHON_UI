@@ -301,6 +301,19 @@ class Journal:
                 for key in ("agency", "folder")
             }
 
+    def confirmed_note(self, focus, text):
+        error = diagnosis(text)
+        if not focus or not error or len(error)>300 or "상세 제외" in error:
+            return ""
+        with self.db() as db:
+            row = db.execute(
+                "SELECT status, note FROM chats WHERE focus=? AND error=? AND status IN ('성공','실패') "
+                "ORDER BY stamp DESC,rowid DESC LIMIT 1", (focus,error)
+            ).fetchone()
+        if row and row["status"]=="성공" and safe(row["note"]):
+            return row["note"].strip()[:160]
+        return ""
+
     def recall(self, body):
         query = diagnosis(str(body.get("console") or "")) or str(
             body.get("question") or ""

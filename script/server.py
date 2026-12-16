@@ -5,6 +5,7 @@ import json
 import os
 import re
 import threading
+import time
 import sqlite3
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -320,9 +321,18 @@ class Workspace:
             return self.journal.update(body)
         if action not in {"ask", "edit", "engine-edit"}:
             return self._handle(action, body)
+        started = time.monotonic()
         body = dict(body)
         body.pop("_past", None)
         body.pop("_skip_journal", None)
+        if (action == "ask" and body.get("source_scope") in (None, "", "none")
+                and body.get("code_intent") != "edit"
+                and not any(body.get(k) for k in ("focus","code","selection","editor_base","console",
+                                                 "manual_model","merge_request","mentions","journal_id"))):
+            from engine.instant import answer
+            direct = answer(body.get("question"), body.get("sample", ""))
+            if direct:
+                return direct
         # Guide lookups must never consume an editor request or its selection.
         if (action == "ask" and not self.busy and body.get("source_scope") in (None, "", "none")
                 and body.get("code_intent") != "edit"
@@ -382,6 +392,8 @@ class Workspace:
             style_note += " · 샘플 수정안 직접 검토 필요"
         if style_note:
             result["source_status"] = " · ".join(filter(None, (result.get("source_status"), style_note)))
+        if result.get("answer_mode") == "ai":
+            result["metrics"] = {**(result.get("metrics") or {}), "total_seconds": round(time.monotonic()-started, 3)}
         return {**result, "journal_status": status, "record_id": ident}
 
     def _handle(self, action, body):
@@ -614,6 +626,14 @@ class Workspace:
                 project_context = self.project_knowledge.context(question, focus, min(1600, self.studio.phi.context // 2), include_guide=False)
                 if project_context and safe(project_context):
                     surroundings = [*surroundings, {"path": "DAS 프로젝트 학습 근거", "code": project_context}]
+            if (scope in ("file","selection") and body.get("auto_related",True) is True
+                    and not body.get("_skip_journal") and not body.get("journal_id")):
+                try:
+                    note = self.journal.confirmed_note(focus, str(body.get("console") or question))
+                except sqlite3.Error:
+                    note = ""
+                if note:
+                    surroundings.append({"path":"동일 파일·오류의 성공 메모 (참고용)", "code":note})
             if scope in ("file", "selection") and edit_requested:
                 # Use the exact submitted editor buffer, including unsaved changes.
                 # Other attachments are context only, never merge targets.
@@ -635,7 +655,7 @@ class Workspace:
                 if indexed_status:
                     result["source_status"] = indexed_status + " · " + result.get("source_status", "")
                     result["indexed_selection"] = {k: body["selection"][k] for k in ("from", "to")}
-                return {**result, "merge_auto_allowed": not indexed_status and not result.get("chunk_count") and (intent == "edit" or wants_edit(question))}
+                return {**result, "merge_auto_allowed": not result.get("merge_warnings") and not indexed_status and not result.get("chunk_count") and (intent == "edit" or wants_edit(question))}
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
             result = self.studio.chat(question, source, past=body.get("_past"), history=recent,

@@ -251,11 +251,10 @@ class Team:
         conventions = []
         style = getattr(self.runtime, "project_style", None)
         if isinstance(style, ProjectStyle) and role.startswith(("AI 채팅", "파일 부분 수정", "D 코드", "A 한국어 답변")):
-            if self.conventions is None:
+            if self.conventions is None or isinstance(chunk, dict):
                 source = payload.get("source") or next(iter(payload.get("source_parts") or []), "")
                 source = source if isinstance(source, str) else ""
-                recipe = style.recipe(self.question, source, self.style_path)
-                self.conventions = [recipe] if recipe else style.lookup(self.question, source, self.style_path)
+                self.conventions = style.suggest(self.question, source, self.style_path)
             if self.conventions:
                 row = self.conventions[0]
                 # A timestamp accessor alone doesn't show how this project compares days.

@@ -480,7 +480,7 @@ def library(items):
     return code
 
 
-def choose(items, question):
+def choose(items, question, agency=""):
     matches = [
         r
         for r in items
@@ -495,6 +495,7 @@ def choose(items, question):
         key=lambda r: (
             r["key"].split(".")[-1].casefold() not in question.casefold(),
             r["key"] == "requests.get",
+            bool(agency) and not any(scope(p.rsplit(":", 1)[0])[1] == agency for p in r["sources"]),
         )
     )
 

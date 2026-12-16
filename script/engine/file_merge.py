@@ -173,6 +173,9 @@ def finalize_changes(source, path, message, operations):
             except SyntaxError:
                 baseline = None
             if baseline is not None:
+                from engine.request_style import changed
+                if changed(baseline, tree):
+                    warnings.append("HTTP 호출 수·메서드 또는 전송 인자 변경 확인 필요")
                 new_names = sorted(set(undefined(tree)) - set(undefined(baseline)))
                 if new_names:
                     warnings.append("새로 추가된 미정의 이름 가능성: " + ", ".join(new_names[:12]))

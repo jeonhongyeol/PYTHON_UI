@@ -172,6 +172,7 @@ class ProjectStyle:
         self.index = index
         self.read = read
         self.cache = {}
+        self.recipe_cache = {}
 
     @staticmethod
     def stamp(path):
@@ -180,6 +181,26 @@ class ProjectStyle:
             return stat.st_mtime_ns, stat.st_size
         except OSError:
             return None
+
+    def candidates(self, role):
+        db = self.catalogue.db
+        revision = tuple(self.stamp(str(db) + suffix) for suffix in ("", "-wal"))
+        cached = self.recipe_cache.get(role)
+        if cached and cached[0] == revision:
+            return cached[1]
+        items = common_patterns.catalogue(db, role)
+        self.recipe_cache[role] = revision, items
+        return items
+
+    def suggest(self, question, source, path):
+        row = self.recipe(question, source, path)
+        if row:
+            return [row]
+        from engine.request_style import compatible
+
+        if compatible(question, source, ()) is not None:
+            return []
+        return self.lookup(question, source, path)
 
     def recipe(self, question, source, path):
         if (
@@ -192,9 +213,17 @@ class ProjectStyle:
             "VALID" if re.search(r"\bvalid\b|검증", question, re.IGNORECASE) else "PY"
         )
         try:
-            row = common_patterns.choose(
-                common_patterns.catalogue(self.catalogue.db, role), question
-            )
+            from engine.request_style import compatible
+
+            items = self.candidates(role)
+            constrained = compatible(question, source, items)
+            if constrained is not None:
+                if not constrained:
+                    return None
+                items = constrained
+                question += " " + items[0]["key"]
+            agency = common_patterns.scope(path)[1]
+            row = common_patterns.choose(items, question, agency)
         except sqlite3.Error:
             return None
         if not row:
@@ -221,21 +250,22 @@ class ProjectStyle:
         role = common_patterns.scope(path)[0] or (
             "VALID" if re.search(r"\bvalid\b|검증", question, re.IGNORECASE) else "PY"
         )
-        key = (revision, calendar, role, tuple(map(frozenset, groups)))
+        agency = common_patterns.scope(path)[1]
+        key = (revision, calendar, role, agency, tuple(map(frozenset, groups)))
         cached = self.cache.get(key)
         if cached:
             result, files = cached
             if all(self.stamp(path) == stamp for path, stamp in files.items()):
                 return result
         files = {}
-        result = self._lookup(groups, calendar, files, role)
+        result = self._lookup(groups, calendar, files, role, agency)
         if result:
             if len(self.cache) >= 32:
                 self.cache.clear()
             self.cache[key] = result, files
         return result
 
-    def _lookup(self, groups, calendar, files, role):
+    def _lookup(self, groups, calendar, files, role, agency):
         names = set().union(*groups)
         candidates = defaultdict(dict)
         # Saved editor revisions take precedence over the older training snapshot.
@@ -295,16 +325,28 @@ class ProjectStyle:
             leaf = name.rsplit(".", 1)[-1].casefold()
             priority = next(i for i, g in enumerate(groups) if leaf in g)
             agencies = {common_patterns.scope(path)[1] for path in paths}
-            ranked.append((priority, -len(agencies), -len(paths), -folders, name))
+            ranked.append(
+                (
+                    priority,
+                    not (agency and agency in agencies),
+                    -len(agencies),
+                    -len(paths),
+                    -folders,
+                    name,
+                )
+            )
         result = []
         tried = set()
         reads = {}
-        for group, _, count, dirs, name in sorted(ranked):
+        for group, _, _, count, dirs, name in sorted(ranked):
             if group in tried:
                 continue
             # Sample across different directories before taking a second file
             # in any one directory. Treat variable renames as the same call shape.
-            ordered = sorted(candidates[name].items())
+            ordered = sorted(
+                candidates[name].items(),
+                key=lambda pair: (common_patterns.scope(pair[0])[1] != agency, pair[0]),
+            )
             first = {}
             for item in ordered:
                 first.setdefault(common_patterns.scope(item[0])[1], item)
