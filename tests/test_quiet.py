@@ -211,6 +211,42 @@ class QuietTests(unittest.TestCase):
         self.assertEqual(result["choices"][0]["message"]["content"], "hello world")
         self.assertEqual(result["choices"][0]["finish_reason"], "stop")
 
+    def test_stream_batches_keep_all_unicode_text(self):
+        import io
+        import json
+        engine = Phi(self.base)
+        engine.url = "http://127.0.0.1:9999"
+        engine.key = "fixture"
+        expected = "한글 답변입니다. " * 30
+        raw = b"".join(
+            ("data: " + json.dumps({"choices": [{"delta": {"content": char}}]}, ensure_ascii=False)
+             + "\n\n").encode("utf8") for char in expected
+        )
+        raw += b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+        with patch.object(engine.client, "open", return_value=io.BytesIO(raw)):
+            result = engine.stream_completion({"messages": []})
+        self.assertEqual(result["choices"][0]["message"]["content"], expected)
+        self.assertEqual(engine.chat_partial, expected)
+        self.assertEqual(engine.chat_metrics["generated_chars"], len(expected))
+
+    def test_chat_brief_status_does_not_scan_memory_or_show_patch_json(self):
+        from engine.studio import Studio
+        studio = Studio(self.base)
+        studio.phi.chat_id = "fixture"
+        studio.phi.chat_partial = "한글 답변"
+        studio.phi.chat_phase = "답변 생성 중"
+        studio.phi.chat_metrics = {"generated_chars": 5}
+        with patch("engine.studio.snapshot", side_effect=AssertionError("unexpected RAM scan")), patch.object(
+            studio.phi, "available", side_effect=AssertionError("unexpected model scan")
+        ):
+            def status(**kwargs):
+                return studio.dispatch("engine-phi-status", {"brief": True, "request_id": "fixture", **kwargs})
+            self.assertEqual(status()["partial"], "한글 답변")
+            self.assertEqual(status(preview=False)["partial"], "")
+            studio.phi.chat_metrics["structured"] = True
+            self.assertEqual(status()["partial"], "")
+            self.assertEqual(studio.dispatch("engine-phi-status", {"brief": True, "request_id": "other"})["metrics"], {})
+
     def test_memory_margin(self):
         self.assertTrue(pressure({"available": 3 * GIB}))
         self.assertTrue(pressure({"rss": 6 * GIB}))
