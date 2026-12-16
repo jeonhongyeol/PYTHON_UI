@@ -339,3 +339,5 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 .syntax-tag{color:#569cd6}
 .syntax-punct{color:#c8ccd0}
 @media(forced-colors:active){#codePaint{display:none!important}#codeview.syntax-on{color:CanvasText}#codeview.syntax-on::selection{color:HighlightText;background:Highlight}#codeview{caret-color:CanvasText}}
+
+.offlineState{color:#9bcf9c;font-size:11px;white-space:nowrap;flex-shrink:0}
