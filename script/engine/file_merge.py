@@ -110,7 +110,7 @@ def merge_reply(source, reply, path, references, *, selection=None):
         if selection is None and start == 0 and end == len(source) and len(source.splitlines()) > 1:
             raise ValueError("전체 파일 재작성은 자동 병합하지 않습니다. 변경 부분만 요청하세요.")
         # Anchor on complete lines to prevent accidental edits inside names/strings.
-        if (start and source[start-1] != "\n") or (end < len(source) and source[end-1] != "\n" and source[end] != "\n"):
+        if selection is None and ((start and source[start-1] != "\n") or (end < len(source) and source[end-1] != "\n" and source[end] != "\n")):
             raise ValueError("수정안은 원문 행 단위로 정확히 일치해야 합니다.")
         if end < len(source) and old.endswith("\n") and new and not new.endswith("\n"):
             raise ValueError("다음 원문 행과의 줄바꿈 경계를 유지해야 합니다.")
