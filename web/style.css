@@ -314,3 +314,28 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #composerInput .chatQuickOptions select{flex:1 1 90px;width:100%;min-width:0;max-width:100%;color-scheme:dark;background:#30343b;color:#f1f3f5;border:1px solid #737b87;border-radius:5px;padding:4px}
 #composerInput .chatQuickOptions select option{background:#30343b;color:#f1f3f5}
 #thread .waitingPreview{flex:1 0 100%;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #394c5e;padding-top:10px;color:#e4e8ed;line-height:1.6}
+
+/* Native textarea remains the only editable surface. A clipped pre mirrors it. */
+#codeSurface{position:relative;flex:1 1 0;min-width:0;min-height:0;overflow:hidden;background:#1e1e1e}
+#codePaint{position:absolute;left:0;top:0;overflow:hidden;pointer-events:none;user-select:none;z-index:0}
+#codeHighlight,#codeview{box-sizing:border-box;font:13px/1.55 ui-monospace,"Cascadia Code","D2Coding",monospace;font-variant-ligatures:none;letter-spacing:0;word-spacing:0;text-align:left;text-indent:0;tab-size:4;margin:0;padding:8px 16px 24px;border:0;border-radius:0;white-space:pre;overflow-wrap:normal;word-break:normal}
+#codeHighlight{position:absolute;left:0;top:0;width:max-content;min-width:100%;height:auto;overflow:visible;background:transparent;color:#d4d4d4}
+#codeview{position:relative;z-index:1;display:block;width:100%;height:100%;background:transparent;color:#d4d4d4;caret-color:#f4f4f4}
+#codeview.syntax-on{color:transparent}
+#codeview.syntax-on::selection{color:transparent;background:rgba(38,105,170,.55)}
+#codeview::placeholder{color:#858585;opacity:1}
+#codeview:focus-visible{outline:1px solid #527fa8;outline-offset:-1px}
+#editorStatus{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;min-height:24px;padding:3px 12px;background:#252526;color:#bbc5ce;border-top:1px solid #343434;font-size:11px;line-height:1.4;font-variant-numeric:tabular-nums}
+#codeHighlight span,#thread .chatCode pre span{font:inherit;letter-spacing:inherit;word-spacing:inherit}
+.syntax-keyword{color:#c586c0}
+.syntax-function{color:#dcdcaa}
+.syntax-class{color:#4ec9b0}
+.syntax-string{color:#ce9178}
+.syntax-comment{color:#82a96b}
+.syntax-number{color:#b5cea8}
+.syntax-constant,.syntax-builtin{color:#569cd6}
+.syntax-attribute{color:#9cdcfe}
+.syntax-decorator{color:#d7ba7d}
+.syntax-tag{color:#569cd6}
+.syntax-punct{color:#c8ccd0}
+@media(forced-colors:active){#codePaint{display:none!important}#codeview.syntax-on{color:CanvasText}#codeview.syntax-on::selection{color:HighlightText;background:Highlight}#codeview{caret-color:CanvasText}}
