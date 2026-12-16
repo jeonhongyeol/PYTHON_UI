@@ -62,11 +62,13 @@ class ProjectKnowledge:
                     break
         return result
 
-    def evidence(self, folder):
+    def evidence(self, folder, cancelled=lambda: False):
         result = []
         for current, dirs, files in os.walk(folder, followlinks=False):
             dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.casefold() not in {"dl", "__pycache__", "venv", "site_guide", "valid"} and not (Path(current)/d).is_symlink() and not getattr(Path(current)/d, "is_junction", lambda: False)())
             for name in sorted(files):
+                if cancelled():
+                    raise InterruptedError("코드 학습 중단")
                 if not name.lower().endswith(".py"):
                     continue
                 if len(result) >= 200:
@@ -117,7 +119,6 @@ class ProjectKnowledge:
     def learn_sources(self, cancelled=lambda: False):
         """Learn original evidence only. FAQ creation is intentionally deferred."""
         from engine.journal import safe
-        from engine.project_guide import IMAGE_TYPES
         projects = 0
         code_count = 0
         doc_count = 0
@@ -131,7 +132,7 @@ class ProjectKnowledge:
             if name.casefold() != "checklist":
                 projects += 1
                 for folder in self.folders(name).values():
-                    code_count += len(self.evidence(folder))
+                    code_count += len(self.evidence(folder, cancelled))
             for path in self.guide.files(name):
                 if cancelled():
                     raise InterruptedError("학습 보류")
