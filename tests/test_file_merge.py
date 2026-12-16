@@ -102,6 +102,57 @@ class FileMergeTests(unittest.TestCase):
                 studio.chat("선택 코드 설명", self.source, source_scope="selection")
             run.assert_called_once()
 
+    def test_selection_merge_uses_exact_offset_even_when_code_repeats(self):
+        source = "# 😀 한글\n\ndef first(df):\n    return df\n\ndef second(df):\n    return df\n"
+        old = "    return df"
+        start = source.rindex(old)
+        end = start + len(old)
+        result = merge_reply(source, self.reply(old, "    return df.drop_duplicates()"),
+                             "test.py", [old], selection=(start, end))
+        self.assertEqual(result["spans"][0]["start"], len(source[:start].encode("utf-16-le")) // 2)
+        self.assertEqual(result["spans"][0]["end"], len(source[:end].encode("utf-16-le")) // 2)
+        self.assertIn("+    return df.drop_duplicates()", result["diff"])
+        self.assertNotIn("-def first", result["diff"])
+        with self.assertRaises(ValueError):
+            merge_reply(source, self.reply("def first(df):", "def other(df):"),
+                        "test.py", [old], selection=(start, end))
+        with self.assertRaises(ValueError):
+            merge_reply(source, self.reply(old, "    return ("), "test.py", [old], selection=(start, end))
+
+    def test_selected_route_checks_full_buffer_but_model_gets_only_selection(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "src"
+        root.mkdir()
+        path = root / "test.py"
+        source = "# 😀\n\ndef first(df):\n    return df\n\ndef second(df):\n    return df\n"
+        path.write_text(source, encoding="utf8")
+        selected = "    return df"
+        start = source.rindex(selected)
+        left = len(source[:start].encode("utf-16-le")) // 2
+        app = Workspace(root, base / "state", base / "out")
+        body = {"chat_mode": "ai", "source_scope": "selection", "focus": "test.py",
+                "code": selected, "editor_base": source,
+                "selection": {"start": 7, "end": 7, "from": left, "to": left + len(selected)},
+                "question": "중복 제거 기능을 추가해 주세요"}
+        with (
+            patch.object(app.studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(app.studio.phi, "run", return_value=self.reply(selected, "    return df.drop_duplicates()")) as run,
+        ):
+            result = app.handle("ask", body)
+            run.assert_called_once()
+            payload = json.loads(run.call_args.args[1])
+            self.assertEqual(payload["source_parts"], [selected])
+            self.assertNotIn("def first", run.call_args.args[1])
+            self.assertEqual(result["merge_spans"][0]["start"], left)
+            self.assertEqual(path.read_text(encoding="utf8"), source)
+            with self.assertRaises(ValueError):
+                app.handle("ask", {**body, "editor_base": source.replace("return df", "return 99")})
+            run.assert_called_once()
+            converted = app.handle("ask", {**body, "question": "코드 설명만 해주세요", "merge_request": True,
+                                           "conversation": [{"role": "assistant", "content": "drop_duplicates()를 사용하세요."}]})
+            self.assertTrue(converted["merge_spans"])
+            self.assertEqual(run.call_count, 2)
+
     def test_full_file_route_returns_patch_without_writing(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         root = base / "src"
