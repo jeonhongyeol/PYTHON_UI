@@ -1330,6 +1330,13 @@ function drawThread(forceBottom=false){
       if(msg.sourceStatus)box.append(node("small",msg.sourceStatus,"aiLabel"));
       box.append(chatAnswer(msg.text));
     }else box.append(node("div", msg.text, "msg"));
+    for(const item of msg.guideImages||[]){
+      if(typeof item.url!=="string"||!item.url.startsWith("/guide-image/"))continue;
+      const figure=node("figure","");
+      const img=node("img",""); img.src=item.url; img.alt=item.label; img.loading="lazy"; img.style.maxWidth="100%";
+      const link=node("a",item.label); link.href=item.url; link.target="_blank"; link.rel="noopener noreferrer";
+      figure.append(img,link); box.append(figure);
+    }
     if(msg.journalStatus)box.append(node("small",msg.journalStatus,"aiLabel"));
     if(msg.example){
       const copy=node("button","복사");
@@ -2469,7 +2476,7 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  const bot={role:"bot",origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
+  const bot={role:"bot",guideImages:data.guide_images,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
   agentMessages.push(bot);
   drawThread();
   if(bot.merge&&openPath===bot.merge.target&&data.merge_auto_allowed===true&&$("autoMerge").checked&&!bot.merge.warnings?.length)applyMergeProposal(bot);
