@@ -326,7 +326,8 @@ def related_data(root, focus, source, first, last, question, budget):
                 break
             try:
                 name = resolve(root, focus, raw)
-                if not name or name in seen:
+                from engine.learning_domain import code_reference
+                if not name or name in seen or not code_reference(name):
                     continue
                 seen.add(name)
                 file, info = editor_file(root, name)
