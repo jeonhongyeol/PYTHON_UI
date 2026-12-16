@@ -135,6 +135,32 @@ class BrowserTests(unittest.TestCase):
         browser.execute_script('setEditor("notes.txt", "plain text", false)')
         self.assertTrue(el("codePaint").get_attribute("hidden"))
 
+        # Local parser errors must be annotated without changing the source.
+        broken = "# 😀 한글\nresult = print(1\n"
+        browser.execute_script('setEditor("broken.py", arguments[0], false)', broken)
+        wait.until(lambda _: "닫는 괄호" in el("editorDiagnostic").text)
+        self.assertEqual(el("codeview").get_attribute("value"), broken)
+        self.assertEqual(el("codeHighlight").get_attribute("textContent"), broken)
+        self.assertEqual(browser.find_element("css selector", "#codeHighlight .syntax-error").text, "(")
+        self.assertEqual(browser.find_element("css selector", "#linenos .errorLine").text, "2")
+        el("editorDiagnostic").click()
+        self.assertEqual(browser.execute_script("return document.activeElement.id"), "codeview")
+        browser.execute_script(r"""
+            const view=document.getElementById("codeview");
+            view.value=view.value.replace("print(1\n","print(1)\n");
+            view.dispatchEvent(new Event("input"));
+        """)
+        wait.until(lambda _: el("editorDiagnostic").text == "문법 오류 없음")
+        self.assertFalse(browser.find_elements("css selector", "#codeHighlight .syntax-error"))
+
+        browser.execute_script("""
+            agentMessages.push({role:"bot",ai:true,text:"\x60\x60\x60python\\nprint(1",applied:false});
+            drawThread();
+        """)
+        wait.until(lambda _: browser.find_elements("css selector", "#thread .incompleteCode .syntax-error"))
+        self.assertFalse(browser.find_element("css selector", "#thread .incompleteCode button").is_enabled())
+        el("agentNew").click()
+
         # Both code axes must scroll while keeping the input and line numbers visible.
         browser.set_window_size(1100, 650)
         browser.execute_script("""
