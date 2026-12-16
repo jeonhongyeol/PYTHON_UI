@@ -16,7 +16,19 @@ READ_ONLY = re.compile(r"수정하지\s*말|변경하지\s*말|코드\s*변경\s
 
 
 def wants_edit(question):
-    return bool(EDIT_REQUEST.search(question) and not READ_ONLY.search(question))
+    # A question about an existing change is not an instruction to edit.
+    if READ_ONLY.search(question):
+        return False
+    explicit = re.search(
+        r"(?:수정|변경|추가|삭제|제거|개선|최적화|보완|적용|구현|작성|머지)\s*(?:해|하라|하세요|하여\s*줘|부탁)|"
+        r"고쳐\s*(?:줘|주|라)|바꿔\s*(?:줘|주|라)|넣어\s*(?:줘|주|라)|"
+        r"하도록\s*(?:수정|변경)|(?:수정|변경|추가|삭제|개선)\s*[.!]?\s*$", question, re.I
+    )
+    if explicit:
+        return True
+    if re.search(r"왜|원인|무엇|뭐|어떤|어디|어떻게|설명|분석|검토|확인|알려|가능한가|가능할까|되는지|맞는지|\?", question):
+        return False
+    return bool(EDIT_REQUEST.search(question))
 
 
 def reference_parts(source, question, budget):
