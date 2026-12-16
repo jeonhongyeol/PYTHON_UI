@@ -1,6 +1,7 @@
 """Owned llama-server only. No browser-supplied command or remote host."""
 
 import atexit
+import hashlib
 import json
 import os
 import secrets
@@ -12,10 +13,12 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import Request
+
+from app.offline import local_opener, require_local_url
 
 from engine.memory_manager import snapshot
-from engine.model_profiles import defaults
+from engine.model_profiles import defaults, optional, QWEN_ID
 
 GIB = 1024**3
 OPTIONS = {
@@ -130,7 +133,8 @@ def wait_for_headroom(cancel, threshold=65):
 class Phi:
     def __init__(self, folder):
         self.folder = Path(folder)
-        self.profiles = {row["id"]: row for row in defaults()}
+        self.profiles = {row["id"]: row for row in defaults() + optional()}
+        self.verified_optional = {}
         self.current = "phi4-mini"
         self.stage = ""
         self.workflow_active = False
@@ -149,7 +153,7 @@ class Phi:
         self.pressure_stop = False
         self.stop_reason = ""
         self.peak = 0
-        self.client = build_opener(ProxyHandler({}))
+        self.client = local_opener()
         self.cancel = threading.Event()
         self.url = ""
         self.active = False
@@ -282,7 +286,7 @@ class Phi:
 
     def request(self, path, data=None, timeout=5):
         req = Request(
-            self.url + path,
+            require_local_url(self.url + path),
             None if data is None else json.dumps(data).encode(),
             {"Content-Type": "application/json", "Authorization": "Bearer " + self.key},
         )
@@ -298,9 +302,8 @@ class Phi:
             if self.child and self.child.poll() is None:
                 return
             root = Path(__file__).resolve().parents[2]
-            binary = next(
-                (root / "runtime").glob("**/llama-server.exe"), None
-            ) or shutil.which("llama-server")
+            bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
+            binary = bundled or (shutil.which("llama-server") if self.current != QWEN_ID else None)
             row = getattr(self.override, "row", None) or self.profiles[self.current]
             model = (
                 Path(row["path"]) if "path" in row else self.folder / row["filename"]
@@ -315,6 +318,19 @@ class Phi:
                 )
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)
+            if self.current == QWEN_ID:
+                if model.is_symlink():
+                    raise ValueError("Qwen 모델은 일반 로컬 GGUF 파일이어야 합니다.")
+                stat = model.stat()
+                stamp = (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+                if self.verified_optional.get(model) != stamp:
+                    self.chat_phase = "Qwen 모델 SHA-256 검증 중"
+                    with model.open("rb") as stream:
+                        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+                    after = model.stat()
+                    if actual != row["sha256"] or stamp != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                        raise ValueError("Qwen 모델 파일 SHA-256 불일치. 수동 설치를 다시 진행하세요.")
+                    self.verified_optional[model] = stamp
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 port = s.getsockname()[1]
@@ -355,13 +371,22 @@ class Phi:
                 "--reasoning",
                 "off",
                 "--no-webui",
+                "--offline",
                 "--alias",
                 self.current,
             ]
             self.child = subprocess.Popen(
                 args,
                 env={
-                    **os.environ,
+                    **{key: value for key, value in os.environ.items()
+                       if not key.upper().startswith(("LLAMA_ARG_", "LLAMA_OFFLINE", "HF_", "HUGGING_FACE_", "HUGGINGFACE_"))
+                       and key.upper() not in {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}},
+                    "LLAMA_OFFLINE": "1",
+                    "LLAMA_ARG_OFFLINE": "1",
+                    "HF_HUB_OFFLINE": "1",
+                    "TRANSFORMERS_OFFLINE": "1",
+                    "HF_HUB_DISABLE_TELEMETRY": "1",
+                    "NO_PROXY": "127.0.0.1,::1",
                     "OMP_NUM_THREADS": "1",
                     "OPENBLAS_NUM_THREADS": "1",
                     "MKL_NUM_THREADS": "1",
@@ -463,6 +488,8 @@ class Phi:
             if self.cancel.is_set():
                 raise ValueError("처리를 중지했습니다.")
             if self.ollama:
+                if model != "phi4-mini":
+                    raise ValueError("Qwen 및 다른 GGUF는 로컬 llama.cpp 모드에서만 실행합니다.")
                 return self.ollama_run(system, prompt, limit)
             for attempt in range(2):
                 try:
@@ -503,7 +530,7 @@ class Phi:
     def stream_completion(self, payload):
         """Read local OpenAI-compatible SSE; only the matching chat may poll its text."""
         req = Request(
-            self.url + "/v1/chat/completions",
+            require_local_url(self.url + "/v1/chat/completions"),
             json.dumps({**payload, "stream": True}).encode(),
             {"Content-Type": "application/json", "Authorization": "Bearer " + self.key},
         )
