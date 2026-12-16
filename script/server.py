@@ -274,8 +274,10 @@ class Workspace:
         body = dict(body)
         body.pop("_past", None)
         body.pop("_skip_journal", None)
-        if action == "ask" and not body.get("console") and not body.get("sample") and not body.get("manual_model"):
-            guide_answer = self.project_knowledge.answer(str(body.get("question") or ""))
+        if action == "ask" and not self.busy and not body.get("console") and not body.get("sample") and not body.get("manual_model") and not body.get("merge_request") and body.get("code_intent") != "edit" and not body.get("mentions"):
+            guide_answer = self.project_knowledge.cached_answer(str(body.get("question") or ""))
+            if guide_answer is None:
+                guide_answer = self.project_knowledge.answer(str(body.get("question") or ""))
             if guide_answer is None:
                 guide_answer = self.project_guide.answer(str(body.get("question") or ""))
             if guide_answer is not None:
@@ -532,6 +534,10 @@ class Workspace:
                     explicit = {item["path"] for item in attached}
                     surroundings.extend(item for item in related
                                         if item["path"] not in explicit and safe(item["code"]))
+            if body.get("auto_related", True) is True:
+                project_context = self.project_knowledge.context(question, focus, min(1600, self.studio.phi.context // 2))
+                if project_context and safe(project_context):
+                    surroundings = [*surroundings, {"path": "DAS 프로젝트 학습 근거", "code": project_context}]
             edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
             if scope in ("file", "selection") and edit_requested:
                 # Use the exact submitted editor buffer, including unsaved changes.
