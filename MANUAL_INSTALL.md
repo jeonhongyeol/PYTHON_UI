@@ -4,7 +4,13 @@
 
 ## 1. 파일 다운로드
 
-브라우저로 다음 파일을 다운로드하고 이름을 변경하지 않은 채 Windows Downloads 폴더에 보관하세요.
+저장소의 [Model 폴더](Model/README.md)에서 링크를 열거나 아래 명령으로 파일 탐색기와 다운로드 안내 페이지를 열 수 있습니다.
+
+```cmd
+python manual_install.py --open
+```
+
+브라우저에서 다운로드 위치를 묻도록 설정하고 다음 파일을 이름 변경 없이 `PYTHON_UI/Model/`에 저장하세요. 페이지가 저장 위치를 강제하지는 않습니다.
 
 - [Windows x64 CPU llama.cpp ZIP (27,351,433 bytes)](https://github.com/ggml-org/llama.cpp/releases/download/b13358/llama-b13358-bin-win-cpu-x64.zip)
 - [Phi-4-mini Q4_K_M GGUF (2,491,874,688 bytes)](https://huggingface.co/bartowski/microsoft_Phi-4-mini-instruct-GGUF/resolve/7ff82c2aaa4dde30121698a973765f39be5288c0/microsoft_Phi-4-mini-instruct-Q4_K_M.gguf)
@@ -20,13 +26,13 @@ cd /d D:\das\PYTHON_UI
 python manual_install.py --start
 ```
 
-기본 다운로드 경로는 Python의 Path.home()/Downloads입니다. 파일 탐색기의 다운로드 폴더가 다른 위치라면 직접 지정하세요.
+기본 검색 위치는 `PYTHON_UI/Model/`이며, 일반 `Downloads` 폴더도 추가로 검색합니다. 다른 다운로드 폴더라면 직접 지정하세요.
 
 ```cmd
 python manual_install.py --downloads "D:\Downloads" --start
 ```
 
-스크립트는 파일 크기와 SHA-256을 검사하고, 필요한 경우 다운로드 파일을 복사해 다음 위치에 설치합니다.
+스크립트는 파일 크기와 SHA-256을 검사합니다. Model에 직접 저장한 GGUF는 복사하지 않고 재사용하며, ZIP은 캐시로 복사해 자동 설치합니다. 최종 위치:
 
 - Model/microsoft_Phi-4-mini-instruct-Q4_K_M.gguf
 - .pynote/llama-b13358.zip (런타임 자동 압축 해제)
