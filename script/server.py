@@ -628,6 +628,10 @@ def main():
     if not 1024 <= args.port <= 65535:
         parser.error("포트는 1024~65535 범위로 지정하세요.")
     os.umask(0o077)
+    # Runtime is always local-only. Downloads are a separate manual installation step.
+    from app.offline import enforce_offline
+    enforce_offline()
+    os.environ['PYNOTE_AUTO_DOWNLOAD'] = '0'
     layout = None
     if not args.scan_only:
         layout = prepare(HOME, WEB, extras=(HOME / "script" / "das_common.py",), port=args.port)
@@ -652,9 +656,7 @@ def main():
             layout = prepare(HOME, WEB, port=args.port)
         server.workspace = workspace
         server.web_root = layout.web
-        if os.environ.get("PYNOTE_AUTO_DOWNLOAD", "0") == "1":
-            light = workspace.studio.hub.start_light()
-            print(f"경량 모델 {light['id']} {light['state']}", flush=True)
+        print("PyNote 오프라인 작업 · Python 외부 소켓/DNS 차단 · 모델은 로컬 파일만 사용", flush=True)
         if args.browser:
             import webbrowser
             webbrowser.open(f"http://127.0.0.1:{args.port}")
