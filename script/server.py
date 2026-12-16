@@ -220,6 +220,9 @@ class Workspace:
             return self.diagnose()
         if action == "browse":
             return self.browse(str(body.get("path") or ""), body.get("offset", 0))
+        if action == "syntax-check":
+            from app.syntax_diagnostics import diagnostics
+            return diagnostics(body.get("code"), body.get("path"))
         if action == "view":
             return self.view(body.get("path"))
         if action == "files":
