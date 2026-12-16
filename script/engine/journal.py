@@ -8,8 +8,6 @@ import uuid
 from contextlib import closing, contextmanager
 from datetime import datetime
 
-from engine.knowledge import check
-
 FOLLOW = re.compile(
     r"이어서|이전|아까|방금|앞에서|지난|그거|그걸|위 코드|다시|추가해|고쳐줘|수정해|계속"
 )
@@ -20,12 +18,30 @@ STATES = ("미확인", "성공", "실패")
 HEADER = b"<!-- pynote "
 
 
+# Recording is local. A variable name alone is not a credential.
+# This heuristic is not a guarantee of detecting every possible secret.
+JOURNAL_PRIVATE = re.compile(
+    r"(?i)-----BEGIN [A-Z ]*PRIVATE KEY-----|"
+    r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.\w+|"
+    r"://[^/\s]+@|"
+    r"\bbearer[ \t]+[A-Za-z0-9_.~+/-]{3,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"
+)
+JOURNAL_ASSIGNMENT = re.compile(
+    r"""(?ix)
+    (?<![\w.-])(?:authorization|cookies?|session[_-]?id|access[_-]?token|
+    refresh[_-]?token|token|secret|password|passwd|api[_-]?key|service[_-]?key|
+    client[_-]?secret|비밀번호|인증키)["']?\s*[:=]\s*(?!=)
+    (?:
+        ["'][^"'\r\n]+["'] |
+        [^\s"'{}()[\],;:]+(?=[ \t]*(?:$|[\r\n,;}\]]))
+    )
+    """,
+    re.MULTILINE,
+)
+
+
 def safe(value):
-    try:
-        check(value)
-    except ValueError:
-        return False
-    return True
+    return not (JOURNAL_PRIVATE.search(value) or JOURNAL_ASSIGNMENT.search(value))
 
 
 def classify(focus, agency="", folder=""):
