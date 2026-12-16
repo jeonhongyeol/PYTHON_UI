@@ -238,3 +238,32 @@ section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome 
 #perfError{color:#ffac95;margin-bottom:10px}
 #perfDialog .row{display:flex;gap:8px}
 #perfReset{margin-right:auto}
+
+/* Keep the three IDE panes inside the viewport; only their content scrolls. */
+body.ide header.top{flex:0 0 42px;min-width:0}
+body.ide #workspace{grid-template-rows:minmax(0,1fr);overflow:hidden}
+body.ide #workspace>aside,#editorpane{min-height:0;min-width:0;overflow:hidden}
+body.ide .pane-title,body.ide .tab{flex-shrink:0}
+body.ide .chat-title{height:auto;min-height:34px;flex-wrap:wrap;gap:4px;padding:4px 8px;letter-spacing:0}
+body.ide .chat-title button{padding:4px 6px;color:#ddd;font-size:12px;white-space:nowrap}
+body.ide .chat-title label{font-size:11px;white-space:nowrap}
+#tree,#thread{flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain}
+#thread>*{flex-shrink:0;min-width:0;overflow-wrap:anywhere}
+#thread pre{max-width:100%;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+#codewrap{flex:1 1 0;min-height:0;align-items:stretch;overflow:hidden}
+#linenos,#codeview{height:100%;min-height:0;box-sizing:border-box;line-height:1.55;tab-size:4}
+#linenos{flex:0 0 auto;border-radius:0;padding:8px 12px 24px;overflow:hidden;white-space:pre;overflow-wrap:normal}
+#codeview{display:block;flex:1 1 0;min-width:0;overflow:scroll;overscroll-behavior:contain;white-space:pre;overflow-wrap:normal;scrollbar-color:#666 #252526}
+#composer{flex:0 0 auto;display:flex;flex-direction:column;min-width:0;max-height:65%;overflow:hidden}
+#composerOptions{display:grid;gap:6px;min-height:0;overflow:auto;overscroll-behavior:contain}
+#composerInput{display:flex;flex-direction:column;gap:6px;flex:0 0 auto;min-width:0}
+#composerInput #prompt{display:block;flex:0 0 auto;min-height:56px;max-height:160px;resize:vertical;overflow:auto}
+#composerInput .solid{align-self:flex-end}
+#composerOptions:empty{display:none}
+@media(max-height:620px){
+  #composer{max-height:75%;padding:6px;gap:4px}
+  #composerInput #prompt{height:56px;min-height:44px}
+}
+@media(max-width:760px){
+  body.ide #workspace{overflow-x:auto;grid-template-columns:var(--tree-w) 6px minmax(180px,1fr) 6px var(--chat-w)}
+}
