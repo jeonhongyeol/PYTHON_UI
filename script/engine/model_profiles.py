@@ -42,9 +42,26 @@ QWEN = {
 }
 
 
+GRANITE_8B_ID = "granite-4.2-8b"
+GRANITE_8B_REVISION = "93f3f6a8938ee922b784cf4e5b4203cd3428df8f"
+GRANITE_8B = {
+    "id": GRANITE_8B_ID, "level": 3, "name": "IBM Granite 4.2 8B",
+    "quant": "Q4_K_M", "repo": "ibm-granite/granite-4.2-8b-GGUF",
+    "filename": "granite-4.2-8b-Q4_K_M.gguf",
+    "sha256": "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311",
+    "bytes": 5347917952, "license": "Apache-2.0",
+    "license_note": "IBM 공식 GGUF · 선택 설치 · 오프라인 실행",
+    "official": True, "architecture": "granite",
+    "llama": "Granite 4.2 지원 llama.cpp 필요. 기존 번들에서 실제 로딩을 확인하세요.",
+}
+
+
 def optional():
-    row = catalog_entry(QWEN)
-    return [{**row, "url": row["url"].replace("/resolve/main/", f"/resolve/{QWEN_REVISION}/")}]
+    rows = []
+    for profile, revision in ((QWEN, QWEN_REVISION), (GRANITE_8B, GRANITE_8B_REVISION)):
+        row = catalog_entry(profile)
+        rows.append({**row, "url": row["url"].replace("/resolve/main/", f"/resolve/{revision}/")})
+    return rows
 
 
 def catalog_entry(row):
@@ -63,7 +80,7 @@ def defaults():
 def extra(profile_id, name, repo, filename, sha256, size, architecture, level):
     if not re.fullmatch(r"[a-z0-9.-]{3,40}", profile_id):
         raise ValueError("추가 모델 아이디를 확인하세요.")
-    if profile_id in {row["id"] for row in DEFAULTS + [QWEN]}:
+    if profile_id in {row["id"] for row in DEFAULTS + [QWEN, GRANITE_8B]}:
         raise ValueError("기본 모델 아이디는 바꿀 수 없습니다.")
     if not isinstance(level, int) or not 1 <= level <= 3:
         raise ValueError("추가 모델 단계는 1~3입니다.")
