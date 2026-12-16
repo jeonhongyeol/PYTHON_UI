@@ -69,6 +69,27 @@ class BrowserTests(unittest.TestCase):
         from selenium.webdriver.support.ui import Select
 
         runtime = server.workspace.studio.phi
+        # The primary chat should call the model for ordinary questions and follow-ups.
+        self.assertEqual(el("chatMode").get_attribute("value"), "ai")
+        with (
+            patch.object(runtime, "available", return_value=["phi4-mini"]),
+            patch.object(runtime, "run", side_effect=[
+                "일반 질문에 대한 모델 답변입니다.",
+                "앞의 질문을 이어서 설명합니다.\n```python\nprint(1)\n```",
+            ]) as run,
+        ):
+            el("prompt").send_keys("쿼리 파라미터가 무엇인가요?")
+            browser.find_element("css selector", "#composer .solid").click()
+            wait.until(lambda _: "일반 질문에 대한 모델 답변" in el("thread").text)
+            self.assertNotIn("내장 문답", el("thread").text)
+            el("prompt").send_keys("예시도 알려줘")
+            browser.find_element("css selector", "#composer .solid").click()
+            wait.until(lambda _: "앞의 질문을 이어서 설명" in el("thread").text)
+            self.assertIn("쿼리 파라미터가 무엇인가요?", run.call_args.args[1])
+            self.assertIn("print(1)", browser.find_element("css selector", "#thread .chatCode pre").text)
+        el("agentNew").click()
+        # Existing deterministic workbench behavior remains selectable.
+        Select(el("chatMode")).select_by_value("tools")
         el("perfOpen").click()
         wait.until(lambda _: el("perfDialog").is_displayed())
         Select(browser.find_element("name", "threads")).select_by_value("2")
