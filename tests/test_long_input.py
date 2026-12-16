@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 from engine.long_input import cost, patch_source, pieces, summarize
 from engine.team import Team
+from engine.phi import ResponseLimitError
 
 
 class LongTests(unittest.TestCase):
@@ -117,3 +118,30 @@ class LongTests(unittest.TestCase):
             json.dumps({"source": "def f(): return 1", "pycharm": {"output": log}}),
         )
         self.assertEqual("".join(seen), log)
+
+    def test_summary_retries_output_limit(self):
+        runtime = Mock(context=4096)
+        runtime.available.return_value = ["phi4-mini"]
+        runtime.cancel.is_set.return_value = False
+        runtime.run.side_effect = [
+            ResponseLimitError("phi4-mini", "코드 1번째 구간", 4096, 1000, 256),
+            "함수 f",
+        ] + ["함수 f"] * 10
+        team = Team(runtime, "코드 분석")
+        self.assertEqual(team.reduce("x" * 3000, "코드"), "함수 f")
+        first, second = runtime.run.call_args_list[:2]
+        self.assertEqual(first.kwargs["limit"], 256)
+        self.assertEqual(second.kwargs["limit"], 512)
+        self.assertEqual(first.args[1], second.args[1])
+        self.assertIn("재시도 1회", team.trace[-1])
+
+    def test_summary_retry_failure_reports_stage(self):
+        runtime = Mock(context=4096)
+        runtime.available.return_value = ["phi4-mini"]
+        runtime.cancel.is_set.return_value = False
+        runtime.run.side_effect = ResponseLimitError(
+            "phi4-mini", "코드", 4096, 1000, 256
+        )
+        with self.assertRaisesRegex(ValueError, "1번째 구간.*재시도 실패.*출력 한도"):
+            Team(runtime, "분석").reduce("x" * 3000, "코드")
+        self.assertEqual(runtime.run.call_count, 2)
