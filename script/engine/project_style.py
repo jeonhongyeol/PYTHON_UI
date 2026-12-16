@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path, PurePosixPath
 
+from app import common_patterns
 from app.crawl_review import dotted
 
 from engine.journal import safe
@@ -21,7 +22,7 @@ ELAPSED = re.compile(
     re.IGNORECASE,
 )
 IGNORE = re.compile(
-    r"기존\s*(?:방식|스타일|코드|관례).{0,8}(?:제외|무시|쓰지|따르지)|표준\s*라이브러리만|공통\s*함수.{0,5}(?:제외|쓰지|없이)"
+    r"기존\s*(?:방식|스타일|코드|관례).{0,8}(?:제외|무시|쓰지|따르지)|표준\s*라이브러리만|공통\s*(?:함수|모듈|코드).{0,6}(?:제외|쓰지|없이|사용하지|무시)"
 )
 GROUPS = [
     (r"파일|저장|다운로드|존재", "exists isfile is_file glob makedirs mkdir listdir"),
@@ -180,7 +181,48 @@ class ProjectStyle:
         except OSError:
             return None
 
-    def lookup(self, question, source=""):
+    def recipe(self, question, source, path):
+        if (
+            IGNORE.search(question)
+            or CALENDAR.search(question)
+            and not re.search("변환|범위", question)
+        ):
+            return None
+        if not any(
+            k in question.lower() for k in common_patterns.TEXT_METHODS
+        ) and not any(
+            re.search(spec.match, question, re.IGNORECASE)
+            for spec in common_patterns.SPECS.values()
+        ):
+            return None
+        role = common_patterns.scope(path)[0] or (
+            "VALID" if re.search(r"\bvalid\b|검증", question, re.IGNORECASE) else "PY"
+        )
+        try:
+            row = common_patterns.choose(
+                common_patterns.catalogue(self.catalogue.db, role), question
+            )
+        except sqlite3.Error:
+            return None
+        if not row:
+            return None
+        key = row["key"]
+        func = common_patterns.recipe_for(key).name
+        # Never introduce an import for a file that hasn't been deployed.
+        installed = re.search(
+            r"(?m)^from pynote_common import " + func + r"\s*$", source
+        )
+        if not source.strip() and not path:
+            installed = common_patterns.deployed(self.root, row["definition"])
+        example = row["example"] if installed else row["direct"]
+        return {
+            "call": role + " · " + ("pynote_common." + func if installed else key),
+            "agencies": row["agencies"],
+            "files": row["files"],
+            "example": example,
+        }
+
+    def lookup(self, question, source="", path=""):
         groups = topics(question, source)
         if not any(groups):
             return []
@@ -190,21 +232,24 @@ class ProjectStyle:
             for suffix in ("", "-wal")
         )
         calendar = bool(CALENDAR.search(question))
-        key = (revision, calendar, tuple(map(frozenset, groups)))
+        role = common_patterns.scope(path)[0] or (
+            "VALID" if re.search(r"\bvalid\b|검증", question, re.IGNORECASE) else "PY"
+        )
+        key = (revision, calendar, role, tuple(map(frozenset, groups)))
         cached = self.cache.get(key)
         if cached:
             result, files = cached
             if all(self.stamp(path) == stamp for path, stamp in files.items()):
                 return result
         files = {}
-        result = self._lookup(groups, calendar, files)
+        result = self._lookup(groups, calendar, files, role)
         if result:
             if len(self.cache) >= 32:
                 self.cache.clear()
             self.cache[key] = result, files
         return result
 
-    def _lookup(self, groups, calendar, files):
+    def _lookup(self, groups, calendar, files, role):
         names = set().union(*groups)
         candidates = defaultdict(dict)
         # Saved editor revisions take precedence over the older training snapshot.
@@ -240,20 +285,35 @@ class ProjectStyle:
         except (sqlite3.Error, OSError):
             return []
         from engine.learning_domain import code_reference
-        candidates = {name: {path: line for path, line in paths.items() if code_reference(path)} for name, paths in candidates.items()}
+
+        candidates = {
+            name: {
+                path: line
+                for path, line in paths.items()
+                if code_reference(path)
+                and path.split("/")[-1].lower() != "pynote_common.py"
+                and (common_patterns.scope(path)[0] or "PY") == role
+            }
+            for name, paths in candidates.items()
+        }
         ranked = []
         for name, paths in candidates.items():
-            paths = {path: line for path, line in paths.items() if path.replace('\\', '/').split('/')[0].casefold() != 'dl'}
+            paths = {
+                path: line
+                for path, line in paths.items()
+                if path.replace("\\", "/").split("/")[0].casefold() != "dl"
+            }
             if len(paths) < 2:
                 continue
             folders = len({str(PurePosixPath(p).parent) for p in paths})
             leaf = name.rsplit(".", 1)[-1].casefold()
             priority = next(i for i, g in enumerate(groups) if leaf in g)
-            ranked.append((priority, -folders, -len(paths), name))
+            agencies = {common_patterns.scope(path)[1] for path in paths}
+            ranked.append((priority, -len(agencies), -len(paths), -folders, name))
         result = []
         tried = set()
         reads = {}
-        for group, dirs, count, name in sorted(ranked):
+        for group, _, count, dirs, name in sorted(ranked):
             if group in tried:
                 continue
             # Sample across different directories before taking a second file
@@ -261,7 +321,7 @@ class ProjectStyle:
             ordered = sorted(candidates[name].items())
             first = {}
             for item in ordered:
-                first.setdefault(PurePosixPath(item[0]).parent, item)
+                first.setdefault(common_patterns.scope(item[0])[1], item)
             samples = list(dict.fromkeys([*first.values(), *ordered]))[:4]
             votes = Counter()
             examples = {}

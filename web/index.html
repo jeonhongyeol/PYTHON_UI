@@ -224,6 +224,18 @@
       <p id="scanInfo"></p>
       <ul id="projects"></ul>
     </div>
+    <div id="recipesBox" class="panel">
+      <h2>기관 공통 함수</h2>
+      <p>두 기관 이상에서 사용한 호출을 모았습니다. 옵션은 기관별 과반 기준이며, 예시의 변수는 실제 업무 값으로 지정하세요.</p>
+      <div class="row">
+        <select id="recipeRole" aria-label="공통 함수 업무 구분"><option value="PY">입수 · 파싱</option><option value="VALID">VALID · 검증</option></select>
+        <button type="button" id="recipesRefresh">목록 갱신</button>
+        <button type="button" class="solid" disabled id="recipesDownload">통합 모듈 받기</button>
+      </div>
+      <p id="recipeSummary" role="status"></p>
+      <div id="recipeList"></div>
+      <small>다운로드는 PY와 VALID 양쪽의 함수를 합칩니다. 기존 파일과 비교한 후 프로젝트 루트에 pynote_common.py로 저장하고 PyCharm의 소스 루트로 지정하세요. 해당 함수가 확인되면 새 코드 작성 시 공통 호출을 우선 참고합니다.</small>
+    </div>
     <form id="scan" class="panel">
       <h2>학습 범위</h2>
       <label><span>Python (.py)<small>함수, 클래스, 호출 위치와 코드 검토 결과</small></span><input type="checkbox" checked disabled></label>

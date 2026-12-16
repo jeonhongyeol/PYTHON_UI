@@ -12,9 +12,42 @@ from server import Handler, Workspace
 
 @unittest.skipUnless(os.getenv("TEST_CHROME") == "1", "Chrome 통합 검사")
 class BrowserTests(unittest.TestCase):
+    def test_common_module_download(self):
+        from selenium import webdriver
+        from selenium.webdriver.support.ui import WebDriverWait
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "project"
+        root.mkdir()
+        for name in ("a", "b", "c"):
+            (root / name).mkdir()
+            (root / name / "x.py").write_text("import requests\nrequests.get(url)", encoding="utf8")
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.workspace = Workspace(root, base / "state", base / "out")
+        server.workspace.catalogue.scan(root)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        opts = webdriver.ChromeOptions()
+        opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1366,768")
+        browser = self.enterContext(webdriver.Chrome(options=opts))
+        browser.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(browser, 10)
+
+        browser.find_element("id", "openLearn").click()
+        wait.until(lambda b: b.find_element("css selector", "#recipeList summary")).click()
+        self.assertIn("get_response", browser.find_element("id", "recipeList").text)
+        browser.execute_cdp_cmd("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(base)})
+        browser.find_element("id", "recipesDownload").click()
+        path = base / "pynote_common.py"
+        wait.until(lambda _: path.exists())
+        self.assertIn("def get_response", path.read_text(encoding="utf8"))
+        compile(path.read_bytes(), str(path), "exec")
+
     def test_question_while_browsing(self):
         from threading import Event
         from unittest.mock import patch
+
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait
 

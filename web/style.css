@@ -535,3 +535,11 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
   #chatpane #composerInput #prompt {min-height:38px}
   #chatpane #chatInputSettings {max-height:19vh}
 }
+
+#recipesBox .row {flex-wrap:wrap}
+#recipesBox select {background:white;border:1px solid #c1d3ca;border-radius:6px;padding:7px 12px}
+#recipeList details {border-top:1px solid var(--line);padding:10px 0}
+#recipeList summary {cursor:pointer;color:var(--green);font-weight:600}
+#recipesBox small {display:block;overflow-wrap:anywhere;color:var(--muted);margin:8px 0}
+#recipeList pre {padding:12px;background:#172330;color:#e0f4ff;border-radius:6px;overflow:auto;white-space:pre;font:13px/1.6 Consolas,monospace}
+#recipeList button {padding:4px 8px;background:#e3f3ec;color:var(--green)}

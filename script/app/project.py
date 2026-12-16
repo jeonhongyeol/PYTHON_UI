@@ -18,6 +18,7 @@ from app.edit_rules import LIMIT, source_encoding
 from app.facts import facts_from, file_style, period_entries
 from app.layout import classify_projects
 from app.minimal_edit import restore_endings
+from app import common_patterns
 
 SKIP = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "node_modules",
         ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages"}
@@ -496,10 +497,12 @@ class Symbols(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def analyze(raw):
+def analyze(raw, recipes=None):
     source = decode(raw)
     compile(source, "<프로젝트>", "exec", dont_inherit=True)
     program = Program(source)
+    if recipes is not None:
+        recipes.update(common_patterns.collect(program))
     symbols = Symbols(program)
     symbols.visit(program.tree)
     mode = " + ".join(sorted(program.modes)) or "Python"
@@ -602,6 +605,9 @@ class Catalogue:
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.db)) as con:
             con.executescript("""
+                CREATE TABLE IF NOT EXISTS common_recipes(
+                    role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT,
+                    PRIMARY KEY(role,api));
                 CREATE TABLE IF NOT EXISTS config(root TEXT);
                 CREATE TABLE IF NOT EXISTS scan_stats(data TEXT);
                 CREATE TABLE IF NOT EXISTS files(
@@ -659,6 +665,7 @@ class Catalogue:
                 for field in ("functions", "calls"):
                     stats[field] += meta.get(field, 0)
                 indexed.append((name, family, mode, meta.get("uses_common", False), meta.get("facts", {})))
+            common_patterns.rebuild(con)
             stats["projects"] = classify_projects(indexed)
             con.execute("UPDATE scan_stats SET data=?", (json.dumps(stats),))
             return removed
@@ -666,6 +673,7 @@ class Catalogue:
     def forget(self):
         with closing(sqlite3.connect(self.db)) as con, con:
             con.execute("PRAGMA secure_delete=ON")
+            con.execute("DELETE FROM common_recipes")
             con.execute("DELETE FROM config")
             con.execute("DELETE FROM files")
             con.execute("DELETE FROM symbols")
@@ -732,7 +740,7 @@ class Catalogue:
                         if (stored and stored[0] != "오류" and stored[1] == size and stored[2] == mtime
                                 and stored[3] and stored[4]):
                             remembered = json.loads(stored[3])
-                            if family == "python" and not remembered.get("styled"):
+                            if family == "python" and (not remembered.get("styled") or "recipes" not in remembered):
                                 remembered = None
                         if remembered is not None:
                             mode, meta = stored[0], remembered
@@ -750,18 +758,22 @@ class Catalogue:
                             cached_row = con.execute(
                                 "SELECT entries, mode FROM files WHERE path=? AND digest=? AND mode!='오류'",
                                 (name, digest)).fetchone()
+                            previous_meta = json.loads(stored[3] or "{}") if stored else {}
+                            recipes = {}
                             if cached_row:
                                 entries, mode = json.loads(cached_row[0]), cached_row[1]
-                                if family == "python" and not any(item[0] == "방식" for item in entries):
-                                    mode, entries = analyze(raw)
+                                if family == "python" and ("recipes" not in previous_meta or not previous_meta.get("styled")):
+                                    mode, entries = analyze(raw, recipes)
                                     cached_row = None
                                 else:
                                     reused += 1
                             elif family == "python":
-                                mode, entries = analyze(raw)
+                                mode, entries = analyze(raw, recipes)
                             else:
                                 mode, entries = analyze_data(raw, family.upper())
                             meta = _file_meta(name, entries)
+                            if family == "python":
+                                meta["recipes"] = previous_meta["recipes"] if cached_row else recipes
                             payload = json.dumps(meta, ensure_ascii=False)
                             if cached_row:
                                 con.execute("UPDATE files SET generation=1, bytes=?, mtime_ns=?, meta=? WHERE path=?",
@@ -806,6 +818,7 @@ class Catalogue:
                 raise ValueError("분석할 파일이 없습니다. 기존 색인은 유지했습니다.")
             con.execute("DELETE FROM symbols WHERE path IN (SELECT path FROM files WHERE generation=0)")
             con.execute("DELETE FROM files WHERE generation=0")
+            common_patterns.rebuild(con)
             stats.update(errors=errors, reused=reused, projects=classify_projects(indexed),
                          updated=datetime.now(timezone.utc).isoformat())
             con.execute("DELETE FROM scan_stats")

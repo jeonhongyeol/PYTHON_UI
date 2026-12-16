@@ -51,7 +51,7 @@ function view(id){
   });
   aside.classList.remove("show");
   if(id==="files") search();
-  if(id==="learn") refresh();
+  if(id==="learn"){refresh();loadRecipes();}
   if(id==="studio") engineStatus();
 }
 document.querySelectorAll("[data-view]").forEach(btn=>btn.onclick=()=>view(btn.dataset.view));
@@ -59,12 +59,47 @@ $("menu").onclick=()=>aside.classList.toggle("show");
 document.addEventListener("click",e=>{
   if(!aside.contains(e.target)&&!$("menu").contains(e.target)) aside.classList.remove("show");
 });
+let recipeSerial=0, recipeModule="", recipeRevision="";
+async function loadRecipes(){
+  const serial=++recipeSerial;
+  $("recipesDownload").disabled=true;
+  $("recipeList").replaceChildren();
+  $("recipeSummary").textContent="기관별 사용 내역 확인 중…";
+  try{
+    const data=await api("common-recipes",{role:$("recipeRole").value});
+    if(serial!==recipeSerial)return;
+    recipeModule=data.module;
+    $("recipesDownload").disabled=!recipeModule;
+    $("recipeSummary").textContent=data.items.length?data.items.length+"개 공통 함수 · 펼쳐서 사용 예시와 근거 확인":"이 구분에서 확인된 공통 함수가 없습니다. 학습 완료 후 목록을 갱신하세요.";
+    for(const item of data.items){
+      const box=node("details","");
+      box.append(node("summary",item.label+" · "+item.agencies+"개 기관 / "+item.files+"개 파일"));
+      box.append(node("small","대표 위치 · "+item.sources.join(" · ")));
+      for(const [label,code] of [["모듈 사용",item.example],["직접 작성",item.direct],["함수 정의",item.definition]]){
+        const copy=node("button",label+" 복사");
+        copy.type="button";
+        copy.onclick=async()=>{await navigator.clipboard.writeText(code);notice("복사했습니다.");};
+        box.append(copy,node("pre",code));
+      }
+      $("recipeList").append(box);
+    }
+  }catch(error){
+    if(serial===recipeSerial)$("recipeSummary").textContent=error.message;
+  }
+}
+$("recipeRole").onchange=loadRecipes;
+$("recipesRefresh").onclick=loadRecipes;
+$("recipesDownload").onclick=()=>{if(recipeModule)downloadFile("pynote_common.py",recipeModule,"text/plain;charset=utf-8");};
 let statusTimer,initialized=false;
 async function refresh(){
   clearTimeout(statusTimer);
   const data=await api("status");
   if(data.startup_warning&&!initialized)notice(data.startup_warning);
   const s=data.stats;
+  if(!data.busy&&recipeRevision!==s.updated){
+    recipeRevision=s.updated;
+    if(!$("learn").hidden&&!$("legacy").hidden)loadRecipes();
+  }
   document.querySelectorAll(".path").forEach(el=>{
     el.textContent=data.root+"/";
     el.title=data.root;

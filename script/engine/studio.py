@@ -113,6 +113,7 @@ class Studio:
         # Low-memory users prioritize releasing RAM over warm-start latency.
         with self.phi.workflow(keep_warm=not low_memory_mode(self.phi.settings), chat_id=request_id):
             team = Team(self.phi, question, past)
+            team.style_path = source_label
             if model and not team.manual and model not in team.models:
                 raise ValueError(f"선택한 {model} 모델이 설치되어 있지 않습니다.")
             primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
@@ -320,6 +321,7 @@ class Studio:
         # running model, so release our worker before returning the proposal.
         with self.phi.workflow(keep_warm=False, chat_id=request_id):
             team = Team(self.phi, question)
+            team.style_path = path
             if model and not team.manual and model not in team.models:
                 raise ValueError("선택한 모델이 설치되어 있지 않습니다.")
             primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)

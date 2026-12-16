@@ -329,6 +329,10 @@ class Workspace:
                 and not any(body.get(k) for k in ("focus", "code", "selection", "editor_base", "console",
                                                  "sample", "manual_model", "merge_request", "mentions", "journal_id"))):
             query = str(body.get("question") or "")
+            from app.common_patterns import answer as common_answer
+            recipes = common_answer(self.catalogue.db, query)
+            if recipes is not None:
+                return recipes
             if body.get("chat_mode") != "ai" and re.search(r"기간|시작일|종료일|(?:프로젝트|폴더)\s*구조", query):
                 stats = self.catalogue.stats()
                 answer = answer_period(stats, query) or explain_projects(stats, query)
@@ -385,6 +389,12 @@ class Workspace:
             if warning:
                 data["startup_warning"] = (warning + " " + data["startup_warning"]).strip()
             return data
+        if action == "common-recipes":
+            from app.common_patterns import catalogue, library
+            role = body.get("role", "PY")
+            items = catalogue(self.catalogue.db, role)
+            other = catalogue(self.catalogue.db, "VALID" if role == "PY" else "PY")
+            return {"items": items, "module": library(items + other) if items or other else ""}
         if action == "diagnose":
             return self.diagnose()
         if action == "browse":

@@ -105,6 +105,7 @@ class Team:
     def __init__(self, runtime, question, past=None):
         self.runtime = runtime
         self.conventions = None
+        self.style_path = ""
         self.question = question
         self.models = runtime.available()
         self.manual = next((m for m in self.models if m.startswith("gemma4-")), None)
@@ -252,7 +253,9 @@ class Team:
         if isinstance(style, ProjectStyle) and role.startswith(("AI 채팅", "파일 부분 수정", "D 코드", "A 한국어 답변")):
             if self.conventions is None:
                 source = payload.get("source") or next(iter(payload.get("source_parts") or []), "")
-                self.conventions = style.lookup(self.question, source if isinstance(source, str) else "")
+                source = source if isinstance(source, str) else ""
+                recipe = style.recipe(self.question, source, self.style_path)
+                self.conventions = [recipe] if recipe else style.lookup(self.question, source, self.style_path)
             if self.conventions:
                 row = self.conventions[0]
                 # A timestamp accessor alone doesn't show how this project compares days.
@@ -287,7 +290,8 @@ class Team:
             label += " · 요약 생략"
         if conventions and prompt.used and not any(note.startswith("학습 관례 · ") for note in self.trace):
             self.trace.append("학습 관례 · " + ", ".join(
-                f"{row['call']} ({row['folders']}개 폴더, {row['files']}개 파일)" for row in conventions
+                f"{row['call']} ({row['agencies']}개 기관, {row['files']}개 파일)" if "agencies" in row
+                else f"{row['call']} ({row['folders']}개 폴더, {row['files']}개 파일)" for row in conventions
             ))
         self.trace.append(f"{label} ({time.monotonic() - started:.1f}초)")
         return reply.strip()
