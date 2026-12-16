@@ -59,6 +59,7 @@ class ProjectGuide:
     def __init__(self, root):
         self.root = Path(root)
         self.base = self.root / "SITE_GUIDE" / "web"
+        self.ocr = None
 
     def projects(self):
         if not self.base.is_dir():
@@ -107,6 +108,19 @@ class ProjectGuide:
             return "".join(parser.parts), parser.images
         return text, []
 
+    def learn_checklist_images(self):
+        counts = {}
+        if self.ocr is None:
+            return counts
+        for name in self.projects():
+            if name.casefold() != "checklist":
+                continue
+            for path in self.files(name):
+                if path.suffix.lower() in IMAGE_TYPES:
+                    _, status = self.ocr.text(path)
+                    counts[status] = counts.get(status, 0) + 1
+        return counts
+
     def answer(self, question):
         if EDIT.search(question) or not (DOC.search(question) or SCREEN.search(question)):
             return None
@@ -119,6 +133,16 @@ class ProjectGuide:
             relative = path.relative_to(self.base).as_posix()
             if suffix in IMAGE_TYPES and path.stat().st_size <= 10 * 1024**2:
                 images.append(relative)
+                if name.casefold() == "checklist" and self.ocr is not None:
+                    try:
+                        ocr_text = self.ocr.cached(path)
+                    except (OSError, ValueError):
+                        ocr_text = ""
+                    terms = re.findall(r"[가-힣]{2,}|[a-zA-Z]{2,}", question)
+                    for line in ocr_text.splitlines():
+                        score = sum(t.casefold() in line.casefold() for t in terms)
+                        if score:
+                            candidates.append((score, relative, "이미지 OCR (원본 확인 필요): " + line[:800]))
             if suffix not in {".txt", ".html", ".htm"}:
                 continue
             try:
@@ -162,7 +186,7 @@ class ProjectGuide:
                 selected.append((relative, snippet))
             if len(selected) == 4:
                 break
-        return {"text": intro + ("\n\n" + "\n\n".join(f"출처: SITE_GUIDE/web/{p}\n{s}" for p,s in selected) if selected else "\n질문에 해당하는 명시적 문서 근거를 찾지 못했습니다. 입수기간을 추정하지 않습니다."), "guide_sources": docs[:12]}
+        return {"text": intro + ("\n\n" + "\n\n".join(f"출처: SITE_GUIDE/web/{p}\n{s}" for p,s in selected) if selected else "\n질문에 해당하는 명시적 문서 근거를 찾지 못했습니다. 입수기간을 추정하지 않습니다."), "guide_sources": docs[:12], "guide_images": [{"url": "/guide-image/" + quote(p), "label": p} for p in dict.fromkeys(p for p, _ in selected) if Path(p).suffix.lower() in IMAGE_TYPES]}
 
     def image(self, relative):
         path = safe_path(self.base, unquote(relative))
