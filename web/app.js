@@ -884,6 +884,8 @@ function parseDiff(text){
       oldLine=Number(header[1]);newLine=Number(header[3]);
       oldLeft=header[2]===undefined?1:Number(header[2]);
       newLeft=header[4]===undefined?1:Number(header[4]);
+      if(oldLeft===0)oldLine++;
+      if(newLeft===0)newLine++;
       hunk={oldStart:oldLine,newStart:newLine,rows:[]};hunks.push(hunk);
       continue;
     }
