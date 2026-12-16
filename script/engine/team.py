@@ -12,6 +12,7 @@ from app.minimal_edit import minimal_edit
 from engine.code_validator import _ruff, undefined
 from engine.knowledge import check
 from engine.long_input import NOTE_SYSTEM, cost, patch_source, summarize
+from engine.phi import ResponseLimitError
 
 LIGHT = "lfm3-1.7b"
 DESIGN = "granite-4.2-3b"
@@ -90,21 +91,46 @@ class Team:
         if not model:
             raise ValueError("긴 질문 처리에는 로컬 모델이 필요합니다.")
 
+        retries = 0
+
         def invoke(mode, payload):
-            if self.runtime.cancel.is_set():
-                raise ValueError("처리를 중지했습니다.")
-            self.runtime.stage = f"{kind} " + (
+            nonlocal retries
+            stage = f"{kind} " + (
                 f"{payload['index']}번째 구간" if mode == "part" else "순서대로 취합"
             )
-            return self.runtime.run(
-                NOTE_SYSTEM,
-                json.dumps({"mode": mode, **payload}, ensure_ascii=False),
-                model=model,
-                limit=256,
-            )
+            request = json.dumps({"mode": mode, **payload}, ensure_ascii=False)
+            for attempt in range(2):
+                if self.runtime.cancel.is_set():
+                    raise ValueError("처리를 중지했습니다.")
+                self.runtime.stage = stage + (" · 요약 재시도" if attempt else "")
+                system = NOTE_SYSTEM
+                if attempt:
+                    system += (
+                        "\n이전 요약은 길이 제한을 넘었습니다. 핵심 사실, 함수명, "
+                        "오류와 제약만 60토큰 이내로 요약하세요. "
+                        "원문 코드 전체를 복사하거나 추측하지 마세요."
+                    )
+                try:
+                    result = self.runtime.run(
+                        system, request, model=model, limit=512 if attempt else 256
+                    )
+                except ResponseLimitError as exc:
+                    if attempt:
+                        raise ValueError(f"{stage} · 요약 재시도 실패: {exc}") from exc
+                else:
+                    if isinstance(result, str) and result.strip() and cost(result) <= self.runtime.context // 2 - 160:
+                        return result
+                    if attempt:
+                        raise ValueError(
+                            f"{stage} · 모델 {model} · 요약 재시도 실패: "
+                            "빈 요약 또는 다음 취합 단계의 입력 길이 초과. "
+                            "대상 함수나 코드 범위를 줄여 다시 질문하세요."
+                        )
+                retries += 1
+            raise AssertionError("unreachable")
 
         summary, n = summarize(text, kind, self.runtime.context, invoke)
-        self.trace.append(f"{kind} {n}구간 원문 대조 · {model} 요약")
+        self.trace.append(f"{kind} {n}구간 원문 대조 · {model} 요약 · 재시도 {retries}회")
         return summary
 
     def large_edit(self, source, obj):
