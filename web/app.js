@@ -768,18 +768,51 @@ $("journalPrev").onclick=()=>searchJournal(Math.max(0,historyOffset-12));
 $("journalNext").onclick=()=>searchJournal(historyOffset+12);
 $("journalOpen").onclick=()=>{$("journalBox").showModal();searchJournal();};
 $("journalForm").onsubmit=e=>{e.preventDefault();searchJournal();};
+function chatAnswer(text){
+  const content=node("div","","msg");
+  // Render fenced code with DOM text nodes only; model HTML is never executed.
+  const pattern=/```([^\n`]*)\r?\n([\s\S]*?)```/g;
+  let last=0;
+  for(const match of text.matchAll(pattern)){
+    if(match.index>last)content.append(node("div",text.slice(last,match.index),"chatProse"));
+    const panel=node("div","","chatCode");
+    const header=node("div","","chatCodeHeader");
+    header.append(node("small",match[1].trim()||"코드"));
+    const copy=node("button","복사");
+    copy.type="button";
+    copy.onclick=async()=>{
+      try{await navigator.clipboard.writeText(match[2]);copy.textContent="복사 완료";}
+      catch(error){notice(error.message);}
+    };
+    header.append(copy);
+    panel.append(header,node("pre",match[2]));
+    content.append(panel);
+    last=match.index+match[0].length;
+  }
+  if(last<text.length)content.append(node("div",text.slice(last),"chatProse"));
+  return content;
+}
+function recentConversation(){
+  return agentMessages.filter(msg=>msg.role==="user"||msg.ai)
+    .slice(-8).map(msg=>({role:msg.role==="user"?"user":"assistant",
+      content:(msg.text+(msg.example?"\n"+msg.example:"")).slice(0,2500)}));
+}
 function drawThread(forceBottom=false){
   const thread=$("thread");
   const oldTop=thread.scrollTop;
   const follow=forceBottom||thread.scrollHeight-thread.clientHeight-oldTop<48;
   if(agentMessages.length>20) agentMessages.splice(0,agentMessages.length-20);
-  const seed=agentMessages.length?agentMessages:[{role:"bot",text:"HTML option을 붙여넣고 JSON 또는 리스트로 요청하세요. URL과 TXT를 첨부해 수집 코드도 만들 수 있습니다. SQL 예시 · sales에서 region별 amount 합계. Ctrl+Space 자동완성 · Ctrl+/ 주석"}];
+  const seed=agentMessages.length?agentMessages:[{role:"bot",text:"안녕하세요. 로컬 업무 AI PyNote입니다. Python, pandas, Selenium, SQL, 데이터 수집이나 업무 관련 질문을 입력해 주세요. 이전 질문에 이어서 대화할 수 있습니다."}];
   $("thread").replaceChildren(...seed.map(msg=>{
     if(msg.bubble&&msg.displayApplied===msg.applied)return msg.bubble;
     const box=node("div","","bubble "+msg.role);
     msg.bubble=box;
     msg.displayApplied=msg.applied;
-    box.append(node("div", msg.text, "msg"));
+    if(msg.ai){
+      box.append(node("small","로컬 AI · PyNote","aiLabel"));
+      box.append(chatAnswer(msg.text));
+    }else box.append(node("div", msg.text, "msg"));
+    if(msg.journalStatus)box.append(node("small",msg.journalStatus,"aiLabel"));
     if(msg.example){
       const copy=node("button","복사");
       copy.onclick=async()=>{await navigator.clipboard.writeText(msg.example);copy.textContent="복사 완료";};
@@ -1321,6 +1354,7 @@ function newAgentChat(){
   $("pyLog").value="";
   $("pyLogFile").value="";
   $("manualModel").value="";
+  $("chatMode").value="ai";
   $("speedResult").textContent="";
   $("agencyTag").value="";
   $("folderTag").value="";
@@ -1335,7 +1369,7 @@ function newAgentChat(){
 }
 $("agentNew").onclick=newAgentChat;
 $("prompt").addEventListener("keydown",event=>{
-  if(event.key==="Enter"&&(event.ctrlKey||event.metaKey)&&!event.isComposing){
+  if(event.key==="Enter"&&!event.isComposing&&event.keyCode!==229&&(!event.shiftKey||event.ctrlKey||event.metaKey)){
     event.preventDefault();$("composer").requestSubmit();
   }
 });
@@ -1344,6 +1378,8 @@ $("composer").onsubmit=async e=>{
   if(!$("teamProgress").hidden||inlineBusy)return notice("진행 중인 작업을 먼저 종료하세요.");
   if(reading)return notice("첨부를 읽고 있습니다.");
   const sampleId=sampleVersion;
+  const history=recentConversation();
+  const mode=$("chatMode").value;
   const question=$("prompt").value;
   const url=$("sampleUrl").value.trim();
   const consoleText=$("pyLog").value;
@@ -1366,7 +1402,8 @@ $("composer").onsubmit=async e=>{
   drawThread(true);
   $("prompt").focus({preventScroll:true});
   const pythonFocus=/\.py$/i.test(openPath)&&fileEditable?openPath:"";
-  const payload={...journalTags(),journal_id:journalId, auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:pythonFocus};
+  const payload={...journalTags(),journal_id:journalId, chat_mode:mode, auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:pythonFocus};
+  if(mode==="ai")payload.conversation=history;
   if(sampleText)payload.sample=sampleText;
   if(url)payload.question=url+"\n"+question;
   if($("manualModel").value)payload.manual_model=$("manualModel").value;
@@ -1394,14 +1431,14 @@ $("composer").onsubmit=async e=>{
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
     if((sampleText||url)&&data.example&&sampleId===sampleVersion&&url===$("sampleUrl").value.trim())clearSample();
     if(payload.journal_id&&journalId===payload.journal_id)pickJournal(null);
-    if(data.journal_status)data.text=(data.text||"")+"\n"+data.journal_status;
+    if(data.journal_status&&mode!=="ai")data.text=(data.text||"")+"\n"+data.journal_status;
   }
   catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:error.message};}
   finally{clearInterval(progress);$("teamProgress").hidden=true;}
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  agentMessages.push({role:"bot", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false});
+  agentMessages.push({role:"bot", ai:data.answer_mode==="ai", journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false});
   drawThread();
 };
 $("paletteForm").onsubmit=event=>{
