@@ -34,7 +34,7 @@ class TreeTests(unittest.TestCase):
         app = Workspace(base, home / "state", home / "out")
         listed = app.handle("browse", {})
         self.assertEqual(listed["root"], str(base))
-        self.assertEqual([item["path"] for item in listed["entries"]], ["ASIL"])
+        self.assertEqual([item["path"] for item in listed["entries"]], ["ASIL", "Model", "note.txt"])
         opened_dir = app.handle("browse", {"path": "ASIL/script"})
         self.assertEqual([item["path"] for item in opened_dir["entries"]], ["ASIL/script/C30_a.py"])
         opened = app.handle("view", {"path": "ASIL/script/C30_a.py"})
@@ -47,8 +47,8 @@ class TreeTests(unittest.TestCase):
         self.assertLess(len(preview["code"].encode()), 96_000)
         with self.assertRaises(ValueError):
             app.handle("view", {"path": "../out/outside.py"})
-        with self.assertRaises(ValueError):
-            app.handle("browse", {"path": "Model"})
+        self.assertEqual([item["path"] for item in app.handle("browse", {"path": "Model"})["entries"]], ["Model/skip.py"])
+        self.assertFalse(app.handle("view", {"path": "Model/skip.py"})["editable"])
         target = script / "C30_a.py"
         saved = app.handle("save", {"path": "ASIL/script/C30_a.py", "code": "def fetch(url):\n    return requests.get(url, timeout=15)\n"})
         self.assertGreater(saved["bytes"], 0)
@@ -72,3 +72,45 @@ class TreeTests(unittest.TestCase):
             app.handle("save", {"path": "../out/outside.py", "code": "x = 1\n"})
         with self.assertRaises(ValueError):
             app.handle("save", {"path": "Model/skip.py", "code": "x = 1\n"})
+
+    def test_data_editor_and_paginated_listing(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        base = home / "project"
+        base.mkdir()
+        csv = base / "data.csv"
+        csv.write_bytes("지역,수량\r\n서울,1\r\n".encode("cp949"))
+        js = base / "data.json"
+        js.write_bytes(b"\xef\xbb\xbf" + '{"id": "001"}\r\n'.encode("utf-8"))
+        binary = base / "sample.xlsx"
+        binary.write_bytes(b"PK\x00\x01")
+        (base / "README.md").write_text("memo", encoding="utf-8")
+        app = Workspace(base, home / "state", home / "out")
+        paths = [item["path"] for item in app.handle("browse", {})["entries"]]
+        self.assertEqual(paths, ["data.csv", "data.json", "README.md", "sample.xlsx"])
+        viewed = app.handle("view", {"path": "data.csv"})
+        self.assertTrue(viewed["editable"])
+        self.assertEqual(viewed["encoding"], "cp949")
+        app.handle("save", {"path": "data.csv", "code": "지역,수량\n서울,2\n", "revision": viewed["revision"]})
+        self.assertEqual(csv.read_bytes(), "지역,수량\r\n서울,2\r\n".encode("cp949"))
+        with self.assertRaises(ValueError):
+            app.handle("save", {"path": "data.csv", "code": "stale", "revision": viewed["revision"]})
+        opened = app.handle("view", {"path": "data.json"})
+        self.assertTrue(opened["editable"])
+        app.handle("save", {"path": "data.json", "code": '{"id": "002"}\n', "revision": opened["revision"]})
+        self.assertEqual(js.read_bytes(), b"\xef\xbb\xbf" + b'{"id": "002"}\r\n')
+        with self.assertRaises(ValueError):
+            app.handle("save", {"path": "data.json", "code": "{"})
+        self.assertFalse(app.handle("view", {"path": "sample.xlsx"})["editable"])
+        with self.assertRaises(ValueError):
+            app.handle("save", {"path": "sample.xlsx", "code": "corrupt"})
+        for index in range(305):
+            (base / f"row-{index:03}.txt").touch()
+        page = app.handle("browse", {})
+        self.assertTrue(page["truncated"])
+        tail = app.handle("browse", {"offset": page["next_offset"]})
+        self.assertFalse(tail["truncated"])
+        all_paths = [item["path"] for item in page["entries"] + tail["entries"]]
+        self.assertEqual(len(all_paths), 309)
+        self.assertEqual(len(set(all_paths)), 309)
+        with self.assertRaises(ValueError):
+            app.handle("browse", {"path": "../project"})
