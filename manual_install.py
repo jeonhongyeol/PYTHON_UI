@@ -130,9 +130,13 @@ def main():
             print("\n".join(failures), file=sys.stderr)
             print(f"Windows CPU ZIP: {model.RUNTIME}", file=sys.stderr)
             return 1
-        (model.CACHE / "mode").write_text(
-            "full" if args.full else "single", encoding="ascii"
-        )
+        mode_file = model.CACHE / "mode"
+        profile = "full" if args.full else "single"
+        if args.qwen and not args.full and mode_file.is_file():
+            previous = mode_file.read_text(encoding="ascii").strip()
+            if previous in ("single", "full"):
+                profile = previous
+        mode_file.write_text(profile, encoding="ascii")
         print("Offline model installation complete.", flush=True)
     # Release the installation lock before autostart acquires its own.
     if args.start:
