@@ -17,6 +17,7 @@ from urllib.request import Request
 
 from app.offline import local_opener, require_local_url
 
+from engine.adaptive import ThreadBudget
 from engine.memory_manager import snapshot
 from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
 
@@ -147,16 +148,21 @@ def check_budget(mem, size, context, settings=DEFAULTS):
         )
 
 
+_cpu_sample = threading.local()
+
+
 def cpu_busy(threshold=65):
     try:
         import psutil
 
-        return psutil.cpu_percent(interval=0.25) >= threshold
+        _cpu_sample.value = psutil.cpu_percent(interval=0.25)
+        return _cpu_sample.value >= threshold
     except (ImportError, OSError):
         return False
 
 
 def wait_for_headroom(cancel, threshold=65):
+    _cpu_sample.value = None
     if not threshold:
         if cancel.is_set():
             raise ValueError("처리를 중지했습니다.")
@@ -184,6 +190,8 @@ class Phi:
         self.settings = DEFAULTS.copy()
         self.context = 4096
         self.threads = 1
+        self.effective_threads = 1
+        self.thread_budget = ThreadBudget()
         self.ollama = False
         self.lock = threading.Lock()
         self.gate = threading.RLock()
@@ -389,6 +397,9 @@ class Phi:
             self.used = time.monotonic()
             self.pressure_stop = False
             self.stop_reason = ""
+            self.effective_threads = self.thread_budget.choose(
+                self.current, self.context, self.settings, self.threads, mem, reserve(mem,self.settings),
+                getattr(_cpu_sample, "value", None))
             args = [
                 str(binary),
                 "-m",
@@ -402,9 +413,9 @@ class Phi:
                 "-c",
                 str(self.context),
                 "-t",
-                str(self.threads),
+                str(self.effective_threads),
                 "--threads-batch",
-                str(self.threads),
+                str(self.effective_threads),
                 "--batch-size",
                 "64" if self.current == "gemma4-12b" else "128" if low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
                 "--ubatch-size",
@@ -467,14 +478,18 @@ class Phi:
         )
 
     def ollama_run(self, system, prompt, limit=None):
-        check_budget(snapshot(), 2491874688, self.context, self.settings)
+        mem = snapshot()
+        check_budget(mem, 2491874688, self.context, self.settings)
+        self.effective_threads = self.thread_budget.choose(
+            self.current, self.context, self.settings, self.threads, mem, reserve(mem,self.settings),
+                getattr(_cpu_sample, "value", None))
         payload = {
             "model": "phi4-mini",
             "stream": False,
             "keep_alive": 0 if prompt else "10s",
             "options": {
                 "num_ctx": self.context,
-                "num_thread": self.threads,
+                "num_thread": self.effective_threads,
                 "num_gpu": 0,
                 "num_batch": 64,
                 "temperature": 0.15,
@@ -695,6 +710,9 @@ class Phi:
         else:
             response = self.request("/v1/chat/completions", payload, 900)
         timing = response.get("timings") or {}
+        if live:
+            self.thread_budget.observe(self.current,self.context,self.effective_threads,timing)
+            self.chat_metrics = {**self.chat_metrics,"effective_threads":self.effective_threads}
         self.speed = timing.get("predicted_per_second")
         if (
             self.speed is None

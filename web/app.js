@@ -1365,6 +1365,7 @@ function drawThread(forceBottom=false){
       box.append(node("small","로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
       const m=msg.metrics||{}, stats=[];
       if(Number.isFinite(m.total_seconds))stats.push("서버 전체 "+m.total_seconds.toFixed(2)+"초");
+      if(Number.isFinite(m.effective_threads))stats.push("스레드 "+m.effective_threads+"개");
       if(Number.isFinite(m.input_tokens))stats.push("입력 "+m.input_tokens+"토큰");
       if(Number.isFinite(m.generated_tokens))stats.push("생성 "+m.generated_tokens+"토큰");
       if(Number.isFinite(m.load_seconds))stats.push("모델 준비 "+m.load_seconds.toFixed(1)+"초");
@@ -2588,7 +2589,7 @@ lineNumbers(editorText());
 refresh().then(()=>loadTree(true)).catch(()=>{$("state").textContent="연결 실패";notice("Python 서버 상태를 확인하세요.");});
 
 const perfLabels={
-  threads:["추론 스레드","개"],start:["CPU 시작 보류 기준","%"],
+  threads:["추론 스레드 상한","개"],start:["CPU 시작 보류 기준","%"],
   stop:["CPU 중지 기준","%"],seconds:["고부하 지속 시간","초"],
   reserve:["최소 여유 메모리"," GiB"],limit:["앱 메모리 중지 기준"," GiB"],
   context:["컨텍스트"," 토큰"]

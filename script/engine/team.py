@@ -247,7 +247,13 @@ class Team:
             # Keep the current question last, after the code and optional older context.
             # The exact raw source value remains unchanged.
             payload = {**{k: v for k, v in payload.items() if k != "request"}, "request": payload["request"]}
-        prompt = json.dumps(payload, ensure_ascii=False)
+        if payload.get("surrounding"):
+            distinct = []
+            for item in payload["surrounding"]:
+                if item not in distinct:
+                    distinct.append(item)
+            payload = {**payload,"surrounding":distinct}
+        prompt = json.dumps(payload, ensure_ascii=False, separators=(",",":"))
         conventions = []
         style = getattr(self.runtime, "project_style", None)
         if isinstance(style, ProjectStyle) and role.startswith(("AI 채팅", "파일 부분 수정", "D 코드", "A 한국어 답변")):
@@ -260,7 +266,7 @@ class Team:
                 # A timestamp accessor alone doesn't show how this project compares days.
                 if len(self.conventions) > 1 and row["call"].split(".")[-1] in {"getmtime", "getctime", "fromtimestamp"}:
                     row = self.conventions[1]
-                candidate = json.dumps({"project_style": row["example"], **payload}, ensure_ascii=False)
+                candidate = json.dumps({"project_style": row["example"], **payload}, ensure_ascii=False, separators=(",",":"))
                 brief = compact_guidance(base_system, self.question)
                 if row["call"].startswith("코드 샘플") and base_system.startswith("한국어 코드 편집기."):
                     brief = brief.replace("전체 파일 모드에서는 연속된 완전한 행을, selection에서는 선택 영역의 정확한 일부도 허용한다. 추가는 인접 원문 행을 포함해 대체하고 삭제는 new를 빈 문자열로 한다. 변경 범위는 겹치지 않는다. 전체 재작성·불필요한 변경 금지.", "파일은 연속 온전한 행, selection은 선택 내 일부 허용. 추가는 인접 행 포함, 삭제는 new 빈 문자열. 중첩·전면 수정 금지.")
@@ -293,6 +299,7 @@ class Team:
             label += " · 요약 생략"
         if conventions and prompt.used and not any(note.startswith("학습 관례 · ") for note in self.trace):
             self.trace.append("학습 관례 · " + ", ".join(
+                f"{row['call']} (현재 원문)" if row.get("local") else
                 f"{row['call']} ({row['agencies']}개 기관, {row['files']}개 파일)" if "agencies" in row
                 else f"{row['call']} ({row['folders']}개 폴더, {row['files']}개 파일)" for row in conventions
             ))

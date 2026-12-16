@@ -305,11 +305,21 @@ class Journal:
         error = diagnosis(text)
         if not focus or not error or len(error)>300 or "상세 제외" in error:
             return ""
+        # Normalize only changing source positions. Keep keys, status codes and values.
+        def signature(message):
+            return re.sub(r"(?i)\b(line|row|column|char) [0-9]+\b", r"\1 #", message)
+
         with self.db() as db:
             row = db.execute(
                 "SELECT status, note FROM chats WHERE focus=? AND error=? AND status IN ('성공','실패') "
                 "ORDER BY stamp DESC,rowid DESC LIMIT 1", (focus,error)
             ).fetchone()
+            if not row and signature(error) != error:
+                recent = db.execute(
+                    "SELECT status,note,error FROM chats WHERE focus=? AND status IN ('성공','실패') "
+                    "AND error!='' ORDER BY stamp DESC,rowid DESC LIMIT 32", (focus,)
+                )
+                row = next((r for r in recent if signature(r["error"]) == signature(error)), None)
         if row and row["status"]=="성공" and safe(row["note"]):
             return row["note"].strip()[:160]
         return ""

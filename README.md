@@ -1,5 +1,7 @@
 # PyNote — 로컬 Windows 코드 도우미
 
+[실무용 수정 보호와 속도 설정](LOCAL_PRIORITY.md) · day()와 CSV 옵션, 기존 코드 형식, 월별 GET·POST 템플릿, CPU·메모리 자동 조절
+
 [기존 코드 우선 추천 및 즉시 조회](LOCAL_PRIORITY.md) · POST 전송 방식 보호, JSON 키·URL 파라미터 이름 조회, 성공 메모와 응답 시간 확인
 
 [운영 코드 샘플 활용법](COMMON_MODULES.md) · 함수 본문에서 반복되는 부분을 찾아 현재 변수명에 맞춘 제안을 검토합니다.

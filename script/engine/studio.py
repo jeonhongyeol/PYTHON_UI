@@ -362,6 +362,11 @@ class Studio:
             )
             if chrome_request(question):
                 system += instruction(question)
+            if path.lower().endswith((".py", ".pyw")):
+                from engine.edit_policy import formatting
+                layout = formatting(source)
+                if layout:
+                    system += f" 새 코드도 {layout} 관례 유지."
             # A truncated or invalid patch must never become an applied edit.
             # Fast edits use the actual remaining context on the first call.
             # A low artificial cap would cause an expensive full regeneration.

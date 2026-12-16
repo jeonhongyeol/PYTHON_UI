@@ -1,5 +1,7 @@
 # 업무 모듈 현황
 
+engine/edit_policy.py에서 Python 형식과 운영 규칙을 확인하고 engine/adaptive.py에서 세션 측정치로 추론 스레드 수를 조절합니다. 월별 GET·POST 예시는 engine/instant.py에서 생성합니다.
+
 engine/request_style.py에서 HTTP 예시 호환성과 수정 전후 요청 구성을 검사합니다. engine/instant.py는 JSON 키·URL 파라미터 이름을 로컬에서 추출합니다.
 
 기관별 코드 샘플 · app/body_samples.py에서 함수 내 반복 구조를 추출합니다. PY/VALID를 분리하고 기존 코드의 결과 변수와 인자 이름을 맞춥니다.

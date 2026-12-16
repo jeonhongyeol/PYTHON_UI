@@ -193,6 +193,14 @@ class ProjectStyle:
         return items
 
     def suggest(self, question, source, path):
+        from engine.edit_policy import local_csv, local_date
+        if source and not IGNORE.search(question):
+            if CALENDAR.search(question) and not ELAPSED.search(question):
+                local = local_date(source)
+                if local:
+                    return [{"call":local,"local":True,"example":local}]
+            if local_csv(question, source):
+                return []
         row = self.recipe(question, source, path)
         if row:
             return [row]
