@@ -162,6 +162,55 @@ class QuietTests(unittest.TestCase):
             normal = w.handle("ask", {"chat_mode": "ai", "question": "안녕하세요"})
             self.assertTrue(normal["record_id"])
 
+    def test_fast_chat_one_call_korean_comments_and_bounded_input(self):
+        import json
+        from engine.long_input import cost
+        from engine.studio import Studio
+        studio = Studio(self.base)
+        source = "# unrelated line\n" * 1200 + "def collect_price():\n    return 42\n"
+        with (
+            patch.object(studio.phi, "available", return_value=["phi4-mini", "lfm3-1.7b"]),
+            patch.object(studio.phi, "run", return_value="설명입니다.") as run,
+        ):
+            result = studio.chat("collect_price 함수를 설명해 주세요.", source,
+                                 style="fast", model="lfm3-1.7b")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs["model"], "lfm3-1.7b")
+            self.assertEqual(run.call_args.kwargs["limit"], 384)
+            self.assertIn("주석과 docstring은 기본적으로 한국어", run.call_args.args[0])
+            self.assertLessEqual(cost(json.loads(run.call_args.args[1])), 3200)
+            self.assertIn("def collect_price", run.call_args.args[1])
+            self.assertIn("일부를 발췌", result["text"])
+
+    def test_chat_workflow_retains_warm_model(self):
+        engine = Phi(self.base)
+        child = Mock()
+        child.poll.return_value = None
+        with engine.workflow(keep_warm=True, chat_id="test-chat"):
+            engine.child = child
+            self.assertEqual(engine.chat_id, "test-chat")
+        child.terminate.assert_not_called()
+        self.assertIs(engine.child, child)
+        self.assertEqual(engine.chat_id, "")
+        self.assertEqual(engine.idle, 120)
+        engine.close(switching=True)
+
+    def test_local_stream_collects_visible_tokens(self):
+        import io
+        engine = Phi(self.base)
+        engine.url = "http://127.0.0.1:9999"
+        engine.key = "fixture"
+        reply = io.BytesIO(
+            b'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n'
+            b'data: {"choices":[{"delta":{"content":" world"},"finish_reason":"stop"}]}\n\n'
+            b'data: [DONE]\n\n'
+        )
+        with patch.object(engine.client, "open", return_value=reply):
+            result = engine.stream_completion({"messages": []})
+        self.assertEqual(engine.chat_partial, "hello world")
+        self.assertEqual(result["choices"][0]["message"]["content"], "hello world")
+        self.assertEqual(result["choices"][0]["finish_reason"], "stop")
+
     def test_memory_margin(self):
         self.assertTrue(pressure({"available": 3 * GIB}))
         self.assertTrue(pressure({"rss": 6 * GIB}))
