@@ -29,6 +29,7 @@ from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
 from app.site_layout import prepare
 from engine.studio import Studio
+from engine.learning_domain import code_reference, domain
 from app.chrome_policy import valid_path, chrome_request, preference, example
 
 HOME = Path(__file__).resolve().parent.parent
@@ -128,6 +129,8 @@ class Workspace:
         return data["code"].replace("\r\n", "\n").replace("\r", "\n")
 
     def indexed_dependency(self, path):
+        if not code_reference(path):
+            return None
         try:
             data = self.view(path)
             if data.get("editable") and not data.get("clipped") and not data.get("note") and path.lower().endswith(".py"):
@@ -163,7 +166,7 @@ class Workspace:
                 data = self.view(path)
                 if not data.get("editable") or data.get("clipped"):
                     raise ValueError("파일 전체를 색인할 수 없습니다.")
-                if not path.lower().endswith(".py"):
+                if not path.lower().endswith(".py") or not code_reference(path):
                     return {"path": path, "code": data["code"], "revision": data["revision"], "text_only": True}
                 entry, reused = self.source_index.sync(path, self.normalized_source(data), persist=True)
                 return {"path": path, "code": data["code"], "revision": data["revision"],
@@ -172,7 +175,7 @@ class Workspace:
         updated = reused_count = skipped = invalid = failures = 0
         if path is None:
             for name in project_files(self.root, folder, {".py"}):
-                if name.replace("\\", "/").split("/")[0].casefold() == "dl":
+                if not code_reference(name):
                     skipped += 1
                     continue
                 source = self.indexed_dependency(name)
@@ -214,7 +217,7 @@ class Workspace:
         with self.lock:
             written = write_file(self.root.resolve(), str(name or ""), code, expected=revision)
             saved = editor_preview(self.root.resolve(), name)
-            indexed = str(name).lower().endswith(".py") and saved.get("editable") and not saved.get("clipped")
+            indexed = code_reference(name) and str(name).lower().endswith(".py") and saved.get("editable") and not saved.get("clipped")
             if indexed:
                 self.source_index.sync(str(name), self.normalized_source(saved), persist=True)
         return {"path": name, "bytes": written, "revision": saved["revision"],
@@ -256,7 +259,7 @@ class Workspace:
                 self.knowledge_stats = {"stage": "코드 색인"}
                 self.catalogue.scan(self.root, progress=lambda n: setattr(self, "count", n),
                                     allow_empty=True, cancelled=cancelled, **settings)
-                self.source_index.prune_deleted(lambda name: name.replace('\\', '/').split('/')[0].casefold() == 'dl')
+                self.source_index.prune_deleted(lambda name: not code_reference(name))
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
                 self.knowledge_stats = {"stage": "CHECKLIST 이미지 학습"}
@@ -466,7 +469,7 @@ class Workspace:
             indexed_bounds = None
             indexed_refs = []
             if scope == "indexed":
-                if not focus or not focus.lower().endswith(".py"):
+                if not focus or not focus.lower().endswith(".py") or not code_reference(focus):
                     raise ValueError("빠른 코드 검색은 전체 Python 파일을 열어 사용하세요.")
                 current = self.view(focus)
                 if current.get("clipped") or not current.get("editable"):
@@ -566,12 +569,12 @@ class Workspace:
                             budget-cost(related)))
                     explicit = {item["path"] for item in attached}
                     surroundings.extend(item for item in related
-                                        if item["path"] not in explicit and safe(item["code"]))
+                                        if item["path"] not in explicit and code_reference(item["path"]) and safe(item["code"]))
+            edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
             if body.get("auto_related", True) is True:
-                project_context = self.project_knowledge.context(question, focus, min(1600, self.studio.phi.context // 2))
+                project_context = self.project_knowledge.context(question, focus, min(1600, self.studio.phi.context // 2), include_guide=False)
                 if project_context and safe(project_context):
                     surroundings = [*surroundings, {"path": "DAS 프로젝트 학습 근거", "code": project_context}]
-            edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
             if scope in ("file", "selection") and edit_requested:
                 # Use the exact submitted editor buffer, including unsaved changes.
                 # Other attachments are context only, never merge targets.
