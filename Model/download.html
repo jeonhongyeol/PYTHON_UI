@@ -1,16 +1,22 @@
 <!doctype html>
 <html lang="ko">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PyNote Model 수동 다운로드</title>
-<style>body{font:16px/1.65 system-ui,sans-serif;max-width:850px;margin:36px auto;padding:0 18px;color:#172333}article{border:1px solid #cbd5e1;border-radius:8px;padding:16px;margin:12px 0}a{color:#1250a0}code{overflow-wrap:anywhere}pre{white-space:pre-wrap;background:#edf2f7;padding:12px}small{display:block}</style>
+<link rel="stylesheet" href="download.css">
 </head><body>
-<h1>PyNote Windows 수동 다운로드</h1>
+<h1>PyNote 모델 수동 다운로드 및 설치</h1>
+<p>Phi-4-mini 3.8B · Windows CPU x64 · 오프라인 설치</p>
+<h2>1. 모델 다운로드</h2>
 <p>브라우저에서 다운로드 위치를 묻도록 설정한 후 아래 파일을 현재 PYTHON_UI의 <strong>Model</strong> 폴더에 저장하세요. 파일명은 변경하지 마세요. 브라우저에서 자동 저장되는 경우 다운로드 완료 후 Model 폴더로 옮기거나 기존 Downloads 폴더에서 설치할 수 있습니다.</p>
 <p>기본 single 모드는 Phi-4-mini와 필요한 경우 CPU ZIP만 받으면 됩니다. 이미 정상 설치된 엔진은 재사용됩니다.</p>
-<article><strong>Windows CPU 실행 엔진 ZIP</strong><small><code>llama-b13358-bin-win-cpu-x64.zip</code> · 27,351,433 bytes</small><a href="https://github.com/ggml-org/llama.cpp/releases/download/b13358/llama-b13358-bin-win-cpu-x64.zip">다운로드</a></article>
-<article><strong>Phi-4-mini (기본 모델)</strong><small><code>microsoft_Phi-4-mini-instruct-Q4_K_M.gguf</code> · 2,491,874,688 bytes</small><a href="https://huggingface.co/bartowski/microsoft_Phi-4-mini-instruct-GGUF/resolve/7ff82c2aaa4dde30121698a973765f39be5288c0/microsoft_Phi-4-mini-instruct-Q4_K_M.gguf">다운로드</a></article>
-<article><strong>LFM3 (전체 모드 선택)</strong><small><code>LFM3-1.7B-Q4_K_M.gguf</code> · 1,099,627,808 bytes</small><a href="https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LFM3-1.7B-Q4_K_M.gguf">다운로드</a></article>
-<article><strong>Granite (전체 모드 선택)</strong><small><code>granite-4.2-3b-Q4_K_M.gguf</code> · 2,244,011,552 bytes</small><a href="https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/resolve/c40945d71cd90f249a56985e8155551a9188dc30/granite-4.2-3b-Q4_K_M.gguf">다운로드</a></article>
-<h2>설치 및 실행</h2><p>기존 PyNote를 종료하고 저장소 루트의 Anaconda Prompt에서 실행하세요.</p>
-<pre>python manual_install.py --start</pre>
+<article><strong>Windows CPU 실행 엔진 ZIP</strong><small><code>llama-b13358-bin-win-cpu-x64.zip</code> · 27,351,433 bytes</small><a href="https://github.com/ggml-org/llama.cpp/releases/download/b13358/llama-b13358-bin-win-cpu-x64.zip" class="download" target="_blank" rel="noopener noreferrer">직접 다운로드</a></article>
+<article><strong>Phi-4-mini 3.8B · Q4_K_M (권장 모델)</strong><small><code>microsoft_Phi-4-mini-instruct-Q4_K_M.gguf</code> · 2,491,874,688 bytes</small><a href="https://huggingface.co/bartowski/microsoft_Phi-4-mini-instruct-GGUF/resolve/7ff82c2aaa4dde30121698a973765f39be5288c0/microsoft_Phi-4-mini-instruct-Q4_K_M.gguf" class="download" target="_blank" rel="noopener noreferrer">직접 다운로드</a></article>
+<article><strong>LFM3 (전체 모드 선택)</strong><small><code>LFM3-1.7B-Q4_K_M.gguf</code> · 1,099,627,808 bytes</small><a href="https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/cd0c74c575b5c416f3011b5b4c298077f26ca8c2/LFM3-1.7B-Q4_K_M.gguf" class="download" target="_blank" rel="noopener noreferrer">직접 다운로드</a></article>
+<article><strong>Granite (전체 모드 선택)</strong><small><code>granite-4.2-3b-Q4_K_M.gguf</code> · 2,244,011,552 bytes</small><a href="https://huggingface.co/ibm-granite/granite-4.2-3b-GGUF/resolve/c40945d71cd90f249a56985e8155551a9188dc30/granite-4.2-3b-Q4_K_M.gguf" class="download" target="_blank" rel="noopener noreferrer">직접 다운로드</a></article>
+<h2>2. 다운로드 완료 후 설치</h2><p>기존 PyNote를 Ctrl+C로 종료하세요. 저장소 루트의 <code>manual_install_windows.bat</code>를 더블클릭하거나 Anaconda Prompt에서 아래 명령을 실행하세요. 기존 모델과 실행 엔진이 정상이라면 다시 받지 않아도 됩니다.</p>
+<pre>cd /d D:\das\PYTHON_UI
+python manual_install.py --start</pre>
+<p>설치만 하고 나중에 실행하려면 <code>python manual_install.py</code>를 사용하세요. 다른 폴더에 받았다면 <code>python manual_install.py --downloads "D:\Downloads" --start</code>를 실행합니다.</p>
 <p>전체 모델은 모두 다운로드 후 <code>python manual_install.py --full --start</code>를 실행하세요. 파일 크기와 SHA-256을 확인한 후 오프라인으로 설치합니다. 브라우저의 다운로드 위치를 웹페이지에서 강제할 수 없습니다. 인증서 검증은 해제하지 않으며 회사의 승인된 다운로드 정책을 따르세요.</p>
+<h2>3. 설치 후 실행</h2><pre>python autostart.py offline</pre>
+<p>설치 시 파일 크기 및 SHA-256을 확인합니다. 브라우저에서 받은 파일을 스크립트가 검증하고 설치하며, 페이지에서 임의로 프로그램을 실행하지 않습니다. 다운로드 자체에는 인터넷이 필요하지만 검증·설치는 오프라인으로 진행됩니다.</p>
 </body></html>
