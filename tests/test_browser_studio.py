@@ -41,6 +41,37 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(el("prompt").get_attribute("value"), "")
         self.assertEqual(browser.execute_script("return document.activeElement.id"), "prompt")
 
+        # Auxiliary fields are hidden until requested; resize changes only layout.
+        self.assertTrue(el("chatExtras").get_attribute("hidden"))
+        el("chatExtrasToggle").click()
+        self.assertFalse(el("chatExtras").get_attribute("hidden"))
+        self.assertTrue(el("agencyFolderBox").is_displayed())
+        browser.find_element("css selector", "#agencyFolderBox summary").click()
+        el("agencyTag").send_keys("분류 테스트")
+        el("chatExtrasToggle").click()
+        self.assertTrue(el("chatExtras").get_attribute("hidden"))
+        self.assertEqual(el("agencyTag").get_attribute("value"), "분류 테스트")
+        el("chatSettingsToggle").click()
+        self.assertTrue(el("chatInputSettings").get_attribute("hidden"))
+        from selenium.webdriver.common.keys import Keys
+        divider = el("chatResize")
+        before = el("composer").size["height"]
+        divider.send_keys(Keys.ARROW_UP)
+        self.assertGreater(el("composer").size["height"], before)
+        divider.send_keys(Keys.END)
+        large = el("composer").size["height"]
+        divider.send_keys(Keys.HOME)
+        self.assertLess(el("composer").size["height"], large)
+        self.assertTrue(browser.execute_script("""
+            const prompt=document.getElementById("prompt").getBoundingClientRect();
+            const send=document.getElementById("chatSend").getBoundingClientRect();
+            return prompt.height>=38 && send.bottom<=innerHeight+1;
+        """))
+        browser.execute_script("resetChatHeight()")
+        el("chatSettingsToggle").click()
+        self.assertFalse(el("chatInputSettings").get_attribute("hidden"))
+        el("agentNew").click()
+
         # Syntax colors are visual only: preserve the native editable text,
         # Unicode/IME and selections, and never interpret source as HTML.
         code = ('import pandas as pd\n'
@@ -221,6 +252,8 @@ class BrowserTests(unittest.TestCase):
         source.write_text("def f()\n    pass\n", encoding="utf8")
         browser.execute_script("openFile('check.py')")
         wait.until(lambda _: "def f()" in el("codeview").get_attribute("value"))
+        if el("chatExtras").get_attribute("hidden"):
+            el("chatExtrasToggle").click()
         browser.find_element("css selector", "#pyLogBox summary").click()
         log = base / "실행 결과.log"
         log.write_bytes("SyntaxError: expected ':' 한글".encode("cp949"))
@@ -252,6 +285,8 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("requests.get(url, timeout=30)", view.get_attribute("value"))
         sample=base / "screen.txt"
         sample.write_bytes('<option value="001">서울</option>'.encode("cp949"))
+        if el("chatExtras").get_attribute("hidden"):
+            el("chatExtrasToggle").click()
         browser.find_element("css selector","#samples summary").click()
         el("sampleFile").send_keys(str(sample))
         wait.until(lambda _: "screen.txt" in el("sampleState").text)
