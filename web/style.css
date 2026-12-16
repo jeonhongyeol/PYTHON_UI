@@ -370,3 +370,10 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #composerInput #prompt{flex:1 1 auto;min-height:44px;height:auto;max-height:none;resize:none;overflow:auto;padding:7px 9px}
 #composerInput #chatSend{flex:0 0 auto;padding:6px 14px}
 @media(max-height:620px){#chatpane #composer{padding:5px 6px;gap:3px}#composerInput,#chatInputSettings{gap:3px}#composerInput #prompt{min-height:38px}#chatpane #thread{min-height:48px}}
+
+/* Korean prose and long code lines wrap visually; copying keeps original source. */
+#thread .msg,#thread .chatProse,#thread .waitingPreview{min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;line-break:strict;line-height:1.7}
+#thread .chatProse{margin:0 0 8px}
+#thread .chatCode,#thread .chatCode pre,#thread pre{min-width:0;max-width:100%}
+#thread .chatCode pre,#thread pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;tab-size:4;line-height:1.6}
+#thread .chatCode pre span{white-space:inherit;overflow-wrap:inherit}
