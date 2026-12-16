@@ -101,7 +101,9 @@ class Studio:
             raise ValueError("AI 요청 ID를 확인하세요.")
         # This path only uses the owned local model or loopback Ollama.
         # Persistence checks belong to Journal, not the inference gate.
-        with self.phi.workflow(keep_warm=True, chat_id=request_id):
+        from engine.phi import low_memory_mode
+        # Low-memory users prioritize releasing RAM over warm-start latency.
+        with self.phi.workflow(keep_warm=not low_memory_mode(self.phi.settings), chat_id=request_id):
             team = Team(self.phi, question, past)
             if model and not team.manual and model not in team.models:
                 raise ValueError(f"선택한 {model} 모델이 설치되어 있지 않습니다.")
@@ -295,7 +297,9 @@ class Studio:
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
-        with self.phi.workflow(keep_warm=True, chat_id=request_id):
+        # The validated patch is self-contained. Applying or undoing it needs no
+        # running model, so release our worker before returning the proposal.
+        with self.phi.workflow(keep_warm=False, chat_id=request_id):
             team = Team(self.phi, question)
             if model and not team.manual and model not in team.models:
                 raise ValueError("선택한 모델이 설치되어 있지 않습니다.")
