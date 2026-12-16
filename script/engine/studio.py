@@ -89,12 +89,13 @@ class Studio:
         from engine.long_input import cost
         from engine.phi import InputContextError, ResponseLimitError
         from engine.team import CODE, DESIGN, LIGHT
+        from engine.model_profiles import QWEN_ID
 
         if not question.strip():
             raise ValueError("질문을 입력하세요.")
         if not self.phi.available():
             raise ValueError("로컬 AI 모델을 찾지 못했습니다. Model 폴더와 llama.cpp 설치 상태를 점검하세요.")
-        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT):
+        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN_ID):
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
@@ -104,7 +105,7 @@ class Studio:
             team = Team(self.phi, question, past)
             if model and not team.manual and model not in team.models:
                 raise ValueError(f"선택한 {model} 모델이 설치되어 있지 않습니다.")
-            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT) if m in team.models), None)
+            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, QWEN_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             team.preferred = primary
@@ -203,11 +204,12 @@ class Studio:
         from engine.file_merge import reference_parts, merge_reply
         from engine.long_input import cost
         from engine.team import CODE, DESIGN, LIGHT
+        from engine.model_profiles import QWEN_ID
         from app.chrome_policy import chrome_request, instruction
 
         if not source.strip():
             raise ValueError("수정할 파일의 원문이 없습니다.")
-        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT):
+        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN_ID):
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
@@ -215,7 +217,7 @@ class Studio:
             team = Team(self.phi, question)
             if model and not team.manual and model not in team.models:
                 raise ValueError("선택한 모델이 설치되어 있지 않습니다.")
-            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT) if m in team.models), None)
+            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, QWEN_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             budget = min({"fast": 3600, "normal": 6000, "detail": 12000}[style],
@@ -528,9 +530,7 @@ class Studio:
                 "light": "lfm3-1.7b",
             }
         if action == "engine-download":
-            return {
-                "results": self.hub.download(body.get("id"), body.get("all") is True)
-            }
+            raise ValueError("PyNote 작업 중에는 외부 다운로드가 차단됩니다. 상단 모델 다운로드 메뉴에서 수동으로 받으세요.")
         if action == "engine-download-cancel":
             return self.hub.cancel(str(body.get("id") or ""))
         if action == "engine-model-delete":
