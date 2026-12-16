@@ -797,6 +797,55 @@ function recentConversation(){
     .slice(-8).map(msg=>({role:msg.role==="user"?"user":"assistant",
       content:(msg.text+(msg.example?"\n"+msg.example:"")).slice(0,2500)}));
 }
+let chatWait=null;
+function beginChatWait(label, canStop=true){
+  const bubble=node("div","","bubble bot chatWaiting");
+  bubble.id="chatWaiting";
+  const dots=node("span","","waitingDots");
+  dots.setAttribute("aria-hidden","true");
+  dots.append(node("i",""),node("i",""),node("i",""));
+  const title=node("span",label,"waitingTitle");
+  title.setAttribute("role","status");
+  const elapsed=node("small","경과 0초","waitingElapsed");
+  bubble.append(dots,title,elapsed);
+  const task={bubble,title,elapsed,start:performance.now(),polling:false,stopping:false,timer:null};
+  chatWait=task;
+  $("teamProgress").hidden=false;
+  $("teamStage").textContent=label;
+  $("teamStop").hidden=!canStop;
+  $("teamStop").disabled=false;
+  $("chatSend").disabled=true;
+  $("chatSend").textContent="응답 대기 중…";
+  $("thread").setAttribute("aria-busy","true");
+  task.timer=setInterval(async()=>{
+    if(chatWait!==task)return;
+    task.elapsed.textContent="경과 "+Math.floor((performance.now()-task.start)/1000)+"초";
+    if(task.polling||task.stopping)return;
+    task.polling=true;
+    try{
+      const state=await api("engine-phi-status");
+      if(chatWait===task&&!task.stopping){
+        $("teamStage").textContent=state.stage||label;
+      }
+    }catch{ /* The request itself handles errors. */ }
+    finally{task.polling=false;}
+  },1000);
+  drawThread(true);
+  return task;
+}
+function finishChatWait(task){
+  if(chatWait!==task)return;
+  clearInterval(task.timer);
+  chatWait=null;
+  task.bubble.remove();
+  $("thread").removeAttribute("aria-busy");
+  $("teamProgress").hidden=true;
+  $("teamStage").textContent="";
+  $("teamStop").hidden=false;
+  $("teamStop").disabled=false;
+  $("chatSend").disabled=false;
+  $("chatSend").textContent="보내기";
+}
 function drawThread(forceBottom=false){
   const thread=$("thread");
   const oldTop=thread.scrollTop;
@@ -847,6 +896,7 @@ function drawThread(forceBottom=false){
     }
     return box;
   }));
+  if(chatWait)thread.append(chatWait.bubble);
   thread.scrollTop=follow?thread.scrollHeight:oldTop;
 }
 async function openFile(path, force){
@@ -1317,7 +1367,7 @@ $("sampleClear").onclick=clearSample;
 $("speedTest").onclick=async()=>{
   const id=$("manualModel").value;
   if(!id)return notice("등록한 Gemma 4를 먼저 선택하세요.");
-  if(!$("teamProgress").hidden)return notice("진행 중인 작업을 먼저 종료하세요.");
+  if(!$("teamProgress").hidden||inlineBusy)return notice("진행 중인 작업을 먼저 종료하세요.");
   $("speedTest").disabled=true;
   $("teamProgress").hidden=false;
   $("teamStage").textContent="Gemma 속도 검사 중";
@@ -1338,8 +1388,25 @@ $("prompt").addEventListener("drop",event=>{
   addMention(path);
 });
 $("teamStop").onclick=async()=>{
-  $("teamStage").textContent="중지 요청 중";
-  await api("engine-phi",{stop:true});
+  const task=chatWait;
+  if(task){
+    if(task.stopping)return;
+    task.stopping=true;
+    task.title.textContent="중지 요청 중…";
+    $("teamStop").disabled=true;
+  }
+  $("teamStage").textContent="중지 요청 중…";
+  try{
+    await api("engine-phi",{stop:true});
+    if(task&&chatWait===task)$("teamStage").textContent="중지 처리 대기 중…";
+  }catch(error){
+    if(task&&chatWait===task){
+      task.stopping=false;
+      task.title.textContent="AI 응답 대기 중…";
+      $("teamStop").disabled=false;
+    }
+    notice(error.message);
+  }
 };
 let inlineBusy=false;
 function newAgentChat(){
@@ -1418,14 +1485,7 @@ $("composer").onsubmit=async e=>{
     }
   }
   let data;
-  $("teamProgress").hidden=false;
-  $("teamStage").textContent="요청 확인 중";
-  const progress=setInterval(async()=>{
-    try{
-      const state=await api("engine-phi-status");
-      $("teamStage").textContent=state.stage||"처리 중";
-    }catch{ /* the original request reports server errors */ }
-  },1500);
+  const waiting=beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…");
   try{
     data=await api("ask", payload);
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
@@ -1434,7 +1494,7 @@ $("composer").onsubmit=async e=>{
     if(data.journal_status&&mode!=="ai")data.text=(data.text||"")+"\n"+data.journal_status;
   }
   catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:error.message};}
-  finally{clearInterval(progress);$("teamProgress").hidden=true;}
+  finally{finishChatWait(waiting);}
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
@@ -1463,14 +1523,14 @@ $("inlineEdit").onsubmit=async event=>{
   $("inlineEdit").hidden=true;
   const picked=selectedLines();
   agentMessages.push({role:"user", text:(picked?`${picked.start}–${picked.end}행 `:"")+question});
-  drawThread();
+  const waiting=beginChatWait("코드 수정안 생성 중…",false);
   try{
   const data=await api("ask",{...journalTags(),question, mentions:[openPath], focus:openPath, code:fileClipped?"":editorText()});
   agentMessages.push({role:"bot", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||openPath, applied:false});
   if(data.diff){ $("editdiff").replaceChildren(diffNode(data.diff)); $("editdiff").hidden=false; }
   drawThread();
   }catch(error){notice(error.message);}
-  finally{inlineBusy=false;}
+  finally{finishChatWait(waiting);inlineBusy=false;}
 };
 $("inlineClose").onclick=()=>{$("inlineEdit").hidden=true;};
 window.addEventListener("keydown",event=>{
