@@ -1506,7 +1506,7 @@ function focusChat(){
   pendingSelection=selectedLines(ai);
   if(ai){
     if(!openPath||!fileEditable){pendingSelection=null;$("sourceScope").value="none";}
-    else $("sourceScope").value=pendingSelection?"selection":"file";
+    else $("sourceScope").value=pendingSelection?"selection":/\.py$/i.test(openPath)?"indexed":"file";
   }else if(openPath)addMention(openPath);
   drawMentions();
   $("prompt").focus();
@@ -2094,7 +2094,7 @@ $("composer").onsubmit=async e=>{
   // Explicit references only. Merely opening an editor never attaches the file.
   if(mode==="ai"&&scope==="none"&&canRead&&!files.length&&
       /이\s*(코드|파일|함수)|현재\s*(코드|파일)|열린\s*(코드|파일)/.test(question)){
-    scope="file";
+    scope=pythonFocus?"indexed":"file";
   }
   if(mode==="ai"&&scope==="selection"&&!consoleText){
     const picked=selectedLines(true)|| (selection&&selection.path===openPath&&editorText().slice(selection.from,selection.to)===selection.text?selection:null);
@@ -2104,11 +2104,13 @@ $("composer").onsubmit=async e=>{
     files=files.filter(path=>path!==openPath);
   }
   if(mode==="ai"&&scope==="file"&&!canRead&&!consoleText)return notice("먼저 전체 텍스트 파일을 열어 주세요.");
+  if(mode==="ai"&&scope==="indexed"&&!pythonFocus)return notice("빠른 코드 검색은 전체 Python 파일을 열어 주세요.");
   if(!question.trim()&&!files.length&&!consoleText&&!(mode==="ai"&&scope!=="none"))
     return notice("작성하거나 수정할 내용을 입력하세요.");
   const chosen=mode==="ai"&&scope==="selection"?pendingSelection:selection;
   const range=chosen?chosen.path+" "+chosen.start+"–"+chosen.end+"행 ":"";
-  const scopeName=mode==="ai"&&scope==="file"?"["+openPath+" 전체] ":range;
+  const cursorLine=editorText().slice(0,$("codeview").selectionStart).split("\n").length;
+  const scopeName=mode==="ai"&&scope==="indexed"?"["+openPath+" 빠른 검색 · 커서 "+cursorLine+"행] ":mode==="ai"&&scope==="file"?"["+openPath+" 전체] ":range;
   const shown=(sampleName?"["+sampleName+"] ":"")+scopeName+(files.map(path=>"@"+path).join(" ")+" "+question).trim();
   const payload={...journalTags(),journal_id:journalId, chat_mode:mode, auto_roles:$("autoRoles").checked,draft:agentDraft,
     question:question.trim()||(scope==="selection"?"선택한 코드를 설명해 주세요.":"이 파일을 설명해 주세요."), mentions:files, focus:mode==="ai"?"":pythonFocus};
@@ -2124,6 +2126,10 @@ $("composer").onsubmit=async e=>{
       payload.code=chosen.text;
       payload.selection={start:chosen.start,end:chosen.end,from:chosen.from,to:chosen.to};
       payload.editor_base=editorText();
+    }else if(scope==="indexed"&&pythonFocus){
+      payload.focus=pythonFocus;
+      payload.code=editorText(); // local server only; the AI receives retrieved source ranges
+      payload.cursor_line=cursorLine;
     }else if(scope==="file"&&canRead){
       payload.focus=openPath;
       payload.code=editorText();
