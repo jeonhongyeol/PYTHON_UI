@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 from app.offline import NoRedirect, loopback, network_guard, require_local_url
-from engine.model_profiles import defaults, optional, QWEN_ID
+from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID
 from engine.phi import Phi
 from engine.studio import Studio
 
@@ -39,7 +39,7 @@ class OfflineQwenTests(unittest.TestCase):
 
     def test_qwen_is_optional_pinned_and_selectable(self):
         self.assertNotIn(QWEN_ID, [row["id"] for row in defaults()])
-        row, = optional()
+        row = next(row for row in optional() if row["id"] == QWEN_ID)
         self.assertEqual(row["id"], QWEN_ID)
         self.assertEqual(row["bytes"], 4683074336)
         self.assertEqual(row["sha256"], "1664fccab734674a50763490a8c6931b70e3f2f8ec10031b54806d30e5f956b6")
@@ -59,6 +59,23 @@ class OfflineQwenTests(unittest.TestCase):
             self.assertEqual(result["model"], "phi4-mini")
         with self.assertRaisesRegex(ValueError, "수동"):
             studio.dispatch("engine-download", {"id": QWEN_ID})
+
+    def test_granite8b_optional_and_selectable(self):
+        from engine.studio import Studio
+        row = next(row for row in optional() if row["id"] == GRANITE_8B_ID)
+        self.assertNotIn(GRANITE_8B_ID, [row["id"] for row in defaults()])
+        self.assertEqual(row["bytes"], 5347917952)
+        self.assertEqual(row["sha256"], "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311")
+        self.assertTrue(row["official"])
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        studio = Studio(base)
+        with (
+            patch.object(studio.phi, "available", return_value=["phi4-mini", GRANITE_8B_ID]),
+            patch.object(studio.phi, "run", return_value="로컬 답변입니다.") as run,
+        ):
+            result = studio.chat("코드를 설명해 주세요.", model=GRANITE_8B_ID)
+            self.assertEqual(result["model"], GRANITE_8B_ID)
+            self.assertEqual(run.call_args.kwargs["model"], GRANITE_8B_ID)
 
     def test_qwen_no_ollama_fallback(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
