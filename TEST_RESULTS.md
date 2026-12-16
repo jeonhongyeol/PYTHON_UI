@@ -1,5 +1,13 @@
 # 검증 결과
 
+## cdfc406 기반 통합 검토
+
+Linux Python 3.13.5, Chrome 및 HTTP fixture 포함. 최초 289건에서 실패·오류 4건을 확인했다. 모델 프로필 수와 CPU 감시 주기 변경을 검사에 반영하고 의존성 없는 CLI 색인을 복구했다. 이후 발견한 수집기간·프로젝트 구조 응답 우선순위 회귀와 Chrome 세션 데이터 용량 오집계를 수정했다. 전체 295건 중 294건 통과, Python 3.14 전용 1건 제외. JavaScript 구문 검사 통과.
+
+이후 한국어 언어 파일이 빠진 Tesseract가 성공 코드를 반환하는 문제를 별도 수정했다. 추가한 회귀 검사를 포함해 test_learning_workflow 5건 통과. 실제 Tesseract에서 영문 데이터만 있을 때 캐시 저장을 거부하고, 임시 kor+eng 데이터로 합성 이미지의 “입수 기간 2026 DATA”를 읽고 두 번째 호출에서 캐시를 재사용했다. 사용자 PC의 실제 문서와 화면은 시험하지 않았다.
+
+Gemma 4 12B는 합성 GGUF 헤더와 모의 모델을 사용해 잘못된 크기 표기 거부, 1회 선택과 설정 복원, 속도 검사 요청 및 메모리 보류를 검사했다. Windows에서 실제 12B 모델 로드, 속도, 메모리 사용량 검증은 남아 있다.
+
 ## 학습 코드 검색 성능
 
 Linux Python 3.13.5에서 test_project, test_project_sync, test_project_style, test_quiet, test_assistant 총 44건 통과. 기존 DB에 색인을 추가해 재학습 없이 함수 예시를 읽는 경우도 포함한다.

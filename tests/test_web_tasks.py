@@ -92,10 +92,27 @@ class ChatTasks(unittest.TestCase):
                 self.assertIn(part, self.ask(q)["example"])
         self.assertNotIn("example", self.ask("UPDATE users SET name = 'a'"))
 
+    def test_gemma_12b_profile(self):
+        file = self.base / "model.gguf"
+        models = self.app.studio.models
+        for name in ("Gemma 4 E4B", "Gemma 4 31B", "unknown"):
+            gguf(file, "gemma4", name)
+            with self.assertRaises(ValueError):
+                models.register("gemma4-12b", file)
+        gguf(file, "gemma4", "Gemma 4 12B IT")
+        with self.assertRaises(ValueError):
+            models.register("gemma4-e4b", file)
+        models.register("gemma4-12b", file)
+        self.phi.threads = 4
+        with self.phi.manual(models.gemma("gemma4-12b")):
+            self.assertEqual(self.phi.available(), ["gemma4-12b"])
+            self.assertEqual((self.phi.threads, self.phi.context), (1, 2048))
+        self.assertEqual(self.phi.threads, 4)
+
     def test_manual_only(self):
-        for model in ("gemma4-e2b", "gemma4-e4b"):
+        for model in ("gemma4-e2b", "gemma4-e4b", "gemma4-12b"):
             file = self.base / (model + ".gguf")
-            gguf(file, "gemma4")
+            gguf(file, "gemma4", model)
             self.app.studio.models.register(model, file)
             self.assertNotIn(model, self.phi.available())
             with patch.object(

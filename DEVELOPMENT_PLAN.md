@@ -1,5 +1,12 @@
 # 요구사항과 구현 비교
 
+## 다음 검증 순서
+
+1. Windows 11 Anaconda 3.13.5에서 대표 PY/VALID 프로젝트와 GUIDE 문서를 준비한다. 파일 변경과 삭제를 각각 수행하고 다음 자동 검사 후 답변의 경로와 행 번호를 대조한다. 코드 질문에는 GUIDE의 문구가 들어가지 않는지 확인한다.
+2. 실제 CHECKLIST 이미지에서 한국어·영어 OCR 결과를 원본과 비교한다. 미설치, 실패, 이미지 변경 후 재학습 상태를 확인한다.
+3. 16GB PC에서 12B Q3_K_M과 Q4_K_M을 하나씩 시험한다. 생성 속도, 최대 RSS, 시스템 메모리 여유, 입력 지연과 종료 후 설정 복구를 기록한다.
+4. 후속 개선 후보는 질문 시 반복되는 파일 검사 축소와 OCR 캐시의 삭제 파일 정리다. FAQ 자동 생성, DL 학습과 화면 의미 해석은 별도 범위로 남긴다.
+
 Cursor 소스 cc51475의 109개 파일을 기준으로 PROGRESS, DEVLOG, VALIDATION, REAL_USE, README, CursorKit의 SPEC과 START 및 modules.csv를 검토했다. 압축본에는 DEVELOPMENT_PLAN, MODULE_STATUS, TEST_RESULTS 파일이 없어 이번에 신설했다. 기존 문서의 단계 제한은 이전 버전 기록이다.
 
 |요구사항|기존 상태|이번 구현과 남은 확인|

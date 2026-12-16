@@ -25,8 +25,8 @@ class GuideHTML(HTMLParser):
         if not self.hidden:
             attrs = dict(attrs)
             if tag == "img":
-                self.images.append(attrs.get("src", ""))
-            if tag == "a" and attrs.get("href", "").startswith(("http://", "https://")):
+                self.images.append(attrs.get("src") or "")
+            if tag == "a" and (attrs.get("href") or "").startswith(("http://", "https://")):
                 self.parts.extend([" ", attrs["href"], " "])
             if tag in {"p", "div", "tr", "li", "br", "h1", "h2", "h3", "section", "dt", "dd"}:
                 self.parts.append("\n")
@@ -65,7 +65,14 @@ class ProjectGuide:
         if not self.base.is_dir():
             return []
         try:
-            return [p.name for p in self.base.iterdir() if p.is_dir() and not p.name.startswith(".") and safe_path(self.base, p.name)]
+            names = []
+            for p in self.base.iterdir():
+                try:
+                    if not p.name.startswith(".") and safe_path(self.base, p.name).is_dir():
+                        names.append(p.name)
+                except (OSError, ValueError):
+                    continue
+            return names
         except (OSError, ValueError):
             return []
 
@@ -166,7 +173,10 @@ class ProjectGuide:
                     snippet = "\n".join(lines[max(0,i-1):i+3])[:900]
                     candidates.append((score, relative, snippet))
             for ref in refs:
-                u = urlsplit(ref)
+                try:
+                    u = urlsplit(ref)
+                except ValueError:
+                    continue
                 if u.scheme or u.netloc or not u.path:
                     continue
                 try:

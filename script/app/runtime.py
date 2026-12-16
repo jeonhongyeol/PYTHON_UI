@@ -16,12 +16,16 @@ def _size_mb(path):
         return 0
     if path.is_file():
         return path.stat().st_size
-    for item in path.rglob("*"):
-        if item.is_file() and ".pynote-tmp" not in item.name:
-            try:
-                total += item.stat().st_size
-            except OSError:
-                continue
+    for current, dirs, files in os.walk(path):
+        # das_common stores browser session data outside the program payload.
+        if path.name == "script" and Path(current) == path:
+            dirs[:] = [d for d in dirs if d.casefold() != "profile"]
+        for name in files:
+            if ".pynote-tmp" not in name:
+                try:
+                    total += (Path(current) / name).stat().st_size
+                except OSError:
+                    continue
     return total
 
 

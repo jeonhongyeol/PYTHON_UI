@@ -1,6 +1,7 @@
 """Serve exactly one local test document when the test browser cannot open files."""
 
 import os
+import tempfile
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -10,6 +11,13 @@ from unittest.mock import patch
 
 @contextmanager
 def fixture_url(path):
+    with tempfile.TemporaryDirectory() as profile, patch.dict(os.environ, {"DAS_CHROME_PROFILE_ROOT": profile}):
+        with _fixture_url(path):
+            yield
+
+
+@contextmanager
+def _fixture_url(path):
     if os.getenv("TEST_HTTP_FIXTURE") != "1":
         yield
         return

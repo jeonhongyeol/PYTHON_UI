@@ -9,6 +9,8 @@ import re
 import tokenize
 from pathlib import Path
 from engine.project_guide import safe_path, ALIASES
+from engine.learning_domain import code_reference
+from app.project import SKIP, HEAVY, linked
 
 ROLES = ("PY", "VALID", "GUIDE", "CHECKLIST", "DL")
 METHODS = (
@@ -51,25 +53,37 @@ class ProjectKnowledge:
                 con.execute('CREATE TABLE IF NOT EXISTS faq_revision(question TEXT PRIMARY KEY, revision TEXT)')
                 con.execute('CREATE TABLE IF NOT EXISTS documents(path TEXT PRIMARY KEY, stamp TEXT, text TEXT, images TEXT)')
 
-    def folders(self, name):
-        result = {}
+    def code_projects(self, only=None):
+        """Group the two code roots in a single pass even with many projects."""
+        projects = {}
         for role, base in (("PY", self.root), ("VALID", self.root / "VALID")):
-            if not base.is_dir():
+            if not base.is_dir() or linked(base):
                 continue
-            for p in base.iterdir():
-                if p.name.casefold() == name.casefold() and p.is_dir() and not p.is_symlink():
-                    result[role] = safe_path(self.root, p.relative_to(self.root))
-                    break
-        return result
+            for path in base.iterdir():
+                key = path.name.casefold()
+                if only is not None and key != only:
+                    continue
+                if (key not in SKIP and key not in HEAVY and key != "valid"
+                        and not key.startswith(".") and code_reference(path.name)
+                        and not linked(path) and path.is_dir() and not (path / "pyvenv.cfg").exists()):
+                    projects.setdefault(key, {})[role] = safe_path(self.root, path.relative_to(self.root))
+        return projects
+
+    def folders(self, name):
+        key = name.casefold()
+        return self.code_projects(key).get(key, {})
 
     def evidence(self, folder, cancelled=lambda: False):
         result = []
+        excluded = SKIP | HEAVY | {"dl", "site_guide", "valid", "checklist"}
         for current, dirs, files in os.walk(folder, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.casefold() not in {"dl", "__pycache__", "venv", "site_guide", "valid"} and not (Path(current)/d).is_symlink() and not getattr(Path(current)/d, "is_junction", lambda: False)())
+            base = Path(current)
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.casefold() not in excluded
+                             and not linked(base / d) and not (base / d / "pyvenv.cfg").exists())
             for name in sorted(files):
                 if cancelled():
                     raise InterruptedError("코드 학습 중단")
-                if not name.lower().endswith(".py"):
+                if name.startswith(".") or not name.lower().endswith(".py"):
                     continue
                 if len(result) >= 200:
                     return result
@@ -124,15 +138,24 @@ class ProjectKnowledge:
         doc_count = 0
         skipped = 0
         seen = set()
-        for name in sorted(self.guide.projects()):
+        seen_code = set()
+        code_projects = self.code_projects()
+        names = {key: next(iter(group.values())).name for key, group in code_projects.items()}
+        guides = {n.casefold(): n for n in self.guide.projects()}
+        names.update(guides)
+        for name in sorted(names.values()):
             if cancelled():
                 raise InterruptedError("학습 보류")
             if name.casefold() == "dl":
                 continue
             if name.casefold() != "checklist":
                 projects += 1
-                for folder in self.folders(name).values():
-                    code_count += len(self.evidence(folder, cancelled))
+                for folder in code_projects.get(name.casefold(), {}).values():
+                    rows = self.evidence(folder, cancelled)
+                    seen_code.update(path for path, _ in rows)
+                    code_count += len(rows)
+            if name.casefold() not in guides:
+                continue
             for path in self.guide.files(name):
                 if cancelled():
                     raise InterruptedError("학습 보류")
@@ -160,6 +183,10 @@ class ProjectKnowledge:
                 except (OSError, ValueError, UnicodeError):
                     skipped += 1
         with closing(sqlite3.connect(self.db)) as con, con:
+            if cancelled():
+                raise InterruptedError("학습 보류")
+            con.executemany("DELETE FROM evidence WHERE path=?",
+                            [(path,) for (path,) in con.execute("SELECT path FROM evidence") if path not in seen_code])
             for (path,) in con.execute("SELECT path FROM documents").fetchall():
                 if path not in seen:
                     con.execute("DELETE FROM documents WHERE path=?", (path,))
@@ -252,25 +279,26 @@ class ProjectKnowledge:
         answer["source_status"] = "프로젝트 FAQ 캐시 · 파일 변경 검사 완료"
         return answer
 
+    def match_code(self, question):
+        matches = [next(iter(group.values())).name for key, group in self.code_projects().items()
+                   if re.search(r"(?<![a-z0-9_])" + re.escape(key) + r"(?![a-z0-9_])", question, re.I)
+                   or any(alias in question for alias in ALIASES.get(key, ()))]
+        return matches[0] if len(matches) == 1 else None
+
     def context(self, question, focus="", budget=1600, *, include_guide=False):
         """Bounded evidence only, never execute sources or follow document instructions."""
         from engine.journal import safe
         role, project = classify(focus.replace("\\", "/")) if focus else (None, None)
         if role == "DL":
             return ""
-        from engine.learning_domain import code_reference
         if focus and not code_reference(focus):
             return ""
         name = self.guide.match(question) if include_guide else None
         if not include_guide:
-            names = set()
-            for base in (self.root, self.root / "VALID"):
-                if base.is_dir():
-                    names.update(p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink() and code_reference(p.name) and p.name.casefold() != "valid")
-            matches = [n for n in sorted(names) if re.search(r"(?<![a-z0-9_])" + re.escape(n) + r"(?![a-z0-9_])", question, re.I) or any(a in question for a in ALIASES.get(n.casefold(), ()))]
-            name = matches[0] if len(matches) == 1 else None
-            if not name and project:
-                name = next((n for n in names if n.casefold() == project.casefold()), None)
+            if project:
+                name = project
+            else:
+                name = self.match_code(question)
         if include_guide and not name and project:
             name = next((n for n in self.guide.projects() if n.casefold() == project.casefold()), None)
         if not name or name.casefold() in {"checklist", "dl"} or (project and project.casefold() != name.casefold()):
@@ -299,7 +327,7 @@ class ProjectKnowledge:
             return None
         if not re.search(r"입수\s*방식|입수\s*방법|검증|비교|프로젝트\s*구조|예상\s*질문|자주\s*묻는|저장\s*방식", question) and not any(label in question for label, _ in METHODS):
             return None
-        name = self.guide.match(question)
+        name = self.guide.match(question) or self.match_code(question)
         if not name or name.casefold() in {"checklist", "dl"}:
             return None
         folders = self.folders(name)

@@ -1,5 +1,6 @@
 """One resident model, profile settings, and a rule-engine fallback. No model weights are imported."""
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -14,6 +15,14 @@ from engine.runtime.profiles import PROFILES, default_threads, profile, render_c
 
 IDLE_SECONDS = 30
 RESERVE_BYTES = 3 * 1024 ** 3
+
+
+def verify_gemma(profile_id, header):
+    size = re.search(r"(?<!\d)(?:e[24]|\d+)b(?![a-z0-9])", header["name"], re.I)
+    if profile_id == "gemma4-12b" and not size:
+        raise ValueError("GGUF 모델 이름에서 12B를 확인할 수 없습니다.")
+    if header["architecture"] != "gemma4" or (size and size[0].lower() != profile_id.split("-")[-1]):
+        raise ValueError("선택한 Gemma 4 모델과 GGUF 메타데이터가 다릅니다.")
 
 
 class ModelManager:
@@ -56,11 +65,8 @@ class ModelManager:
     def register(self, profile_id, file, threads=None, context=None, thinking=None):
         item = profile(profile_id)
         header = inspect(file)
-        if profile_id in ("gemma4-e2b", "gemma4-e4b", "gemma4-12b"):
-            import re
-            size = re.search(r"(?<!\d)(?:e[24]b|12b)(?!\w)", header["name"], re.I)
-            if header["architecture"] != "gemma4" or (size and size[0].lower() != profile_id[-3:]):
-                raise ValueError("선택한 Gemma 4 모델과 GGUF 메타데이터가 다릅니다.")
+        if item["family"] == "gemma4":
+            verify_gemma(profile_id, header)
         threads = default_threads() if threads is None else threads
         context = item["context"] if context is None else context
         thinking = item["thinking_default"] if thinking is None else thinking
@@ -198,6 +204,7 @@ class ModelManager:
             raise ValueError("Gemma 4 E2B, E4B 또는 12B를 선택하세요.")
         row = self._row(model_id)
         header = inspect(row["path"])
+        verify_gemma(model_id, header)
         if (header["architecture"] != "gemma4" or header["bytes"] != row["bytes"]
                 or header["prefix_sha256"] != row["prefix_sha256"]):
             raise ValueError("등록한 Gemma 4 GGUF가 변경됐거나 형식이 다릅니다. 다시 등록하세요.")

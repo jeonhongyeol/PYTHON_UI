@@ -29,7 +29,7 @@ from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
 from app.site_layout import prepare
 from engine.studio import Studio
-from engine.learning_domain import code_reference, domain
+from engine.learning_domain import code_reference
 from app.chrome_policy import valid_path, chrome_request, preference, example
 
 HOME = Path(__file__).resolve().parent.parent
@@ -93,6 +93,9 @@ class Workspace:
         self.count = 0
         self.stats = self.catalogue.stats()
         self.knowledge_stats = {}
+        self.learning_paused = self.project_knowledge.db.parent / "learning-paused"
+        if self.learning_paused.exists():
+            self.knowledge_stats = {"auto": "자동 학습 중지 · 학습하기로 재개"}
         self.learning_stop = threading.Event()
         self.learning_thread = None
 
@@ -231,10 +234,14 @@ class Workspace:
         before = preview["code"]
         return {"path": str(name or ""), "diff": unified(before, restore_endings(before, code or "")) or "변경점이 없습니다."}
 
-    def start(self, settings, background=True):
+    def start(self, settings, background=True, *, automatic=False, scan_only=False):
         with self.lock:
             if self.busy:
                 raise ValueError("이미 학습 중입니다.")
+            if automatic and self.learning_paused.exists():
+                return
+            if not automatic:
+                self.learning_paused.unlink(missing_ok=True)
             self.busy, self.count, self.error = True, 0, ""
 
         def run():
@@ -251,7 +258,10 @@ class Workspace:
                 try:
                     import psutil
                     return psutil.virtual_memory().available <= 512 * 1024**2
-                except (ImportError, OSError):
+                except ImportError:
+                    # Explicit, dependency-free --scan-only still supports the code index.
+                    return not scan_only
+                except OSError:
                     return True
             try:
                 if not self.root.is_dir() or self.root.resolve() != self.root:
@@ -259,7 +269,9 @@ class Workspace:
                 self.knowledge_stats = {"stage": "코드 색인"}
                 self.catalogue.scan(self.root, progress=lambda n: setattr(self, "count", n),
                                     allow_empty=True, cancelled=cancelled, **settings)
-                self.source_index.prune_deleted(lambda name: not code_reference(name))
+                self.source_index.prune_deleted(
+                    lambda name: not code_reference(name) or not (self.root / name).is_file()
+                )
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
                 self.knowledge_stats = {"stage": "CHECKLIST 이미지 학습"}
@@ -311,8 +323,18 @@ class Workspace:
         body = dict(body)
         body.pop("_past", None)
         body.pop("_skip_journal", None)
-        if action == "ask" and not self.busy and not body.get("console") and not body.get("sample") and not body.get("manual_model") and not body.get("merge_request") and body.get("code_intent") != "edit" and not body.get("mentions"):
-            guide_answer = self.project_knowledge.answer(str(body.get("question") or ""))
+        # Guide lookups must never consume an editor request or its selection.
+        if (action == "ask" and not self.busy and body.get("source_scope") in (None, "", "none")
+                and body.get("code_intent") != "edit"
+                and not any(body.get(k) for k in ("focus", "code", "selection", "editor_base", "console",
+                                                 "sample", "manual_model", "merge_request", "mentions", "journal_id"))):
+            query = str(body.get("question") or "")
+            if body.get("chat_mode") != "ai" and re.search(r"기간|시작일|종료일|(?:프로젝트|폴더)\s*구조", query):
+                stats = self.catalogue.stats()
+                answer = answer_period(stats, query) or explain_projects(stats, query)
+                if answer:
+                    return {"text": answer, "focus": None, "hits": []}
+            guide_answer = self.project_knowledge.answer(query)
             if guide_answer is None:
                 guide_answer = self.project_guide.answer(str(body.get("question") or ""))
             if guide_answer is not None:
@@ -421,12 +443,14 @@ class Workspace:
             with self.lock:
                 if self.busy:
                     raise ValueError("학습이 끝난 후 삭제하세요.")
+                self.learning_paused.touch()
                 self.catalogue.forget()
                 self.source_index.clear()
                 self.project_knowledge.clear()
                 self.project_guide.ocr.clear()
                 (self.project_knowledge.db.parent / "auto-learning.json").unlink(missing_ok=True)
-                self.knowledge_stats = {}
+                self.knowledge_stats = {"auto": "자동 학습 중지 · 학습하기로 재개"}
+                self.studio.phi.project_style.cache.clear()
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
                 self.error = ""
@@ -935,7 +959,7 @@ def main():
         parser.error(str(exc))
     if args.scan or args.scan_only:
         workspace.start(options(dict(include_json=args.include_json, include_csv=args.include_csv,
-                                     max_bytes=args.max_kb * 1000)), background=not args.scan_only)
+                                     max_bytes=args.max_kb * 1000)), background=not args.scan_only, scan_only=args.scan_only)
     if args.scan_only:
         if workspace.error:
             parser.error(workspace.error)

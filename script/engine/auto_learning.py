@@ -15,7 +15,7 @@ def fingerprint(root, settings=None):
     if not root.is_dir() or root.resolve() != root:
         raise OSError("학습 루트 연결 확인 필요")
     settings = settings or {}
-    digest = hashlib.sha256(("source-learning-v2:" + json.dumps(settings, sort_keys=True)).encode())
+    digest = hashlib.sha256(("source-learning-v3:" + json.dumps(settings, sort_keys=True)).encode())
     source_suffixes = {".py"}
     if settings.get("include_json"):
         source_suffixes.add(".json")
@@ -27,7 +27,7 @@ def fingerprint(root, settings=None):
     for current, dirs, files in os.walk(root, onerror=fail, followlinks=False):
         base = Path(current)
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.casefold() not in SKIP
-                         and d.casefold() not in HEAVY and d.casefold() not in {"dl", "python_ai", "python_ui"}
+                         and d.casefold() not in HEAVY and not (base == root and d.casefold() in {"dl", "checklist", "python_ai", "python_ui"})
                          and not linked(base/d) and not (base/d/"pyvenv.cfg").is_file())
         for filename in sorted(files):
             path = base/filename
@@ -35,6 +35,8 @@ def fingerprint(root, settings=None):
                 continue
             relative = path.relative_to(root)
             guide = len(relative.parts) >= 3 and tuple(p.casefold() for p in relative.parts[:2]) == ("site_guide", "web")
+            if relative.parts[0].casefold() == "site_guide" and not guide:
+                continue
             if path.suffix.lower() not in ({".txt", ".html", ".htm", ".png", ".jpg", ".jpeg", ".gif", ".webp"} if guide else source_suffixes):
                 continue
             stat = path.stat()
@@ -58,7 +60,7 @@ class AutoLearning:
 
     def tick(self):
         w = self.workspace
-        if self.stop.is_set() or w.busy:
+        if self.stop.is_set() or w.busy or w.learning_paused.exists():
             return
         phi = w.studio.phi
         if phi.active or phi.workflow_active or (phi.child is not None and phi.child.poll() is None):
@@ -79,8 +81,8 @@ class AutoLearning:
         try:
             if w.busy or self.stop.is_set():
                 return
-            w.start(settings, background=False)
-            if not w.error and not self.stop.is_set():
+            w.start(settings, background=False, automatic=True)
+            if not w.error and not self.stop.is_set() and not w.learning_paused.exists():
                 after, _ = fingerprint(w.root, settings)
                 if before == after:
                     # OCR failures must not be silently treated as completed.

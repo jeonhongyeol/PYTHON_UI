@@ -314,7 +314,7 @@ class QuietTests(unittest.TestCase):
         engine.active = True
         engine.child = child = Mock()
         child.poll.return_value = None
-        readings = [92, 92, 40] + [90] * 6
+        readings = [92, 92, 40] + [90] * (4 * engine.settings["seconds"])
         with (
             patch("engine.phi.time.sleep"),
             patch(
@@ -326,7 +326,8 @@ class QuietTests(unittest.TestCase):
         ):
             engine.watch(child)
         self.assertEqual(read.call_count, len(readings))
-        child.terminate.assert_called_once()
+        child.kill.assert_called_once()
+        self.assertIn("CPU", engine.stop_reason)
         self.assertTrue(engine.cancel.is_set())
 
     def test_cpu_backoff(self):

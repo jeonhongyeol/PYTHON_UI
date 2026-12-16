@@ -232,10 +232,10 @@ class Phi:
             self.close(switching=True)
             self.override.row = row
             self.context = min(4096, max(2048, row["context"]))
+            self.threads = 1
             if row["id"] == "gemma4-12b":
                 self.settings = GEMMA12_SETTINGS.copy()
                 self.context = 2048
-                self.threads = 1
             self.peak = 0
             self.speed = None
             yield

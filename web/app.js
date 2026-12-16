@@ -102,7 +102,7 @@ $("scan").onsubmit=async e=>{
   await refresh();
 };
 $("forget").onclick=async()=>{
-  if(!confirm("학습 색인과 이 창의 대화·편집 내용을 지울까요? 서버 원본은 유지됩니다.")) return;
+  if(!confirm("학습 색인과 이 창의 대화·편집 내용을 지울까요? 원본은 유지되며 학습하기를 누를 때까지 자동 학습이 중지됩니다.")) return;
   await api("forget");
   location.reload();
 };
@@ -433,6 +433,7 @@ $("modelBox").parentElement.ontoggle=()=>{
 $("modelProfile").onchange=()=>{
   const item=modelProfiles.find(profile=>profile.id===$("modelProfile").value);
   const gemma=$("modelProfile").value.startsWith("gemma4-");
+  $("modelContext").disabled=item?.id==="gemma4-12b";
   $("modelThreads").disabled=gemma;
   $("modelThink").disabled=gemma;
   $("modelLoad").textContent=gemma?"다음 채팅에 선택":"불러오기";

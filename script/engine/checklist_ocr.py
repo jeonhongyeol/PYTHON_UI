@@ -22,7 +22,10 @@ class ChecklistOCR:
         return str(candidate) if candidate.is_file() else None
 
     def text(self, path):
-        import psutil
+        try:
+            import psutil
+        except ImportError:
+            return "", "psutil 미설치 · OCR 보류"
         if psutil.virtual_memory().available < 768 * 1024**2:
             return "", "RAM 여유 부족 · OCR 보류"
         stat = path.stat()
@@ -34,7 +37,7 @@ class ChecklistOCR:
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(self.db) as con:
             con.execute("CREATE TABLE IF NOT EXISTS images(path TEXT PRIMARY KEY, stamp TEXT, text TEXT)")
-            stamp = f"{stat.st_size}:{stat.st_mtime_ns}:kor+eng:v1"
+            stamp = f"{stat.st_size}:{stat.st_mtime_ns}:kor+eng:v2"
             row = con.execute("SELECT text FROM images WHERE path=? AND stamp=?", (str(path), stamp)).fetchone()
             if row:
                 return row[0], "OCR 캐시"
@@ -47,7 +50,9 @@ class ChecklistOCR:
             run = subprocess.run([binary, str(path), "stdout", "-l", "kor+eng", "--psm", "11"],
                                  capture_output=True, timeout=25, env=env,
                                  creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0))
-            if run.returncode:
+            # Tesseract can return success after loading only one requested language.
+            diagnostic = run.stderr.lower()
+            if run.returncode or b"failed loading language" in diagnostic or b"error opening data file" in diagnostic:
                 return "", "OCR 실패: 한국어/영어 언어 데이터 확인"
             text = run.stdout.decode("utf-8", errors="replace")[:30000]
             after = path.stat()
@@ -63,7 +68,7 @@ class ChecklistOCR:
         if not self.db.is_file():
             return ""
         stat = path.stat()
-        stamp = f"{stat.st_size}:{stat.st_mtime_ns}:kor+eng:v1"
+        stamp = f"{stat.st_size}:{stat.st_mtime_ns}:kor+eng:v2"
         with sqlite3.connect(self.db) as con:
             row = con.execute("SELECT text FROM images WHERE path=? AND stamp=?", (str(path), stamp)).fetchone()
         return row[0] if row else ""

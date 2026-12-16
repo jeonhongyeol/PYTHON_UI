@@ -12,6 +12,14 @@ from server import Workspace, HOME
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_program_size_excludes_only_browser_profile(self):
+        from app.runtime import program_bytes
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for folder in ("script/profile", "script/engine", "web/profile"):
+            (home / folder).mkdir(parents=True)
+            (home / folder / "sample").write_bytes(b"123")
+        self.assertEqual(program_bytes(home), 6)
+
     def test_snapshot_ok_on_repo(self):
         data = snapshot(HOME, HOME / "examples" / "das", HOME / "web", Path(tempfile.gettempdir()))
         self.assertTrue(data["offline"])

@@ -95,6 +95,10 @@ Qwen은 필요하지 않습니다. 기존 Phi와 정상 CPU 엔진을 재사용�
 
 ## Gemma 4 12B — RAM 16GB 수동 테스트
 
+**업무 코드 → GGUF 등록 · 모델 다운로드 및 비교**에서 등록한 뒤 **작업 화면 → 부가 옵션 → 다음 질문 모델 → 속도 검사** 순서로 확인하세요. [Unsloth 변환 파일 목록](https://huggingface.co/unsloth/gemma-4-12B-it-GGUF/tree/main)에서 텍스트용 단일 파일을 준비합니다. 16GB PC에서는 먼저 `gemma-4-12b-it-Q3_K_M.gguf`(5.69 GB)를 시험하고 여유가 있으면 `gemma-4-12b-it-Q4_K_M.gguf`(7.12 GB)를 비교합니다. 이 수치는 다운로드 크기입니다. 실제 실행 메모리는 더 필요합니다. 메타데이터에서 gemma4 및 12B를 확인할 수 없는 파일은 등록을 거부합니다.
+
+12B 선택 시 기존 성능 설정을 임시로 대체하고 종료 후 복원합니다. 8 GiB가 보장되지 않습니다. 512 MiB는 비상 중지 기준이며 권장 여유량이 아닙니다. PyCharm을 닫고 속도 검사 중 작업 관리자의 사용 가능 메모리와 디스크 사용률을 확인하세요. 지속적인 디스크 과부하나 입력 지연이 있으면 중지하고 기본 모델로 돌아가세요.
+
 - 다른 프로그램을 종료한 뒤 GGUF 등록에서 Google Gemma 4 12B를 선택합니다. [Q4_K_M GGUF 후보](https://huggingface.co/lmstudio-community/gemma-4-12B-it-GGUF)의 파일과 호환 llama-server를 수동으로 준비합니다. 자동 다운로드 대상이 아닙니다.
 - 채팅에서 Gemma 4 12B를 선택하고 속도 검사를 실행합니다. CPU 1스레드, 컨텍스트 2048, batch 64, ubatch 32, thinking off, 낮은 프로세스 우선순위가 적용됩니다.
 - 모델 파일은 최대 10GiB, 로드 전 예상 메모리 검사 유지, 12B 전용 앱 RSS 상한 해제. RAM 또는 측정 가능한 Windows 커밋 여유 512MiB 이하에서 자체 llama-server를 강제 종료합니다. 기존 저메모리 모드의 RAM 비상 기준도 512MiB로 높였습니다. 일반 프로파일의 별도 보호 한도는 유지합니다.
