@@ -75,6 +75,8 @@ class Workspace:
         self.assistant = LocalAssistant(self.catalogue)
         from engine.project_guide import ProjectGuide
         self.project_guide = ProjectGuide(self.root)
+        from engine.project_knowledge import ProjectKnowledge
+        self.project_knowledge = ProjectKnowledge(self.root, self.project_guide)
         self.local = LocalModel(local_url, local_model)
         self.studio = Studio(state, model_dir, web_dir, key, self.catalogue)
         from engine.project_style import ProjectStyle
@@ -260,7 +262,9 @@ class Workspace:
         body.pop("_past", None)
         body.pop("_skip_journal", None)
         if action == "ask" and not body.get("console") and not body.get("sample") and not body.get("manual_model"):
-            guide_answer = self.project_guide.answer(str(body.get("question") or ""))
+            guide_answer = self.project_knowledge.answer(str(body.get("question") or ""))
+            if guide_answer is None:
+                guide_answer = self.project_guide.answer(str(body.get("question") or ""))
             if guide_answer is not None:
                 return guide_answer
         selected = str(body.get("journal_id") or "")
