@@ -235,19 +235,34 @@ class Workspace:
             self.busy, self.count, self.error = True, 0, ""
 
         def run():
+            import time
+            last_check = 0
+            def cancelled():
+                nonlocal last_check
+                if self.learning_stop.is_set():
+                    return True
+                now = time.monotonic()
+                if now - last_check < 0.5:
+                    return False
+                last_check = now
+                try:
+                    import psutil
+                    return psutil.virtual_memory().available <= 512 * 1024**2
+                except (ImportError, OSError):
+                    return True
             try:
                 if not self.root.is_dir() or self.root.resolve() != self.root:
                     raise ValueError("지정한 폴더를 확인하세요.")
                 self.knowledge_stats = {"stage": "코드 색인"}
                 self.catalogue.scan(self.root, progress=lambda n: setattr(self, "count", n),
-                                    allow_empty=True, cancelled=self.learning_stop.is_set, **settings)
+                                    allow_empty=True, cancelled=cancelled, **settings)
                 self.source_index.prune_deleted(lambda name: name.replace('\\', '/').split('/')[0].casefold() == 'dl')
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
                 self.knowledge_stats = {"stage": "CHECKLIST 이미지 학습"}
-                ocr = self.project_guide.learn_checklist_images(self.learning_stop.is_set)
+                ocr = self.project_guide.learn_checklist_images(cancelled)
                 self.knowledge_stats = {"stage": "프로젝트 원본 학습", "ocr": ocr}
-                learned = self.project_knowledge.learn_sources(self.learning_stop.is_set)
+                learned = self.project_knowledge.learn_sources(cancelled)
                 self.knowledge_stats = {"stage": "완료", "ocr": ocr, **learned}
             except InterruptedError:
                 self.knowledge_stats = {**self.knowledge_stats, "stage": "중단"}
