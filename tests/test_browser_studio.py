@@ -72,6 +72,31 @@ class BrowserTests(unittest.TestCase):
         self.assertFalse(el("chatInputSettings").get_attribute("hidden"))
         el("agentNew").click()
 
+        # A selected-code reply can be merged without searching or copying code.
+        original = "# 😀 한글\n\ndef first(df):\n    return df\n\ndef second(df):\n    return df\n"
+        replacement = "    return df.drop_duplicates()"
+        expected = original[:original.rindex("    return df")] + replacement + "\n"
+        browser.execute_script("""
+            const base=arguments[0], old="    return df", replacement=arguments[1];
+            const start=base.lastIndexOf(old), end=start+old.length;
+            setEditor("merge.py",base,false);
+            document.getElementById("autoMerge").checked=false;
+            const payload={source_scope:"selection",focus:"merge.py",editor_base:base,
+                           code:old,selection:{from:start,to:end}};
+            const data={target:"merge.py",merge_spans:[{start,end,old,new:replacement}]};
+            agentMessages.push({role:"bot",ai:true,text:"부분 수정안",applied:false,
+                                merge:checkedMerge(data,payload)});
+            drawThread();
+        """, original, replacement)
+        self.assertEqual(el("codeview").get_attribute("value"), original)
+        browser.find_element("css selector", "#thread .mergeActions button").click()
+        self.assertEqual(el("codeview").get_attribute("value"), expected)
+        self.assertIn("병합 완료", el("thread").text)
+        browser.find_element("css selector", "#thread .mergeActions button").click()
+        self.assertEqual(el("codeview").get_attribute("value"), original)
+        browser.execute_script('document.getElementById("autoMerge").checked=true')
+        el("agentNew").click()
+
         # Syntax colors are visual only: preserve the native editable text,
         # Unicode/IME and selections, and never interpret source as HTML.
         code = ('import pandas as pd\n'
