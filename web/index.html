@@ -58,7 +58,7 @@
       <div id="commentList"></div>
     </dialog>
     <div id="editorHints" hidden></div>
-    <div id="codewrap"><pre id="linenos"></pre><textarea id="codeview" title="Ctrl+Space 제안 · Tab 입력 · Ctrl+/ 주석 전환" spellcheck="false" placeholder="왼쪽 디렉터리에서 Python 파일을 선택하세요."></textarea></div>
+    <div id="codewrap"><pre id="linenos"></pre><textarea id="codeview" wrap="off" title="Ctrl+Space 제안 · Tab 입력 · Ctrl+/ 주석 전환" spellcheck="false" placeholder="왼쪽 디렉터리에서 Python 파일을 선택하세요."></textarea></div>
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
   <aside id="chatpane">
@@ -75,7 +75,7 @@
       <small id="journalFolder"></small><div id="journalResults"></div>
     </dialog>
     <div id="thread"></div>
-    <form id="composer" novalidate>
+    <form id="composer">
       <div id="composerOptions">
       <details><summary>기관 · 폴더 분류</summary><div class="historyFields">
         <input id="agencyTag" list="agencyChoices" placeholder="기관명 (기본 최상위 폴더)" aria-label="저장 기관">
