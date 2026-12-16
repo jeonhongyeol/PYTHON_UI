@@ -310,7 +310,10 @@ class Workspace:
                     source = "\n\n".join(part for part in (source, label + "\n" + code if label else code) if part)
             # Local inference may inspect auth-related text. Do not persist a
             # conversation that the existing conservative storage filter flags.
-            if not all(safe(value) for value in (question, source, other, sample, *(item["content"] for item in recent))):
+            editor_base = body.get("editor_base", "")
+            if not isinstance(editor_base, str) or "\x00" in editor_base or len(editor_base.encode()) > LIMIT:
+                raise ValueError("병합 원본은 2 MB 이하의 텍스트여야 합니다.")
+            if not all(safe(value) for value in (question, source, other, sample, editor_base, *(item["content"] for item in recent))):
                 body["_skip_journal"] = True
             style = body.get("chat_style", "fast")
             model = body.get("chat_model", "")
@@ -318,7 +321,7 @@ class Workspace:
             if not isinstance(request_id, str) or len(request_id) > 80:
                 raise ValueError("AI 요청 ID를 확인하세요.")
             from engine.file_merge import wants_edit
-            if scope == "file" and wants_edit(question):
+            if scope in ("file", "selection") and (wants_edit(question) or body.get("merge_request") is True):
                 # Use the exact submitted editor buffer, including unsaved changes.
                 # Other attachments are context only, never merge targets.
                 if not focus or not code.strip():
@@ -327,8 +330,29 @@ class Workspace:
                 if current.get("clipped") or current.get("editable") is False or current.get("note"):
                     raise ValueError("전체 원문을 편집할 수 없는 파일입니다. 자동 병합하지 않았습니다.")
                 references = [{"path": item["path"], "code": item["code"]} for item in attached if item["path"] != focus]
-                return self.studio.file_edit(question, code, focus, style=style, model=model,
-                                             request_id=request_id, references=references, sample=sample)
+                base = code
+                bounds = None
+                if scope == "selection":
+                    # Browser offsets are UTF-16, Python indices are Unicode code points.
+                    # The complete buffer is used only for local validation, never sent to the model.
+                    left, right = selection.get("from"), selection.get("to")
+                    if type(left) is not int or type(right) is not int:
+                        raise ValueError("선택 코드 병합 위치를 다시 지정하세요.")
+                    raw = editor_base.encode("utf-16-le")
+                    if not 0 <= left < right <= len(raw) // 2:
+                        raise ValueError("선택 범위가 원본과 일치하지 않습니다.")
+                    try:
+                        before = raw[:left * 2].decode("utf-16-le")
+                        selected = raw[left * 2:right * 2].decode("utf-16-le")
+                    except UnicodeError as exc:
+                        raise ValueError("선택 문자 경계가 올바르지 않습니다.") from exc
+                    if selected != code:
+                        raise ValueError("선택 이후 원문이 바뀌었습니다. 다시 선택해 주세요.")
+                    base = editor_base
+                    bounds = (len(before), len(before) + len(selected))
+                return self.studio.file_edit(question, base, focus, style=style, model=model,
+                                             request_id=request_id, references=references, sample=sample,
+                                             selection=bounds, history=recent)
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
             return self.studio.chat(question, source, past=body.get("_past"), history=recent,
