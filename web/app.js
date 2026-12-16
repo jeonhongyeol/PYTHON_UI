@@ -1485,7 +1485,7 @@ function toggleChatSection(buttonId,sectionId,open,persist=true){
   if(sectionId==="chatExtras")button.textContent=open?"부가 옵션 ▴":"부가 옵션 ▾";
   else button.textContent=open?"설정 접기":"설정 펼치기";
   if(persist)sessionStorage.setItem("pynote-"+sectionId,open?"1":"0");
-  if(open&&sessionStorage.getItem("pynote-chat-height")){
+  if(open&&persist&&sessionStorage.getItem("pynote-chat-height")){
     const current=$("composer").getBoundingClientRect().height;
     setChatHeight(Math.max(current,sectionId==="chatExtras"?360:240));
   }
