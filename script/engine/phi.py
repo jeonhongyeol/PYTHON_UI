@@ -26,9 +26,9 @@ OPTIONS = {
     "start": [65, 50, 55, 60, 70, 75, 0],
     "stop": [90, 80, 85, 95, 0],
     "seconds": [3, 2, 5, 8],
-    "reserve": [2.5, 3, 3.5, 4],
+    "reserve": [2.5, 3, 3.5, 4, 0.25],
     "limit": [4.5, 3.5, 4, 5, 5.5, 6, 0],
-    "context": [4096, 8192],
+    "context": [4096, 8192, 2048, 3072],
 }
 DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
 
@@ -66,8 +66,15 @@ def validated(values):
     return {k: options[options.index(values[k])] for k, options in OPTIONS.items()}
 
 
+def low_memory_mode(settings):
+    # Explicit opt-in only. Old AI-focus profiles retain their existing guard.
+    return settings["limit"] == 0 and settings["reserve"] == 0.25
+
+
 def reserve(mem, settings=DEFAULTS):
     total = mem.get("total")
+    if low_memory_mode(settings) and mem.get("commit_available") is not None:
+        return GIB // 4
     if settings["limit"] == 0:
         # Focus mode removes the app cap, not the OS emergency margin.
         return max(GIB, total // 20) if total else GIB
@@ -79,6 +86,10 @@ def pressure_reason(mem, settings=DEFAULTS):
     margin = reserve(mem, settings)
     if free is None:
         return "시스템 여유 메모리를 측정하지 못했습니다."
+    if low_memory_mode(settings):
+        commit = mem.get("commit_available")
+        if commit is not None and commit < GIB // 2:
+            return f"Windows 커밋 여유 부족 · {commit / GIB:.2f} GiB · 최소 0.50 GiB"
     if free < margin:
         return f"시스템 메모리 부족 · 여유 {free / GIB:.2f} GiB · 최소 {margin / GIB:.2f} GiB"
     cap = settings["limit"]
@@ -96,6 +107,18 @@ def check_budget(mem, size, context, settings=DEFAULTS):
     free = mem.get("available") or 0
     needed = extra + reserve(mem, settings)
     cap = settings["limit"]
+    if low_memory_mode(settings) and mem.get("commit_available") is not None:
+        # Keep a conservative startup margin for model buffers/allocations.
+        # A mapped GGUF can page in from disk rather than reside wholly in RAM.
+        commit = mem["commit_available"]
+        commit_needed = extra + GIB
+        if free < 3 * GIB // 4 or commit < commit_needed:
+            raise ValueError(
+                f"대형 모델 로드 보류 · RAM 여유 {free / GIB:.2f} GiB (최소 0.75) · "
+                f"Windows 커밋 여유 {commit / GIB:.2f} GiB (예상 필요 {commit_needed / GIB:.2f}) · "
+                "가상 메모리 설정 또는 다른 프로그램을 확인하세요."
+            )
+        return
     if free < needed or (cap and (mem.get("rss") or 0) + extra >= cap * GIB):
         cap_label = f"{cap} GiB" if cap else "해제"
         raise ValueError(
@@ -224,7 +247,7 @@ class Phi:
         try:
             self.cancel.clear()
             self.workflow_active = True
-            self.idle = 120 if keep_warm else 10
+            self.idle = (20 if low_memory_mode(self.settings) else 120) if keep_warm else 10
             self.chat_partial = ""
             self.chat_phase = ""
             self.chat_metrics = {}
@@ -357,9 +380,9 @@ class Phi:
                 "--threads-batch",
                 str(self.threads),
                 "--batch-size",
-                "256" if self.settings["limit"] == 0 else "64",
+                "128" if low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
                 "--ubatch-size",
-                "128" if self.settings["limit"] == 0 else "32",
+                "64" if low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
                 "--poll",
                 "0",
                 "--poll-batch",
