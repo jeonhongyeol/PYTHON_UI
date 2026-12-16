@@ -875,14 +875,75 @@ function setEditor(path, text, clipped, revision=null, editable=true){
   markTab();
 }
 function editorText(){ return $("codeview").value; }
-function diffNode(text){
-  const pre=document.createElement("pre");
-  pre.className="diff";
-  for(const line of (text||"변경점이 없습니다.").split("\n")){
-    const kind=line.startsWith("+")&&!line.startsWith("+++")?"add":line.startsWith("-")&&!line.startsWith("---")?"del":"";
-    pre.append(node("div", line||" ", kind));
+function parseDiff(text){
+  const hunks=[];
+  let hunk=null,oldLine=0,newLine=0,oldLeft=0,newLeft=0;
+  for(const line of (text||"").split("\n")){
+    const header=line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+    if(header){
+      oldLine=Number(header[1]);newLine=Number(header[3]);
+      oldLeft=header[2]===undefined?1:Number(header[2]);
+      newLeft=header[4]===undefined?1:Number(header[4]);
+      hunk={oldStart:oldLine,newStart:newLine,rows:[]};hunks.push(hunk);
+      continue;
+    }
+    if(!hunk||(!oldLeft&&!newLeft))continue;
+    const kind=line[0];
+    if(kind==="-"&&oldLeft>0){
+      hunk.rows.push({kind:"del",old:oldLine++,new:null,newAnchor:Math.max(1,newLine),text:line.slice(1)});oldLeft--;
+    }else if(kind==="+"&&newLeft>0){
+      hunk.rows.push({kind:"add",old:null,new:newLine++,oldAnchor:Math.max(1,oldLine),text:line.slice(1)});newLeft--;
+    }else if(kind===" "&&oldLeft>0&&newLeft>0){
+      hunk.rows.push({kind:"context",old:oldLine++,new:newLine++,text:line.slice(1)});oldLeft--;newLeft--;
+    }
   }
-  return pre;
+  return hunks;
+}
+function jumpDiffLine(line,target,expected){
+  if(!target||openPath!==target)return notice("먼저 변경 대상 파일을 열어 주세요: "+(target||""));
+  if(expected!==undefined&&editorText()!==expected)return notice("원본이 변경되었습니다. 현재 파일의 변경점을 다시 확인해 주세요.");
+  const view=$("codeview"),lines=view.value.split("\n");
+  line=Math.min(lines.length,Math.max(1,line));
+  const start=lines.slice(0,line-1).reduce((n,v)=>n+v.length+1,0);
+  view.focus();view.setSelectionRange(start,start);
+  const height=parseFloat(getComputedStyle(view).lineHeight)||20;
+  view.scrollTop=Math.max(0,(line-3)*height);
+  syncCodeScroll();updateEditorPosition();
+}
+function diffNode(text,options={}){
+  const panel=node("div","","diff numberedDiff");
+  const hunks=parseDiff(text);
+  if(!hunks.length){panel.textContent=text||"변경점이 없습니다.";return panel;}
+  const head=node("div","","diffRow diffColumns");
+  head.append(node("span","원본"),node("span","수정"),node("span",""),node("span","변경 코드"));
+  panel.append(head);
+  function jump(row){
+    const after=!!options.after;
+    jumpDiffLine(after?(row.new??row.newAnchor??1):(row.old??row.oldAnchor??1),options.target,options.expected);
+  }
+  for(const hunk of hunks){
+    const added=hunk.rows.filter(row=>row.kind==="add");
+    const removed=hunk.rows.filter(row=>row.kind==="del");
+    const first=hunk.rows.find(row=>row.kind!=="context")||hunk.rows[0];
+    const original=removed[0]?.old??added[0]?.oldAnchor??hunk.oldStart;
+    const revised=added[0]?.new??removed[0]?.newAnchor??hunk.newStart;
+    const description=(removed.length?"원본 "+original+"행부터":"원본 "+original+"행 위치에 추가")+
+      " → 수정 "+revised+"행부터 · +"+added.length+" / −"+removed.length;
+    const header=node(options.target?"button":"div",description,"diffHunk");
+    if(options.target){header.type="button";header.title="편집기 해당 위치로 이동";header.onclick=()=>jump(first);}
+    panel.append(header);
+    for(const row of hunk.rows){
+      const item=node("div","","diffRow "+row.kind);
+      const old=node("span",row.old===null?"":String(row.old),"diffLine");
+      const next=node("span",row.new===null?"":String(row.new),"diffLine");
+      const sign=node("span",row.kind==="add"?"+":row.kind==="del"?"−":" ","diffSign");
+      const code=node("span",row.text||" ","diffText");
+      item.append(old,next,sign,code);
+      if(options.target){item.title="클릭하여 해당 행으로 이동";item.onclick=()=>jump(row);}
+      panel.append(item);
+    }
+  }
+  return panel;
 }
 function drawMentions(){
   const chips=mentions.map(path=>{
@@ -1162,7 +1223,7 @@ function drawThread(forceBottom=false){
       part.append(node("summary",path),save,node("pre",source));
       box.append(part);
     }
-    if(msg.diff) box.append(diffNode(msg.diff));
+    if(msg.diff) box.append(diffNode(msg.diff,msg.merge?{target:msg.merge.target,after:!!msg.applied,expected:msg.applied?msg.merge.merged:msg.merge.base}:{}));
     if(msg.merge){
       const controls=node("div","","mergeActions");
       controls.append(node("small",msg.applied?"편집기 병합 완료 · 저장은 Ctrl+S":"원문·문법 검사 통과 · 동작 미검증 · "+msg.merge.target,"aiLabel"));
@@ -1558,8 +1619,10 @@ $("showDiff").onclick=async()=>{
   if(!openPath||!fileEditable) return;
   const panel=$("editdiff");
   if(!panel.hidden){ panel.hidden=true; return; }
-  const data=await api("diff",{path:openPath, code:editorText()});
-  panel.replaceChildren(diffNode(data.diff));
+  const path=openPath,code=editorText();
+  const data=await api("diff",{path,code});
+  if(openPath!==path||editorText()!==code)return;
+  panel.replaceChildren(diffNode(data.diff,{target:path,after:true,expected:code}));
   panel.hidden=false;
 };
 function placeNode(parent, item){
