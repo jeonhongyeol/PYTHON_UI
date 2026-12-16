@@ -492,14 +492,11 @@ $("routePick").onclick=async()=>{
   $("routeReason").textContent=`${result.choice} · ${result.reasons.join(" ")}`;
 };
 $("routeRelease").onclick=async()=>{await api("engine-release"); await showWeights();};
-$("weightLight").onclick=async()=>{await api("engine-download",{id:dataLight()}); showWeights();};
-$("weightAll").onclick=async()=>{await api("engine-download",{all:true}); showWeights();};
-function dataLight(){return "lfm3-1.7b";}
-$("weightOne").onclick=async()=>{await api("engine-download",{id:$("routeModel").value}); showWeights();};
+for(const id of ["weightLight","weightAll","weightOne"])$(id).onclick=()=>window.open("/model-download.html","_blank","noopener,noreferrer");
 $("weightStop").onclick=async()=>{await api("engine-download-cancel",{id:$("routeModel").value}); showWeights();};
 $("weightDelete").onclick=async()=>{
+  if(!confirm("선택한 모델 파일을 삭제할까요? 다시 설치하려면 수동 다운로드가 필요합니다."))return;
   await api("engine-model-delete",{id:$("routeModel").value});
-  await api("engine-download",{id:$("routeModel").value});
   showWeights();
 };
 let fileSource=null, originalId=null, studioRevision=0;
