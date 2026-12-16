@@ -11,6 +11,8 @@ from typing import NamedTuple
 
 from engine.learning_domain import code_reference
 
+from app import body_samples
+
 
 class Recipe(NamedTuple):
     name: str
@@ -331,6 +333,9 @@ def collect(program):
             result[key] = (line, sorted(set(previous) | set(options)))
         else:
             result[key] = (node.lineno, options)
+    calls = {id(node): name for node, name in program.calls}
+    for key, value in body_samples.blocks(program.tree, calls):
+        result.setdefault(key, value)
     return result
 
 
@@ -347,21 +352,29 @@ def rebuild(db):
             or path.lower().endswith("/pynote_common.py")
         ):
             continue
-        for key, (line, options) in json.loads(raw or "{}").get("recipes", {}).items():
-            if recipe_for(key):
+        for key, (line, options) in (
+            json.loads(raw or "{}").get("recipes_v2", {}).items()
+        ):
+            if key.startswith("body:") or recipe_for(key):
                 groups[role, key].setdefault(agency, []).append((path, line, options))
     db.execute("DELETE FROM common_recipes")
     for (role, key), votes in groups.items():
         if len(votes) < 2:
             continue
         spec = recipe_for(key)
-        options = [
-            opt
-            for opt in spec.options.split()
-            if 2
-            * sum(any(opt in opts for _, _, opts in rows) for rows in votes.values())
-            > len(votes)
-        ]
+        options = (
+            next(iter(votes.values()))[0][2]
+            if key.startswith("body:")
+            else [
+                opt
+                for opt in spec.options.split()
+                if 2
+                * sum(
+                    any(opt in opts for _, _, opts in rows) for rows in votes.values()
+                )
+                > len(votes)
+            ]
+        )
         sources = [f"{rows[0][0]}:{rows[0][1]}" for rows in list(votes.values())[:3]]
         db.execute(
             "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
@@ -419,6 +432,21 @@ def catalogue(path, role):
         ).fetchall()
     items = []
     for key, agencies, files, opts, sources in rows:
+        if key.startswith("body:"):
+            name = key.split(":", 2)[2]
+            code = json.loads(opts)
+            items.append(
+                {
+                    "key": name,
+                    "label": "def 본문 · " + name,
+                    "agencies": agencies,
+                    "files": files,
+                    "sources": json.loads(sources),
+                    "direct": code,
+                    "body": True,
+                }
+            )
+            continue
         if not recipe_for(key):
             continue
         definition, example, direct = render(key, json.loads(opts))
@@ -434,11 +462,15 @@ def catalogue(path, role):
                 "direct": direct,
             }
         )
-    return items
+    return sorted(items, key=lambda row: not row.get("body"))
 
 
 def library(items):
-    definitions = {row["key"]: row["definition"] for row in items}
+    definitions = {
+        row["key"]: row["definition"] for row in items if not row.get("body")
+    }
+    if not definitions:
+        return ""
     code = (
         '"""PyNote 공통 함수. 기관별 인자와 옵션은 호출부에서 지정합니다."""\n\n\n'
         + "\n\n\n".join(definitions[k] for k in sorted(definitions))
@@ -448,24 +480,15 @@ def library(items):
     return code
 
 
-def deployed(root, definition):
-    """Only suggest a generated module that the user actually put in this root."""
-    from app.project import decode, read_file
-
-    try:
-        raw, _ = read_file(root, "pynote_common.py", 65536)
-        text = decode(raw).replace("\r\n", "\n")
-        blocks = text.rstrip().split("\n\n\n")
-        return blocks[0].startswith('"""PyNote 공통 함수.') and definition in blocks[1:]
-    except (OSError, ValueError, SyntaxError):
-        return False
-
-
 def choose(items, question):
     matches = [
         r
         for r in items
-        if re.search(recipe_for(r["key"]).match, question, re.IGNORECASE)
+        if (
+            re.search(spec.match, question, re.IGNORECASE)
+            if (spec := recipe_for(r["key"]))
+            else body_samples.matches(r["key"], question)
+        )
     ]
     # Specific API/operation names take precedence over generic acquisition words.
     matches.sort(
@@ -505,7 +528,10 @@ def choose(items, question):
 
 def answer(db, question):
     """Explicit, read-only catalogue queries need no local model."""
-    if not re.search(r"공통\s*(?:모듈|함수)\s*(?:목록|후보|사용법)", question):
+    if not re.search(
+        r"(?:공통\s*(?:모듈|함수)|샘플(?:\s*코드)?)\s*(?:목록|후보|사용법|보기)",
+        question,
+    ):
         return None
     role = "VALID" if re.search(r"valid|검증", question, re.IGNORECASE) else "PY"
     rows = catalogue(db, role)
@@ -516,17 +542,15 @@ def answer(db, question):
     chosen = choose(rows, question)
     visible = [chosen] if chosen else rows[:20]
     lines = [
-        f"{role} 공통 함수 후보 {len(rows)}개 · 학습 화면에서 통합 모듈을 받을 수 있습니다."
+        f"{role} 코드 샘플 {len(rows)}개 · 값과 변수명을 확인한 후 필요한 부분만 사용하세요."
     ]
     for row in visible:
-        lines.append(
-            f"{row['label']} · {recipe_for(row['key']).name} · {row['agencies']}개 기관"
-        )
+        lines.append(f"{row['label']} · {row['agencies']}개 기관")
     if chosen:
         lines.extend(
             [
                 "대표 위치 · " + ", ".join(chosen["sources"]),
-                "모듈 배치 후 아래 변수에 기관별 값을 지정하세요.",
+                "sample_value_N은 원본 값을 가린 자리입니다. 현재 코드에 맞춰 지정하세요.",
             ]
         )
-    return {"text": "\n".join(lines), "example": chosen["example"] if chosen else ""}
+    return {"text": "\n".join(lines), "example": chosen["direct"] if chosen else ""}

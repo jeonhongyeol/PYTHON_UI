@@ -1,6 +1,6 @@
 # PyNote — 로컬 Windows 코드 도우미
 
-[기관 공통 함수 설정과 적용 예시](COMMON_MODULES.md) · 학습 화면에서 입수·파싱 및 VALID 후보를 검토하고 pynote_common.py를 받습니다.
+[운영 코드 샘플 활용법](COMMON_MODULES.md) · 함수 본문에서 반복되는 부분을 찾아 현재 변수명에 맞춘 제안을 검토합니다.
 
 ## 질문한 파일과 다른 파일을 함께 보기
 

@@ -15,7 +15,7 @@ def fingerprint(root, settings=None):
     if not root.is_dir() or root.resolve() != root:
         raise OSError("학습 루트 연결 확인 필요")
     settings = settings or {}
-    digest = hashlib.sha256(("source-learning-v5:" + json.dumps(settings, sort_keys=True)).encode())
+    digest = hashlib.sha256(("source-learning-v6:" + json.dumps(settings, sort_keys=True)).encode())
     source_suffixes = {".py"}
     if settings.get("include_json"):
         source_suffixes.add(".json")

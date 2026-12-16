@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path, PurePosixPath
 
-from app import common_patterns
+from app import body_samples, common_patterns
 from app.crawl_review import dotted
 
 from engine.journal import safe
@@ -188,13 +188,6 @@ class ProjectStyle:
             and not re.search("변환|범위", question)
         ):
             return None
-        if not any(
-            k in question.lower() for k in common_patterns.TEXT_METHODS
-        ) and not any(
-            re.search(spec.match, question, re.IGNORECASE)
-            for spec in common_patterns.SPECS.values()
-        ):
-            return None
         role = common_patterns.scope(path)[0] or (
             "VALID" if re.search(r"\bvalid\b|검증", question, re.IGNORECASE) else "PY"
         )
@@ -207,16 +200,9 @@ class ProjectStyle:
         if not row:
             return None
         key = row["key"]
-        func = common_patterns.recipe_for(key).name
-        # Never introduce an import for a file that hasn't been deployed.
-        installed = re.search(
-            r"(?m)^from pynote_common import " + func + r"\s*$", source
-        )
-        if not source.strip() and not path:
-            installed = common_patterns.deployed(self.root, row["definition"])
-        example = row["example"] if installed else row["direct"]
+        example = body_samples.adapt(row["direct"], source)
         return {
-            "call": role + " · " + ("pynote_common." + func if installed else key),
+            "call": "코드 샘플 · " + role + " · " + key,
             "agencies": row["agencies"],
             "files": row["files"],
             "example": example,

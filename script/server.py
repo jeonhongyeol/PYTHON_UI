@@ -377,6 +377,9 @@ class Workspace:
         except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
             ident, status = "", "대화 기록 저장 실패"
         style_note = next((item for item in result.get("trace", []) if item.startswith("학습 관례 · ")), "")
+        if style_note.startswith("학습 관례 · 코드 샘플") and result.get("merge_changes"):
+            result["merge_auto_allowed"] = False
+            style_note += " · 샘플 수정안 직접 검토 필요"
         if style_note:
             result["source_status"] = " · ".join(filter(None, (result.get("source_status"), style_note)))
         return {**result, "journal_status": status, "record_id": ident}
@@ -393,6 +396,8 @@ class Workspace:
             from app.common_patterns import catalogue, library
             role = body.get("role", "PY")
             items = catalogue(self.catalogue.db, role)
+            if body.get("new_project") is not True:
+                return {"items": [{k:v for k,v in item.items() if k not in ("definition","example")} for item in items]}
             other = catalogue(self.catalogue.db, "VALID" if role == "PY" else "PY")
             return {"items": items, "module": library(items + other) if items or other else ""}
         if action == "diagnose":

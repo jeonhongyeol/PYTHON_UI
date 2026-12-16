@@ -28,7 +28,7 @@ class Patterns(unittest.TestCase):
         return f
 
     def rows(self, role="PY"):
-        return self.app.handle("common-recipes", {"role": role})
+        return self.app.handle("common-recipes", {"role": role, "new_project": True})
 
     def test_agencies_not_folders_and_role_separation(self):
         for i in range(6):
@@ -68,7 +68,7 @@ class Patterns(unittest.TestCase):
             reply = self.app.handle(
                 "ask", {"chat_mode": "ai", "question": "strip replace 공통 함수 사용법"}
             )
-        self.assertIn("clean_strip_replace", reply["example"])
+        self.assertIn("text.strip().replace", reply["example"])
         self.assertIn("A/p.py:1", reply["text"])
         self.assertIsNone(patterns.choose([row], "replace strip"))
         for name in ("A", "B"):
@@ -112,7 +112,7 @@ class Patterns(unittest.TestCase):
         self.assertIn("pd.read_csv", ask())
         module = self.rows()["module"]
         file = self.write("pynote_common.py", module)
-        self.assertIn("from pynote_common import read_csv", ask())
+        self.assertNotIn("pynote_common", ask())
         file.unlink()
         self.assertNotIn("pynote_common", ask())
         self.assertIsNone(
@@ -137,3 +137,59 @@ class Patterns(unittest.TestCase):
         self.assertFalse(self.rows()["items"])
         self.app.catalogue.forget()
         self.assertFalse(self.rows("VALID")["module"])
+
+    def test_body_sample_is_read_only_and_adapted(self):
+        originals = {}
+        for agency, name in (("A", "res"), ("B", "resp")):
+            src = (
+                f"import requests\ndef fetch(url):\n    {name} = requests.get(url, timeout=42)\n"
+                f"    {name}.raise_for_status()\n    return {name}.json()['PRIVATE']\n"
+            )
+            originals[self.write(f"{agency}/job.py", src)] = src
+        self.app.catalogue.scan(self.root)
+        result = self.app.handle("common-recipes", {})
+        self.assertNotIn("module", result)
+        self.assertNotIn("pynote_common", str(result))
+        self.assertNotIn("PRIVATE", str(result))
+        self.assertNotIn("42", str(result))
+        self.assertTrue(result["items"][0]["body"])
+        row = self.phi.project_style.recipe(
+            "GET 입수", "reply = requests.get(api_url, timeout=wait)", "A/job.py"
+        )
+        self.assertIn("reply = requests.get(api_url, timeout=wait)", row["example"])
+        self.assertIn("reply.raise_for_status()", row["example"])
+        self.assertIn("sample_value_", row["example"])
+        reply = self.app.handle("ask", {"question": "GET 샘플 코드 보기"})
+        self.assertIn("raise_for_status", reply["example"])
+        for path, src in originals.items():
+            self.assertEqual(path.read_text(), src)
+
+    def test_selection_sample_requires_manual_review(self):
+        code = "reply = requests.get(api_url, timeout=wait)"
+        src = f"import requests\ndef get(api_url,wait):\n    {code}\n    reply.raise_for_status()\n    return reply.json()\n"
+        for agency in ("A", "B"):
+            self.write(agency + "/job.py", src)
+        self.app.catalogue.scan(self.root)
+        self.app.sync_source_index()
+        start = src.index(code)
+        body = {
+            "question": "GET 입수 코드 수정해줘",
+            "chat_mode": "ai",
+            "source_scope": "selection",
+            "focus": "A/job.py",
+            "code_intent": "edit",
+            "editor_base": src,
+            "selection": {"from": start, "to": start + len(code), "start": 3, "end": 3},
+            "code": code,
+        }
+        response = {
+            "message": "ok",
+            "changes": [{"old": code, "new": code.replace("wait", "10")}],
+        }
+        with patch.object(self.phi, "run", return_value=json.dumps(response)) as model:
+            result = self.app.handle("ask", body)
+        prompt = json.loads(model.call_args.args[1])
+        self.assertIn("raise_for_status", prompt["project_style"])
+        self.assertEqual(prompt["source_parts"], [code])
+        self.assertFalse(result["merge_auto_allowed"])
+        self.assertIn("직접 검토", result["source_status"])

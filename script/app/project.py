@@ -740,7 +740,7 @@ class Catalogue:
                         if (stored and stored[0] != "오류" and stored[1] == size and stored[2] == mtime
                                 and stored[3] and stored[4]):
                             remembered = json.loads(stored[3])
-                            if family == "python" and (not remembered.get("styled") or "recipes" not in remembered):
+                            if family == "python" and (not remembered.get("styled") or "recipes_v2" not in remembered):
                                 remembered = None
                         if remembered is not None:
                             mode, meta = stored[0], remembered
@@ -762,7 +762,7 @@ class Catalogue:
                             recipes = {}
                             if cached_row:
                                 entries, mode = json.loads(cached_row[0]), cached_row[1]
-                                if family == "python" and ("recipes" not in previous_meta or not previous_meta.get("styled")):
+                                if family == "python" and ("recipes_v2" not in previous_meta or not previous_meta.get("styled")):
                                     mode, entries = analyze(raw, recipes)
                                     cached_row = None
                                 else:
@@ -773,7 +773,7 @@ class Catalogue:
                                 mode, entries = analyze_data(raw, family.upper())
                             meta = _file_meta(name, entries)
                             if family == "python":
-                                meta["recipes"] = previous_meta["recipes"] if cached_row else recipes
+                                meta["recipes_v2"] = previous_meta["recipes_v2"] if cached_row else recipes
                             payload = json.dumps(meta, ensure_ascii=False)
                             if cached_row:
                                 con.execute("UPDATE files SET generation=1, bytes=?, mtime_ns=?, meta=? WHERE path=?",

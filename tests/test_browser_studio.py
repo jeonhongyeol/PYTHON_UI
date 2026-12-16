@@ -36,7 +36,10 @@ class BrowserTests(unittest.TestCase):
 
         browser.find_element("id", "openLearn").click()
         wait.until(lambda b: b.find_element("css selector", "#recipeList summary")).click()
-        self.assertIn("get_response", browser.find_element("id", "recipeList").text)
+        self.assertIn("requests.get", browser.find_element("id", "recipeList").text)
+        self.assertFalse(browser.find_element("id", "recipesDownload").is_displayed())
+        browser.find_element("id", "newProjectRecipes").click()
+        wait.until(lambda b: b.find_element("id", "recipesDownload").is_enabled())
         browser.execute_cdp_cmd("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(base)})
         browser.find_element("id", "recipesDownload").click()
         path = base / "pynote_common.py"

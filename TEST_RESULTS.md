@@ -1,6 +1,6 @@
 # 검증 결과
 
-기관 공통 함수 추가 후 Python 3.13.5 Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 302건 중 301건 통과, 1건 건너뜀. Chrome 임시 다운로드 경로를 명시해 생성 파일의 문법을 확인했습니다. 별도 모의 실험에서 PY 100곳과 VALID 90곳에 각각 4개 파일을 배치해 760개를 분석하고 재검사에서 760개를 재사용했습니다. 실무 데이터와 Windows 모델 추론 검증은 남았습니다.
+함수 본문 샘플 적용 후 Python 3.13.5 Linux에서 Chrome·HTTP 포함 303건 중 302건 통과, 1건 건너뜀. 이후 선택 영역 지시문 축약과 수동 검토 테스트를 추가하고 test_common_patterns 및 test_project_style 15건 통과. AI 응답은 모의 모델로 확인했습니다.
 
 ## cdfc406 기반 통합 검토
 

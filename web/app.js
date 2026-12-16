@@ -62,20 +62,24 @@ document.addEventListener("click",e=>{
 let recipeSerial=0, recipeModule="", recipeRevision="";
 async function loadRecipes(){
   const serial=++recipeSerial;
+  const fresh=$("newProjectRecipes").checked;
+  recipeModule="";
+  $("recipesDownload").hidden=!fresh;
   $("recipesDownload").disabled=true;
   $("recipeList").replaceChildren();
   $("recipeSummary").textContent="기관별 사용 내역 확인 중…";
   try{
-    const data=await api("common-recipes",{role:$("recipeRole").value});
+    const data=await api("common-recipes",{role:$("recipeRole").value,new_project:fresh});
     if(serial!==recipeSerial)return;
-    recipeModule=data.module;
+    recipeModule=data.module||"";
     $("recipesDownload").disabled=!recipeModule;
-    $("recipeSummary").textContent=data.items.length?data.items.length+"개 공통 함수 · 펼쳐서 사용 예시와 근거 확인":"이 구분에서 확인된 공통 함수가 없습니다. 학습 완료 후 목록을 갱신하세요.";
+    $("recipeSummary").textContent=data.items.length?data.items.length+"개 코드 샘플 · 펼쳐서 사용 예시와 근거 확인":"이 구분에서 확인된 공통 함수가 없습니다. 학습 완료 후 목록을 갱신하세요.";
     for(const item of data.items){
       const box=node("details","");
       box.append(node("summary",item.label+" · "+item.agencies+"개 기관 / "+item.files+"개 파일"));
       box.append(node("small","대표 위치 · "+item.sources.join(" · ")));
-      for(const [label,code] of [["모듈 사용",item.example],["직접 작성",item.direct],["함수 정의",item.definition]]){
+      for(const [label,code] of [["샘플",item.direct],["신규 모듈 사용",item.example],["함수 정의",item.definition]]){
+        if(!code)continue;
         const copy=node("button",label+" 복사");
         copy.type="button";
         copy.onclick=async()=>{await navigator.clipboard.writeText(code);notice("복사했습니다.");};
@@ -87,6 +91,7 @@ async function loadRecipes(){
     if(serial===recipeSerial)$("recipeSummary").textContent=error.message;
   }
 }
+$("newProjectRecipes").onchange=loadRecipes;
 $("recipeRole").onchange=loadRecipes;
 $("recipesRefresh").onclick=loadRecipes;
 $("recipesDownload").onclick=()=>{if(recipeModule)downloadFile("pynote_common.py",recipeModule,"text/plain;charset=utf-8");};
