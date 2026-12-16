@@ -88,19 +88,71 @@ class FileMergeTests(unittest.TestCase):
                 self.assertNotIn("stale_disk", run.call_args.args[1])
             self.assertEqual(run.call_count, 2)
 
-    def test_explicit_context_overflow_never_silently_truncates(self):
+    def test_explicit_context_overflow_falls_back_to_all_ranges(self):
         from engine.studio import Studio
         from engine.phi import InputContextError
 
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         studio = Studio(base)
+        source = "".join(f"def f{i}():\n    return {i}\n\n" for i in range(80))
+        consumed = []
+        def generate(system, raw, **kwargs):
+            payload = json.loads(raw)
+            if len(payload["source"]) > 420:
+                raise InputContextError("fixture")
+            consumed.append(payload["source"])
+            return "구간 분석입니다."
         with (
             patch.object(studio.phi, "available", return_value=["phi4-mini"]),
-            patch.object(studio.phi, "run", side_effect=InputContextError("fixture")) as run,
+            patch.object(studio.phi, "run", side_effect=generate),
         ):
-            with self.assertRaisesRegex(ValueError, "원문을 임의로 발췌하지 않았습니다"):
-                studio.chat("선택 코드 설명", self.source, source_scope="selection")
-            run.assert_called_once()
+            result = studio.chat("전체 코드 설명", source, source_scope="file")
+        self.assertGreater(result["chunk_count"], 1)
+        self.assertEqual("".join(consumed), source)
+        self.assertIn("생략 없이", result["source_status"])
+
+    def test_split_patches_keep_exact_offsets_and_validate_together(self):
+        from engine.studio import Studio
+        from engine.phi import InputContextError
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        studio = Studio(base)
+        source = "# 😀\n" + "".join(f"def f{i}():\n    return 0\n\n" for i in range(12))
+        consumed = []
+        def generate(system, raw, **kwargs):
+            payload = json.loads(raw)
+            part = payload["source_parts"][0]
+            if part.count("    return 0") > 1:
+                raise InputContextError("fixture")
+            consumed.append(part)
+            changes = [{"old": "    return 0", "new": "    return 1"}] if "    return 0" in part else []
+            return json.dumps({"message": "구간 검토", "changes": changes})
+        with (
+            patch.object(studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(studio.phi, "run", side_effect=generate),
+        ):
+            result = studio.file_edit("모든 함수 반환값 변경", source, "test.py")
+        self.assertEqual("".join(consumed), source)
+        self.assertEqual(len(result["merge_spans"]), 12)
+        self.assertGreater(result["chunk_count"], 1)
+        self.assertTrue(result["merge_warnings"])
+        raw = source.encode("utf-16-le")
+        for span in reversed(result["merge_spans"]):
+            lo, hi = 2 * span["start"], 2 * span["end"]
+            self.assertEqual(raw[lo:hi].decode("utf-16-le"), span["old"])
+            raw = raw[:lo] + span["new"].encode("utf-16-le") + raw[hi:]
+        self.assertEqual(raw.decode("utf-16-le"), source.replace("return 0", "return 1"))
+
+    def test_chunk_boundaries_preserve_every_character(self):
+        from engine.chunked_source import ranges, subdivide, boundaries
+        source = "# 한글 😀\n" + "def f():\n    return 1\n\n" * 50
+        for editing in (False, True):
+            parts = list(ranges(source, 0, len(source), 180, editing=editing))
+            self.assertEqual("".join(source[a:b] for a, b in parts), source)
+            self.assertEqual(parts[0][0], 0)
+            self.assertEqual(parts[-1][1], len(source))
+            self.assertTrue(all(a[1] == b[0] for a, b in zip(parts, parts[1:])))
+        self.assertIsNone(subdivide("single line", 0, 11, editing=True, edges=boundaries("single line")))
 
     def test_selection_merge_uses_exact_offset_even_when_code_repeats(self):
         source = "# 😀 한글\n\ndef first(df):\n    return df\n\ndef second(df):\n    return df\n"
