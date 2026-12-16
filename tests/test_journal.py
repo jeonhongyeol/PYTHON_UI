@@ -138,6 +138,19 @@ class JournalTests(unittest.TestCase):
         app.journal.fts = False
         self.assertEqual(len(app.journal.search("자료검색", offset=12)), 1)
 
+    def test_local_journal_allows_auth_variable_names(self):
+        from engine.journal import safe
+
+        question = "sessionid, cookie, token 변수 사용 방법"
+        source = 'token = os.getenv("API_TOKEN")\nheaders.get("Authorization")'
+        self.assertTrue(safe(question))
+        self.assertTrue(safe(source))
+        self.assertTrue(self.log.save({"question": question}, {"text": source}))
+        for text in ('password=abc', 'token = "fixture-value"',
+                     'Authorization: Bearer EXAMPLE', 'user@example.org'):
+            self.assertFalse(safe(text))
+            self.assertFalse(self.log.save({"question": text}, {"text": "답변"}))
+
     def test_privacy(self):
         self.log.save({"question": "password=abc"}, {"text": "민감"})
         self.log.save(
