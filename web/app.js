@@ -873,13 +873,21 @@ $("journalPrev").onclick=()=>searchJournal(Math.max(0,historyOffset-12));
 $("journalNext").onclick=()=>searchJournal(historyOffset+12);
 $("journalOpen").onclick=()=>{$("journalBox").showModal();searchJournal();};
 $("journalForm").onsubmit=e=>{e.preventDefault();searchJournal();};
+function formatChatProse(text){
+  // Display-only formatting. Never transform fenced code or clipboard contents.
+  return text.replace(/\r\n?/g,"\n").split("\n").map(line=>{
+    if(line.length<100 || /^\s*(?:[-*]|\d+[.)])\s/.test(line))return line;
+    return line.replace(/([.!?。！？])([ \t]+)(?=[가-힣A-Z])/g,"$1\n")
+      .replace(/[ \t]+(?=(?:#{1,6}\s|(?:\d{1,2}[.)])\s+[가-힣]))/g,"\n");
+  }).join("\n");
+}
 function chatAnswer(text){
   const content=node("div","","msg");
   // Render fenced code with DOM text nodes only; model HTML is never executed.
   const pattern=/```([^\n`]*)\r?\n([\s\S]*?)```/g;
   let last=0;
   for(const match of text.matchAll(pattern)){
-    if(match.index>last)content.append(node("div",text.slice(last,match.index),"chatProse"));
+    if(match.index>last)content.append(node("div",formatChatProse(text.slice(last,match.index)),"chatProse"));
     const panel=node("div","","chatCode");
     const header=node("div","","chatCodeHeader");
     header.append(node("small",match[1].trim()||"코드"));
@@ -898,7 +906,7 @@ function chatAnswer(text){
     content.append(panel);
     last=match.index+match[0].length;
   }
-  if(last<text.length)content.append(node("div",text.slice(last),"chatProse"));
+  if(last<text.length)content.append(node("div",formatChatProse(text.slice(last)),"chatProse"));
   return content;
 }
 function recentConversation(){
@@ -986,6 +994,7 @@ function drawThread(forceBottom=false){
       if(Number.isFinite(m.generation_seconds))stats.push("생성 "+m.generation_seconds.toFixed(1)+"초");
       if(Number.isFinite(m.tokens_s))stats.push(m.tokens_s.toFixed(1)+" 토큰/초");
       if(stats.length)box.append(node("small",stats.join(" · "),"aiLabel"));
+      if(msg.sourceStatus)box.append(node("small",msg.sourceStatus,"aiLabel"));
       box.append(chatAnswer(msg.text));
     }else box.append(node("div", msg.text, "msg"));
     if(msg.journalStatus)box.append(node("small",msg.journalStatus,"aiLabel"));
@@ -1042,7 +1051,7 @@ function selectedLines(full=false){
   if(!text.trim()) return null;
   const start=view.value.slice(0, view.selectionStart).split("\n").length;
   const end=view.value.slice(0, view.selectionEnd).split("\n").length;
-  return {text:full?text:text.slice(0,1500), start, end, path:openPath};
+  return {text:full?text:text.slice(0,1500), start, end, path:openPath, from:view.selectionStart, to:view.selectionEnd};
 }
 async function ensureFiles(){
   if(!fileIndex) fileIndex=(await api("files")).paths||[];
@@ -1721,7 +1730,7 @@ $("composer").onsubmit=async e=>{
   const typed=sampleText||question.includes("<")?[]:[...question.matchAll(/@([^\s@]+\.py)/g)].map(match=>match[1]);
   let files=[...new Set([...mentions, ...typed])].slice(0,3);
   let scope=mode==="ai"?$("sourceScope").value:"file";
-  const canRead=!!openPath&&fileEditable;
+  const canRead=!!openPath&&fileEditable&&!fileClipped;
   const pythonFocus=/\.py$/i.test(openPath)&&canRead?openPath:"";
   // Explicit references only. Merely opening an editor never attaches the file.
   if(mode==="ai"&&scope==="none"&&canRead&&!files.length&&
@@ -1729,7 +1738,7 @@ $("composer").onsubmit=async e=>{
     scope="file";
   }
   if(mode==="ai"&&scope==="selection"&&!consoleText){
-    const picked=selection&&selection.path===openPath?selection:selectedLines(true);
+    const picked=selectedLines(true)|| (selection&&selection.path===openPath&&editorText().slice(selection.from,selection.to)===selection.text?selection:null);
     if(!canRead||!picked||!picked.text.trim())return notice("편집기에서 필요한 코드를 선택한 후 Ctrl+L을 누르세요.");
     pendingSelection=picked;
     // A selection replaces a full attachment of the same file.
@@ -1743,7 +1752,7 @@ $("composer").onsubmit=async e=>{
   const scopeName=mode==="ai"&&scope==="file"?"["+openPath+" 전체] ":range;
   const shown=(sampleName?"["+sampleName+"] ":"")+scopeName+(files.map(path=>"@"+path).join(" ")+" "+question).trim();
   const payload={...journalTags(),journal_id:journalId, chat_mode:mode, auto_roles:$("autoRoles").checked,draft:agentDraft,
-    question:question||"이 파일을 설명해줘", mentions:files, focus:mode==="ai"?"":pythonFocus};
+    question:question.trim()||(scope==="selection"?"선택한 코드를 설명해 주세요.":"이 파일을 설명해 주세요."), mentions:files, focus:mode==="ai"?"":pythonFocus};
   if(mode==="ai"){
     payload.conversation=history;
     payload.chat_style=$("chatStyle").value;
@@ -1763,13 +1772,14 @@ $("composer").onsubmit=async e=>{
     }
   }else if(pythonFocus&&(files.includes(pythonFocus)||!files.length))payload.code=editorText();
   if(sampleText)payload.sample=sampleText;
-  if(url)payload.question=url+"\n"+question;
+  if(url)payload.question=url+"\n"+payload.question;
   if($("manualModel").value)payload.manual_model=$("manualModel").value;
   agentMessages.push({role:"user", text:consoleText?"[PyCharm 로그] "+shown:pasted?"[오류 로그 검토 요청]":shown});
   $("prompt").value="";
   mentions=[];
-  pendingSelection=null;
-  $("sourceScope").value="none";
+  // Keep the explicit scope for follow-up questions on the same open file.
+  pendingSelection=mode==="ai"&&scope==="selection"?chosen:null;
+  $("sourceScope").value=mode==="ai"?scope:"none";
   drawMentions();
   $("mentionBox").hidden=true;
   drawThread(true);
@@ -1803,7 +1813,7 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  agentMessages.push({role:"bot", ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false});
+  agentMessages.push({role:"bot", ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false});
   drawThread();
 };
 $("paletteForm").onsubmit=event=>{
