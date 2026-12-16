@@ -76,7 +76,7 @@ class ProjectKnowledge:
                     if stat.st_size > 256*1024:
                         continue
                     relative = path.relative_to(self.root).as_posix()
-                    stamp = f'{stat.st_mtime_ns}:{stat.st_size}:v1'
+                    stamp = f'{stat.st_mtime_ns}:{stat.st_size}:v2'
                     if self.db:
                         with closing(sqlite3.connect(self.db)) as con:
                             cached = con.execute('SELECT hits FROM evidence WHERE path=? AND stamp=?', (relative, stamp)).fetchone()
@@ -87,8 +87,8 @@ class ProjectKnowledge:
                         tree = ast.parse(stream.read())
                     hits = []
                     for n in ast.walk(tree):
-                        if isinstance(n, (ast.Import, ast.ImportFrom, ast.Call)):
-                            code = ast.unparse(n.func if isinstance(n, ast.Call) else n)
+                        if isinstance(n, ast.Call):
+                            code = ast.unparse(n.func)
                             for label, pattern in METHODS:
                                 if re.search(pattern, code, re.I):
                                     pair = (label, n.lineno)
@@ -123,14 +123,14 @@ class ProjectKnowledge:
             for suffix in self.suffixes(name):
                 q = f'{name} {suffix}'
                 answer = self.answer(q) or self.guide.answer(q)
-                if answer:
+                if answer and self.has_evidence(answer) and revision and revision == self.revision(name):
                     answers.append((q, json.dumps(answer, ensure_ascii=False)))
-                    if revision and revision == self.revision(name):
-                        revisions.append((q, revision))
+                    revisions.append((q, revision))
             count += 1
         if self.db:
             with closing(sqlite3.connect(self.db)) as con, con:
                 con.execute('DELETE FROM faq')
+                con.execute('DELETE FROM faq_revision')
                 con.executemany('INSERT INTO faq VALUES(?,?)', answers)
                 con.executemany('INSERT INTO faq_revision VALUES(?,?)', revisions)
                 for (path,) in con.execute('SELECT path FROM evidence').fetchall():
@@ -142,9 +142,14 @@ class ProjectKnowledge:
                         con.execute('DELETE FROM evidence WHERE path=?', (path,))
         return {'projects': count, 'faq': len(answers)}
 
+    @staticmethod
+    def has_evidence(answer):
+        text = answer.get("text", "")
+        return bool(answer.get("guide_images") or answer.get("code_evidence") or "출처: SITE_GUIDE/web/" in text)
+
     def revision(self, name):
         """Metadata fingerprint; reject oversized or incomplete snapshots."""
-        digest = hashlib.sha256()
+        digest = hashlib.sha256(b'faq-v2')
         count = 0
         try:
             folders = list(self.folders(name).values())
@@ -210,7 +215,7 @@ class ProjectKnowledge:
             for path, hits in self.evidence(folder)[:12]:
                 if hits:
                     parts.append(path + ": " + ", ".join(f"{label}({line}행)" for label, line in hits))
-        doc = self.guide.answer(name + " " + question + " 정보")
+        doc = self.guide.answer(name + " 프로젝트 정보")
         if doc and safe(doc.get("text", "")):
             parts.append(doc["text"])
         return "\n".join(parts)[:budget]
@@ -231,6 +236,8 @@ class ProjectKnowledge:
             return None
         folders = self.folders(name)
         lines = [f"{name} 프로젝트 · PY(입수) / VALID(검증) / GUIDE(설명)"]
+        requested = {label for label, _ in METHODS if label in question}
+        code_evidence = []
         faq = [f"{name} {suffix}" for suffix in self.suffixes(name)]
         if re.search(r"예상\s*질문|자주\s*묻는", question):
             return {"text": "\n".join(lines + faq), "guide_questions": faq}
@@ -243,10 +250,11 @@ class ProjectKnowledge:
                 shown = set()
                 for path, hits in rows:
                     for label, line in hits:
-                        if label not in shown:
+                        if (not requested or label in requested) and label not in shown:
                             lines.append(f"- {label}: {path}:{line}")
+                            code_evidence.append({"role": role, "path": path, "line": line, "method": label})
                             shown.add(label)
                 if not shown:
                     lines.append("확인된 처리 방식 없음")
         lines.append("\n코드 호출 근거이며 실제 입수 성공, 데이터 일치 여부, 실행 결과를 증명하지 않습니다.")
-        return {"text": "\n".join(lines), "guide_questions": faq}
+        return {"text": "\n".join(lines), "guide_questions": faq, "code_evidence": code_evidence}
