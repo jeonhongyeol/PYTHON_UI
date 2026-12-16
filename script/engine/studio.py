@@ -83,7 +83,7 @@ class Studio:
             return result
 
     def chat(self, question, source="", past=None, history=(), sample="", *,
-             style="fast", model="", request_id="", source_scope="", source_label=""):
+             style="fast", model="", request_id="", source_scope="", source_label="", surrounding=()):
         """Direct AI chat first; summarize explicit long inputs only when needed."""
         from app.chrome_policy import chrome_request, instruction
         from engine.long_input import cost
@@ -110,7 +110,7 @@ class Studio:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             team.preferred = primary
             if source_scope in ("selection", "file"):
-                return self.grounded_chat(team, primary, question, source, sample, history, style, source_scope, source_label)
+                return self.grounded_chat(team, primary, question, source, sample, history, style, source_scope, source_label, surrounding)
             if style != "detail":
                 return self.quick_chat(team, primary, question, source, sample, history, style)
             system = (
@@ -201,7 +201,7 @@ class Studio:
                     "focus": None, "answer_mode": "ai", "model": primary,
                     "metrics": dict(self.phi.chat_metrics)}
 
-    def grounded_chat(self, team, primary, question, source, sample, history, style, scope, label):
+    def grounded_chat(self, team, primary, question, source, sample, history, style, scope, label, surrounding=()):
         """Explicit source is authoritative. Never silently excerpt or summarize it."""
         from engine.long_input import cost
         from engine.phi import InputContextError, ResponseLimitError
@@ -219,7 +219,9 @@ class Studio:
             "source는 사용자가 지정한 현재 원문이다. 반드시 읽고 질문과 직접 연결하여 답한다. "
             "이 코드, 여기, 해당 함수라는 표현은 현재 source를 뜻한다. "
             "실제 함수명, 변수명, 조건, 데이터 흐름을 근거로 답하고 없는 내용은 추측하지 않는다. "
-            "선택 범위 밖의 정의나 파일은 확인하지 못했다고 말한다. "
+            "surrounding은 선택 코드의 앞뒤 원문과 관련 정의다. 읽기 전용 참고 문맥으로 사용한다. "
+            "source의 실제 동작을 먼저 설명하고, 보이지 않는 정의나 외부 결과는 추측하지 않는다. "
+            "원문에 없는 API, 변수, 컬럼을 사실처럼 말하지 않는다. "
             "질문이 설명, 원인 분석, 수정 중 무엇인지 구분한다. 애매하면 필요한 한 가지를 질문한다. "
             "한국어 존댓말로 핵심 답변, 원문 근거, 필요한 변경 순서로 설명한다. "
             "문단 사이 빈 줄, 항목별 줄바꿈, 코드는 언어명이 있는 마크다운 코드 블록으로 작성한다. "
@@ -233,6 +235,8 @@ class Studio:
         # History is optional; it cannot displace the explicit current source.
         optional_budget = self.phi.context * 2
         enriched = dict(payload)
+        if surrounding:
+            enriched["surrounding"] = list(surrounding)
         if sample and cost({**enriched, "sample": sample}) <= optional_budget:
             enriched["sample"] = sample
         recent = []
@@ -243,13 +247,26 @@ class Studio:
             recent = candidate
         if recent:
             enriched["conversation"] = recent
+        used_context = bool(surrounding)
         try:
             try:
                 text = team.call("AI 채팅 · 원문 분석", [primary], system, enriched, limit=limit)
             except InputContextError:
-                if enriched == payload:
+                # Drop unrelated conversation before dropping local function context.
+                local = {k: v for k, v in enriched.items() if k not in {"conversation", "sample"}}
+                if local != enriched:
+                    try:
+                        text = team.call("AI 채팅 · 원문 분석", [primary], system, local, limit=limit)
+                    except InputContextError:
+                        if local == payload:
+                            raise
+                        used_context = False
+                        text = team.call("AI 채팅 · 원문 분석", [primary], system, payload, limit=limit)
+                elif local != payload:
+                    used_context = False
+                    text = team.call("AI 채팅 · 원문 분석", [primary], system, payload, limit=limit)
+                else:
                     raise
-                text = team.call("AI 채팅 · 원문 분석", [primary], system, payload, limit=limit)
         except InputContextError as exc:
             raise ValueError("선택한 원문 전체가 모델 컨텍스트에 들어가지 않습니다. 코드 일부를 선택하거나 메모리 여유가 있을 때 8192로 변경하세요. 원문을 임의로 발췌하지 않았습니다.\n" + str(exc)) from exc
         except ResponseLimitError as exc:
@@ -260,9 +277,10 @@ class Studio:
             raise ValueError("로컬 AI가 빈 답변을 반환했습니다.")
         return {"text": text, "local": True, "trace": team.trace, "focus": None,
                 "answer_mode": "ai", "model": primary, "metrics": dict(self.phi.chat_metrics),
-                "source_status": ("선택 원문" if scope == "selection" else "현재 파일 원문") + " · 생략 없이 전달"}
+                "source_status": ("선택 원문" if scope == "selection" else "현재 파일 원문") + " · 생략 없이 전달" +
+                (" · 주변 함수 문맥 포함" if used_context else "")}
 
-    def file_edit(self, question, source, path, *, style="fast", model="", request_id="", references=(), sample="", selection=None, history=()):
+    def file_edit(self, question, source, path, *, style="fast", model="", request_id="", references=(), sample="", selection=None, history=(), surrounding=()):
         """Generate just the changed spans, then validate against the immutable buffer."""
         from engine.file_merge import merge_reply
         from engine.phi import InputContextError
@@ -293,13 +311,17 @@ class Studio:
             if cost(payload) > self.phi.context * 12:
                 raise ValueError("전체 파일이 컨텍스트에 비해 너무 깁니다. 수정 대상 코드를 선택하거나 컨텍스트를 늘려 주세요. 원본은 유지됩니다.")
             parts = [target]
+            if surrounding:
+                payload["surrounding"] = list(surrounding)
             # Optional references never authorize edits to any other file.
             for key, value in (("sample", sample), ("references", list(references)), ("conversation", list(history[-4:]))):
                 if value and cost({**payload, key: value}) <= budget:
                     payload[key] = value
             system = (
                 "PyNote 한국어 코드 편집기. request의 한국어 요구사항을 먼저 이해하고 source_parts 전체를 읽는다. "
-                "실제 함수명, 변수명, 데이터 흐름을 확인한 뒤 요청과 관련된 변경만 반환한다. 전체 파일 재작성 금지. "
+                "surrounding은 읽기 전용 원문 문맥이다. 실제 함수명, 변수명, 데이터 흐름을 확인하고 요청된 동작만 수정한다. "
+                "기존 함수 인자, 반환 타입, 사용 중인 변수와 API를 불필요하게 바꾸지 않는다. 없는 함수나 컬럼을 만들어내지 않는다. "
+                "선택 범위 밖 수정이 꼭 필요하면 변경 대신 한국어로 필요한 범위를 설명한다. 전체 파일 재작성 금지. "
                 "요청이 모호하거나 설명만 요구하면 changes를 비우고 한국어로 이유를 설명한다. "
                 "출력은 JSON 객체 하나: {\"message\":\"한국어 변경 설명\",\"changes\":[{\"old\":\"정확한 원문 행\",\"new\":\"수정된 행\"}]}. "
                 "old는 source_parts 중 하나에 있는 연속된 완전한 행을 들여쓰기까지 그대로 복사한다. "
@@ -314,22 +336,36 @@ class Studio:
                 system += instruction(question)
             # A truncated or invalid patch must never become an applied edit.
             limit = {"fast": 768, "normal": 1024, "detail": 2048}[style]
+            used_context = bool(surrounding)
             try:
                 reply = team.call("파일 부분 수정", [primary], system, payload, limit=limit)
             except InputContextError:
                 minimal = {k: v for k, v in payload.items() if k not in {"sample", "references", "conversation"}}
-                if minimal == payload:
+                if minimal != payload:
+                    try:
+                        reply = team.call("파일 부분 수정", [primary], system, minimal, limit=limit)
+                    except InputContextError:
+                        if "surrounding" not in minimal:
+                            raise
+                        used_context = False
+                        reply = team.call("파일 부분 수정", [primary], system,
+                                          {k: v for k, v in minimal.items() if k != "surrounding"}, limit=limit)
+                elif "surrounding" in minimal:
+                    used_context = False
+                    reply = team.call("파일 부분 수정", [primary], system,
+                                      {k: v for k, v in minimal.items() if k != "surrounding"}, limit=limit)
+                else:
                     raise
-                reply = team.call("파일 부분 수정", [primary], system, minimal, limit=limit)
             patch = merge_reply(source, reply, path, parts, selection=selection)
             text = patch["message"] or "변경할 부분을 찾지 못했습니다."
             if patch["changes"]:
-                text += "\n변경 " + str(len(patch["changes"])) + "개 구간 검증 완료. 변경점을 확인하고 병합할 수 있습니다."
+                text += "\n변경 " + str(len(patch["changes"])) + "개 구간 원문·문법 검사 완료. 실제 동작은 검증하지 않았습니다. 변경점을 확인하고 병합하세요."
             return {"text": text, "local": True, "trace": team.trace, "answer_mode": "ai",
                     "model": primary, "target": path, "merge_changes": patch["changes"],
                     "merge_spans": patch.get("spans", []),
                     "diff": patch["diff"], "review_only": True, "metrics": dict(self.phi.chat_metrics),
-                    "source_status": ("선택 원문" if selection is not None else "현재 파일 원문") + " · 생략 없이 전달"}
+                    "source_status": ("선택 원문" if selection is not None else "현재 파일 원문") + " · 생략 없이 전달" +
+                    (" · 주변 함수 문맥 포함" if used_context else "")}
 
     def quick_chat(self, team, primary, question, source, sample, history, style):
         from app.chrome_policy import chrome_request, instruction
