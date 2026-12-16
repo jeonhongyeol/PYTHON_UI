@@ -323,7 +323,7 @@ class Workspace:
             request_id = body.get("request_id", "")
             if not isinstance(request_id, str) or len(request_id) > 80:
                 raise ValueError("AI 요청 ID를 확인하세요.")
-            from engine.file_merge import wants_edit
+            from engine.file_merge import wants_edit, wants_merge
             from engine.code_context import selection_bounds, selection_context
             intent = body.get("code_intent", "auto")
             if intent not in ("auto", "explain", "edit"):
@@ -333,7 +333,7 @@ class Workspace:
             if scope == "selection" and editor_base:
                 bounds = selection_bounds(editor_base, code, selection)
                 surroundings = selection_context(editor_base, bounds, min(1800, self.studio.phi.context // 2))
-            edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_edit(question))
+            edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
             if scope in ("file", "selection") and edit_requested:
                 # Use the exact submitted editor buffer, including unsaved changes.
                 # Other attachments are context only, never merge targets.
@@ -348,9 +348,11 @@ class Workspace:
                     if bounds is None:
                         raise ValueError("선택 코드 병합 위치를 다시 지정하세요.")
                     base = editor_base
-                return self.studio.file_edit(question, base, focus, style=style, model=model,
+                result = self.studio.file_edit(question, base, focus, style=style, model=model,
                                              request_id=request_id, references=references, sample=sample,
                                              selection=bounds, history=recent, surrounding=surroundings)
+                # Ambiguous requests require review even when auto-merge is on.
+                return {**result, "merge_auto_allowed": intent == "edit" or wants_edit(question)}
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
             return self.studio.chat(question, source, past=body.get("_past"), history=recent,
