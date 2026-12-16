@@ -277,3 +277,17 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #thread .chatCodeHeader{display:flex;align-items:center;justify-content:space-between;background:#292d32;padding:4px 8px}
 #thread .chatCodeHeader button{padding:3px 8px;color:#ddd}
 #thread .chatCode pre{margin:0;padding:10px;border-radius:0;white-space:pre;overflow:auto;overflow-wrap:normal;background:#16181b;color:#e0e7ed}
+
+/* Visible while a submitted chat request is running, including model loading. */
+#teamProgress:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid #3e5365;border-radius:6px;background:#202b35;color:#c3d9ee;font-size:12px}
+#teamStage{min-width:0;overflow-wrap:anywhere}
+#teamStop{flex:none;border:1px solid #65707b;border-radius:5px;padding:3px 8px;color:#ddd}
+#chatSend:disabled{cursor:wait;opacity:.75}
+#thread .chatWaiting{display:flex;flex-wrap:wrap;align-items:center;gap:8px;background:#222a32;border:1px solid #394c5e;border-radius:8px;padding:12px;color:#c6d9eb;font-size:13px}
+.waitingElapsed{color:#acbac6;font-variant-numeric:tabular-nums;margin-left:auto}
+.waitingDots{display:inline-flex;gap:4px;align-items:center}
+.waitingDots i{width:6px;height:6px;background:#8bbde5;border-radius:50%;animation:chat-wait-pulse 1.3s ease-in-out infinite}
+.waitingDots i:nth-child(2){animation-delay:.16s}
+.waitingDots i:nth-child(3){animation-delay:.32s}
+@keyframes chat-wait-pulse{0%,60%,100%{opacity:.35;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
+@media(prefers-reduced-motion:reduce){.waitingDots i{animation:none;opacity:1}}
