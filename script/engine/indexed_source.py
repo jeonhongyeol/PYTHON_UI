@@ -122,18 +122,23 @@ class SourceIndex:
                     con.execute("DELETE FROM source_symbols")
 
     def forget_missing(self, paths):
+        return self.prune_deleted(lambda name: name not in paths)
+
+    def prune_deleted(self, missing):
         with self.lock:
+            removed = {key[0] for key in self.cache if missing(key[0])}
             if self.db is not None:
                 try:
                     with closing(sqlite3.connect(self.db)) as con, con:
-                        old = [row[0] for row in con.execute("SELECT path FROM source_symbols")]
-                        con.executemany("DELETE FROM source_symbols WHERE path=?",
-                                        [(path,) for path in old if path not in paths])
+                        removed.update(row[0] for row in con.execute("SELECT path FROM source_symbols")
+                                       if missing(row[0]))
+                        con.executemany("DELETE FROM source_symbols WHERE path=?", [(p,) for p in removed])
                 except (OSError, sqlite3.Error):
                     self.storage_error = True
             for key in list(self.cache):
-                if key[0] not in paths:
+                if key[0] in removed:
                     del self.cache[key]
+            return removed
 
     @staticmethod
     def text_at(source, entry, first, last):

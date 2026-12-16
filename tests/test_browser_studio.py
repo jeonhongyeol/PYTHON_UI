@@ -12,6 +12,58 @@ from server import Handler, Workspace
 
 @unittest.skipUnless(os.getenv("TEST_CHROME") == "1", "Chrome 통합 검사")
 class BrowserTests(unittest.TestCase):
+    def test_project_navigation(self):
+        from selenium import webdriver
+        from selenium.webdriver.support.ui import WebDriverWait
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (base / "source").mkdir()
+        folder = base / "source/jobs"
+        folder.mkdir()
+        target = folder / "example.sql"
+        target.write_text("SELECT 1;\nSELECT UNIQUE_TOKEN;", encoding="utf8")
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.workspace = Workspace(base / "source", base / "state", base / "out")
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        opts = webdriver.ChromeOptions()
+        opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1400,1050")
+        browser = self.enterContext(webdriver.Chrome(options=opts))
+        browser.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(browser, 10)
+
+        def el(name):
+            return browser.find_element("id", name)
+
+        el("searchAll").click()
+        el("findInput").send_keys("unique_token\n")
+        wait.until(lambda _: browser.find_elements("css selector","#findHits button"))[0].click()
+        wait.until(lambda _: browser.find_elements("css selector","#tree .folder.active"))
+        self.assertEqual(browser.execute_script("return editor.value.substring(editor.selectionStart,editor.selectionEnd)"),"UNIQUE_TOKEN")
+        self.assertEqual(el("folderPath").text, "jobs")
+        wait.until(lambda _: browser.find_elements("css selector", "#tree .folder.active[aria-expanded=true] + div .file.active"))
+        target.write_text("SELECT 2;", encoding="utf8")
+        el("folderSync").click()
+        wait.until(lambda _: "외부 변경 반영" in el("treeStatus").text)
+        self.assertEqual(el("codeview").get_attribute("value"), "SELECT 2;")
+        target.unlink()
+        el("folderSync").click()
+        wait.until(lambda _: "삭제 반영 1개" in el("treeStatus").text)
+        self.assertEqual(el("codeview").get_attribute("value"), "")
+        self.assertFalse(browser.find_elements("css selector", "#tree .file, #tabs button, #findHits button"))
+
+        target.write_text("SELECT 3;", encoding="utf8")
+        el("treeSync").click()
+        wait.until(lambda _: browser.find_elements("css selector", "#tree .file"))[0].click()
+        wait.until(lambda _: "SELECT 3" in el("codeview").get_attribute("value"))
+        el("codeview").send_keys("draft")
+        target.unlink()
+        el("folderSync").click()
+        wait.until(lambda _: "미저장" in el("treeStatus").text)
+        self.assertIn("draft", el("codeview").get_attribute("value"))
+        self.assertFalse(browser.find_elements("css selector", "#tree .file"))
+
     def test_offline_workflow(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait

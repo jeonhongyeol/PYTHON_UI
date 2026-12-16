@@ -899,6 +899,7 @@ function setEditor(path, text, clipped, revision=null, editable=true){
     drawMentions();
   }
   openPath=path||"";
+  selectFolder(openPath.split("/").slice(0,-1).join("/"));
   diskText=(text||"").replace(/\r\n?/g,"\n");
   if(openPath&&!changeBaselines.has(openPath)&&editable&&!clipped)rememberBaseline(openPath,diskText);
   editorDirty=false;
@@ -1303,15 +1304,18 @@ function drawThread(forceBottom=false){
   if(chatWait)thread.append(chatWait.bubble);
   thread.scrollTop=follow?thread.scrollHeight:oldTop;
 }
-async function openFile(path, force){
-  if(path===openPath) return true;
+async function openFile(path, force, search=false){
+  if(path===openPath && !(search&&fileClipped)){
+    selectFolder(path.split("/").slice(0,-1).join("/"));
+    await revealPath(path);
+    return true;
+  }
   if(!force && editorDirty && !confirm("저장하지 않은 수정을 버릴까요?")) return false;
-  document.querySelectorAll("#tree .file.active").forEach(el=>el.classList.remove("active"));
-  document.querySelectorAll("#tree .file").forEach(el=>{ if(el.dataset.path===path) el.classList.add("active"); });
-  const data=await api("view",{path});
+  const data=await api("view",{path,search});
   const text=data.note?`${path}\n파일 크기: ${Number(data.bytes||0).toLocaleString()} bytes\n${data.note}`:data.code||"";
   setEditor(path, text, data.clipped, data.revision, data.editable!==false);
-  return true;
+  await revealPath(path);
+  return openPath===path;
 }
 function selectedLines(full=false){
   const view=$("codeview");
@@ -1346,7 +1350,14 @@ function renderPalette(query){
     return choice;
   }));
 }
-function showFinder(){
+let globalFind=false, searchId=0;
+function showFinder(project=false){
+  globalFind=project;
+  $("findInput").placeholder=project?"프로젝트 전체 코드 검색":"현재 파일에서 찾기";
+  $("findProject").classList.toggle("solid",project);
+  $("findNext").classList.toggle("solid",!project);
+  ++searchId;
+  $("findHits").replaceChildren();
   $("finder").hidden=false;
   $("findInput").focus();
   $("findInput").select();
@@ -1367,18 +1378,47 @@ function findInFile(){
   const rowHeight=parseFloat(getComputedStyle(code).lineHeight);
   code.scrollTop=Math.max(0,(line-3)*rowHeight);
 }
-async function findInProject(){
+$("searchAll").onclick=()=>showFinder(true);
+$("findClose").onclick=()=>{$("finder").hidden=true;++searchId;};
+$("findInput").oninput=()=>{++searchId;$("findHits").replaceChildren();};
+async function findInProject(offset=0){
   const query=$("findInput").value.trim();
-  if(!query) return;
-  const data=await api("grep",{query});
-  const hits=data.hits||[];
-  $("findHits").replaceChildren(...(hits.length?hits:[{path:"",line:"",text:"결과 없음"}]).map(hit=>{
-    const label=hit.path?`${hit.path}:${hit.line}  ${hit.text}`:hit.text;
-    const choice=node("button", label);
+  if(!query)return showFinder(true);
+  if(!offset)showFinder(true);
+  const id=++searchId, results=$("findHits");
+  const loading=node("small","저장된 코드 검색 중…");
+  results.append(loading);
+  let data;
+  try{data=await api("grep",{query,offset});}finally{loading.remove();}
+  if(id!==searchId)return;
+  const status=results.querySelector("small")||node("small","");
+  status.textContent="일치한 줄 "+(offset+data.hits.length)+(data.more?"개 이상":"개")+
+    (data.skipped?" · 크기·인코딩 등으로 제외 "+data.skipped+"개":"");
+  results.prepend(status);
+  for(const hit of data.hits){
+    const choice=node("button","");
     choice.type="button";
-    if(hit.path) choice.onclick=()=>openFile(hit.path).catch(error=>notice(error.message));
-    return choice;
-  }));
+    choice.append(node("strong",hit.path+":"+hit.line),node("span",hit.text));
+    choice.title=hit.path+":"+hit.line+"  "+hit.text;
+    choice.onclick=async()=>{
+      try{
+        if(!await openFile(hit.path,false,true))return;
+        const row=editorText().split("\n")[hit.line-1]||"";
+        const pos=row.toLowerCase().indexOf(query.toLowerCase());
+        if(pos<0)return notice("열린 내용이 검색 당시와 다릅니다. 다시 검색하세요.");
+        jumpDiffLine(hit.line,hit.path);
+        const start=editor.selectionStart+pos;
+        editor.setSelectionRange(start,start+query.length);
+
+      }catch(error){notice(error.message);}
+    };
+    results.append(choice);
+  }
+  if(data.more){
+    const more=node("button","다음 100개 보기");
+    more.onclick=()=>{more.remove();findInProject(offset+data.hits.length).catch(e=>notice(e.message));};
+    results.append(more);
+  }
 }
 let pendingSelection=null;
 const editor=$("codeview"), hints=$("editorHints");
@@ -1676,38 +1716,66 @@ $("codeview").addEventListener("keydown",event=>{
 });
 $("saveFile").onclick=()=>saveEditor().catch(error=>notice(error.message));
 let sourceSyncBusy=false;
-async function syncSourceIndex(project){
+async function syncSourceIndex(project,folder=""){
   if(sourceSyncBusy)return;
-  if(!project&&(!openPath||!fileEditable||fileClipped||!/\.py$/i.test(openPath)))return notice("전체 Python 파일을 열어 주세요.");
+  if(!project&&(!openPath||!fileEditable||fileClipped))return notice("편집 가능한 파일을 열어 주세요.");
   const path=openPath, revision=diskRevision, before=editorText();
   const wasDirty=editorDirty;
   const position=$("codeview").selectionStart, scroll=$("codeview").scrollTop;
   sourceSyncBusy=true;
+  $("treeSync").disabled=$("folderSync").disabled=true;
   $("syncSourceFile").disabled=$("syncSourceProject").disabled=true;
   const status=$("sourceSyncStatus");
-  status.textContent=project?"프로젝트 색인 동기화 중…":"파일 색인 동기화 중…";
+  $("treeStatus").textContent=status.textContent=project?"색인 동기화 중…":"파일 색인 동기화 중…";
   try{
-    const data=await api("source-index-sync",project?{project:true}:{path});
-    if(project){
-      status.textContent="갱신 "+data.updated+"개 · 재사용 "+data.reused+"개 · 제외 "+data.skipped+"개 · 문법 오류 "+data.syntax_errors+"개"+
-        (data.truncated?" · 목록 한도 도달":"")+(data.persistent?"":" · DB 저장 오류");
-      return;
+    const tracked=[...new Set([...tabs,...mentions,...changeBaselines.keys()])].slice(0,100);
+    const data=await api("source-index-sync",{...(project?{project:true,folder}:{path}),tracked});
+    fileIndex=null;
+    ++searchId;
+    for(const id of ["findHits","paletteList","mentionBox"])$(id).replaceChildren();
+    $("palette").hidden=$("mentionBox").hidden=true;
+    const removed=new Set(data.deleted||[]);
+    if(data.missing)removed.add(path);
+    const keepDraft=removed.has(openPath)&&editorDirty;
+    tabs=tabs.filter(p=>!removed.has(p)||p===openPath&&keepDraft);
+    mentions=mentions.filter(p=>!removed.has(p));
+    for(const p of removed)changeBaselines.delete(p);
+    if(removed.has(openPath)&&!keepDraft){
+      const previousFolder=selectedFolder;
+      setEditor("","",false);
+      selectFolder(previousFolder);
     }
-    const changed=data.revision!==revision;
+    drawTabs();drawMentions();
+    await loadTree(true);
+    const summary=project||data.missing?
+      "갱신 "+data.updated+"개 · 재사용 "+data.reused+"개 · 삭제 반영 "+data.removed+"개 · 제외 "+data.skipped+"개 · 문법 오류 "+data.syntax_errors+"개"+
+      (data.persistent?"":" · DB 저장 오류")+(keepDraft?" · 삭제된 원본의 미저장 편집본 유지. 코드를 복사하세요.":""):"";
+    status.textContent=summary;
+    if(data.missing)return;
+    let current=data;
+    if(project){
+      if(!path||openPath!==path||removed.has(path)||!fileEditable||folder&&!path.startsWith(folder+"/"))return;
+      current=await api("view",{path});
+      if(!current.editable||current.clipped)return;
+    }
+    const changed=current.revision!==revision;
     if(changed&&openPath===path&&diskRevision===revision&&editorText()===before&&!wasDirty&&!editorDirty){
       const scope=$("sourceScope").value;
-      setEditor(path,data.code,false,data.revision,true);
+      const folderBefore=selectedFolder;
+      setEditor(path,current.code,false,current.revision,true);
+      selectFolder(folderBefore);
       $("sourceScope").value=scope==="selection"?"indexed":scope;
       pendingSelection=null;drawMentions();
       const view=$("codeview");
       view.setSelectionRange(Math.min(position,view.value.length),Math.min(position,view.value.length));
       view.scrollTop=scroll;syncCodeScroll();
     }
-    status.textContent=(data.reused?"색인 재사용":"색인 갱신")+(data.persistent?" · SQLite 저장":" · DB 오류: 메모리 색인")+
-      (!data.parsed?" · 문법 오류: 행 기준":"")+(changed?(openPath===path&&diskRevision===data.revision?" · 외부 변경 반영":" · 외부 변경 감지: 편집본 유지"):"")+
-      (openPath===path&&editorDirty?" · 미저장 코드는 다음 질문에서 별도 확인":"");
+    const detail=data.text_only?"파일 확인":(data.reused?"색인 재사용":"색인 갱신")+
+      (data.persistent?" · SQLite 저장":" · DB 오류: 메모리 색인")+(!data.parsed?" · 문법 오류: 행 기준":"");
+    status.textContent=(summary||detail)+(changed?(openPath===path&&diskRevision===current.revision?" · 외부 변경 반영":" · 외부 변경 감지: 편집본 유지"):"")+
+      (openPath===path&&editorDirty?" · 미저장 편집본 유지":"");
   }catch(error){status.textContent=error.message;notice(error.message);}
-  finally{sourceSyncBusy=false;$("syncSourceFile").disabled=$("syncSourceProject").disabled=false;}
+  finally{$("treeStatus").textContent=status.textContent;sourceSyncBusy=false;$("treeSync").disabled=false;$("folderSync").disabled=!selectedFolder;$("syncSourceFile").disabled=$("syncSourceProject").disabled=false;}
 }
 $("syncSourceFile").onclick=()=>syncSourceIndex(false);
 $("syncSourceProject").onclick=()=>syncSourceIndex(true);
@@ -1741,9 +1809,47 @@ $("showDiff").onclick=async()=>{
     panel.hidden=false;
   }catch(error){notice(error.message);}
 };
+let selectedFolder="";
+const expandedPaths=new Set();
+function selectFolder(path){
+  selectedFolder=path;
+  $("folderPath").textContent=path?path.split("/").join(" › "):"프로젝트";
+  $("folderPath").title=path||$("projectName").textContent;
+  $("folderSync").disabled=!path||sourceSyncBusy;
+  for(const el of $("tree").querySelectorAll("[data-path]")){
+    const name=el.dataset.path;
+    el.classList.toggle("active",el.classList.contains("folder")?name===path:name===openPath);
+    el.classList.toggle("ancestor",path.startsWith(name+"/"));
+  }
+}
+$("folderHome").onclick=()=>selectFolder("");
+$("folderSync").onclick=()=>{if(selectedFolder)syncSourceIndex(true,selectedFolder);};
+$("treeSync").onclick=()=>syncSourceIndex(true);
+async function revealPath(path){
+  const parts=path.split("/");
+  let box=$("tree");
+  for(let i=0;i<parts.length;i++){
+    const name=parts.slice(0,i+1).join("/");
+    let button;
+    while(!(button=Array.from(box.children).find(el=>el.dataset.path===name))){
+      const more=box.querySelector(":scope > .treeMore");
+      if(!more||more.disabled)return false;
+      await more.onclick();
+      if(more.isConnected)return false;
+    }
+    if(button.classList.contains("folder")){
+      if(button.nextElementSibling.hidden)await button.expandFolder();
+      box=button.nextElementSibling;
+    }
+    if(i===parts.length-1)button.scrollIntoView({block:"nearest"});
+  }
+  return true;
+}
 function placeNode(parent, item){
   const button=node("button", "", item.kind==="dir"?"folder":"file");
   button.title=item.path;
+  button.dataset.path=item.path;
+  button.classList.toggle("active",item.kind==="dir"?item.path===selectedFolder:item.path===openPath);
   const twist=node("span", item.kind==="dir"?"▸":"", "twist");
   const pad=node("span","","pad d"+Math.min(item.depth,12));
   button.append(pad, twist, document.createTextNode(item.name));
@@ -1759,13 +1865,24 @@ function placeNode(parent, item){
   }else{
     const box=node("div");
     box.hidden=true;
-    button.onclick=async()=>{
+    button.setAttribute("aria-expanded","false");
+    button.onclick=()=>{
+      selectFolder(item.path);
       if(!box.hidden){
         box.hidden=true;
+        button.setAttribute("aria-expanded","false");
+        for(const name of expandedPaths){
+          if(name===item.path||name.startsWith(item.path+"/"))expandedPaths.delete(name);
+        }
         box.replaceChildren();
         twist.textContent="▸";
         return;
       }
+      return button.expandFolder();
+    };
+    button.expandFolder=async()=>{
+      expandedPaths.add(item.path);
+      button.setAttribute("aria-expanded","true");
       twist.textContent="▾";
       box.hidden=false;
       try{
@@ -1787,7 +1904,7 @@ function appendDirectory(parent,data,path){
     placeNode(parent,{name:entry.path.split("/").pop(),path:entry.path,kind:entry.kind,depth:entry.path.split("/").length-1});
   }
   if(data.truncated&&Number.isInteger(data.next_offset)){
-    const more=node("button","더 보기 · 다음 300개","file");
+    const more=node("button","더 보기 · 다음 300개","file treeMore");
     more.type="button";
     more.onclick=async()=>{
       more.disabled=true;
@@ -1800,12 +1917,20 @@ function appendDirectory(parent,data,path){
     parent.append(more);
   }
 }
-async function loadTree(){
+async function loadTree(restore=false){
+  const treeScroll=$("tree").scrollTop;
+  const expanded=restore===true?[...expandedPaths]:[];
   const data=await api("browse",{path:""});
   $("projectName").textContent=data.root;
   const tree=$("tree");
+  expandedPaths.clear();
   tree.replaceChildren();
   appendDirectory(tree,data,"");
+  for(const name of expanded)await revealPath(name);
+  if(selectedFolder)await revealPath(selectedFolder);
+  if(selectedFolder&&![...tree.querySelectorAll(".folder")].some(el=>el.dataset.path===selectedFolder))selectFolder("");
+  selectFolder(selectedFolder);
+  tree.scrollTop=treeScroll;
 }
 function workspaceRule(){
   for(const sheet of document.styleSheets){
@@ -2239,8 +2364,8 @@ $("paletteForm").onsubmit=event=>{
 };
 $("paletteInput").addEventListener("input",()=>renderPalette($("paletteInput").value));
 $("palette").addEventListener("mousedown",event=>{ if(event.target===$("palette")) $("palette").hidden=true; });
-$("findNext").onclick=()=>findInFile();
-$("findInput").addEventListener("keydown",event=>{ if(event.key==="Enter"){ event.preventDefault(); findInFile(); } });
+$("findNext").onclick=()=>{showFinder(false);findInFile();};
+$("findInput").addEventListener("keydown",event=>{ if(event.key==="Enter"){ event.preventDefault(); if(globalFind)findInProject().catch(e=>notice(e.message));else findInFile(); } });
 $("findProject").onclick=()=>findInProject().catch(error=>notice(error.message));
 $("inlineEdit").onsubmit=async event=>{
   event.preventDefault();
@@ -2275,13 +2400,13 @@ window.addEventListener("keydown",event=>{
   if(key==="p"){ event.preventDefault(); openPalette().catch(error=>notice(error.message)); }
   else if(key==="l"){ event.preventDefault(); focusChat(); }
   else if(key==="k"){ event.preventDefault(); $("inlineEdit").hidden=false; $("inlinePrompt").focus(); }
-  else if(key==="f"&&event.shiftKey){ event.preventDefault(); showFinder(); }
+  else if(key==="f"&&event.shiftKey){ event.preventDefault(); showFinder(true); }
   else if(key==="f"){ event.preventDefault(); showFinder(); }
 });
 newChat();
 newAgentChat();
 lineNumbers(editorText());
-refresh().then(loadTree).catch(()=>{$("state").textContent="연결 실패";notice("Python 서버 상태를 확인하세요.");});
+refresh().then(()=>loadTree(true)).catch(()=>{$("state").textContent="연결 실패";notice("Python 서버 상태를 확인하세요.");});
 
 const perfLabels={
   threads:["추론 스레드","개"],start:["CPU 시작 보류 기준","%"],

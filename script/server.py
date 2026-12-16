@@ -125,45 +125,75 @@ class Workspace:
             pass
         return None
 
-    def sync_source_index(self, path=None):
+    def sync_source_index(self, path=None, folder="", tracked=()):
+        from app.project import editor_file, project_files
+        if not self.root.is_dir() or self.root.resolve() != self.root:
+            raise ValueError("프로젝트 경로를 확인하세요.")
+        if not isinstance(folder, str) or not isinstance(tracked, (tuple, list)) or len(tracked) > 100:
+            raise ValueError("동기화 범위를 확인하세요.")
+
+        def missing(name):
+            if not isinstance(name, str) or (path is not None and path != name):
+                return False
+            if folder and not name.startswith(folder + "/"):
+                return False
+            try:
+                editor_file(self.root, name)
+            except (FileNotFoundError, NotADirectoryError):
+                return True
+            except (OSError, ValueError):
+                pass
+            return False
+
         if path is not None:
-            if not isinstance(path, str) or not path.lower().endswith(".py"):
-                raise ValueError("Python 파일만 색인할 수 있습니다.")
-            data = self.view(path)
-            if not data.get("editable") or data.get("clipped"):
-                raise ValueError("파일 전체를 색인할 수 없습니다.")
-            entry, reused = self.source_index.sync(path, self.normalized_source(data), persist=True)
-            return {"path": path, "code": data["code"], "revision": data["revision"],
-                    "reused": reused, "parsed": entry["parsed"],
-                    "persistent": not self.source_index.storage_error}
-        # Explicit project scan only. Repeated questions never walk the entire tree.
-        from app.project import list_tree
-        entries, truncated = list_tree(self.root, limit=4000)
-        paths = {item["path"] for item in entries if item["kind"] == "file"}
+            if not isinstance(path, str) or not path:
+                raise ValueError("파일 경로를 확인하세요.")
+            if not missing(path):
+                data = self.view(path)
+                if not data.get("editable") or data.get("clipped"):
+                    raise ValueError("파일 전체를 색인할 수 없습니다.")
+                if not path.lower().endswith(".py"):
+                    return {"path": path, "code": data["code"], "revision": data["revision"], "text_only": True}
+                entry, reused = self.source_index.sync(path, self.normalized_source(data), persist=True)
+                return {"path": path, "code": data["code"], "revision": data["revision"],
+                        "reused": reused, "parsed": entry["parsed"],
+                        "persistent": not self.source_index.storage_error}
         updated = reused_count = skipped = invalid = failures = 0
-        for name in sorted(paths):
-            source = self.indexed_dependency(name)
-            if source is None:
-                skipped += 1
-                continue
-            entry, reused = self.source_index.sync(name, source, persist=True)
-            reused_count += int(reused)
-            updated += int(not reused)
-            invalid += int(not entry["parsed"])
-            failures += int(self.source_index.storage_error)
-        if not truncated:
-            self.source_index.forget_missing(paths)
+        if path is None:
+            for name in project_files(self.root, folder, {".py"}):
+                source = self.indexed_dependency(name)
+                if source is None:
+                    skipped += 1
+                    continue
+                entry, reused = self.source_index.sync(name, source, persist=True)
+                reused_count += int(reused)
+                updated += int(not reused)
+                invalid += int(not entry["parsed"])
+                failures += int(self.source_index.storage_error)
+        if not self.root.is_dir():
+            raise ValueError("프로젝트 연결이 끊겨 삭제 반영을 보류했습니다.")
+        deleted = self.source_index.prune_deleted(missing)
+        stale = self.catalogue.prune_deleted(missing)
+        if stale:
+            self.stats = self.catalogue.stats()
+            self.assistant = LocalAssistant(self.catalogue)
+        deleted.update(stale)
+        deleted.update(name for name in tracked if missing(name))
+        if path is not None:
+            deleted.add(path)
         return {"updated": updated, "reused": reused_count, "skipped": skipped,
-                "syntax_errors": invalid, "storage_errors": failures,
-                "truncated": truncated, "persistent": not failures and not self.source_index.storage_error}
+                "removed": len(deleted), "deleted": sorted(deleted.intersection(
+                    name for name in tracked if isinstance(name, str))),
+                "missing": path is not None, "syntax_errors": invalid, "storage_errors": failures,
+                "truncated": False, "persistent": not failures and not self.source_index.storage_error}
 
     def files(self):
         from app.project import list_python
         return {"paths": list_python(self.root)}
 
-    def grep(self, query):
-        from app.project import grep_text
-        return {"hits": grep_text(self.root, query)}
+    def grep(self, query, offset=0):
+        from app.project import search_page
+        return search_page(self.root, query, offset)
 
     def save(self, name, code, revision=None):
         from app.project import write_file, editor_preview
@@ -255,7 +285,7 @@ class Workspace:
             raise
         try:
             ident = self.journal.save(body, result)
-            status = "로컬 DB 기록 저장" if ident else "인증값·개인정보 가능성으로 로컬 기록만 제외"
+            status = "로컬 DB 기록 저장" if ident else "인증값·개인정보 가능성으로 로컬 기록 제외"
         except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
             ident, status = "", "대화 기록 저장 실패"
         return {**result, "journal_status": status, "record_id": ident}
@@ -273,11 +303,12 @@ class Workspace:
         if action == "browse":
             return self.browse(str(body.get("path") or ""), body.get("offset", 0))
         if action == "source-index-sync":
-            if self.busy:
-                raise ValueError("기존 프로젝트 학습이 끝난 후 동기화하세요.")
-            if body.get("project") is True:
-                return self.sync_source_index()
-            return self.sync_source_index(body.get("path", ""))
+            with self.lock:
+                if self.busy:
+                    raise ValueError("기존 프로젝트 학습이 끝난 후 동기화하세요.")
+                if body.get("project") is True:
+                    return self.sync_source_index(folder=body.get("folder", ""), tracked=body.get("tracked", []))
+                return self.sync_source_index(body.get("path", ""), tracked=body.get("tracked", []))
         if action == "syntax-check":
             from app.syntax_diagnostics import diagnostics
             code = body.get("code")
@@ -289,11 +320,17 @@ class Workspace:
                 result["diff"] = unified(baseline, code) if baseline != code else ""
             return result
         if action == "view":
+            if body.get("search") is True:
+                from app.project import editor_preview, PREVIEW
+                data = editor_preview(self.root, body["path"], search=True)
+                if body["path"].lower().endswith(".py") and data["bytes"] > PREVIEW:
+                    data["editable"] = False
+                return data
             return self.view(body.get("path"))
         if action == "files":
             return self.files()
         if action == "grep":
-            return self.grep(body.get("query"))
+            return self.grep(body.get("query"), body.get("offset", 0))
         if action == "save":
             return self.save(body.get("path"), body.get("code"),body.get("revision"))
         if action == "diff":

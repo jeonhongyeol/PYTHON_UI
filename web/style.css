@@ -418,3 +418,20 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 
 /* Chat prose must wrap within the chat pane even when the model emits a long line. */
 #thread .bubble{min-width:0;max-width:100%}#thread .chatProse,#thread .waitingPreview{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}#thread .chatProse{margin-bottom:10px}
+
+#treeTools,#folderTools{display:flex;align-items:center;gap:4px;padding:5px 8px;flex-wrap:wrap}
+#treeTools{height:auto}
+#treeTools button,#folderTools button{font-size:12px;padding:4px 6px;white-space:nowrap}
+#treeTools #searchAll{color:#abd6ff;flex:1;background:#20344a}
+#folderTools{border-block:1px solid #34373c;background:#202328}
+#folderPath{min-width:45px;flex:1;color:#ade0ff;font-size:12px;overflow-wrap:anywhere}
+#treeStatus:not(:empty){padding:6px 10px;color:#aec3d5}
+#tree button{white-space:nowrap;min-width:max-content}
+#tree .folder[aria-expanded=true]{color:#ebca87;font-weight:600}
+#tree .folder.ancestor{box-shadow:inset 2px 0 #5488b4}
+#tree .folder.active{background:#233e5d;color:#def0ff;box-shadow:inset 3px 0 #58aaff}
+#tree .file.active{background:#114d78;color:white;box-shadow:inset 3px 0 #90caff}
+#findHits{max-height:32vh;align-items:stretch}
+#findHits button{flex:none;display:flex;gap:8px;white-space:normal;text-align:left;overflow-wrap:anywhere}
+#findHits strong{color:#93caff;font-weight:500}
+#findHits span{font-family:Consolas,monospace}

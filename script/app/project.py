@@ -265,13 +265,16 @@ def editor_decode(raw, suffix):
         return raw.decode("cp949"), "cp949"
 
 
-def editor_preview(root, name):
+def editor_preview(root, name, *, search=False):
     file, info = editor_file(root, name)
     editable = editable_file(file, root)
     if not editable:
         return {"code": "", "clipped": False, "editable": False, "bytes": info.st_size,
                 "revision": None, "note": "텍스트 편집 미지원 또는 보호된 모델 폴더입니다."}
-    limit = editor_limit(file)
+    limit = DATA_PREVIEW if search else editor_limit(file)
+    if search and info.st_size > limit:
+        return {"code": "", "clipped": True, "editable": False, "bytes": info.st_size,
+                "revision": None, "note": "전체 검색 크기 제한 초과"}
     with file.open("rb") as stream:
         if not os.path.samestat(info, os.fstat(stream.fileno())):
             raise ValueError("읽는 동안 파일이 바뀌었습니다.")
@@ -355,38 +358,74 @@ def list_python(root, limit=2000):
     return paths
 
 
-def grep_text(root, query, limit=40):
-    """Find a short string in Python files. Stops early and does not keep file text."""
-    needle = str(query or "").strip()
-    if not needle or len(needle) > 80 or "\x00" in needle:
-        raise ValueError("검색어는 1~80자입니다.")
-    folded = needle.casefold()
-    root = Path(root)
-    hits = []
-    if not root.is_dir():
-        return hits
-    for base, dirs, files in os.walk(root):
-        dirs[:] = [d for d in dirs if not d.startswith(".") and d.casefold() not in SKIP
-                   and d.casefold() not in HEAVY and not linked(Path(base, d))]
-        rel = Path(base).relative_to(root)
-        prefix = "" if rel == Path(".") else rel.as_posix() + "/"
+def project_files(root, folder="", suffixes=None):
+    """Walk saved source files without following links or entering installed environments."""
+    root = Path(root).resolve(strict=True)
+    if not folder:
+        base = root
+    else:
+        if not isinstance(folder, str) or "\\" in folder or any(
+                not part or ":" in part or part.startswith(".") or part.casefold() in SKIP | HEAVY
+                for part in folder.split("/")):
+            raise ValueError("폴더 경로를 확인하세요.")
+        base = root
+        for part in folder.split("/"):
+            base /= part
+            if linked(base) or (base / "conda-meta").is_dir() or (base / "pyvenv.cfg").is_file():
+                raise ValueError("환경 또는 링크 폴더는 제외됩니다.")
+    def failed(error):
+        raise error
+    if not base.is_dir():
+        if folder and not base.exists():
+            # The selected folder itself may have been deleted. Each cached
+            # path is still checked individually before pruning.
+            return
+        raise ValueError("폴더를 찾을 수 없습니다. 프로젝트 동기화를 실행하세요.")
+    for current, dirs, files in os.walk(base, onerror=failed):
+        here = Path(current)
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.casefold() not in SKIP | HEAVY
+                         and not linked(here / d) and not (here / d / "pyvenv.cfg").is_file()
+                         and not (here / d / "conda-meta").is_dir())
         for name in sorted(files):
-            path = Path(base, name)
-            if name.startswith(".") or path.suffix.lower() != ".py" or linked(path):
+            path = here / name
+            if not name.startswith(".") and path.suffix.lower() in (suffixes or EDITABLE_SUFFIXES) and not linked(path):
+                yield path.relative_to(root).as_posix()
+
+
+def search_page(root, query, offset=0, limit=100):
+    needle = str(query or "").strip()
+    if not needle or len(needle) > 256 or "\x00" in needle:
+        raise ValueError("검색어는 1~256자입니다.")
+    if type(offset) is not int or offset < 0:
+        raise ValueError("검색 위치를 확인하세요.")
+    folded = needle.casefold()
+    hits = []
+    skipped = 0
+    for name in project_files(root):
+        try:
+            data = editor_preview(root, name, search=True)
+        except (OSError, ValueError, LookupError):
+            skipped += 1
+            continue
+        if data.get("note") or data["clipped"]:
+            skipped += 1
+            continue
+        for number, line in enumerate(data["code"].replace("\r\n", "\n").replace("\r","\n").split("\n"), 1):
+            at = line.casefold().find(folded)
+            if at < 0:
                 continue
-            try:
-                if path.stat().st_size > PREVIEW:
-                    continue
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+            if offset:
+                offset -= 1
                 continue
-            for number, line in enumerate(text.splitlines(), 1):
-                if folded not in line.casefold():
-                    continue
-                hits.append({"path": prefix + name, "line": number, "text": line.strip()[:160]})
-                if len(hits) >= limit:
-                    return hits
-    return hits
+            if len(hits) == limit:
+                return dict(hits=hits, more=True, skipped=skipped)
+            start = max(0, at-48)
+            hits.append(dict(path=name, line=number, text=line[start:at+len(needle)+100].strip()))
+    return dict(hits=hits, more=False, skipped=skipped)
+
+
+def grep_text(root, query, limit=40):
+    return search_page(root, query, limit=limit)["hits"]
 
 
 def decode(raw):
@@ -599,6 +638,28 @@ class Catalogue:
         return dict(python=0, json=0, csv=0, large=0, disabled=0, errors=0, reused=0,
                     functions=0, calls=0, updated="", include_json=False, include_csv=False,
                     max_bytes=LIMIT, projects=[])
+
+    def prune_deleted(self, missing):
+        with closing(sqlite3.connect(self.db)) as con, con:
+            removed = {row[0] for row in con.execute("SELECT path FROM files") if missing(row[0])}
+            if not removed:
+                return removed
+            for table in ("symbols", "files"):
+                con.executemany(f"DELETE FROM {table} WHERE path=?", [(p,) for p in removed])
+            stats = self.stats()
+            stats.update(python=0, json=0, csv=0, functions=0, calls=0, errors=0)
+            indexed = []
+            for name, mode, payload in con.execute("SELECT path, mode, meta FROM files"):
+                family = {".py":"python", ".csv":"csv", ".json":"json"}[Path(name).suffix.lower()]
+                meta = json.loads(payload or "{}")
+                stats[family] += 1
+                stats["errors"] += int(mode == "오류")
+                for field in ("functions", "calls"):
+                    stats[field] += meta.get(field, 0)
+                indexed.append((name, family, mode, meta.get("uses_common", False), meta.get("facts", {})))
+            stats["projects"] = classify_projects(indexed)
+            con.execute("UPDATE scan_stats SET data=?", (json.dumps(stats),))
+            return removed
 
     def forget(self):
         with closing(sqlite3.connect(self.db)) as con, con:
