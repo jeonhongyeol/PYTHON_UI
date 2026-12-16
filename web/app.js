@@ -1350,7 +1350,7 @@ function writeMergedBuffer(text, position){
   view.scrollTop=top;view.scrollLeft=left;syncCodeScroll();
   // A previously selected substring is invalid after a change.
   pendingSelection=null;
-  if($("sourceScope").value==="selection")$("sourceScope").value="file";
+  if($("sourceScope").value==="selection")$("sourceScope").value="none";
   drawMentions();
 }
 function applyMergeProposal(msg){
