@@ -40,8 +40,9 @@ ASSETS = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/
 
 def unified(before, after):
     import difflib
-    return "".join(difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
-                                        fromfile="현재", tofile="수정안"))
+    return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+                   for line in difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
+                                                    fromfile="현재", tofile="수정안"))
 
 
 def options(body):
