@@ -80,3 +80,14 @@ python manual_install.py --qwen --start
 - 오프라인 상태에서는 실제 외부 API 호출이나 인터넷 샘플 수집도 차단됩니다. 생성한 코드는 자동 실행하지 않습니다.
 - 이것은 앱 차원의 방어이며 OS 보안 경계와 동일하지 않습니다. 별도 Ollama 서비스, 네이티브 라이브러리, 브라우저, 다른 프로그램, Windows 자체 통신까지 차단하는 것은 아닙니다. 민감한 회사 자료는 IT 담당자가 Python 및 llama-server 프로세스의 비루프백 아웃바운드를 방화벽에서 제한하거나 네트워크가 분리된 환경에서 사용하도록 하세요. 시스템 방화벽은 자동 변경하지 않습니다.
 - 메모리 부족 시 Qwen 시작을 보류합니다. 16GB RAM PC라도 실제 여유가 부족하면 사용할 수 없습니다. 4096 컨텍스트로 시작하고 AI 집중 설정에서도 시스템 최소 여유 보호는 유지합니다.
+
+
+## 선택 설치: IBM Granite 4.2 8B
+
+Model/download.html에서 IBM 공식 Q4_K_M GGUF (granite-4.2-8b-Q4_K_M.gguf, 5,347,917,952 bytes)를 Model 또는 Downloads 폴더에 저장하세요. 기존 PyNote를 종료하고 manual_install_granite8b.bat를 실행하거나 다음 명령을 실행합니다.
+
+```cmd
+python manual_install.py --granite8b --start
+```
+
+Qwen은 필요하지 않습니다. 기존 Phi와 정상 CPU 엔진을 재사용합니다. 고정 리비전 및 SHA-256을 검증하며, 채팅 모델에서 IBM Granite 4.2 8B를 직접 선택하세요. 컨텍스트 4096부터 시험합니다. 16GB RAM에서도 실제 여유 RAM 및 엔진 호환성에 따라 로딩이 실패할 수 있습니다. OS 방화벽을 자동 변경하지 않으며, 기존 오프라인 실행 및 메모리 보호 설정을 유지합니다.
