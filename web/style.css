@@ -267,3 +267,13 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 @media(max-width:760px){
   body.ide #workspace{overflow-x:auto;grid-template-columns:var(--tree-w) 6px minmax(180px,1fr) 6px var(--chat-w)}
 }
+
+/* AI chat responses use readable prose and separate copyable code blocks. */
+#composerInput .chatMode{display:flex;align-items:center;gap:6px;font-size:12px;color:#bfc5ce}
+#chatMode{flex:1;min-width:0;background:#252526;color:#ddd;border:1px solid #555;border-radius:5px;padding:4px}
+#thread .aiLabel{display:block;color:#a5b6c4;font-size:11px;margin:2px 0 8px}
+#thread .chatProse{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
+#thread .chatCode{margin:10px 0;border:1px solid #3b4046;border-radius:7px;overflow:hidden;background:#16181b}
+#thread .chatCodeHeader{display:flex;align-items:center;justify-content:space-between;background:#292d32;padding:4px 8px}
+#thread .chatCodeHeader button{padding:3px 8px;color:#ddd}
+#thread .chatCode pre{margin:0;padding:10px;border-radius:0;white-space:pre;overflow:auto;overflow-wrap:normal;background:#16181b;color:#e0e7ed}
