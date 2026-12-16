@@ -47,7 +47,7 @@
     </details>
     <div id="perfFields"></div>
     <p>CPU 시작 보류 기준이 켜져 있으면 모델을 시작할 때 부하와 여유 RAM에 따라 스레드를 줄입니다. GGUF는 이번 실행에서 측정한 생성 속도도 참고합니다. 저장한 상한은 유지됩니다.</p>
-    <p>Qwen3.5 9B 기본값은 CPU 부하 제한과 앱 메모리 상한을 해제합니다. 최소 여유 0.5 GiB에서 시스템 RAM 또는 Windows 커밋 여유가 512 MiB 이하이면 PyNote가 시작한 추론 프로세스를 강제 종료합니다. 메모리 부족으로 PC가 느려질 수 있습니다.</p>
+    <p>Qwen3.5 9B는 시스템 전체 CPU 사용률이 95% 이상으로 한 번만 측정돼도 추론을 강제 종료합니다. 일반 고부하 중지 설정을 해제해도 이 보호는 유지됩니다. 최소 여유 0.5 GiB에서 시스템 RAM 또는 Windows 커밋 여유가 512 MiB 이하이면 PyNote가 시작한 추론 프로세스를 강제 종료합니다. 메모리 부족으로 PC가 느려질 수 있습니다.</p>
     <p>다른 작업을 하지 않을 때는 AI 집중 설정을 선택하고 저장하세요. CPU 시작·중지 기준과 앱 메모리 상한을 해제합니다. 시스템 전체 여유 메모리는 최소 1GiB 또는 전체 RAM의 5% 중 큰 값을 확보합니다. 모델 로드 전 예상 필요 메모리 검사도 유지합니다. 대형 모델 저메모리 모드는 Windows 커밋 여유가 측정될 때만 실행 중 RAM 보호 기준을 0.50GiB로 낮춥니다. 커밋 여유 0.50GiB 미만 또는 RAM 여유 0.50GiB 미만이면 중단합니다. SSD 가상 메모리 사용 시 속도가 크게 느려질 수 있습니다. 기본값 복원은 기존 보호 설정으로 돌아갑니다.</p>
     <div role="alert" id="perfError"></div>
     <div class="row"><button type="button" id="perfFocus">AI 집중 설정</button><button type="button" id="perfLowMemory">대형 모델 저메모리 모드</button><button type="button" id="perfReset">기본값 복원</button>

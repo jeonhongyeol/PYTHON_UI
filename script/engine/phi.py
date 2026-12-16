@@ -19,11 +19,12 @@ from app.offline import local_opener, require_local_url
 
 from engine.adaptive import ThreadBudget
 from engine import kv_policy
-from engine.memory_manager import snapshot
+from engine.memory_manager import _cpu, snapshot
 from engine.model_profiles import defaults, optional, QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID
 
 GIB = 1024**3
 EMERGENCY_BYTES = GIB // 2
+QWEN35_EMERGENCY_CPU = 95
 GEMMA12_SETTINGS = {"threads": 1, "start": 65, "stop": 90, "seconds": 3,
                     "reserve": 0.5, "limit": 0, "context": 2048}
 OPTIONS = {
@@ -331,6 +332,9 @@ class Phi:
 
     def watch(self, child):
         busy_samples = 0
+        if self.current == QWEN35_ID:
+            # psutil needs a baseline on the watcher thread before the first interval.
+            _cpu()
         while child.poll() is None:
             time.sleep(0.25)
             with self.lock:
@@ -344,6 +348,9 @@ class Phi:
                     else 0
                 )
                 self.stop_reason = pressure_reason(mem, self.settings)
+                if (not self.stop_reason and self.current == QWEN35_ID
+                        and (mem.get("cpu") or 0) >= QWEN35_EMERGENCY_CPU):
+                    self.stop_reason = f"시스템 CPU 긴급 보호 · {mem['cpu']}% · 기준 {QWEN35_EMERGENCY_CPU}%"
                 if not self.stop_reason and busy_samples >= 4 * self.settings["seconds"]:
                     self.stop_reason = f"CPU 고부하 · {mem.get('cpu')}% · 기준 {self.settings['stop']}% · {self.settings['seconds']}초"
                 self.pressure_stop = bool(self.stop_reason)

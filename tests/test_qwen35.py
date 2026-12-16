@@ -90,12 +90,13 @@ class Qwen35Tests(unittest.TestCase):
         with patch("engine.phi.Phi.available", return_value=[QWEN35_ID]):
             phi = Studio(self.base, self.base).phi
         phi.active = True
+        phi.current = QWEN35_ID
         for field in ("available", "commit_available"):
             healthy = {
                 "available": GIB // 2 + 1,
                 "commit_available": GIB // 2 + 1,
                 "rss": 10 * GIB,
-                "cpu": 100,
+                "cpu": 94.9,
             }
             low = {**healthy, field: GIB // 2}
             with self.assertRaisesRegex(ValueError, "시작 보류"):
@@ -114,6 +115,34 @@ class Qwen35Tests(unittest.TestCase):
             child.kill.assert_called_once_with()
             child.terminate.assert_not_called()
             self.assertTrue(phi.cancel.is_set())
+            phi.child = None
+
+    def test_cpu_emergency_first_sample_even_with_normal_stop_disabled(self):
+        with patch("engine.phi.Phi.available", return_value=[QWEN35_ID]):
+            phi = Studio(self.base, self.base).phi
+        phi.active = True
+        phi.current = QWEN35_ID
+        for cpu in (95, 100):
+            phi.cancel.clear()
+            child = phi.child = Mock()
+            child.poll.return_value = None
+            sample = {"available": 4 * GIB, "rss": 7 * GIB}
+            with (
+                patch("engine.phi.time.sleep"),
+                patch("engine.phi._cpu") as baseline,
+                patch(
+                    "engine.phi.snapshot",
+                    side_effect=[{**sample, "cpu": n} for n in (None, 94.9, cpu)],
+                ) as snapshot,
+            ):
+                phi.watch(child)
+            baseline.assert_called_once()
+            self.assertEqual(snapshot.call_count, 3)
+            self.assertIn("CPU 긴급 보호", phi.stop_reason)
+            self.assertTrue(phi.pressure_stop)
+            self.assertTrue(phi.cancel.is_set())
+            child.kill.assert_called_once_with()
+            child.terminate.assert_not_called()
             phi.child = None
 
     def test_failed_install_keeps_old_mode(self):
