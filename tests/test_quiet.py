@@ -137,6 +137,31 @@ class QuietTests(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(run.call_args.kwargs["model"], "phi4-mini")
 
+    def test_local_chat_auth_keywords_do_not_block_inference(self):
+        root = self.base / "source"
+        root.mkdir()
+        w = Workspace(root, self.base / "db", self.base / "out")
+        question = "sessionid, cookie, token 변수의 사용 방법을 설명해 주세요."
+        source = 'headers = {"Authorization": "Bearer EXAMPLE"}'
+        with (
+            patch.object(w.studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(w.studio.phi, "run", return_value="헤더의 사용 방법입니다.") as run,
+        ):
+            result = w.handle("ask", {
+                "chat_mode": "ai", "question": question,
+                "source_scope": "file", "focus": "sample.py", "code": source,
+                "conversation": [{"role": "user", "content": "password 변수 질문"}],
+            })
+            run.assert_called_once()
+            self.assertIn("sessionid", run.call_args.args[1])
+            self.assertIn("Authorization", run.call_args.args[1])
+            self.assertIn("password", run.call_args.args[1])
+            self.assertEqual(result["answer_mode"], "ai")
+            self.assertEqual(result["record_id"], "")
+            self.assertIn("기록 제외", result["journal_status"])
+            normal = w.handle("ask", {"chat_mode": "ai", "question": "안녕하세요"})
+            self.assertTrue(normal["record_id"])
+
     def test_memory_margin(self):
         self.assertTrue(pressure({"available": 3 * GIB}))
         self.assertTrue(pressure({"rss": 6 * GIB}))
