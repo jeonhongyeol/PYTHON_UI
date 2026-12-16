@@ -78,7 +78,7 @@ class Workspace:
         from engine.checklist_ocr import ChecklistOCR
         self.project_guide.ocr = ChecklistOCR(self.state_dir / key)
         from engine.project_knowledge import ProjectKnowledge
-        self.project_knowledge = ProjectKnowledge(self.root, self.project_guide)
+        self.project_knowledge = ProjectKnowledge(self.root, self.project_guide, self.state_dir / key)
         self.local = LocalModel(local_url, local_model)
         self.studio = Studio(state, model_dir, web_dir, key, self.catalogue)
         from engine.project_style import ProjectStyle
@@ -91,6 +91,7 @@ class Workspace:
         self.error = ""
         self.count = 0
         self.stats = self.catalogue.stats()
+        self.knowledge_stats = {}
 
     def status(self):
         from app.runtime import snapshot
@@ -98,7 +99,7 @@ class Workspace:
         health = snapshot(HOME, self.root, self.web_dir, self.state_dir or (HOME / ".state"))
         return dict(app="pynote", root=display, stats=self.stats, busy=self.busy,
                     startup_warning=os.environ.get("PYNOTE_STARTUP_WARNING", ""),
-                    error=self.error, progress=self.count, topics=len(guide.TOPICS),
+                    error=self.error, progress=self.count, knowledge=self.knowledge_stats, topics=len(guide.TOPICS),
                     local_model=bool(self.local.url), local_name=self.local.model, health=health)
 
     def diagnose(self):
@@ -169,6 +170,9 @@ class Workspace:
         updated = reused_count = skipped = invalid = failures = 0
         if path is None:
             for name in project_files(self.root, folder, {".py"}):
+                if name.replace("\\", "/").split("/")[0].casefold() == "dl":
+                    skipped += 1
+                    continue
                 source = self.indexed_dependency(name)
                 if source is None:
                     skipped += 1
@@ -232,10 +236,17 @@ class Workspace:
             try:
                 if not self.root.is_dir() or self.root.resolve() != self.root:
                     raise ValueError("지정한 폴더를 확인하세요.")
+                self.knowledge_stats = {"stage": "코드 색인"}
                 self.catalogue.scan(self.root, progress=lambda n: setattr(self, "count", n),
                                     allow_empty=True, **settings)
+                self.source_index.prune_deleted(lambda name: name.replace('\\', '/').split('/')[0].casefold() == 'dl')
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
+                self.knowledge_stats = {"stage": "CHECKLIST 이미지 학습"}
+                ocr = self.project_guide.learn_checklist_images()
+                self.knowledge_stats = {"stage": "프로젝트 FAQ 생성", "ocr": ocr}
+                learned = self.project_knowledge.learn()
+                self.knowledge_stats = {"stage": "완료", "ocr": ocr, **learned}
             except (OSError, ValueError) as exc:
                 self.error = f"학습 실패: {exc}"
             except Exception:
@@ -360,8 +371,13 @@ class Workspace:
                 return repair(self.studio,{**body,**parsed})
         if action.startswith("engine-"):
             return self.studio.dispatch(action, body)
+        if action == "knowledge-questions":
+            return {"questions": self.project_knowledge.questions()}
         if action == "checklist-learn":
-            return {"ocr": self.project_guide.learn_checklist_images()}
+            with self.lock:
+                if self.busy:
+                    raise ValueError("학습 중입니다.")
+                return {"ocr": self.project_guide.learn_checklist_images()}
         if action == "scan":
             return self.start(options(body))
         if action == "forget":
@@ -370,6 +386,9 @@ class Workspace:
                     raise ValueError("학습이 끝난 후 삭제하세요.")
                 self.catalogue.forget()
                 self.source_index.clear()
+                self.project_knowledge.clear()
+                self.project_guide.ocr.clear()
+                self.knowledge_stats = {}
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
                 self.error = ""
