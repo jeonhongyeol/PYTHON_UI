@@ -1068,12 +1068,27 @@ $("journalNext").onclick=()=>searchJournal(historyOffset+12);
 $("journalOpen").onclick=()=>{$("journalBox").showModal();searchJournal();};
 $("journalForm").onsubmit=e=>{e.preventDefault();searchJournal();};
 function formatChatProse(text){
-  // Display-only formatting. Never transform fenced code or clipboard contents.
+  // Display only. Keep actual answers, inline code, URLs and code-like lines intact.
   return text.replace(/\r\n?/g,"\n").split("\n").map(line=>{
-    if(line.length<100 || /^\s*(?:[-*]|\d+[.)])\s/.test(line))return line;
-    return line.replace(/([.!?。！？])([ \t]+)(?=[가-힣A-Z])/g,"$1\n")
-      .replace(/[ \t]+(?=(?:#{1,6}\s|(?:\d{1,2}[.)])\s+[가-힣]))/g,"\n");
+    if(!line.trim() || /^\s{2,}\S|^\t|^\s*(?:>>>|def |class |async def |from \S+ import |import |return |if .+:|for .+:|while .+:|try:|except\b|print\(|[A-Za-z_]\w*\s*=(?!=)|<[/!?]?\w)/.test(line))return line;
+    if(!/[가-힣]/.test(line))return line;
+    const protectedParts=[];
+    const masked=line.replace(/\x60+[^\x60]*\x60+|https?:\/\/[^\s]+|(?:[A-Za-z]:\\|\/)[^\s]+/g,value=>{
+      const key="\uE000"+protectedParts.length+"\uE001";
+      protectedParts.push(value);return key;
+    });
+    let formatted=masked
+      // Split short list items and headings as well as long prose.
+      .replace(/[ \t]+(?=(?:#{1,6}[ \t]+|(?:\d{1,2}[.)]|[-*•])[ \t]+)(?:[가-힣A-Za-z\uE000]|\*\*))/g,"\n")
+      .replace(/([가-힣](?:다|요|죠|까|시오|니다)[.!?。！？])(?:[ \t]+|(?=[가-힣]))(?=[가-힣A-Z\uE000])/g,"$1\n")
+      .replace(/([!?。！？])[ \t]+(?=[가-힣A-Z])/g,"$1\n");
+    return formatted.replace(/\uE000(\d+)\uE001/g,(_,i)=>protectedParts[Number(i)]);
   }).join("\n");
+}
+function formatChatPreview(text){
+  // An opening fence may be incomplete while the model is generating.
+  // Never run the prose formatter inside a code block.
+  return text.split(/(\x60\x60\x60)/).map((part,i)=>i%4===0?formatChatProse(part):part).join("");
 }
 function chatAnswer(text){
   const content=node("div","","msg");
@@ -1189,7 +1204,7 @@ function beginChatWait(label, canStop=true, requestId=""){
           const thread=$("thread");
           const follow=thread.scrollHeight-thread.clientHeight-thread.scrollTop<80;
           task.preview.hidden=false;
-          task.preview.textContent=state.partial;
+          task.preview.textContent=formatChatPreview(state.partial);
           task.shown=state.partial.length;
           task.lastReveal=now;
           if(follow)thread.scrollTop=thread.scrollHeight;
