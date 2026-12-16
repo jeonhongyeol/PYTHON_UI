@@ -14,25 +14,42 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from engine.memory_manager import fits, snapshot
+from engine.memory_manager import snapshot
 from engine.model_profiles import defaults
 
 GIB = 1024**3
-RESERVE = 4 * GIB
-SOFT_LIMIT = 6 * GIB
+SOFT_LIMIT = 9 * GIB // 2
+
+
+def reserve(mem):
+    # Leave at least 15% free, retaining the conservative fallback if unknown.
+    total = mem.get("total")
+    return max(5 * GIB // 2, total * 15 // 100) if total else 4 * GIB
 
 
 def pressure(mem):
-    return (mem.get("available") is not None and mem["available"] < RESERVE) or (
+    return (mem.get("available") or 0) < reserve(mem) or (
         mem.get("rss") or 0
     ) >= SOFT_LIMIT
+
+
+def check_budget(mem, size, context):
+    # Include context/cache overhead once. Do not count already resident RAM twice.
+    extra = size + GIB * max(4096, context) // 4096
+    free = mem.get("available") or 0
+    needed = extra + reserve(mem)
+    if free < needed or (mem.get("rss") or 0) + extra >= SOFT_LIMIT:
+        raise ValueError(
+            f"메모리 보호로 추론 보류 · 여유 {free / GIB:.2f} GiB, 필요 {needed / GIB:.2f} GiB, "
+            "앱 한도 4.5 GiB. 다른 작업이 끝난 후 다시 요청하세요."
+        )
 
 
 def cpu_busy():
     try:
         import psutil
 
-        return psutil.cpu_percent(interval=0.25) >= 80
+        return psutil.cpu_percent(interval=0.25) >= 65
     except (ImportError, OSError):
         return False
 
@@ -141,6 +158,7 @@ class Phi:
                     child.wait()
 
     def watch(self, child):
+        busy_samples = 0
         while child.poll() is None:
             time.sleep(0.5)
             with self.lock:
@@ -148,7 +166,8 @@ class Phi:
                     return
                 mem = snapshot()
                 self.peak = max(self.peak, mem["rss"] or 0)
-                self.pressure_stop = pressure(mem)
+                busy_samples = busy_samples + 1 if (mem.get("cpu") or 0) >= 90 else 0
+                self.pressure_stop = pressure(mem) or busy_samples >= 6
                 if self.pressure_stop or (
                     not self.active and time.monotonic() - self.used >= self.idle
                 ):
@@ -190,11 +209,7 @@ class Phi:
                     f"{self.current} 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
                 )
             mem = snapshot()
-            if (
-                not fits(mem["available"], model.stat().st_size + GIB)
-                or (mem["rss"] or 0) + model.stat().st_size + GIB > SOFT_LIMIT
-            ):
-                raise ValueError("메모리 여유가 부족합니다. 규칙 편집을 사용하세요.")
+            check_budget(mem, model.stat().st_size, self.context)
             with socket.socket() as s:
                 s.bind(("127.0.0.1", 0))
                 port = s.getsockname()[1]
@@ -219,9 +234,9 @@ class Phi:
                 "--threads-batch",
                 "1",
                 "--batch-size",
-                "128",
-                "--ubatch-size",
                 "64",
+                "--ubatch-size",
+                "32",
                 "--poll",
                 "0",
                 "--poll-batch",
@@ -239,6 +254,13 @@ class Phi:
             ]
             self.child = subprocess.Popen(
                 args,
+                env={
+                    **os.environ,
+                    "OMP_NUM_THREADS": "1",
+                    "OPENBLAS_NUM_THREADS": "1",
+                    "MKL_NUM_THREADS": "1",
+                    "OMP_WAIT_POLICY": "PASSIVE",
+                },
                 creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
             )
             atexit.unregister(self.close)
@@ -257,13 +279,14 @@ class Phi:
             except OSError:
                 pass
         self.close()
+        if self.pressure_stop:
+            raise ValueError("CPU 또는 메모리 보호로 모델 로딩을 중지했습니다.")
         raise ValueError(
             f"{self.current} 로딩 실패. 메모리와 llama.cpp 버전을 확인하세요."
         )
 
     def ollama_run(self, system, prompt, limit=None):
-        if not fits(snapshot()["available"], 2491874688 + GIB):
-            raise ValueError("Ollama 실행을 위한 메모리 여유가 부족합니다.")
+        check_budget(snapshot(), 2491874688, self.context)
         payload = {
             "model": "phi4-mini",
             "stream": False,
@@ -333,7 +356,10 @@ class Phi:
                 return self.ollama_run(system, prompt, limit)
             for attempt in range(2):
                 try:
-                    return self._generate(system, prompt, limit)
+                    result = self._generate(system, prompt, limit)
+                    if self.cancel.is_set():
+                        raise ValueError("작업이 중지되어 결과를 적용하지 않았습니다.")
+                    return result
                 except (ConnectionError, URLError, json.JSONDecodeError) as exc:
                     if (
                         attempt
@@ -353,7 +379,7 @@ class Phi:
             self.close()
             if self.pressure_stop:
                 raise ValueError(
-                    "시스템 메모리 보호를 위해 모델을 내렸습니다. 원본은 유지됩니다."
+                    "CPU 또는 메모리 보호를 위해 모델을 내렸습니다. 원본은 유지됩니다."
                 ) from err
             raise ValueError(
                 "모델이 중지됐거나 llama-server 응답을 읽지 못했습니다."

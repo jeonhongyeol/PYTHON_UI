@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 from engine.model_loader import Loader
-from engine.phi import GIB, Phi, pressure, wait_for_headroom
+from engine.phi import GIB, Phi, check_budget, pressure, wait_for_headroom
 from engine.preview import preview
 from server import Workspace
 
@@ -96,6 +96,41 @@ class QuietTests(unittest.TestCase):
         self.assertTrue(pressure({"available": 3 * GIB}))
         self.assertTrue(pressure({"rss": 6 * GIB}))
         self.assertFalse(pressure({"available": 5 * GIB, "rss": 3 * GIB}))
+
+    def test_conda_pc_budget(self):
+        mem = {
+            "total": 16 * GIB,
+            "available": 16 * GIB * 37 // 100,
+            "rss": 160 * 1024**2,
+        }
+        check_budget(mem, 2491874688, 4096)
+        with self.assertRaisesRegex(ValueError, "메모리"):
+            check_budget(mem, 2491874688, 8192)
+        with self.assertRaisesRegex(ValueError, "메모리"):
+            check_budget(dict(mem, available=4 * GIB), 2491874688, 4096)
+        self.assertTrue(pressure(dict(mem, available=2 * GIB)))
+        self.assertFalse(pressure(dict(mem, available=3 * GIB)))
+        self.assertTrue(pressure(dict(mem, rss=5 * GIB)))
+
+    def test_sustained_cpu_guard(self):
+        engine = Phi(self.base)
+        engine.active = True
+        engine.child = child = Mock()
+        child.poll.return_value = None
+        readings = [92, 92, 40] + [90] * 6
+        with (
+            patch("engine.phi.time.sleep"),
+            patch(
+                "engine.phi.snapshot",
+                side_effect=[
+                    {"available": 8 * GIB, "rss": GIB, "cpu": c} for c in readings
+                ],
+            ) as read,
+        ):
+            engine.watch(child)
+        self.assertEqual(read.call_count, len(readings))
+        child.terminate.assert_called_once()
+        self.assertTrue(engine.cancel.is_set())
 
     def test_cpu_backoff(self):
         cancel = Mock()

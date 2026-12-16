@@ -109,3 +109,12 @@ Linux x64 CPython 3.14.3에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1로 전체 unitt
 - Python 설치 파일과 Windows CPU용 llama.cpp ZIP을 내려받아 SHA-256을 대조했다. 기본 GGUF 세 개는 원격 메타데이터를 확인했다. 다운로드 중단, 잘못된 해시, 추론 재시도는 모의 응답으로 확인했다.
 - Windows 배치와 Anaconda 실제 설치, 대용량 모델 전체 다운로드 및 실기기 추론은 미검증이다.
 - Chrome 및 로컬 HTTP 테스트를 포함한 전체 217개 통과 (37.694초). node --check web/app.js 및 git diff --cached --check 통과.
+
+## 로컬 경로 선택과 패키지 재사용
+
+- Linux CPython 3.14.3, Chrome 및 HTTP 통합 검사 포함 221개 통과 (38.057초).
+- 한글·공백 경로의 임시 가상환경에 psutil만 준비했다. pip가 없는 상태에서 캐시로 나머지 4개만 앱 전용 폴더에 추가하고 자체 진단 통과, 기존 환경의 psutil 유지 및 pip 미설치를 확인했다.
+- 한글 CP949 로그 파일을 Chrome에서 첨부하고 문법 수정안 생성, 적용, 저장 전후 원본 상태를 확인했다. 실물 Windows 콘솔과 실제 모델 추론은 미검증이다.
+
+## 자원 보호
+Chrome 통합 포함 224개 통과 (38.695초). 16 GiB 중 63% 사용을 가정한 모델 진입 조건과 순간·지속 CPU 부하를 모의 검사했다. 실제 Windows i7-8700과 PyCharm 동시 구동은 미측정이다.

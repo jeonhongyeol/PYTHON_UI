@@ -5,6 +5,44 @@ set "PYTHONHOME="
 set "PYTHONPATH="
 set "PYTHONNOUSERSITE=1"
 set "PY="
+chcp 65001 >nul
+call :candidate "D:\conda_env\python.exe"
+if defined PY goto ready
+if /I "%~1"=="check" goto saved
+if /I "%~1"=="offline" goto saved
+if /I "%PYNOTE_CONFIGURE%"=="1" goto choose
+:saved
+if not exist ".pynote\python.txt" goto first
+set /p "PY="<".pynote\python.txt"
+if defined PY goto validate
+:first
+if /I "%~1"=="check" goto detect
+if /I "%~1"=="offline" goto detect
+:choose
+set "PY="
+echo 기존 Anaconda 또는 Python 3.14.3 이상 3.14.x 64비트 환경을 선택하세요.
+set /p "PY=python.exe 또는 환경 폴더 경로 [Enter = 자동 검색 후 없으면 설치] : "
+if not defined PY goto detect
+:validate
+set "PY=%PY:"=%"
+if /I not "%PY:~-10%"=="python.exe" set "PY=%PY%\python.exe"
+if not exist "%PY%" if exist "%PY:~0,-10%Scripts\python.exe" set "PY=%PY:~0,-10%Scripts\python.exe"
+if not exist "%PY%" goto invalid
+setlocal
+for %%I in ("%PY%") do set "PATH=%%~dpI;%%~dpILibrary\bin;%%~dpIScripts;%PATH%"
+"%PY%" -X utf8 "%~dp0script\windows_check.py"
+if errorlevel 1 goto badversion
+endlocal
+goto ready
+:badversion
+endlocal
+:invalid
+echo 호환되지 않거나 찾을 수 없는 Python입니다. 경로를 다시 확인하세요.
+if /I "%~1"=="check" goto missing
+if /I "%~1"=="offline" goto missing
+goto choose
+:detect
+set "PY="
 if defined CONDA_PREFIX (
   set "PATH=%CONDA_PREFIX%\Library\bin;%PATH%"
   call :candidate "%CONDA_PREFIX%\python.exe"

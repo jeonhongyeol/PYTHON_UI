@@ -1,6 +1,7 @@
 """Windows startup and bounded recovery. Only app-owned packages and assets are repaired."""
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -50,8 +51,55 @@ def smoke(folder):
 
 
 def pip(*args):
-    cmd = [*PY, "-m", "pip", "--disable-pip-version-check", "--no-input", *args]
-    return subprocess.run(cmd, timeout=360, check=False).returncode == 0
+    # Run pip in a child only. Do not bootstrap pip into the selected Conda env.
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    if subprocess.run(
+        [*PY, "-c", "import pip"], env=env, capture_output=True, check=False, timeout=15
+    ).returncode:
+        import ensurepip
+
+        bundle = Path(ensurepip.__file__).parent / "_bundled"
+        wheel = next(bundle.glob("pip-*.whl"), None)
+        if wheel is None:
+            raise RuntimeError("선택한 Python에서 pip를 찾을 수 없습니다.")
+        env["PYTHONPATH"] = str(wheel)
+    cmd = [
+        *PY,
+        "-m",
+        "pip",
+        "--isolated",
+        "--disable-pip-version-check",
+        "--no-input",
+        *args,
+    ]
+    return subprocess.run(cmd, env=env, timeout=360, check=False).returncode == 0
+
+
+def required_packages(local):
+    # Resolve against the selected interpreter without the private overlay.
+    with TemporaryDirectory(dir=CACHE) as temp:
+        report = Path(temp) / "plan.json"
+        source = (
+            ["--no-index", "--find-links", str(WHEELS)]
+            if local
+            else ["--retries", "2", "--timeout", "20"]
+        )
+        if not pip(
+            "install",
+            "--dry-run",
+            "--report",
+            str(report),
+            "--only-binary=:all:",
+            *source,
+            "-r",
+            "requirements-dev.txt",
+        ):
+            return None
+        return [
+            item["metadata"]["name"] + "==" + item["metadata"]["version"]
+            for item in json.loads(report.read_text(encoding="utf8"))["install"]
+        ]
 
 
 def dependencies(offline=False):
@@ -59,46 +107,68 @@ def dependencies(offline=False):
         return
     log("편집기 진단 실패. 프로그램 전용 패키지 복구를 시작합니다.")
     WHEELS.mkdir(exist_ok=True)
-    if not pip("--version"):
-        subprocess.run([*PY, "-m", "ensurepip"], check=True, timeout=120)
-    req = ["--only-binary=:all:", "-r", "requirements-dev.txt"]
     for local in (True, False):
-        if not local:
-            if offline:
-                break
-            log("설치 패키지를 내려받습니다.")
-            if not pip(
-                "download", "--retries", "2", "--timeout", "20", "-d", str(WHEELS), *req
+        if not local and offline:
+            break
+        if local and not any(WHEELS.glob("*.whl")):
+            continue
+        missing = required_packages(local)
+        if missing is None:
+            continue
+        log("추가 또는 호환 버전 필요 · " + (", ".join(missing) or "없음"))
+        # A broken package can still have valid metadata. Retry in isolation.
+        for specs in (missing, None):
+            req = ["--only-binary=:all:"]
+            if specs is None:
+                log("호환성 검사 실패 · 앱 전용 환경에서 재검증합니다.")
+                req += ["-r", "requirements-dev.txt"]
+            else:
+                req += ["--no-deps", *specs]
+            if (
+                specs != []
+                and not local
+                and not pip(
+                    "download",
+                    "--retries",
+                    "2",
+                    "--timeout",
+                    "20",
+                    "-d",
+                    str(WHEELS),
+                    *req,
+                )
             ):
                 break
-        elif not any(WHEELS.glob("*.whl")):
-            continue
-        with TemporaryDirectory(dir=CACHE) as tmp:
-            candidate = Path(tmp) / "deps"
-            if not pip(
-                "install",
-                "--ignore-installed",
-                "--target",
-                str(candidate),
-                "--no-index",
-                "--find-links",
-                str(WHEELS),
-                *req,
-            ) or not smoke(candidate):
-                if local:
-                    install_model.backup(WHEELS)
-                    WHEELS.mkdir()
-                continue
-            previous = install_model.backup(DEPS) if DEPS.exists() else None
-            try:
-                candidate.rename(DEPS)
-            except OSError:
-                if previous:
-                    previous.rename(DEPS)
-                raise
-            log("패키지 복구와 자체 검사 완료")
-            return
+            with TemporaryDirectory(dir=CACHE) as tmp:
+                candidate = Path(tmp) / "deps"
+                candidate.mkdir()
+                if specs != [] and not pip(
+                    "install",
+                    "--ignore-installed",
+                    "--target",
+                    str(candidate),
+                    "--no-index",
+                    "--find-links",
+                    str(WHEELS),
+                    *req,
+                ):
+                    break
+                if not smoke(candidate):
+                    continue
+                publish(candidate)
+                return
     raise RuntimeError("편집기 패키지 복구 실패. 디스크 공간과 네트워크를 확인하세요.")
+
+
+def publish(candidate):
+    previous = install_model.backup(DEPS) if DEPS.exists() else None
+    try:
+        candidate.rename(DEPS)
+    except OSError:
+        if previous:
+            previous.rename(DEPS)
+        raise
+    log("패키지 복구와 자체 검사 완료")
 
 
 def assets(mode):
@@ -124,13 +194,46 @@ def assets(mode):
     )
 
 
-def launch():
-    root = (
+def project_path(configure=False):
+    saved = CACHE / "project.txt"
+    default = (
         Path("D:/das")
         if os.name == "nt" and Path("D:/das").is_dir()
         else ROOT / "source"
     )
-    root.mkdir(exist_ok=True)
+    if saved.exists():
+        previous = Path(saved.read_text(encoding="utf8").strip())
+        if previous.is_absolute() and previous.is_dir():
+            if not configure:
+                return previous
+            default = previous
+        elif not configure:
+            raise RuntimeError(
+                "저장된 소스 폴더를 찾지 못했습니다. install_windows.bat로 다시 지정하세요."
+            )
+    while True:
+        answer = (
+            input(f"기존 Python 소스 폴더 또는 .py 경로 [Enter = {default}] : ")
+            .strip()
+            .strip('"')
+            if configure
+            else ""
+        )
+        root = Path(os.path.expandvars(answer)).expanduser() if answer else default
+        if root.is_file() and root.suffix.lower() == ".py":
+            root = root.parent
+        if not answer:
+            root.mkdir(exist_ok=True)
+        if root.is_dir():
+            root = root.resolve()
+            if configure:
+                saved.write_text(str(root), encoding="utf8")
+            return root
+        print("기존 폴더 또는 .py 파일을 선택하세요.")
+
+
+def launch():
+    root = project_path()
     out = Path("D:/pynote-craweld") if root == Path("D:/das") else ROOT / "craweld"
     command = [
         *PY,
@@ -200,6 +303,12 @@ def main(mode):
         raise ValueError("지원 모드: full, single, ollama, offline, repair")
     with exclusive():
         log("PyNote 시작 검사 · " + (mode or "자동"))
+        if os.name == "nt" and mode != "offline":
+            project_path(
+                os.environ.get("PYNOTE_CONFIGURE") == "1"
+                or not (CACHE / "project.txt").exists()
+            )
+            (CACHE / "python.txt").write_text(sys.executable, encoding="utf8")
         dependencies(mode == "offline")
         try:
             recover_catalog()

@@ -407,7 +407,7 @@ async function engineStatus(){
   await phiStatus();
   const data=await api("engine-status");
   const board=data.models||{profiles:[],backend:"rule",resident:null};
-  $("engineState").textContent=`등록 ${data.implemented.length}개 · 준비 중 ${data.pending.length}개 · 앱 감시 기준 6 GiB · 여유 4 GiB`;
+  $("engineState").textContent=`등록 ${data.implemented.length}개 · 준비 중 ${data.pending.length}개 · 앱 감시 기준 4.5 GiB · 여유 15% 이상 (최소 2.5 GiB)`;
   if(!modelProfiles.length && board.profiles){
     modelProfiles=board.profiles;
     $("modelProfile").replaceChildren(...board.profiles.map(item=>{
@@ -471,7 +471,7 @@ async function showWeights(){
   const memory=resource.available==null?"메모리 측정 불가":`여유 ${Math.round(resource.available/1024/1024)}MiB`;
   const rss=resource.rss==null?"RSS 측정 불가":`앱 RSS ${Math.round(resource.rss/1024/1024)}MiB`;
   const cpu=resource.cpu==null?"CPU 측정 불가":`CPU ${resource.cpu}%`;
-  $("routeResource").textContent=`${resource.progress} · 올라온 모델 ${resource.loaded||"없음"} · ${cpu} · ${memory} · ${rss} · 앱 감시 기준 6 GiB · 여유 4 GiB · 성공 사례는 업무 코드에서 검색하세요.`;
+  $("routeResource").textContent=`${resource.progress} · 올라온 모델 ${resource.loaded||"없음"} · ${cpu} · ${memory} · ${rss} · 앱 감시 기준 4.5 GiB · 여유 15% 이상 (최소 2.5 GiB) · 성공 사례는 업무 코드에서 검색하세요.`;
   $("sitePaths").textContent=`모델 폴더 ${data.model_dir} · 웹 페이지 ${data.web_dir||"이 서버"} · 경량 ${data.light} · 호출 ${API||""}/api/`;
   if(!$("routeModel").options.length){
     $("routeModel").replaceChildren(...data.models.map(item=>{
@@ -1207,6 +1207,33 @@ function clearSample(){
   $("sampleUrl").value="";
   $("sampleState").textContent="";
 }
+async function readLocalText(file){
+  const bytes=await file.arrayBuffer();
+  let decoded;
+  try{decoded=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}
+  catch{decoded=new TextDecoder("euc-kr",{fatal:true}).decode(bytes);}
+  if(!decoded.trim()||decoded.includes("\0"))throw Error("빈 파일 또는 잘못된 형식입니다.");
+  return decoded;
+}
+$("pyLogFile").onchange=async e=>{
+  const file=e.target.files[0];
+  e.target.value="";
+  if(!file)return;
+  if(reading)return notice("다른 첨부를 읽고 있습니다.");
+  if(!/\.(log|txt)$/i.test(file.name))return notice("LOG 또는 TXT 파일을 선택하세요.");
+  if($("pyLog").value.trim())return notice("기존 로그를 지운 뒤 첨부하세요.");
+  reading=true;
+  try{
+    const log=await readLocalText(file);
+    if(!$("pyLog").value.trim())$("pyLog").value=log;
+  }catch(error){notice(error.message);}
+  finally{reading=false;}
+};
+$("fixLog").onclick=()=>{
+  if(!$("pyLog").value.trim())return notice("오류 로그를 붙여넣거나 첨부하세요.");
+  if(!$("prompt").value.trim())$("prompt").value="오류 원인을 찾아 최소 범위로 수정해줘";
+  $("composer").requestSubmit();
+};
 async function readSampleFile(file){
   if(!file)return;
   const version=++sampleVersion;
@@ -1215,12 +1242,8 @@ async function readSampleFile(file){
   $("sampleState").textContent="읽는 중";
   try{
     if(!/\.(txt|html?|sql)$/i.test(file.name))throw Error("TXT, HTML, SQL 파일을 선택하세요.");
-    const bytes=await file.arrayBuffer();
+    const decoded=await readLocalText(file);
     if(version!==sampleVersion)return;
-    let decoded;
-    try{decoded=new TextDecoder("utf-8",{fatal:true}).decode(bytes);}
-    catch{decoded=new TextDecoder("euc-kr",{fatal:true}).decode(bytes);}
-    if(!decoded.trim()||decoded.includes("\0"))throw Error("빈 파일 또는 잘못된 형식입니다.");
     sampleText=decoded;
     sampleName=file.name;
     $("sampleState").textContent=file.name+" · "+decoded.length+"자";

@@ -27,6 +27,49 @@ class Reply(io.BytesIO):
 
 
 class Recovery(unittest.TestCase):
+    def test_project_location(self):
+        folder = Path.cwd() / "수집 소스"
+        folder.mkdir()
+        source = folder / "기관.py"
+        source.touch()
+        with patch("builtins.input", side_effect=["no-such-dir", f'"{source}"']):
+            self.assertEqual(autostart.project_path(True), folder.resolve())
+        self.assertEqual(autostart.project_path(), folder.resolve())
+        source.unlink()
+        folder.rmdir()
+        with self.assertRaises(RuntimeError):
+            autostart.project_path()
+
+    def test_healthy_packages_skip_pip(self):
+        with patch("autostart.smoke", return_value=True), patch("autostart.pip") as pip:
+            autostart.dependencies()
+            pip.assert_not_called()
+
+    def test_install_only_missing(self):
+        cache = autostart.CACHE
+        wheels = cache / "wheels"
+        wheels.mkdir()
+        (wheels / "package.whl").touch()
+        with (
+            patch.multiple(autostart, WHEELS=wheels, DEPS=cache / "deps"),
+            patch("autostart.smoke", side_effect=[False, True]),
+            patch("autostart.required_packages", return_value=["ruff==0.15.0"]),
+            patch("autostart.pip", return_value=True) as pip,
+        ):
+            autostart.dependencies(True)
+            pip.assert_called_once()
+            self.assertIn("--target", pip.call_args.args)
+            self.assertIn("--no-deps", pip.call_args.args)
+            self.assertIn("ruff==0.15.0", pip.call_args.args)
+            self.assertNotIn("requirements-dev.txt", pip.call_args.args)
+
+    def test_package_version(self):
+        from windows_check import check_packages
+
+        with patch("importlib.metadata.version", side_effect=["4.12.1", "0.10.0"]):
+            with self.assertRaises(SystemExit):
+                check_packages()
+
     def test_catalog_cache(self):
         original = (autostart.ROOT / "CursorKit/modules.csv").read_bytes()
         with tempfile.TemporaryDirectory() as folder:
@@ -180,6 +223,14 @@ class Recovery(unittest.TestCase):
             deps.assert_called_once_with(True)
             self.assertTrue(assets.call_args.kwargs["offline"])
             start.assert_called_once()
+
+    def test_conda_priority(self):
+        root = Path(__file__).resolve().parents[1]
+        selector = (root / "windows_python.bat").read_text()
+        preferred = selector.index(r'call :candidate "D:\conda_env\python.exe"')
+        ready = selector.index("if defined PY goto ready", preferred)
+        for alternative in ("goto saved", "goto choose", "goto detect"):
+            self.assertLess(ready, selector.index(alternative))
 
     def test_installer_hash_and_auto_entry(self):
         root = Path(__file__).resolve().parents[1]

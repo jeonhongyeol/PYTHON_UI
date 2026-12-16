@@ -6,9 +6,9 @@ APP_TARGET = 512 * 1024 ** 2
 
 
 def snapshot(reader=None, cpu_reader=None):
-    available, rss = (reader or _read)()
+    available, rss, *physical = (reader or _read)()
     cpu = cpu_reader() if cpu_reader else _cpu()
-    return {"available": available, "rss": rss, "cpu": cpu,
+    return {"total": physical[0] if physical else None, "available": available, "rss": rss, "cpu": cpu,
             "reserve_ok": None if available is None else available >= RESERVE,
             "under_target": None if rss is None else rss < APP_TARGET,
             "target_bytes": APP_TARGET, "measured": available is not None or rss is not None}
@@ -41,7 +41,7 @@ def _read():
                 total += child.memory_info().rss
             except psutil.NoSuchProcess:
                 continue
-        return int(memory.available), int(total)
+        return int(memory.available), int(total), int(memory.total)
     except Exception:
         return None, None
 

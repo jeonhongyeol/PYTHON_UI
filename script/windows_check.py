@@ -13,7 +13,23 @@ def check(version, maxsize):
         )
 
 
+def check_packages():
+    import re
+    from importlib.metadata import version
+
+    for name, minimum, maximum in (
+        ("beautifulsoup4", (4, 12), (5, 0)),
+        ("ruff", (0, 14), None),
+    ):
+        installed = version(name)
+        match = re.match(r"^(\d+)\.(\d+)", installed)
+        pair = tuple(map(int, match.groups())) if match else ()
+        if pair < minimum or (maximum and pair >= maximum):
+            raise SystemExit(f"{name} {installed} incompatible")
+
+
 def smoke():
+    check_packages()
     import psutil
     from engine.code_validator import _ruff
     from engine.html_modules import parse

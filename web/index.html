@@ -69,7 +69,9 @@
       </div></details>
       <button type="button" hidden id="journalPicked"></button>
       <div id="teamProgress" role="status" hidden><span id="teamStage"></span> <button type="button" id="teamStop">중지</button></div>
-      <details id="pyLogBox"><summary>PyCharm 오류·실행 결과 붙여넣기</summary>
+      <details id="pyLogBox"><summary>PyCharm 오류·실행 결과 붙여넣기 / 로그 첨부</summary>
+      <input type="file" id="pyLogFile" accept=".log,.txt" aria-label="PyCharm 로그 파일">
+      <button type="button" id="fixLog">로컬 AI로 수정안 만들기</button>
       <textarea id="pyLog" rows="6" spellcheck="false" placeholder="인증정보를 지운 Traceback 또는 실제 출력"></textarea>
       <small>채팅에 기대한 결과나 수정 요청을 입력하세요. 코드 선택 후 Ctrl+L로 범위를 지정할 수 있습니다.</small>
       </details>

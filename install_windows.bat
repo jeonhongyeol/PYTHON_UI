@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 cd /d "%~dp0" || exit /b 1
+set "PYNOTE_CONFIGURE=1"
 set "PYNOTE_AUTO_DOWNLOAD=0"
 set "PYNOTE_LOCAL_URL="
 set "PYNOTE_LOCAL_MODEL=phi4-mini"
