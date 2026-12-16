@@ -18,3 +18,7 @@ source/
 runtime.zip
 *.sqlite3*
 .pynote/
+
+# Manually downloaded runtime archives are local assets.
+/Model/*.zip
+/Model/*.crdownload
