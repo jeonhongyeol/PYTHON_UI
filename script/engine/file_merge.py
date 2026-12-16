@@ -31,6 +31,24 @@ def wants_edit(question):
     return bool(EDIT_REQUEST.search(question))
 
 
+def wants_merge(question):
+    """Code-scoped tasks produce a reviewable patch on the first answer.
+
+    Clear explanations stay plain text. Ambiguous tasks receive the unified
+    answer/changes schema, with an empty changes list when no edit is needed.
+    """
+    if READ_ONLY.search(question):
+        return False
+    if wants_edit(question):
+        return True
+    if re.search(r"(?:설명|분석|검토|리뷰|해석|비교)(?:\s*(?:해|하|부탁|좀)|\s*$)|"
+                 r"무슨\s*(?:뜻|역할)|어떤\s*(?:역할|의미)|왜\s|원인|어디(?:에|서)|"
+                 r"(?:사용|작동|동작|처리|실행)\s*(?:방법|원리)|(?:뭐야|무엇인가|맞나요|맞는지|되는지)|"
+                 r"\b(?:explain|describe|review)\b", question, re.I):
+        return False
+    return True
+
+
 def reference_parts(source, question, budget):
     """Use whole original lines, never numbered/rewritten text as a patch anchor."""
     if cost([source]) <= budget:
