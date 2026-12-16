@@ -28,6 +28,25 @@ DEFAULTS = [
 ]
 
 
+QWEN_ID = "qwen2.5-coder-7b"
+QWEN_REVISION = "3b5304b3e9b8db006098e4c7e52a739eb0e58ac9"
+QWEN = {
+    "id": QWEN_ID, "level": 3, "name": "Qwen2.5-Coder 7B Instruct",
+    "quant": "Q4_K_M", "repo": "bartowski/Qwen2.5-Coder-7B-Instruct-GGUF",
+    "filename": "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf",
+    "sha256": "1664fccab734674a50763490a8c6931b70e3f2f8ec10031b54806d30e5f956b6",
+    "bytes": 4683074336, "license": "Apache-2.0",
+    "license_note": "선택 설치 · 로컬 GGUF 변환본 · 외부 AI API 사용 금지",
+    "official": False, "architecture": "qwen2",
+    "llama": "기존 Windows CPU llama.cpp로 실행합니다. RAM 여유를 확인하세요.",
+}
+
+
+def optional():
+    row = catalog_entry(QWEN)
+    return [{**row, "url": row["url"].replace("/resolve/main/", f"/resolve/{QWEN_REVISION}/")}]
+
+
 def catalog_entry(row):
     if not REPO.fullmatch(row["repo"]) or not FILE.fullmatch(row["filename"]) or not DIGEST.fullmatch(row["sha256"]):
         raise ValueError("저장소, 파일명, SHA256을 확인하세요.")
@@ -44,7 +63,7 @@ def defaults():
 def extra(profile_id, name, repo, filename, sha256, size, architecture, level):
     if not re.fullmatch(r"[a-z0-9.-]{3,40}", profile_id):
         raise ValueError("추가 모델 아이디를 확인하세요.")
-    if profile_id in {row["id"] for row in DEFAULTS}:
+    if profile_id in {row["id"] for row in DEFAULTS + [QWEN]}:
         raise ValueError("기본 모델 아이디는 바꿀 수 없습니다.")
     if not isinstance(level, int) or not 1 <= level <= 3:
         raise ValueError("추가 모델 단계는 1~3입니다.")
