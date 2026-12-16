@@ -108,7 +108,7 @@ class ProjectGuide:
             return "".join(parser.parts), parser.images
         return text, []
 
-    def learn_checklist_images(self):
+    def learn_checklist_images(self, cancelled=lambda: False):
         counts = {}
         if self.ocr is None:
             return counts
@@ -116,8 +116,13 @@ class ProjectGuide:
             if name.casefold() != "checklist":
                 continue
             for path in self.files(name):
+                if cancelled():
+                    raise InterruptedError("이미지 학습 중단")
                 if path.suffix.lower() in IMAGE_TYPES:
-                    _, status = self.ocr.text(path)
+                    try:
+                        _, status = self.ocr.text(path)
+                    except (OSError, ValueError):
+                        status = "OCR 파일 오류"
                     counts[status] = counts.get(status, 0) + 1
         return counts
 
