@@ -11,6 +11,42 @@ def cost(value):
     return len(json.dumps(value, ensure_ascii=False).encode("utf8"))
 
 
+def focus_excerpt(text, question, budget):
+    """Select original lines without an extra AI pass. Report omitted content."""
+    if cost(text) <= budget:
+        return text, False
+    if budget < 220:
+        return "", True
+    lines = text.splitlines()
+    words = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]{1,63}|[가-힣]{2,}", question.casefold()))
+    words -= {"코드", "파일", "함수", "설명", "알려줘", "수정", "현재", "전체", "방법", "해주세요", "python", "코드를", "함수를", "파일을"}
+    def score(line):
+        names = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]{1,63}|[가-힣]{2,}", line.casefold()))
+        return len(names & words)
+    ranked = sorted(range(len(lines)), key=lambda i: (-score(lines[i]), i))
+    chosen = set()
+    # Keep a small amount of file/import context, then matching lines and neighbors.
+    candidates = list(range(min(3, len(lines))))
+    for i in ranked:
+        if score(lines[i]) <= 0:
+            break
+        candidates.extend(range(max(0, i-4), min(len(lines), i+7)))
+    candidates.extend(range(min(12, len(lines))))
+    candidates.extend(range(max(0, len(lines)-8), len(lines)))
+    def render(indices):
+        return "\n".join(f"{i+1}: {lines[i]}" for i in sorted(indices))
+    for i in candidates:
+        if i in chosen:
+            continue
+        if cost(render(chosen | {i})) <= budget - 100:
+            chosen.add(i)
+    excerpt = render(chosen)
+    if not excerpt:
+        # A minified JSON or one long line may have no whole line that fits.
+        excerpt = next(pieces(text, budget - 100))[1]
+    return "[일부 발췌 · 원문 전체 아님]\n" + excerpt, True
+
+
 def pieces(text, budget):
     """Prefer whole code fences, paragraphs and lines. Keep delimiters in the input."""
     start = 0
