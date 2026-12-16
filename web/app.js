@@ -801,7 +801,7 @@ function recentConversation(){
       content:(msg.text+(msg.example?"\n"+msg.example:"")).slice(0,2500)}));
 }
 let chatWait=null;
-function beginChatWait(label, canStop=true){
+function beginChatWait(label, canStop=true, requestId=""){
   const bubble=node("div","","bubble bot chatWaiting");
   bubble.id="chatWaiting";
   const dots=node("span","","waitingDots");
@@ -810,8 +810,10 @@ function beginChatWait(label, canStop=true){
   const title=node("span",label,"waitingTitle");
   title.setAttribute("role","status");
   const elapsed=node("small","경과 0초","waitingElapsed");
-  bubble.append(dots,title,elapsed);
-  const task={bubble,title,elapsed,start:performance.now(),polling:false,stopping:false,timer:null};
+  const preview=node("div","","waitingPreview");
+  preview.hidden=true;
+  bubble.append(dots,title,elapsed,preview);
+  const task={bubble,title,elapsed,preview,requestId,start:performance.now(),polling:false,stopping:false,timer:null};
   chatWait=task;
   $("teamProgress").hidden=false;
   $("teamStage").textContent=label;
@@ -826,13 +828,21 @@ function beginChatWait(label, canStop=true){
     if(task.polling||task.stopping)return;
     task.polling=true;
     try{
-      const state=await api("engine-phi-status");
+      const state=await api("engine-phi-status",requestId?{request_id:requestId}:{});
       if(chatWait===task&&!task.stopping){
-        $("teamStage").textContent=state.stage||label;
+        $("teamStage").textContent=state.phase||state.stage||label;
+        if(state.phase)task.title.textContent=state.phase;
+        if(requestId&&state.partial&&task.preview.textContent!==state.partial){
+          const thread=$("thread");
+          const follow=thread.scrollHeight-thread.clientHeight-thread.scrollTop<80;
+          task.preview.hidden=false;
+          task.preview.textContent=state.partial;
+          if(follow)thread.scrollTop=thread.scrollHeight;
+        }
       }
     }catch{ /* The request itself handles errors. */ }
     finally{task.polling=false;}
-  },1000);
+  },700);
   drawThread(true);
   return task;
 }
@@ -862,6 +872,14 @@ function drawThread(forceBottom=false){
     msg.displayApplied=msg.applied;
     if(msg.ai){
       box.append(node("small","로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
+      const m=msg.metrics||{}, stats=[];
+      if(Number.isFinite(m.input_tokens))stats.push("입력 "+m.input_tokens+"토큰");
+      if(Number.isFinite(m.generated_tokens))stats.push("생성 "+m.generated_tokens+"토큰");
+      if(Number.isFinite(m.load_seconds))stats.push("모델 준비 "+m.load_seconds.toFixed(1)+"초");
+      if(Number.isFinite(m.prompt_seconds))stats.push("입력 분석 "+m.prompt_seconds.toFixed(1)+"초");
+      if(Number.isFinite(m.generation_seconds))stats.push("생성 "+m.generation_seconds.toFixed(1)+"초");
+      if(Number.isFinite(m.tokens_s))stats.push(m.tokens_s.toFixed(1)+" 토큰/초");
+      if(stats.length)box.append(node("small",stats.join(" · "),"aiLabel"));
       box.append(chatAnswer(msg.text));
     }else box.append(node("div", msg.text, "msg"));
     if(msg.journalStatus)box.append(node("small",msg.journalStatus,"aiLabel"));
@@ -1498,6 +1516,9 @@ $("composer").onsubmit=async e=>{
     question:question||"이 파일을 설명해줘", mentions:files, focus:mode==="ai"?"":pythonFocus};
   if(mode==="ai"){
     payload.conversation=history;
+    payload.chat_style=$("chatStyle").value;
+    payload.chat_model=$("chatModel").value;
+    payload.request_id=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2);
     payload.source_scope=scope;
     if(scope==="selection"&&chosen){
       payload.focus=chosen.path;
@@ -1534,7 +1555,7 @@ $("composer").onsubmit=async e=>{
     }
   }
   let data;
-  const waiting=beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…");
+  const waiting=beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
     data=await api("ask", payload);
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
@@ -1547,7 +1568,7 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  agentMessages.push({role:"bot", ai:data.answer_mode==="ai", model:data.model, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false});
+  agentMessages.push({role:"bot", ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false});
   drawThread();
 };
 $("paletteForm").onsubmit=event=>{
