@@ -197,6 +197,39 @@ class FileMergeTests(unittest.TestCase):
                              "test.py", [self.source])
         self.assertIn("missing_dataframe", result["warnings"][0])
 
+    def test_date_check_returns_first_response_patch(self):
+        from engine.file_merge import wants_merge
+        from engine.team import date_guidance
+
+        question = "오늘 받은 파일 생성일 체크"
+        self.assertTrue(wants_merge(question))
+        self.assertTrue(wants_merge("코드 더 간단하게"))
+        self.assertFalse(wants_merge("이 함수의 동작을 설명해 주세요"))
+        self.assertFalse(wants_merge("수정하지 말고 설명만 해주세요"))
+        self.assertIn("date.today()", date_guidance(question))
+        self.assertIn("st_birthtime", date_guidance(question))
+        self.assertIn("st_mtime", date_guidance(question))
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "src"
+        root.mkdir()
+        source = "from datetime import date\n\ndef today():\n    return None\n"
+        (root / "test.py").write_text(source, encoding="utf8")
+        app = Workspace(root, base / "state", base / "out")
+        with (
+            patch.object(app.studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(app.studio.phi, "run", return_value=self.reply("    return None", "    return date.today()")) as run,
+        ):
+            result = app.handle("ask", {
+                "chat_mode": "ai", "source_scope": "file", "focus": "test.py",
+                "code": source, "question": question, "code_intent": "auto",
+            })
+            run.assert_called_once()
+            self.assertIn("date.today()", run.call_args.args[0])
+            self.assertEqual(result["merge_changes"][0]["new"], "    return date.today()")
+            self.assertTrue(result["merge_spans"])
+            self.assertFalse(result["merge_auto_allowed"])
+            self.assertEqual((root / "test.py").read_text(encoding="utf8"), source)
+
     def test_full_file_route_returns_patch_without_writing(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         root = base / "src"
