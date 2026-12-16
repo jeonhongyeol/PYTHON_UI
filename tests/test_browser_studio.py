@@ -69,6 +69,40 @@ class BrowserTests(unittest.TestCase):
         from selenium.webdriver.support.ui import Select
 
         runtime = server.workspace.studio.phi
+        # Pending feedback must appear before the server responds and disappear
+        # on both a successful response and an error.
+        from threading import Event
+
+        for failed in (False, True):
+            started, release = Event(), Event()
+
+            def held_chat(*args, **kwargs):
+                started.set()
+                if not release.wait(15):
+                    raise ValueError("테스트 대기 시간 초과")
+                if failed:
+                    raise ValueError("테스트 AI 오류")
+                return {"text": "대기 표시 검증 답변", "answer_mode": "ai", "local": True}
+
+            with patch.object(server.workspace.studio, "chat", side_effect=held_chat):
+                try:
+                    el("prompt").send_keys("대기 상태 확인")
+                    el("chatSend").click()
+                    self.assertTrue(started.wait(5))
+                    wait.until(lambda _: el("chatWaiting").is_displayed())
+                    self.assertIn("AI 답변 생성 중", el("chatWaiting").text)
+                    self.assertFalse(el("chatSend").is_enabled())
+                    self.assertTrue(el("teamProgress").is_displayed())
+                    wait.until(lambda _: "경과 0초" not in el("chatWaiting").text)
+                finally:
+                    release.set()
+                wait.until(lambda _: el("chatSend").is_enabled())
+                self.assertFalse(browser.find_elements("id", "chatWaiting"))
+                self.assertFalse(el("teamProgress").is_displayed())
+                expected = "테스트 AI 오류" if failed else "대기 표시 검증 답변"
+                wait.until(lambda _: expected in el("thread").text)
+            el("agentNew").click()
+
         # The primary chat should call the model for ordinary questions and follow-ups.
         self.assertEqual(el("chatMode").get_attribute("value"), "ai")
         with (
