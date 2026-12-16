@@ -250,7 +250,7 @@ class Studio:
 
         def split_answer():
             answer, count, status = chunked(
-                team, primary, question, source, label, style, system=system,
+                team, primary, question, source, label, style, system=system, source_scope=scope,
                 optional={k: v for k, v in enriched.items() if k in {"sample", "conversation"}},
             )
             return {"text": answer, "local": True, "trace": team.trace, "focus": None,
