@@ -142,6 +142,10 @@ class Phi:
         self.gate = threading.RLock()
         self.child = None
         self.idle = 10
+        self.chat_id = ""
+        self.chat_partial = ""
+        self.chat_phase = ""
+        self.chat_metrics = {}
         self.pressure_stop = False
         self.stop_reason = ""
         self.peak = 0
@@ -208,18 +212,32 @@ class Phi:
         ]
 
     @contextmanager
-    def workflow(self):
+    def workflow(self, *, keep_warm=False, chat_id=""):
         if not self.gate.acquire(False):
             raise ValueError("다른 AI 작업이 진행 중입니다.")
+        completed = False
         try:
             self.cancel.clear()
             self.workflow_active = True
+            self.idle = 120 if keep_warm else 10
+            self.chat_partial = ""
+            self.chat_phase = ""
+            self.chat_metrics = {}
+            self.chat_id = chat_id
             yield
+            completed = True
         finally:
             try:
-                if self.child is not None:
+                self.used = time.monotonic()
+                if self.child is not None and (
+                    not keep_warm or not completed or self.cancel.is_set() or self.pressure_stop
+                ):
                     self.close(switching=True)
             finally:
+                self.chat_id = ""
+                self.chat_partial = ""
+                self.chat_phase = ""
+                self.chat_metrics = {}
                 self.workflow_active = False
                 self.stage = ""
                 self.gate.release()
@@ -256,7 +274,7 @@ class Phi:
                     self.stop_reason = f"CPU 고부하 · {mem.get('cpu')}% · 기준 {self.settings['stop']}% · {self.settings['seconds']}초"
                 self.pressure_stop = bool(self.stop_reason)
                 if self.pressure_stop or (
-                    not self.active and time.monotonic() - self.used >= self.idle
+                    not self.active and not self.workflow_active and time.monotonic() - self.used >= self.idle
                 ):
                     self.cancel.set()
                     child.terminate()
@@ -322,9 +340,9 @@ class Phi:
                 "--threads-batch",
                 str(self.threads),
                 "--batch-size",
-                "64",
+                "256" if self.settings["limit"] == 0 else "64",
                 "--ubatch-size",
-                "32",
+                "128" if self.settings["limit"] == 0 else "32",
                 "--poll",
                 "0",
                 "--poll-batch",
@@ -349,7 +367,7 @@ class Phi:
                     "MKL_NUM_THREADS": "1",
                     "OMP_WAIT_POLICY": "PASSIVE",
                 },
-                creationflags=getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
+                creationflags=0 if self.settings["limit"] == 0 else getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
             )
             atexit.unregister(self.close)
             atexit.register(self.close)
@@ -459,6 +477,7 @@ class Phi:
                         and exc.code < 500
                         or self.cancel.is_set()
                         or self.pressure_stop
+                        or bool(self.chat_partial)
                         or pressure(snapshot(), self.settings)
                     ):
                         raise
@@ -481,8 +500,60 @@ class Phi:
             self.active = False
             self.gate.release()
 
+    def stream_completion(self, payload):
+        """Read local OpenAI-compatible SSE; only the matching chat may poll its text."""
+        req = Request(
+            self.url + "/v1/chat/completions",
+            json.dumps({**payload, "stream": True}).encode(),
+            {"Content-Type": "application/json", "Authorization": "Bearer " + self.key},
+        )
+        parts, finish, timing, usage = [], None, {}, {}
+        try:
+            response = self.client.open(req, timeout=900)
+        except HTTPError as exc:
+            if exc.code not in (400, 422):
+                raise
+            # Compatibility with older local runtimes; never repeat a partial stream.
+            self.chat_phase = "입력 분석 및 답변 생성 중 · 일괄 응답"
+            return self.request("/v1/chat/completions", payload, 900)
+        with response:
+            for line in response:
+                if self.cancel.is_set():
+                    raise ValueError("처리를 중지했습니다.")
+                if len(line) > 1_000_000:
+                    raise ValueError("로컬 AI 스트림 응답이 너무 큽니다.")
+                if not line.startswith(b"data:"):
+                    continue
+                data = line[5:].strip()
+                if data == b"[DONE]":
+                    break
+                event = json.loads(data)
+                if event.get("error"):
+                    raise ValueError("로컬 AI 스트림에서 오류가 발생했습니다.")
+                timing = event.get("timings") or timing
+                usage = event.get("usage") or usage
+                for choice in event.get("choices") or []:
+                    delta = (choice.get("delta") or {}).get("content")
+                    if isinstance(delta, str) and delta:
+                        parts.append(delta)
+                        self.chat_partial = "".join(parts)
+                        if len(self.chat_partial) > 200_000:
+                            raise ValueError("로컬 AI 응답 크기 제한에 도달했습니다.")
+                        self.chat_phase = "답변 생성 중"
+                    finish = choice.get("finish_reason") or finish
+        if not finish:
+            raise ValueError("로컬 AI 스트림이 완료 전에 끊겼습니다. 콘솔을 확인하세요.")
+        return {"choices": [{"finish_reason": finish, "message": {"content": "".join(parts)}}],
+                "timings": timing, "usage": usage}
+
     def _generate(self, system, prompt, limit):
+        live = bool(self.chat_id and self.stage.startswith("AI 채팅"))
+        if live:
+            self.chat_phase = "모델 준비"
+        started = time.monotonic()
         self.start()
+        if live:
+            self.chat_metrics = {"load_seconds": round(time.monotonic() - started, 2)}
         reason = pressure_reason(snapshot(), self.settings)
         if reason:
             self.close()
@@ -507,16 +578,13 @@ class Phi:
         if budget < 256:
             raise InputContextError(f"AI 입력 컨텍스트 부족 · 모델 {self.current} · 단계 {self.stage or '답변'} · 컨텍스트 {self.context} · 입력 {count}토큰 · 남은 출력 예산 {budget}토큰. 선택 범위를 줄이거나 메모리가 충분할 때 8192로 변경하세요.")
         output_limit = min(limit or budget, budget)
-        response = self.request(
-            "/v1/chat/completions",
-            dict(
-                **opts,
-                model=self.current,
-                temperature=0.15,
-                max_tokens=output_limit,
-            ),
-            900,
-        )
+        payload = dict(**opts, model=self.current, temperature=0.15, max_tokens=output_limit)
+        if live:
+            self.chat_metrics = {**self.chat_metrics, "input_tokens": count, "output_limit": output_limit}
+            self.chat_phase = f"입력 분석 중 · {count}토큰"
+            response = self.stream_completion(payload)
+        else:
+            response = self.request("/v1/chat/completions", payload, 900)
         timing = response.get("timings") or {}
         self.speed = timing.get("predicted_per_second")
         if (
@@ -525,6 +593,11 @@ class Phi:
             and timing.get("predicted_n")
         ):
             self.speed = timing["predicted_n"] * 1000 / timing["predicted_ms"]
+        if live:
+            self.chat_metrics = {**self.chat_metrics, "tokens_s": self.speed,
+                                 "generated_tokens": (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n")),
+                                 "prompt_seconds": timing["prompt_ms"] / 1000 if isinstance(timing.get("prompt_ms"), (int, float)) else None,
+                                 "generation_seconds": timing["predicted_ms"] / 1000 if isinstance(timing.get("predicted_ms"), (int, float)) else None}
         item = response["choices"][0]
         if item["finish_reason"] == "length":
             generated = (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n"))
