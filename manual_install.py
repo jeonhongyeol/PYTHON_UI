@@ -60,7 +60,8 @@ def import_file(target, source_names, folders, size, sha, url):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--full", action="store_true", help="Install all three models")
+    parser.add_argument("--full", action="store_true", help="Install all three default models")
+    parser.add_argument("--qwen", action="store_true", help="Also install verified Qwen2.5-Coder 7B offline")
     parser.add_argument("--downloads", type=Path, help="Optional additional download folder")
     parser.add_argument("--open", action="store_true", help="Open the Model folder and local download guide")
     parser.add_argument("--links", action="store_true", help="Print pinned download URLs only")
@@ -73,10 +74,13 @@ def main():
         row for row in model.defaults()
         if args.full or row["id"] == "phi4-mini"
     ]
+    from engine.model_profiles import optional
+    if args.qwen:
+        rows.extend(optional())
     urls = {
         row["id"]: row["url"].replace(
             "/resolve/main/", f"/resolve/{model.REVISIONS[row['id']]}/"
-        )
+        ) if row["id"] in model.REVISIONS else row["url"]
         for row in rows
     }
     if args.links:
@@ -92,7 +96,8 @@ def main():
         os.startfile(str(folder))
         os.startfile(str(folder / "download.html"))
         print(f"Save downloads to: {folder}", flush=True)
-        print("After downloading, run: python manual_install.py --start", flush=True)
+        print("After downloading, run: python manual_install.py --qwen --start" if args.qwen else
+              "After downloading, run: python manual_install.py --start", flush=True)
         return 0
     model.CACHE.mkdir(exist_ok=True)
     with autostart.exclusive():
