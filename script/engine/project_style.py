@@ -239,6 +239,8 @@ class ProjectStyle:
                             candidates[name][path] = line
         except (sqlite3.Error, OSError):
             return []
+        from engine.learning_domain import code_reference
+        candidates = {name: {path: line for path, line in paths.items() if code_reference(path)} for name, paths in candidates.items()}
         ranked = []
         for name, paths in candidates.items():
             paths = {path: line for path, line in paths.items() if path.replace('\\', '/').split('/')[0].casefold() != 'dl'}
