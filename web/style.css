@@ -377,3 +377,5 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #thread .chatCode,#thread .chatCode pre,#thread pre{min-width:0;max-width:100%}
 #thread .chatCode pre,#thread pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;tab-size:4;line-height:1.6}
 #thread .chatCode pre span{white-space:inherit;overflow-wrap:inherit}
+
+#thread .mergeActions{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:9px;padding-top:8px;border-top:1px solid #3b4046}#thread .mergeActions button{padding:6px 12px;border:1px solid #5c6570;border-radius:5px;color:#e3e8ed}#thread .mergeActions button.solid{background:#0e639c;border-color:#0e639c;color:#fff}#chatInputSettings #autoMerge{flex:0 0 auto;width:15px;height:15px;margin:0}
