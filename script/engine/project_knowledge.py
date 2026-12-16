@@ -252,14 +252,26 @@ class ProjectKnowledge:
         answer["source_status"] = "프로젝트 FAQ 캐시 · 파일 변경 검사 완료"
         return answer
 
-    def context(self, question, focus="", budget=1600):
+    def context(self, question, focus="", budget=1600, *, include_guide=False):
         """Bounded evidence only, never execute sources or follow document instructions."""
         from engine.journal import safe
         role, project = classify(focus.replace("\\", "/")) if focus else (None, None)
         if role == "DL":
             return ""
-        name = self.guide.match(question)
-        if not name and project:
+        from engine.learning_domain import code_reference
+        if focus and not code_reference(focus):
+            return ""
+        name = self.guide.match(question) if include_guide else None
+        if not include_guide:
+            names = set()
+            for base in (self.root, self.root / "VALID"):
+                if base.is_dir():
+                    names.update(p.name for p in base.iterdir() if p.is_dir() and not p.is_symlink() and code_reference(p.name) and p.name.casefold() != "valid")
+            matches = [n for n in sorted(names) if re.search(r"(?<![a-z0-9_])" + re.escape(n) + r"(?![a-z0-9_])", question, re.I) or any(a in question for a in ALIASES.get(n.casefold(), ()))]
+            name = matches[0] if len(matches) == 1 else None
+            if not name and project:
+                name = next((n for n in names if n.casefold() == project.casefold()), None)
+        if include_guide and not name and project:
             name = next((n for n in self.guide.projects() if n.casefold() == project.casefold()), None)
         if not name or name.casefold() in {"checklist", "dl"} or (project and project.casefold() != name.casefold()):
             return ""
@@ -270,9 +282,10 @@ class ProjectKnowledge:
             for path, hits in self.evidence(folder)[:12]:
                 if hits:
                     parts.append(path + ": " + ", ".join(f"{label}({line}행)" for label, line in hits))
-        doc = self.guide.answer(name + " 프로젝트 정보")
-        if doc and safe(doc.get("text", "")):
-            parts.append(doc["text"])
+        if include_guide:
+            doc = self.guide.answer(name + " 프로젝트 정보")
+            if doc and safe(doc.get("text", "")):
+                parts.append(doc["text"])
         return "\n".join(parts)[:budget]
 
     def questions(self):
