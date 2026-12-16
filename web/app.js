@@ -909,6 +909,28 @@ function chatAnswer(text){
   if(last<text.length)content.append(node("div",formatChatProse(text.slice(last)),"chatProse"));
   return content;
 }
+async function prepareAnswerMerge(msg,button){
+  if(chatWait||inlineBusy)return notice("진행 중인 작업을 먼저 종료하세요.");
+  const original=msg.mergeRequest;
+  if(!original||openPath!==original.focus||!fileEditable||fileClipped||editorText()!==mergeBuffer(original))
+    return notice("원본이 바뀌었습니다. 현재 코드에서 다시 질문해 주세요.");
+  const payload={...original,question:original.question+"\n앞선 답변의 내용을 참고하여 요청에 필요한 변경만 수정안으로 만들어 주세요.",
+    merge_request:true,journal_id:"",conversation:[{role:"assistant",content:msg.text.slice(0,2500)}],
+    request_id:crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2)};
+  button.disabled=true;
+  const waiting=beginChatWait("답변을 병합용 수정안으로 변환 중…",true,payload.request_id);
+  try{
+    const data=await api("ask",payload);
+    if(!data.merge_changes?.length)throw Error(data.text||"병합할 변경을 찾지 못했습니다.");
+    const bot={role:"bot",ai:true,model:data.model,metrics:data.metrics,sourceStatus:data.source_status,
+      text:data.text,diff:data.diff,merge:checkedMerge(data,payload),applied:false};
+    msg.mergeRequest=null;msg.bubble=null;
+    agentMessages.push(bot);
+    drawThread();
+    if($("autoMerge").checked)applyMergeProposal(bot);
+  }catch(error){notice(error.message);button.disabled=false;}
+  finally{finishChatWait(waiting);}
+}
 function recentConversation(){
   return agentMessages.filter(msg=>msg.role==="user"||msg.ai)
     .slice(-8).map(msg=>({role:msg.role==="user"?"user":"assistant",
@@ -1024,6 +1046,20 @@ function drawThread(forceBottom=false){
       box.append(part);
     }
     if(msg.diff) box.append(diffNode(msg.diff));
+    if(msg.merge){
+      const controls=node("div","","mergeActions");
+      controls.append(node("small",msg.applied?"편집기 병합 완료 · 저장은 Ctrl+S":"검증된 변경안 · "+msg.merge.target,"aiLabel"));
+      const apply=node("button",msg.applied?"병합 되돌리기":"편집기에 병합",msg.applied?"":"solid");
+      apply.type="button";
+      apply.onclick=()=>msg.applied?undoMergeProposal(msg):applyMergeProposal(msg);
+      controls.append(apply);
+      box.append(controls);
+    }else if(msg.mergeRequest&&!msg.applied){
+      const prepare=node("button","이 답변으로 수정안 만들기");
+      prepare.type="button";
+      prepare.onclick=()=>prepareAnswerMerge(msg,prepare);
+      box.append(prepare);
+    }
     if(msg.proposal&&!msg.applied){
       const apply=node("button",msg.reviewOnly?"편집기에 적용":"적용","solid");
       apply.type="button";
@@ -1281,23 +1317,62 @@ function mergeExactEdits(base, changes){
   }
   return result+base.slice(last);
 }
-function applyFileMerge(data,payload){
-  if(!Array.isArray(data.merge_changes)||!data.merge_changes.length)return "";
-  if(data.target!==payload.focus||openPath!==payload.focus||!fileEditable||fileClipped||editorText()!==payload.code)
-    return "자동 병합 보류: 요청 이후 열린 파일 또는 편집 내용이 변경되었습니다. 다시 요청해 주세요.";
-  try{
-    const merged=mergeExactEdits(payload.code,data.merge_changes);
-    if(merged===payload.code)return "변경된 내용이 없습니다.";
-    if(!merged.trim())throw Error("빈 파일로 변경할 수 없습니다.");
-    const view=$("codeview");
-    const top=view.scrollTop,left=view.scrollLeft,pos=view.selectionStart;
-    // Keep native input and existing save/revision behavior. Do not write to disk.
-    view.value=merged;
-    view.setSelectionRange(Math.min(pos,merged.length),Math.min(pos,merged.length));
-    view.dispatchEvent(new Event("input"));
-    view.scrollTop=top;view.scrollLeft=left;syncCodeScroll();
-    return "자동 병합 완료 · 변경점 확인 후 Ctrl+S로 저장하세요.";
-  }catch(error){return "자동 병합 보류: "+error.message;}
+function mergeAtSpans(base, spans){
+  if(typeof base!=="string"||!Array.isArray(spans)||!spans.length||spans.length>20)throw Error("잘못된 병합 요청입니다.");
+  let result="",last=0;
+  for(const span of [...spans].sort((a,b)=>a.start-b.start)){
+    if(!Number.isSafeInteger(span.start)||!Number.isSafeInteger(span.end)||span.start<last||span.end<=span.start||span.end>base.length||
+       typeof span.old!=="string"||typeof span.new!=="string"||base.slice(span.start,span.end)!==span.old)throw Error("원본 또는 수정 위치가 일치하지 않습니다.");
+    result+=base.slice(last,span.start)+span.new;
+    last=span.end;
+  }
+  return result+base.slice(last);
+}
+function mergeBuffer(payload){
+  return payload.source_scope==="selection"?payload.editor_base:payload.code;
+}
+function checkedMerge(data,payload){
+  const base=mergeBuffer(payload);
+  if(data.target!==payload.focus||typeof base!=="string")throw Error("수정 대상이 일치하지 않습니다.");
+  const spans=data.merge_spans;
+  if(!Array.isArray(spans)||!spans.length)throw Error("검증된 변경 위치가 없습니다.");
+  if(payload.source_scope==="selection"&&spans.some(span=>span.start<payload.selection.from||span.end>payload.selection.to))throw Error("선택 범위를 벗어났습니다.");
+  const merged=mergeAtSpans(base,spans);
+  if(!merged.trim()||merged===base)throw Error("유효한 변경 내용이 없습니다.");
+  return {base,merged,target:data.target,spans,scope:payload.source_scope,selection:payload.selection};
+}
+function writeMergedBuffer(text, position){
+  const view=$("codeview"),top=view.scrollTop,left=view.scrollLeft;
+  view.value=text;
+  const pos=Math.max(0,Math.min(position,text.length));
+  view.setSelectionRange(pos,pos);
+  view.dispatchEvent(new Event("input"));
+  view.scrollTop=top;view.scrollLeft=left;syncCodeScroll();
+  // A previously selected substring is invalid after a change.
+  pendingSelection=null;
+  if($("sourceScope").value==="selection")$("sourceScope").value="file";
+  drawMentions();
+}
+function applyMergeProposal(msg){
+  const p=msg.merge;
+  if(!p||msg.applied)return;
+  if(openPath!==p.target||!fileEditable||fileClipped||editorText()!==p.base){
+    notice("병합 보류: 대상 파일을 열고 요청 당시 원문을 확인하거나 수정안을 다시 요청하세요.");
+    return;
+  }
+  writeMergedBuffer(p.merged,p.spans[0].start);
+  msg.applied=true;drawThread();
+  notice("병합 완료 · 변경점 확인 후 Ctrl+S로 저장하세요.");
+}
+function undoMergeProposal(msg){
+  const p=msg.merge;
+  if(!p||!msg.applied)return;
+  if(openPath!==p.target||!fileEditable||fileClipped||editorText()!==p.merged){
+    notice("되돌리기 보류: 병합 이후 코드가 변경되었습니다.");return;
+  }
+  writeMergedBuffer(p.base,p.spans[0].start);
+  msg.applied=false;drawThread();
+  notice("병합 전 상태로 되돌렸습니다. 저장은 Ctrl+S입니다.");
 }
 async function applyChange(msg){
   if(msg.target && msg.target!==openPath) await openFile(msg.target);
@@ -1762,7 +1837,8 @@ $("composer").onsubmit=async e=>{
     if(scope==="selection"&&chosen){
       payload.focus=chosen.path;
       payload.code=chosen.text;
-      payload.selection={start:chosen.start,end:chosen.end};
+      payload.selection={start:chosen.start,end:chosen.end,from:chosen.from,to:chosen.to};
+      payload.editor_base=editorText();
     }else if(scope==="file"&&canRead){
       payload.focus=openPath;
       payload.code=editorText();
@@ -1799,9 +1875,8 @@ $("composer").onsubmit=async e=>{
   try{
     data=await api("ask", payload);
     if(Array.isArray(data.merge_changes)&&data.merge_changes.length){
-      const status=applyFileMerge(data,payload);
-      data.text=(data.text||"")+"\n"+status;
-      notice(status);
+      try{data.checkedMerge=checkedMerge(data,payload);}
+      catch(error){data.text=(data.text||"")+"\n병합 보류: "+error.message;}
     }
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
     if((sampleText||url)&&data.example&&sampleId===sampleVersion&&url===$("sampleUrl").value.trim())clearSample();
@@ -1813,8 +1888,11 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  agentMessages.push({role:"bot", ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false});
+  const bot={role:"bot", ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
+  if(!bot.merge&&!bot.proposal&&bot.ai&&!consoleText&&!Array.isArray(data.merge_changes)&&["file","selection"].includes(payload.source_scope))bot.mergeRequest=payload;
+  agentMessages.push(bot);
   drawThread();
+  if(bot.merge&&$("autoMerge").checked)applyMergeProposal(bot);
 };
 $("paletteForm").onsubmit=event=>{
   event.preventDefault();
