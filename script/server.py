@@ -294,15 +294,23 @@ class Workspace:
                     raise ValueError("선택한 코드 행 범위를 확인하세요.")
                 label = f"{focus} ({start}–{end}행 선택)"
                 attached_body = {**body, "focus": "", "code": ""}
-            elif scope == "file" and not focus:
-                raise ValueError("참고할 파일을 먼저 열어 주세요.")
+            elif scope == "file" and (not focus or not code.strip()):
+                raise ValueError("참고할 전체 파일을 먼저 열어 주세요.")
+            if scope in ("file", "selection"):
+                # Current editor buffer is the authoritative source; same-file
+                # mentions must not replace it with disk content or widen a selection.
+                attached_body = {**attached_body, "mentions": [p for p in (body.get("mentions") or []) if p != focus]}
             attached = self.attachments(attached_body)
-            source = "\n\n".join(item["path"] + ("\n(앞부분만)\n" if item["clipped"] else "\n") + item["code"] for item in attached)
-            if code and not any(item["path"] == focus for item in attached):
-                source = "\n\n".join(part for part in (source, label + "\n" + code if label else code) if part)
+            other = "\n\n".join(item["path"] + ("\n(앞부분만)\n" if item["clipped"] else "\n") + item["code"] for item in attached)
+            if scope in ("file", "selection"):
+                source = code
+            else:
+                source = other
+                if code and not any(item["path"] == focus for item in attached):
+                    source = "\n\n".join(part for part in (source, label + "\n" + code if label else code) if part)
             # Local inference may inspect auth-related text. Do not persist a
             # conversation that the existing conservative storage filter flags.
-            if not all(safe(value) for value in (question, source, sample, *(item["content"] for item in recent))):
+            if not all(safe(value) for value in (question, source, other, sample, *(item["content"] for item in recent))):
                 body["_skip_journal"] = True
             style = body.get("chat_style", "fast")
             model = body.get("chat_model", "")
@@ -321,8 +329,11 @@ class Workspace:
                 references = [{"path": item["path"], "code": item["code"]} for item in attached if item["path"] != focus]
                 return self.studio.file_edit(question, code, focus, style=style, model=model,
                                              request_id=request_id, references=references, sample=sample)
+            if scope in ("selection", "file") and other:
+                sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
             return self.studio.chat(question, source, past=body.get("_past"), history=recent,
-                                    sample=sample, style=style, model=model, request_id=request_id)
+                                    sample=sample, style=style, model=model, request_id=request_id,
+                                    source_scope=scope, source_label=label)
         if action == "ask" and question:
             paths = body.get("mentions") or [body.get("focus")]
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
