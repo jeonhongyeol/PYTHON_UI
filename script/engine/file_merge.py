@@ -166,8 +166,9 @@ def merge_reply(source, reply, path, references, *, selection=None):
             json.loads(merged)
     except (SyntaxError, ValueError) as exc:
         raise ValueError("병합 후 문법 검증 실패. 원본은 유지됩니다: " + str(exc)[:160]) from exc
-    diff = "".join(difflib.unified_diff(source.splitlines(True), merged.splitlines(True),
-                                       fromfile="원본", tofile="수정", n=2))
+    diff = "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+                   for line in difflib.unified_diff(source.splitlines(True), merged.splitlines(True),
+                                                    fromfile="원본", tofile="수정", n=2))
     # Offsets use UTF-16 code units to match browser textarea indices.
     spans = [{"start": len(source[:start].encode("utf-16-le")) // 2,
               "end": len(source[:end].encode("utf-16-le")) // 2,
