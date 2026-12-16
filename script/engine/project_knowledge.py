@@ -1,0 +1,113 @@
+"""DAS role-aware, read-only source evidence and deterministic FAQ generation."""
+import ast
+import os
+import re
+import tokenize
+from pathlib import Path
+from engine.project_guide import safe_path
+
+ROLES = ("PY", "VALID", "GUIDE", "CHECKLIST", "DL")
+METHODS = (
+    ("API/HTTP 요청", r"\b(?:requests|httpx|urllib|openapi)\b"),
+    ("HTML 테이블 파싱", r"\b(?:read_html|BeautifulSoup|lxml|select_one)\b"),
+    ("Selenium 화면 검증", r"\b(?:selenium|webdriver|WebDriverWait|find_element)\b"),
+    ("CSV 저장/읽기", r"\b(?:to_csv|read_csv)\b"),
+    ("Excel 저장/읽기", r"\b(?:to_excel|read_excel|openpyxl)\b"),
+    ("JSON 처리", r"\b(?:json|to_json|read_json)\b"),
+    ("HTML 저장/처리", r"\b(?:to_html|read_html)\b"),
+    ("데이터 비교", r"\b(?:assert_frame_equal|compare|equals|merge)\b"),
+    ("다운로드", r"\b(?:download|urlretrieve|iter_content)\b"),
+)
+
+def classify(relative):
+    parts = Path(relative).parts
+    if not parts:
+        return None, None
+    top = parts[0].casefold()
+    if top == "dl":
+        return "DL", "DL"
+    if top == "valid" and len(parts) > 1:
+        return "VALID", parts[1]
+    if top == "site_guide" and len(parts) > 2 and parts[1].casefold() == "web":
+        return ("CHECKLIST" if parts[2].casefold() == "checklist" else "GUIDE"), parts[2]
+    if len(parts) > 1 and top not in {"valid", "site_guide", "python_ai", "python_ui"}:
+        return "PY", parts[0]
+    return None, None
+
+class ProjectKnowledge:
+    def __init__(self, root, guide):
+        self.root = Path(root)
+        self.guide = guide
+        self.cache = {}
+
+    def folders(self, name):
+        result = {}
+        for role, base in (("PY", self.root), ("VALID", self.root / "VALID")):
+            if not base.is_dir():
+                continue
+            for p in base.iterdir():
+                if p.name.casefold() == name.casefold() and p.is_dir() and not p.is_symlink():
+                    result[role] = safe_path(self.root, p.relative_to(self.root))
+                    break
+        return result
+
+    def evidence(self, folder):
+        result = []
+        for current, dirs, files in os.walk(folder, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.casefold() not in {"dl", "__pycache__", "venv", "site_guide", "valid"} and not (Path(current)/d).is_symlink() and not getattr(Path(current)/d, "is_junction", lambda: False)())
+            for name in sorted(files):
+                if not name.lower().endswith(".py"):
+                    continue
+                if len(result) >= 200:
+                    return result
+                try:
+                    path = safe_path(self.root, (Path(current)/name).relative_to(self.root))
+                    stat = path.stat()
+                    if stat.st_size > 256*1024:
+                        continue
+                    key = (str(path), stat.st_mtime_ns, stat.st_size)
+                    with tokenize.open(path) as stream:
+                        tree = ast.parse(stream.read())
+                    hits = []
+                    for n in ast.walk(tree):
+                        if isinstance(n, (ast.Import, ast.ImportFrom, ast.Call)):
+                            code = ast.unparse(n.func if isinstance(n, ast.Call) else n)
+                            for label, pattern in METHODS:
+                                if re.search(pattern, code, re.I):
+                                    pair = (label, n.lineno)
+                                    if label not in [h[0] for h in hits]:
+                                        hits.append(pair)
+                    result.append((path.relative_to(self.root).as_posix(), hits))
+                except (OSError, ValueError, SyntaxError, UnicodeError):
+                    continue
+        return result
+
+    def answer(self, question):
+        if re.search(r"작성|수정|생성|변경|만들어|실행해", question):
+            return None
+        if not re.search(r"입수\s*방식|입수\s*방법|검증|비교|프로젝트\s*구조|예상\s*질문|자주\s*묻는|저장\s*방식", question):
+            return None
+        name = self.guide.match(question)
+        if not name or name.casefold() in {"checklist", "dl"}:
+            return None
+        folders = self.folders(name)
+        lines = [f"{name} 프로젝트 · PY(입수) / VALID(검증) / GUIDE(설명)"]
+        faq = [f"{name} 입수기간은?", f"{name} 스크린샷 보여줘", f"{name} 입수 방식은?", f"{name} 검증 방식은?", f"{name} 저장 방식은?"]
+        if re.search(r"예상\s*질문|자주\s*묻는", question):
+            return {"text": "\n".join(lines + faq), "guide_questions": faq}
+        for role in ("PY", "VALID"):
+            folder = folders.get(role)
+            lines.append(f"\n{role}: " + (folder.relative_to(self.root).as_posix() if folder else "폴더 없음"))
+            if folder:
+                rows = self.evidence(folder)
+                lines.append(f"정적 분석 Python 파일 {len(rows)}개 (최대 200개)")
+                shown = set()
+                for path, hits in rows:
+                    for label, line in hits:
+                        if label not in shown:
+                            lines.append(f"- {label}: {path}:{line}")
+                            shown.add(label)
+                if not shown:
+                    lines.append("확인된 처리 방식 없음")
+        lines.append("\n코드 호출 근거이며 실제 입수 성공, 데이터 일치 여부, 실행 결과를 증명하지 않습니다.")
+        return {"text": "\n".join(lines), "guide_questions": faq}
