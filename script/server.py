@@ -75,6 +75,8 @@ class Workspace:
         self.assistant = LocalAssistant(self.catalogue)
         from engine.project_guide import ProjectGuide
         self.project_guide = ProjectGuide(self.root)
+        from engine.checklist_ocr import ChecklistOCR
+        self.project_guide.ocr = ChecklistOCR(self.state_dir / key)
         from engine.project_knowledge import ProjectKnowledge
         self.project_knowledge = ProjectKnowledge(self.root, self.project_guide)
         self.local = LocalModel(local_url, local_model)
@@ -358,6 +360,8 @@ class Workspace:
                 return repair(self.studio,{**body,**parsed})
         if action.startswith("engine-"):
             return self.studio.dispatch(action, body)
+        if action == "checklist-learn":
+            return {"ocr": self.project_guide.learn_checklist_images()}
         if action == "scan":
             return self.start(options(body))
         if action == "forget":
