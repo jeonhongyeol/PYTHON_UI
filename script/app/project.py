@@ -250,7 +250,7 @@ def editable_file(file, root):
 
 def editor_decode(raw, suffix):
     # Python coding cookies apply only to Python source, not CSV/JSON data.
-    if b"\\x00" in raw:
+    if b"\x00" in raw:
         raise ValueError("바이너리 파일은 텍스트 편집할 수 없습니다.")
     if suffix == ".py":
         try:
@@ -258,7 +258,7 @@ def editor_decode(raw, suffix):
             return raw.decode(encoding), encoding
         except (UnicodeDecodeError, SyntaxError):
             pass
-    encoding = "utf-8-sig" if raw.startswith(b"\\xef\\xbb\\xbf") else "utf-8"
+    encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
     try:
         return raw.decode(encoding), encoding
     except UnicodeDecodeError:
@@ -279,9 +279,9 @@ def editor_preview(root, name):
     clipped = len(raw) > limit
     if clipped:
         raw = raw[:limit]
-        cut = raw.rfind(b"\\n")
-        if cut >= 0:
-            raw = raw[:cut + 1]
+        cut = raw.rfind(b"\n")
+        if cut > 0:
+            raw = raw[:cut]
     try:
         text, encoding = editor_decode(raw, file.suffix.lower())
     except (UnicodeError, ValueError, SyntaxError):
