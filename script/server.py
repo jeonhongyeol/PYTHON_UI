@@ -203,7 +203,7 @@ class Workspace:
             raise
         try:
             ident = self.journal.save(body, result)
-            status = "DB 기록 저장" if ident else "민감정보 감지로 기록 제외"
+            status = "로컬 DB 기록 저장" if ident else "인증값·개인정보 가능성으로 로컬 기록만 제외"
         except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError):
             ident, status = "", "대화 기록 저장 실패"
         return {**result, "journal_status": status, "record_id": ident}
@@ -259,7 +259,7 @@ class Workspace:
         if not isinstance(code, str) or len(code.encode()) > LIMIT:
             raise ValueError("별도 코드 파일은 2 MB 이하로 입력하세요.")
         if action == "ask" and body.get("chat_mode") == "ai":
-            from engine.knowledge import check
+            from engine.journal import safe
             from engine.long_input import cost
             history = body.get("conversation", [])
             if not isinstance(history, list) or len(history) > 8:
@@ -302,9 +302,7 @@ class Workspace:
                 source = "\n\n".join(part for part in (source, label + "\n" + code if label else code) if part)
             # Local inference may inspect auth-related text. Do not persist a
             # conversation that the existing conservative storage filter flags.
-            try:
-                check("\n".join([question, source, sample, *(item["content"] for item in recent)]))
-            except ValueError:
+            if not all(safe(value) for value in (question, source, sample, *(item["content"] for item in recent))):
                 body["_skip_journal"] = True
             style = body.get("chat_style", "fast")
             model = body.get("chat_model", "")
@@ -539,6 +537,12 @@ class Handler(BaseHTTPRequestHandler):
             published = root / "das_common.py"
             source = published if published.is_file() else HOME / "script" / "das_common.py"
             return self.respond(200, source.read_bytes(), "text/plain")
+        guide = {"/model-download.html": ("download.html", "text/html"),
+                 "/download.css": ("download.css", "text/css")}.get(urlsplit(self.path).path)
+        if guide:
+            source = HOME / "Model" / guide[0]
+            if source.is_file():
+                return self.respond(200, source.read_bytes(), guide[1])
         asset = ASSETS.get(urlsplit(self.path).path)
         if asset and (root / asset[0]).is_file():
             return self.respond(200, (root / asset[0]).read_bytes(), asset[1])
