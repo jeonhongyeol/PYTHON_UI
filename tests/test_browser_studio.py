@@ -32,6 +32,38 @@ class BrowserTests(unittest.TestCase):
         def el(name):
             return browser.find_element("id", name)
 
+        # Startup must allow chatting without opening a source file.
+        wait.until(lambda _: browser.execute_script("return document.activeElement.id") == "prompt")
+        self.assertTrue(el("prompt").is_enabled())
+        self.assertTrue(el("legacy").get_attribute("hidden"))
+        el("prompt").send_keys("새 채팅 입력 확인")
+        el("agentNew").click()
+        self.assertEqual(el("prompt").get_attribute("value"), "")
+        self.assertEqual(browser.execute_script("return document.activeElement.id"), "prompt")
+
+        # Both code axes must scroll while keeping the input and line numbers visible.
+        browser.set_window_size(1100, 650)
+        browser.execute_script("""
+            setEditor("scroll.py", Array.from({length:200}, (_,i) =>
+                "# "+i+" x".repeat(300)).join("\\n"), false);
+            document.getElementById("pyLogBox").open=true;
+            document.getElementById("samples").open=true;
+            document.getElementById("codeview").scrollTop=800;
+            document.getElementById("codeview").scrollLeft=200;
+        """)
+        wait.until(lambda _: browser.execute_script("""
+            const code=document.getElementById("codeview"), lines=document.getElementById("linenos");
+            return code.scrollTop>0 && code.scrollLeft>0 && Math.abs(code.scrollTop-lines.scrollTop)<2;
+        """))
+        self.assertTrue(browser.execute_script("""
+            const prompt=document.getElementById("prompt").getBoundingClientRect();
+            const send=document.querySelector("#composer .solid").getBoundingClientRect();
+            return prompt.top>=0 && send.bottom<=innerHeight+1;
+        """))
+        el("agentNew").click()
+        browser.execute_script('setEditor("", "", false)')
+        browser.set_window_size(1400, 1050)
+
         from unittest.mock import patch
 
         from selenium.webdriver.support.ui import Select
