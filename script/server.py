@@ -280,10 +280,29 @@ class Workspace:
             sample = body.get("sample", "")
             if not isinstance(sample, str) or "\x00" in sample or len(sample.encode()) > LIMIT:
                 raise ValueError("첨부 표본은 2 MB 이하의 텍스트여야 합니다.")
-            attached = self.attachments(body)
+            scope = body.get("source_scope", "")
+            if scope not in {"", "none", "selection", "file"}:
+                raise ValueError("참고 코드 범위를 확인하세요.")
+            focus = body.get("focus", "")
+            if not isinstance(focus, str) or len(focus) > 1000:
+                raise ValueError("참고 파일 경로를 확인하세요.")
+            attached_body = body
+            label = focus
+            if scope == "selection":
+                selection = body.get("selection")
+                if not focus or not code.strip() or not isinstance(selection, dict):
+                    raise ValueError("선택할 코드와 행 범위를 확인하세요.")
+                start, end = selection.get("start"), selection.get("end")
+                if type(start) is not int or type(end) is not int or not 1 <= start <= end:
+                    raise ValueError("선택한 코드 행 범위를 확인하세요.")
+                label = f"{focus} ({start}–{end}행 선택)"
+                attached_body = {**body, "focus": "", "code": ""}
+            elif scope == "file" and not focus:
+                raise ValueError("참고할 파일을 먼저 열어 주세요.")
+            attached = self.attachments(attached_body)
             source = "\n\n".join(item["path"] + ("\n(앞부분만)\n" if item["clipped"] else "\n") + item["code"] for item in attached)
-            if code and not any(item["path"] == body.get("focus") for item in attached):
-                source = "\n\n".join(part for part in (source, code) if part)
+            if code and not any(item["path"] == focus for item in attached):
+                source = "\n\n".join(part for part in (source, label + "\n" + code if label else code) if part)
             return self.studio.chat(question, source, past=body.get("_past"), history=recent, sample=sample)
         if action == "ask" and question:
             paths = body.get("mentions") or [body.get("focus")]
