@@ -9,6 +9,11 @@ class ChecklistOCR:
     def __init__(self, state):
         self.db = Path(state) / "checklist-ocr.sqlite3"
 
+    def clear(self):
+        if self.db.is_file():
+            with sqlite3.connect(self.db) as con:
+                con.execute('DELETE FROM images')
+
     def executable(self):
         found = shutil.which("tesseract")
         if found:
