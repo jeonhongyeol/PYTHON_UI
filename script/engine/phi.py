@@ -21,6 +21,9 @@ from engine.memory_manager import snapshot
 from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
 
 GIB = 1024**3
+EMERGENCY_BYTES = GIB // 2
+GEMMA12_SETTINGS = {"threads": 1, "start": 65, "stop": 90, "seconds": 3,
+                    "reserve": 0.5, "limit": 0, "context": 2048}
 OPTIONS = {
     "threads": [1, 2, 4, 6],
     "start": [65, 50, 55, 60, 70, 75, 0],
@@ -82,8 +85,10 @@ def low_memory_mode(settings):
 
 def reserve(mem, settings=DEFAULTS):
     total = mem.get("total")
+    if settings["reserve"] == 0.5 and settings["limit"] == 0:
+        return EMERGENCY_BYTES
     if low_memory_mode(settings) and mem.get("commit_available") is not None:
-        return GIB // 4
+        return EMERGENCY_BYTES
     if settings["limit"] == 0:
         # Focus mode removes the app cap, not the OS emergency margin.
         return max(GIB, total // 20) if total else GIB
@@ -95,10 +100,11 @@ def pressure_reason(mem, settings=DEFAULTS):
     margin = reserve(mem, settings)
     if free is None:
         return "시스템 여유 메모리를 측정하지 못했습니다."
-    if low_memory_mode(settings):
-        commit = mem.get("commit_available")
-        if commit is not None and commit < GIB // 2:
-            return f"Windows 커밋 여유 부족 · {commit / GIB:.2f} GiB · 최소 0.50 GiB"
+    commit = mem.get("commit_available")
+    if commit is not None and commit <= EMERGENCY_BYTES:
+        return f"Windows 커밋 여유 부족 · {commit / GIB:.2f} GiB · 최소 0.50 GiB"
+    if free <= EMERGENCY_BYTES:
+        return f"시스템 RAM 긴급 보호 · {free / GIB:.2f} GiB"
     if free < margin:
         return f"시스템 메모리 부족 · 여유 {free / GIB:.2f} GiB · 최소 {margin / GIB:.2f} GiB"
     cap = settings["limit"]
@@ -116,6 +122,10 @@ def check_budget(mem, size, context, settings=DEFAULTS):
     free = mem.get("available") or 0
     needed = extra + reserve(mem, settings)
     cap = settings["limit"]
+    if settings["reserve"] == 0.5 and cap == 0:
+        if free < extra + EMERGENCY_BYTES or (mem.get("commit_available") is not None and mem["commit_available"] < extra + EMERGENCY_BYTES):
+            raise ValueError("Gemma 4 12B 로드 보류: 모델 예상 메모리와 512MiB 비상 여유를 확보하세요.")
+        return
     if low_memory_mode(settings) and mem.get("commit_available") is not None:
         # Keep a conservative startup margin for model buffers/allocations.
         # A mapped GGUF can page in from disk rather than reside wholly in RAM.
@@ -217,11 +227,15 @@ class Phi:
             raise ValueError("Gemma GGUF는 기본 시작 모드에서 사용하세요.")
         if not self.gate.acquire(False):
             raise ValueError("다른 AI 작업이 진행 중입니다.")
-        old = self.current, self.context
+        old = self.current, self.context, self.settings, self.threads
         try:
             self.close(switching=True)
             self.override.row = row
             self.context = min(4096, max(2048, row["context"]))
+            if row["id"] == "gemma4-12b":
+                self.settings = GEMMA12_SETTINGS.copy()
+                self.context = 2048
+                self.threads = 1
             self.peak = 0
             self.speed = None
             yield
@@ -229,7 +243,7 @@ class Phi:
             try:
                 self.close(switching=True)
             finally:
-                self.current, self.context = old
+                self.current, self.context, self.settings, self.threads = old
                 self.override.row = None
                 self.gate.release()
 
@@ -295,7 +309,7 @@ class Phi:
     def watch(self, child):
         busy_samples = 0
         while child.poll() is None:
-            time.sleep(0.5)
+            time.sleep(0.25)
             with self.lock:
                 if child is not self.child:
                     return
@@ -307,14 +321,17 @@ class Phi:
                     else 0
                 )
                 self.stop_reason = pressure_reason(mem, self.settings)
-                if not self.stop_reason and busy_samples >= 2 * self.settings["seconds"]:
+                if not self.stop_reason and busy_samples >= 4 * self.settings["seconds"]:
                     self.stop_reason = f"CPU 고부하 · {mem.get('cpu')}% · 기준 {self.settings['stop']}% · {self.settings['seconds']}초"
                 self.pressure_stop = bool(self.stop_reason)
                 if self.pressure_stop or (
                     not self.active and not self.workflow_active and time.monotonic() - self.used >= self.idle
                 ):
                     self.cancel.set()
-                    child.terminate()
+                    if self.pressure_stop:
+                        child.kill()
+                    else:
+                        child.terminate()
                     return
 
     def request(self, path, data=None, timeout=5):
@@ -389,9 +406,9 @@ class Phi:
                 "--threads-batch",
                 str(self.threads),
                 "--batch-size",
-                "128" if low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
+                "64" if self.current == "gemma4-12b" else "128" if low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
                 "--ubatch-size",
-                "64" if low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
+                "32" if self.current == "gemma4-12b" else "64" if low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
                 "--poll",
                 "0",
                 "--poll-batch",
@@ -425,7 +442,7 @@ class Phi:
                     "MKL_NUM_THREADS": "1",
                     "OMP_WAIT_POLICY": "PASSIVE",
                 },
-                creationflags=0 if self.settings["limit"] == 0 else getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
+                creationflags=0 if self.settings["limit"] == 0 and self.current != "gemma4-12b" else getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
             )
             atexit.unregister(self.close)
             atexit.register(self.close)
