@@ -16,7 +16,7 @@ from engine.memory_manager import snapshot
 from engine.model_manager import Hub
 from engine.patch import Versions, describe, propose
 from engine.model_profiles import QWEN35_ID
-from engine.phi import DEFAULTS, OPTIONS, Phi
+from engine.phi import DEFAULTS, GIB, OPTIONS, Phi, model_budget, validated
 from engine.pipeline import product_rows
 from engine.planner import plan_request, read_sample, render
 from engine.preview import preview
@@ -39,18 +39,26 @@ class Studio:
         self.phi = Phi(model_dir or "Model")
         self.phi.ollama = ollama
         qwen35 = QWEN35_ID in self.phi.available()
-        self.performance_defaults = {**DEFAULTS, "threads": 3, "limit": 8} if qwen35 else DEFAULTS
-        self.settings_path = Path(state) / ("performance-qwen35.json" if qwen35 else "performance.json")
-        if qwen35:
-            self.phi.configure(self.performance_defaults)
-        self.settings_path.parent.mkdir(parents=True, exist_ok=True)
-        self.kv = self.phi.kv = kv_policy.Profiles(self.settings_path.with_name("cache_profiles.sqlite3"))
         self.settings_warning = ""
-        if self.settings_path.exists():
-            try:
-                self.phi.configure(json.loads(self.settings_path.read_text(encoding="utf8")))
-            except (ValueError, OSError):
-                self.settings_warning = "저장한 설정을 읽지 못해 기본값을 적용했습니다."
+        common = Path(state) / "performance.json"
+        common.parent.mkdir(parents=True, exist_ok=True)
+        self.kv = self.phi.kv = kv_policy.Profiles(common.with_name("cache_profiles.sqlite3"))
+        self.settings_path = common
+        self.performance_defaults = DEFAULTS
+        if qwen35:
+            # Older Qwen profiles could silently replace a smaller cap with 8 GiB.
+            # Only an explicit save in the new profile may override that protection.
+            self.settings_path = common.with_name("performance-qwen35-v2.json")
+            shared = self._read_performance(common) or DEFAULTS
+            previous = self._read_performance(common.with_name("performance-qwen35.json"))
+            limits = [shared["limit"] or DEFAULTS["limit"]]
+            if previous and previous["limit"]:
+                limits.append(previous["limit"])
+            self.performance_defaults = {**DEFAULTS, "threads": 3, "limit": min(limits)}
+            initial = {**(previous or self.performance_defaults), "limit": min(limits)}
+        else:
+            initial = DEFAULTS
+        self.phi.configure(self._read_performance(self.settings_path) or initial)
         self.knowledge = Knowledge(Path(state) / f"knowledge-{key}.db")
         self.review = None
         self.versions = Versions(
@@ -62,6 +70,15 @@ class Studio:
         self.hub.success_cases = True
         self.web_dir = str(web_dir or "")
         self.model = "미설치"
+
+    def _read_performance(self, path):
+        try:
+            return validated(json.loads(path.read_text(encoding="utf8")))
+        except FileNotFoundError:
+            return None
+        except (ValueError, OSError):
+            self.settings_warning = f"{path.name} 설정을 읽지 못해 해당 설정을 제외했습니다."
+            return None
 
     def status(self):
         import csv
@@ -531,9 +548,17 @@ class Studio:
             if "values" in body:
                 self.phi.configure(body["values"], self.settings_path)
                 self.settings_warning = ""
+            qwen = QWEN35_ID in self.phi.available()
+            warning = self.settings_warning
+            limit = self.phi.settings["limit"]
+            if qwen and limit:
+                needed = model_budget(self.phi.profiles[QWEN35_ID]["bytes"], self.phi.context)
+                if needed >= limit * GIB:
+                    warning = (warning + f" 기존 상한 {limit:g} GiB 유지 중 · Qwen3.5 9B 예상 추가 메모리 "
+                               f"{needed / GIB:.2f} GiB로 로딩이 보류됩니다. 더 작은 모델을 선택하세요.").strip()
             return {"values": self.phi.settings, "options": OPTIONS, "defaults": self.performance_defaults,
-                    "kv_model": QWEN35_ID if QWEN35_ID in self.phi.available() else "phi4-mini",
-                    "ram": snapshot(), "peak": self.phi.peak, "warning": self.settings_warning}
+                    "kv_model": QWEN35_ID if qwen else "phi4-mini",
+                    "ram": snapshot(), "peak": self.phi.peak, "warning": warning}
         if action == "engine-status":
             return self.status()
         if action == "engine-library":

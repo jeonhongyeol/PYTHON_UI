@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import tempfile
@@ -8,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 from engine.model_profiles import QWEN35_ID, QWEN35_REVISION, optional
-from engine.phi import GIB, check_budget
+from engine.phi import DEFAULTS, GIB, check_budget
 from engine.studio import Studio
 
 import autostart
@@ -44,17 +45,19 @@ class Qwen35Tests(unittest.TestCase):
             studio = Studio(self.base, self.base)
             perf = studio.dispatch("engine-performance", {})
             self.assertEqual(perf["kv_model"], QWEN35_ID)
+            self.assertIn("4.5 GiB", perf["warning"])
             settings = perf["values"]
             self.assertEqual(
                 (settings["limit"], settings["context"], settings["threads"]),
-                (8, 4096, 3),
+                (4.5, 4096, 3),
             )
-            check_budget(
-                {"total": 16 * GIB, "available": 9 * GIB, "rss": GIB // 4},
-                self.row["bytes"],
-                4096,
-                settings,
-            )
+            with self.assertRaisesRegex(ValueError, "메모리 보호"):
+                check_budget(
+                    {"total": 16 * GIB, "available": 9 * GIB, "rss": GIB // 4},
+                    self.row["bytes"],
+                    4096,
+                    settings,
+                )
             kv = studio.dispatch("engine-kv", {})
             self.assertEqual((kv["flash"], kv["cache"]), ("on", "f16"))
             self.assertEqual(studio.kv.get("phi4-mini"), ("on", "q8_0"))
@@ -67,6 +70,26 @@ class Qwen35Tests(unittest.TestCase):
                 run.return_value = "답변입니다."
                 studio.chat("코드를 설명해 주세요.", model="phi4-mini")
                 self.assertEqual(run.call_args.kwargs["model"], "phi4-mini")
+
+    def test_preserve_lower_cap(self):
+        common = self.base / "performance.json"
+        old = self.base / "performance-qwen35.json"
+        common.write_text(json.dumps({**DEFAULTS, "limit": 4}))
+        with patch("engine.phi.Phi.available", return_value=[QWEN35_ID]):
+            for prior, expected in [(None, 4), (8, 4), (0, 4), (3.5, 3.5)]:
+                if prior is not None:
+                    old.write_text(
+                        json.dumps({**DEFAULTS, "limit": prior, "threads": 2})
+                    )
+                studio = Studio(self.base, self.base)
+                perf = studio.dispatch("engine-performance", {})
+                self.assertEqual(perf["values"]["limit"], expected)
+                self.assertEqual(perf["defaults"]["limit"], expected)
+            self.assertEqual(studio.phi.threads, 2)
+            studio.dispatch("engine-performance", {"values": {**DEFAULTS, "limit": 5}})
+            self.assertEqual(Studio(self.base, self.base).phi.settings["limit"], 5)
+            self.assertEqual(json.loads(common.read_text())["limit"], 4)
+            self.assertEqual(json.loads(old.read_text())["limit"], 3.5)
 
     def test_failed_install_keeps_old_mode(self):
         with (

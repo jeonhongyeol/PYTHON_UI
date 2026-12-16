@@ -119,8 +119,12 @@ def pressure(mem, settings=DEFAULTS):
     return bool(pressure_reason(mem, settings))
 
 
+def model_budget(size, context):
+    return size + GIB * max(4096, context) // 4096
+
+
 def check_budget(mem, size, context, settings=DEFAULTS):
-    extra = size + GIB * max(4096, context) // 4096
+    extra = model_budget(size, context)
     free = mem.get("available") or 0
     needed = extra + reserve(mem, settings)
     cap = settings["limit"]
