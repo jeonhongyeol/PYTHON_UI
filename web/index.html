@@ -119,7 +119,8 @@
           <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Phi 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="phi4-mini">Phi-4-mini</option><option value="qwen2.5-coder-7b">Qwen2.5-Coder 7B · 로컬</option></select></label>
           <label class="chatMode">답변 길이 <select id="chatStyle" aria-label="AI 답변 길이"><option value="fast" selected>빠른 답변</option><option value="normal">일반 답변</option><option value="detail">상세 · 전체 분석</option></select></label>
         </div>
-        <label class="chatMode">참고 코드 <select id="sourceScope" aria-label="참고 코드 범위"><option value="none">질문만 (기본)</option><option value="selection">선택한 코드</option><option value="file" title="수정 요청은 변경 부분만 받아 편집기에 자동 병합합니다. 저장은 Ctrl+S입니다.">현재 파일 전체 · 수정 자동 병합</option></select></label>
+        <label class="chatMode">참고 코드 <select id="sourceScope" aria-label="참고 코드 범위"><option value="none">질문만 (기본)</option><option value="selection">선택한 코드 · 부분 병합</option><option value="file" title="검증된 변경 부분만 편집기에 병합합니다. 저장은 Ctrl+S입니다.">현재 파일 전체 · 부분 병합</option></select></label>
+        <label class="chatMode" title="체크하면 검증된 변경안을 자동 적용합니다. 해제하면 답변의 병합 버튼으로 적용합니다."><input type="checkbox" id="autoMerge" checked> 검증된 수정안 자동 병합</label>
         </div>
         <textarea id="prompt" rows="3" aria-label="새 채팅 질문" placeholder="무엇이든 질문하세요 · Enter 전송 · Shift+Enter 줄바꿈"></textarea>
         <button id="chatSend" class="solid" type="submit">보내기</button>
