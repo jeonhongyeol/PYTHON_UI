@@ -890,6 +890,7 @@ function setEditor(path, text, clipped, revision=null, editable=true){
   closeHints();
   diskRevision=revision;
   if(openPath!==(path||"")){
+    $("sourceSyncStatus").textContent="";
     $("agencyTag").value="";
     $("folderTag").value="";
     pickJournal(null);
