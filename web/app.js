@@ -937,6 +937,14 @@ function recentConversation(){
       content:(msg.text+(msg.example?"\n"+msg.example:"")).slice(0,2500)}));
 }
 let chatWait=null;
+function shouldRevealChunk(text, shown, elapsed){
+  if(typeof text!=="string"||text.length<=shown)return false;
+  const added=text.slice(shown);
+  // Never animate individual characters. Reveal useful chunks at natural
+  // boundaries, or periodically if the model produces a long sentence.
+  return added.length>=96 || (added.length>=24 && /[.!?。！？\n]\s*$/.test(added))
+    || (added.length>=16 && elapsed>=3500);
+}
 function beginChatWait(label, canStop=true, requestId=""){
   const bubble=node("div","","bubble bot chatWaiting");
   bubble.id="chatWaiting";
@@ -949,7 +957,10 @@ function beginChatWait(label, canStop=true, requestId=""){
   const preview=node("div","","waitingPreview");
   preview.hidden=true;
   bubble.append(dots,title,elapsed,preview);
-  const task={bubble,title,elapsed,preview,requestId,start:performance.now(),polling:false,stopping:false,timer:null};
+  const progress=node("small","","waitingElapsed");
+  bubble.insertBefore(progress,preview);
+  const start=performance.now();
+  const task={bubble,title,elapsed,preview,progress,requestId,start,lastReveal:start,shown:0,display:$("chatDisplay").value,polling:false,stopping:false,timer:null};
   chatWait=task;
   $("teamProgress").hidden=false;
   $("teamStage").textContent=label;
@@ -964,21 +975,28 @@ function beginChatWait(label, canStop=true, requestId=""){
     if(task.polling||task.stopping)return;
     task.polling=true;
     try{
-      const state=await api("engine-phi-status",requestId?{request_id:requestId}:{});
+      const state=await api("engine-phi-status",{request_id:requestId,brief:true,preview:task.display!=="complete"});
       if(chatWait===task&&!task.stopping){
         $("teamStage").textContent=state.phase||state.stage||label;
         if(state.phase)task.title.textContent=state.phase;
-        if(requestId&&state.partial&&task.preview.textContent!==state.partial){
+        const metrics=state.metrics||{};
+        if(Number.isFinite(metrics.generated_chars)){
+          task.progress.textContent=metrics.structured?"수정안 작성 중":metrics.generated_chars.toLocaleString()+"자 생성";
+        }
+        const now=performance.now();
+        if(task.display!=="complete"&&requestId&&!metrics.structured&&shouldRevealChunk(state.partial,task.shown,now-task.lastReveal)){
           const thread=$("thread");
           const follow=thread.scrollHeight-thread.clientHeight-thread.scrollTop<80;
           task.preview.hidden=false;
           task.preview.textContent=state.partial;
+          task.shown=state.partial.length;
+          task.lastReveal=now;
           if(follow)thread.scrollTop=thread.scrollHeight;
         }
       }
     }catch{ /* The request itself handles errors. */ }
     finally{task.polling=false;}
-  },700);
+  },1000);
   drawThread(true);
   return task;
 }
