@@ -189,6 +189,10 @@ class Team:
                         json.dumps(payload["notes"], ensure_ascii=False), "보조 분석"
                     )
                 ]
+        if role.startswith("AI 채팅 · 원문 분석") or role == "파일 부분 수정":
+            # Keep the current question last, after the code and optional older context.
+            # The exact raw source value remains unchanged.
+            payload = {**{k: v for k, v in payload.items() if k != "request"}, "request": payload["request"]}
         reply = self.runtime.run(
             system, json.dumps(payload, ensure_ascii=False), model=model, limit=limit
         )
