@@ -20,11 +20,11 @@ from engine.model_profiles import defaults
 GIB = 1024**3
 OPTIONS = {
     "threads": [1, 2, 4, 6],
-    "start": [65, 50, 55, 60, 70, 75],
-    "stop": [90, 80, 85, 95],
+    "start": [65, 50, 55, 60, 70, 75, 0],
+    "stop": [90, 80, 85, 95, 0],
     "seconds": [3, 2, 5, 8],
     "reserve": [2.5, 3, 3.5, 4],
-    "limit": [4.5, 3.5, 4, 5, 5.5, 6],
+    "limit": [4.5, 3.5, 4, 5, 5.5, 6, 0],
     "context": [4096, 8192],
 }
 DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
@@ -63,26 +63,41 @@ def validated(values):
 
 
 def reserve(mem, settings=DEFAULTS):
-    # Leave at least 15% free, retaining the conservative fallback if unknown.
     total = mem.get("total")
+    if settings["limit"] == 0:
+        # Focus mode removes the app cap, not the OS emergency margin.
+        return max(GIB, total // 20) if total else GIB
     return max(settings["reserve"] * GIB, total * 15 // 100) if total else 4 * GIB
 
 
+def pressure_reason(mem, settings=DEFAULTS):
+    free, rss = mem.get("available"), mem.get("rss")
+    margin = reserve(mem, settings)
+    if free is None:
+        return "시스템 여유 메모리를 측정하지 못했습니다."
+    if free < margin:
+        return f"시스템 메모리 부족 · 여유 {free / GIB:.2f} GiB · 최소 {margin / GIB:.2f} GiB"
+    cap = settings["limit"]
+    if cap and (rss or 0) >= cap * GIB:
+        return f"앱 메모리 한도 도달 · 사용 {rss / GIB:.2f} GiB · 한도 {cap} GiB"
+    return ""
+
+
 def pressure(mem, settings=DEFAULTS):
-    return (mem.get("available") or 0) < reserve(mem, settings) or (
-        mem.get("rss") or 0
-    ) >= settings["limit"] * GIB
+    return bool(pressure_reason(mem, settings))
 
 
 def check_budget(mem, size, context, settings=DEFAULTS):
-    # Include context/cache overhead once. Do not count already resident RAM twice.
     extra = size + GIB * max(4096, context) // 4096
     free = mem.get("available") or 0
     needed = extra + reserve(mem, settings)
-    if free < needed or (mem.get("rss") or 0) + extra >= settings["limit"] * GIB:
+    cap = settings["limit"]
+    if free < needed or (cap and (mem.get("rss") or 0) + extra >= cap * GIB):
+        cap_label = f"{cap} GiB" if cap else "해제"
         raise ValueError(
-            f"메모리 보호로 추론 보류 · 여유 {free / GIB:.2f} GiB, 필요 {needed / GIB:.2f} GiB, "
-            f"앱 한도 {settings['limit']} GiB. 다른 작업이 끝난 후 다시 요청하세요."
+            f"메모리 보호로 모델 로드 보류 · 여유 {free / GIB:.2f} GiB · "
+            f"예상 필요 {needed / GIB:.2f} GiB · 앱 한도 {cap_label} · 컨텍스트 {context}. "
+            "메모리 여유를 확보하거나 컨텍스트를 낮추세요."
         )
 
 
@@ -96,6 +111,10 @@ def cpu_busy(threshold=65):
 
 
 def wait_for_headroom(cancel, threshold=65):
+    if not threshold:
+        if cancel.is_set():
+            raise ValueError("처리를 중지했습니다.")
+        return
     for _ in range(12):
         if cancel.is_set():
             raise ValueError("처리를 중지했습니다.")
@@ -124,6 +143,7 @@ class Phi:
         self.child = None
         self.idle = 10
         self.pressure_stop = False
+        self.stop_reason = ""
         self.peak = 0
         self.client = build_opener(ProxyHandler({}))
         self.cancel = threading.Event()
@@ -228,13 +248,13 @@ class Phi:
                 self.peak = max(self.peak, mem["rss"] or 0)
                 busy_samples = (
                     busy_samples + 1
-                    if (mem.get("cpu") or 0) >= self.settings["stop"]
+                    if self.settings["stop"] and (mem.get("cpu") or 0) >= self.settings["stop"]
                     else 0
                 )
-                self.pressure_stop = (
-                    pressure(mem, self.settings)
-                    or busy_samples >= 2 * self.settings["seconds"]
-                )
+                self.stop_reason = pressure_reason(mem, self.settings)
+                if not self.stop_reason and busy_samples >= 2 * self.settings["seconds"]:
+                    self.stop_reason = f"CPU 고부하 · {mem.get('cpu')}% · 기준 {self.settings['stop']}% · {self.settings['seconds']}초"
+                self.pressure_stop = bool(self.stop_reason)
                 if self.pressure_stop or (
                     not self.active and time.monotonic() - self.used >= self.idle
                 ):
@@ -284,6 +304,7 @@ class Phi:
             self.url = f"http://127.0.0.1:{port}"
             self.used = time.monotonic()
             self.pressure_stop = False
+            self.stop_reason = ""
             args = [
                 str(binary),
                 "-m",
@@ -347,7 +368,7 @@ class Phi:
                 pass
         self.close()
         if self.pressure_stop:
-            raise ValueError("CPU 또는 메모리 보호로 모델 로딩을 중지했습니다.")
+            raise ValueError(f"모델 로딩 중단 · {self.current} · {self.stop_reason or '자원 보호'}")
         raise ValueError(
             f"{self.current} 로딩 실패. 메모리와 llama.cpp 버전을 확인하세요."
         )
@@ -379,7 +400,7 @@ class Phi:
             {"Content-Type": "application/json"},
         )
         try:
-            with self.client.open(req, timeout=360) as response:
+            with self.client.open(req, timeout=900) as response:
                 body = json.loads(response.read(200001))
         except OSError as exc:
             raise ValueError(
@@ -450,10 +471,10 @@ class Phi:
             self.close()
             if self.pressure_stop:
                 raise ValueError(
-                    "CPU 또는 메모리 보호를 위해 모델을 내렸습니다. 원본은 유지됩니다."
+                    f"AI 추론 중단 · 모델 {self.current} · 단계 {self.stage or '답변'} · {self.stop_reason or '자원 보호'} · 원본 유지"
                 ) from err
             raise ValueError(
-                "모델이 중지됐거나 llama-server 응답을 읽지 못했습니다."
+                f"AI 통신 실패 · 모델 {self.current} · 단계 {self.stage or '답변'} · {type(err).__name__} · llama-server 콘솔을 확인하세요."
             ) from err
         finally:
             self.used = time.monotonic()
@@ -462,9 +483,10 @@ class Phi:
 
     def _generate(self, system, prompt, limit):
         self.start()
-        if pressure(snapshot(), self.settings):
+        reason = pressure_reason(snapshot(), self.settings)
+        if reason:
             self.close()
-            raise ValueError("앱 메모리 사용량이 높아 추론을 보류합니다.")
+            raise ValueError(f"AI 추론 보류 · 모델 {self.current} · 단계 {self.stage or '답변'} · {reason}")
         if not prompt:
             return "준비 완료"
         messages = [
@@ -493,7 +515,7 @@ class Phi:
                 temperature=0.15,
                 max_tokens=output_limit,
             ),
-            360,
+            900,
         )
         timing = response.get("timings") or {}
         self.speed = timing.get("predicted_per_second")
