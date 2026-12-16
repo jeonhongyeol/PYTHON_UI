@@ -12,7 +12,7 @@ EDIT_REQUEST = re.compile(
     r"주석.*(?:달아|넣어|작성)|(?:작성|구현|완성|만들어|짜)\s*(?:해|줘|주세요)|"
     r"\b(?:fix|refactor|modify|replace|remove|add|update|implement|optimize)\b", re.I
 )
-READ_ONLY = re.compile(r"수정하지\s*말|변경하지\s*말|코드\s*변경\s*없이|설명만|분석만|검토만|리뷰만|적용하지\s*말")
+READ_ONLY = re.compile(r"수정하지\s*말|변경하지\s*말|코드\s*변경\s*없이|설명만|분석만|검토만|리뷰만|적용하지\s*말|(?:수정|변경|추가|삭제|개선)\s*(?:방법|여부|이유|사항|가능성)|(?:수정|변경)할\s*부분.*(?:알려|설명)|(?:수정|변경).*어떻게")
 
 
 def wants_edit(question):
@@ -95,6 +95,8 @@ def merge_reply(source, reply, path, references):
         # Anchor on complete lines to prevent accidental edits inside names/strings.
         if (start and source[start-1] != "\n") or (end < len(source) and source[end-1] != "\n" and source[end] != "\n"):
             raise ValueError("수정안은 원문 행 단위로 정확히 일치해야 합니다.")
+        if end < len(source) and old.endswith("\n") and new and not new.endswith("\n"):
+            raise ValueError("다음 원문 행과의 줄바꿈 경계를 유지해야 합니다.")
         operations.append((start, end, old, new))
     if not operations:
         return {"message": message or "변경할 부분을 찾지 못했습니다.", "changes": [], "diff": ""}
