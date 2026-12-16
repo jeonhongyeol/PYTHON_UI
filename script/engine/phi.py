@@ -535,6 +535,10 @@ class Phi:
             {"Content-Type": "application/json", "Authorization": "Bearer " + self.key},
         )
         parts, finish, timing, usage = [], None, {}, {}
+        received = published = 0
+        last_publish = 0.0
+        generation_started = None
+        structured = bool(self.chat_metrics.get("structured"))
         try:
             response = self.client.open(req, timeout=900)
         except HTTPError as exc:
@@ -563,24 +567,38 @@ class Phi:
                     delta = (choice.get("delta") or {}).get("content")
                     if isinstance(delta, str) and delta:
                         parts.append(delta)
-                        self.chat_partial = "".join(parts)
-                        if len(self.chat_partial) > 200_000:
+                        received += len(delta)
+                        if received > 200_000:
                             raise ValueError("로컬 AI 응답 크기 제한에 도달했습니다.")
-                        self.chat_phase = "답변 생성 중"
+                        now = time.monotonic()
+                        if generation_started is None:
+                            generation_started = now
+                        self.chat_phase = "수정안 생성 중" if structured else "답변 생성 중"
+                        # Publish snapshots in batches, not once for every model token.
+                        # The first delta is retained immediately for retry protection.
+                        if not published or received - published >= 128 or now - last_publish >= 0.5:
+                            self.chat_partial = "".join(parts)
+                            published = received
+                            last_publish = now
+                            self.chat_metrics = {**self.chat_metrics, "generated_chars": received,
+                                                 "live_generation_seconds": round(now - generation_started, 2)}
                     finish = choice.get("finish_reason") or finish
+        self.chat_partial = "".join(parts)
+        self.chat_metrics = {**self.chat_metrics, "generated_chars": received}
         if not finish:
             raise ValueError("로컬 AI 스트림이 완료 전에 끊겼습니다. 콘솔을 확인하세요.")
-        return {"choices": [{"finish_reason": finish, "message": {"content": "".join(parts)}}],
+        return {"choices": [{"finish_reason": finish, "message": {"content": self.chat_partial}}],
                 "timings": timing, "usage": usage}
 
     def _generate(self, system, prompt, limit):
-        live = bool(self.chat_id and self.stage.startswith("AI 채팅"))
+        structured = self.stage.startswith("파일 부분 수정")
+        live = bool(self.chat_id and (self.stage.startswith("AI 채팅") or structured))
         if live:
             self.chat_phase = "모델 준비"
         started = time.monotonic()
         self.start()
         if live:
-            self.chat_metrics = {"load_seconds": round(time.monotonic() - started, 2)}
+            self.chat_metrics = {"load_seconds": round(time.monotonic() - started, 2), "structured": structured}
         reason = pressure_reason(snapshot(), self.settings)
         if reason:
             self.close()
