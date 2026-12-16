@@ -362,14 +362,16 @@ class Workspace:
                 if current.get("clipped") or not current.get("editable"):
                     raise ValueError("전체 파일을 편집할 수 없습니다.")
                 saved_source = self.normalized_source(current)
-                # Update disk metadata even if a draft exists or a stale editor must reload.
-                self.source_index.sync(focus, saved_source, persist=True)
                 revision = body.get("source_revision")
                 if revision is not None:
                     if not isinstance(revision, str) or revision != current.get("revision"):
-                        raise ValueError("디스크 원본이 변경되었습니다. 파일을 다시 열고 질문하세요.")
+                        self.source_index.sync(focus, saved_source, persist=True)
+                        raise ValueError("디스크 원본이 변경되었습니다. 현재 파일 동기화 후 행 번호를 확인하고 질문하세요.")
                     if not code:
                         code = saved_source
+                if code != saved_source:
+                    # Persist the actual disk revision; keep a separate draft entry.
+                    self.source_index.sync(focus, saved_source, persist=True)
                 if not code.strip():
                     raise ValueError("검색할 Python 원문이 없습니다.")
                 indexed_bounds, indexed_refs, indexed_status = self.source_index.retrieve(
