@@ -608,7 +608,7 @@ $("related").onclick=async()=>{
 };
 let agentDraft=null;
 let diskRevision=null;
-let agentMessages=[], openPath="", diskText="", editorDirty=false, fileClipped=false, mentions=[], fileIndex=null;
+let agentMessages=[], openPath="", diskText="", editorDirty=false, fileClipped=false, fileEditable=false, mentions=[], fileIndex=null;
 function lineNumbers(text){
   const count=Math.max(1,(text||"").split("\n").length);
   let numbers="";
@@ -619,8 +619,8 @@ function lineNumbers(text){
 let tabs=[];
 function markTab(){
   const name=openPath||"파일 없음";
-  $("tabName").textContent=fileClipped?name+" · 앞부분만":editorDirty?name+" · 수정됨":name;
-  $("saveFile").disabled=!openPath||fileClipped||!editorDirty;
+  $("tabName").textContent=fileClipped?name+" · 앞부분만":openPath&&!fileEditable?name+" · 읽기 전용":editorDirty?name+" · 수정됨":name;
+  $("saveFile").disabled=!openPath||!fileEditable||fileClipped||!editorDirty;
   drawTabs();
 }
 function drawTabs(){
@@ -654,7 +654,7 @@ function closeTab(path){
   }
   drawTabs();
 }
-function setEditor(path, text, clipped, revision=null){
+function setEditor(path, text, clipped, revision=null, editable=true){
   closeHints();
   diskRevision=revision;
   if(openPath!==(path||"")){
@@ -666,8 +666,9 @@ function setEditor(path, text, clipped, revision=null){
   diskText=(text||"").replace(/\r\n?/g,"\n");
   editorDirty=false;
   fileClipped=!!clipped;
+  fileEditable=!!openPath&&editable&&!fileClipped;
   $("codeview").value=diskText;
-  $("codeview").readOnly=!openPath||fileClipped;
+  $("codeview").readOnly=!fileEditable;
   $("codeview").scrollTop=0;
   $("codeview").scrollLeft=0;
   lineNumbers(diskText);
@@ -820,9 +821,9 @@ async function openFile(path, force){
   if(!force && editorDirty && !confirm("저장하지 않은 수정을 버릴까요?")) return false;
   document.querySelectorAll("#tree .file.active").forEach(el=>el.classList.remove("active"));
   document.querySelectorAll("#tree .file").forEach(el=>{ if(el.dataset.path===path) el.classList.add("active"); });
-  $("codeview").value="읽는 중";
   const data=await api("view",{path});
-  setEditor(path, data.code||"", data.clipped, data.revision);
+  const text=data.note?`${path}\n파일 크기: ${Number(data.bytes||0).toLocaleString()} bytes\n${data.note}`:data.code||"";
+  setEditor(path, text, data.clipped, data.revision, data.editable!==false);
   return true;
 }
 function selectedLines(){
@@ -1021,7 +1022,7 @@ function focusChat(){
   $("prompt").focus();
 }
 async function saveEditor(){
-  if(!openPath||fileClipped) return;
+  if(!openPath||!fileEditable||fileClipped) return;
   const code=editorText();
   const path=openPath;
   const saved=await api("save",{path,code,revision:diskRevision});
@@ -1035,7 +1036,7 @@ async function saveEditor(){
 }
 async function applyChange(msg){
   if(msg.target && msg.target!==openPath) await openFile(msg.target);
-  if(openPath!==msg.target) return;
+  if(openPath!==msg.target||!fileEditable) return;
   if(msg.base!==undefined && msg.base!==editorText())return notice("편집 내용이 바뀌었습니다. 수정안을 다시 요청하세요.");
   $("codeview").value=msg.proposal;
   lineNumbers(msg.proposal);
@@ -1068,7 +1069,7 @@ $("codeview").addEventListener("keydown",event=>{
 });
 $("saveFile").onclick=()=>saveEditor().catch(error=>notice(error.message));
 $("showDiff").onclick=async()=>{
-  if(!openPath) return;
+  if(!openPath||!fileEditable) return;
   const panel=$("editdiff");
   if(!panel.hidden){ panel.hidden=true; return; }
   const data=await api("diff",{path:openPath, code:editorText()});
@@ -1077,12 +1078,13 @@ $("showDiff").onclick=async()=>{
 };
 function placeNode(parent, item){
   const button=node("button", "", item.kind==="dir"?"folder":"file");
+  button.title=item.path;
   const twist=node("span", item.kind==="dir"?"▸":"", "twist");
   const pad=node("span","","pad d"+Math.min(item.depth,12));
   button.append(pad, twist, document.createTextNode(item.name));
   if(item.kind==="file"){
     button.dataset.path=item.path;
-    button.draggable=true;
+    button.draggable=/\.py$/i.test(item.path);
     button.addEventListener("dragstart",event=>{
       event.dataTransfer.setData("text/plain","@"+item.path);
       event.dataTransfer.setData("application/x-pynote",item.path);
@@ -1101,29 +1103,44 @@ function placeNode(parent, item){
       }
       twist.textContent="▾";
       box.hidden=false;
-      const data=await api("browse",{path:item.path});
-      const children=data.entries||[];
-      box.replaceChildren();
-      if(!children.length) box.append(node("div","이 폴더에 Python 파일이 없습니다."));
-      for(const child of children){
-        placeNode(box, {name:child.path.split("/").pop(), path:child.path, kind:child.kind, depth:child.path.split("/").length-1});
-      }
+      try{
+        const data=await api("browse",{path:item.path});
+        if(box.hidden)return;
+        box.replaceChildren();
+        appendDirectory(box,data,item.path);
+      }catch(error){box.replaceChildren(node("small",error.message));}
     };
     parent.append(button, box);
     return;
   }
   parent.append(button);
 }
+function appendDirectory(parent,data,path){
+  const items=data.entries||[];
+  if(!items.length&&!parent.children.length)parent.append(node("div","표시할 파일이 없습니다."));
+  for(const entry of items){
+    placeNode(parent,{name:entry.path.split("/").pop(),path:entry.path,kind:entry.kind,depth:entry.path.split("/").length-1});
+  }
+  if(data.truncated&&Number.isInteger(data.next_offset)){
+    const more=node("button","더 보기 · 다음 300개","file");
+    more.type="button";
+    more.onclick=async()=>{
+      more.disabled=true;
+      try{
+        const next=await api("browse",{path,offset:data.next_offset});
+        if(!more.isConnected)return;
+        more.remove();appendDirectory(parent,next,path);
+      }catch(error){more.disabled=false;notice(error.message);}
+    };
+    parent.append(more);
+  }
+}
 async function loadTree(){
   const data=await api("browse",{path:""});
   $("projectName").textContent=data.root;
   const tree=$("tree");
   tree.replaceChildren();
-  const items=data.entries||[];
-  if(!items.length) tree.append(node("div","이 폴더에 Python 파일이 없습니다."));
-  for(const entry of items){
-    placeNode(tree, {name:entry.path.split("/").pop(), path:entry.path, kind:entry.kind, depth:entry.path.split("/").length-1});
-  }
+  appendDirectory(tree,data,"");
 }
 function workspaceRule(){
   for(const sheet of document.styleSheets){
@@ -1334,7 +1351,7 @@ $("composer").onsubmit=async e=>{
   if(sampleText&&consoleText)return notice("화면 첨부와 실행 로그는 별도로 보내세요.");
   const pasted=!!consoleText || !sampleText && /Traceback \(most recent call last\)|File ".+", line \d+|^.*(?:Error|Exception):/m.test(question);
   if((pasted||sampleText&&/수정|변경|고쳐/.test(question))&&fileClipped)return notice("파일이 일부만 열려 있습니다. 전체 소스를 열어 주세요.");
-  if(consoleText&&(!openPath||fileClipped))return notice("수정할 Python 파일을 먼저 열어 주세요.");
+  if(consoleText&&(!/\.py$/i.test(openPath)||!fileEditable))return notice("수정할 Python 파일을 먼저 열어 주세요.");
   const typed=sampleText||question.includes("<")?[]:[...question.matchAll(/@([^\s@]+\.py)/g)].map(match=>match[1]);
   const files=[...new Set([...mentions, ...typed])].slice(0,3);
   if(!question.trim()&&!files.length&&!consoleText) return notice("작성하거나 수정할 내용을 입력하세요.");
@@ -1348,11 +1365,12 @@ $("composer").onsubmit=async e=>{
   $("mentionBox").hidden=true;
   drawThread(true);
   $("prompt").focus({preventScroll:true});
-  const payload={...journalTags(),journal_id:journalId, auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:openPath};
+  const pythonFocus=/\.py$/i.test(openPath)&&fileEditable?openPath:"";
+  const payload={...journalTags(),journal_id:journalId, auto_roles:$("autoRoles").checked,draft:agentDraft,question:question||"이 파일을 설명해줘", mentions:files, focus:pythonFocus};
   if(sampleText)payload.sample=sampleText;
   if(url)payload.question=url+"\n"+question;
   if($("manualModel").value)payload.manual_model=$("manualModel").value;
-  if(openPath&&(files.includes(openPath)||!files.length)) payload.code=editorText();
+  if(pythonFocus&&(files.includes(pythonFocus)||!files.length)) payload.code=editorText();
   if(pasted){
     payload.selection=selection;
     payload.clipped=fileClipped;
@@ -1402,6 +1420,7 @@ $("inlineEdit").onsubmit=async event=>{
   event.preventDefault();
   const question=$("inlinePrompt").value.trim();
   if(!question||!openPath) return;
+  if(!/\.py$/i.test(openPath)||!fileEditable)return notice("AI 코드 수정은 편집 가능한 Python 파일에서 사용하세요.");
   if(inlineBusy||!$("teamProgress").hidden)return notice("진행 중인 작업을 먼저 종료하세요.");
   inlineBusy=true;
   $("inlineEdit").hidden=true;
