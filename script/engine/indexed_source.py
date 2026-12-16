@@ -72,6 +72,7 @@ class SourceIndex:
         key = (path, digest)
         with self.lock:
             previous = self.cache.get(key)
+            reused = previous is not None
             if previous is not None:
                 self.cache.move_to_end(key)
                 metadata = previous["metadata"]
@@ -100,16 +101,13 @@ class SourceIndex:
                 self.cache[key] = previous
                 while len(self.cache) > 20:
                     self.cache.popitem(last=False)
-                if not reused:
-                    previous["new_index"] = True
-            reused = not previous.pop("new_index", False)
             if persist and self.db is not None:
                 try:
                     with closing(sqlite3.connect(self.db)) as con, con:
                         # Same digest needs no disk write. Drafts never enter this table.
                         con.execute("""INSERT INTO source_symbols(path,digest,metadata) VALUES (?,?,?)
                             ON CONFLICT(path) DO UPDATE SET digest=excluded.digest,metadata=excluded.metadata
-                            WHERE source_symbols.digest != excluded.digest""",
+                            WHERE source_symbols.digest != excluded.digest OR source_symbols.metadata != excluded.metadata""",
                             (path, digest, json.dumps(metadata, ensure_ascii=False)))
                     self.storage_error = False
                 except (OSError, sqlite3.Error):
@@ -142,6 +140,27 @@ class SourceIndex:
         offsets = entry["offsets"]
         return source[offsets[first - 1]:offsets[last] if last < len(offsets) else len(source)]
 
+    @staticmethod
+    def visible_import(entry, line, first, last):
+        owners = [(a, b) for _, a, b in entry["definitions"] if a <= line <= b]
+        if not owners:
+            return True
+        a, b = min(owners, key=lambda item: item[1] - item[0])
+        return not (b < first or a > last)
+
+    def known_module_paths(self, module):
+        """Fallback for explicitly imported modules in a previously synced tree."""
+        if self.db is None:
+            return []
+        suffix = "/".join(module.split("."))
+        endings = (suffix + ".py", suffix + "/__init__.py")
+        try:
+            with closing(sqlite3.connect(self.db)) as con:
+                rows = con.execute("SELECT path FROM source_symbols")
+                return [path for (path,) in rows if any(path == e or path.endswith("/" + e) for e in endings)]
+        except (OSError, sqlite3.Error):
+            return []
+
     def dependency_refs(self, path, source, entry, target, first, last, load, budget):
         """Resolve only explicitly imported local modules; never import/execute them."""
         if load is None or budget < 180:
@@ -150,7 +169,7 @@ class SourceIndex:
         names = set(re.findall(r"\b[^\W\d]\w*\b", target))
         parent = PurePosixPath(path.replace("\\", "/")).parent
         for local, module, member, level, line in entry["bindings"]:
-            if local not in names:
+            if local not in names or not self.visible_import(entry, line, first, last):
                 continue
             if member:
                 wanted = {member}
@@ -185,6 +204,16 @@ class SourceIndex:
                 value = loaded_cache[candidate]
                 if value is not None:
                     loaded.append((candidate, value))
+            if not loaded and not level:
+                extra = [p for p in self.known_module_paths(module) if p not in candidates and p != path]
+                # Re-read each known candidate; deleted/stale rows cannot supply source.
+                if len(extra) <= 12:
+                    for candidate in extra:
+                        if candidate not in loaded_cache:
+                            loaded_cache[candidate] = load(candidate)
+                        value = loaded_cache[candidate]
+                        if value is not None:
+                            loaded.append((candidate, value))
             # Ambiguous imports are not guessed.
             if len(loaded) != 1:
                 continue
@@ -274,7 +303,8 @@ class SourceIndex:
             raise ValueError("관련 코드가 없습니다. 코드가 있는 행을 선택하세요.")
         references = []
         target = source[lo:hi]
-        names = set(re.findall(r"\b[^\W\d]\w*\b", target))
+        lookup_text = target + "\n" + question
+        names = set(re.findall(r"\b[^\W\d]\w*\b", lookup_text))
         # Include related imports and global assignments, not every import.
         ref_budget = min(1800, context // 2)
         local_budget = min(900, ref_budget)
@@ -287,6 +317,8 @@ class SourceIndex:
             if cost([*references, item]) <= local_budget and item not in references:
                 references.append(item)
         for a, b, aliases in [*entry["imports"], *entry["assignments"]]:
+            if not self.visible_import(entry, a, first, last):
+                continue
             if names.intersection(aliases) or "*" in aliases:
                 include(a, b)
         for name, a, b in definitions:
@@ -295,7 +327,7 @@ class SourceIndex:
             elif a < first <= b:
                 include(a, entry["headers"].get(str(a), a), "상위 정의 헤더")
         remaining = max(0, ref_budget - cost(references))
-        references.extend(self.dependency_refs(path, source, entry, target, first, last, load, remaining))
+        references.extend(self.dependency_refs(path, source, entry, lookup_text, first, last, load, remaining))
         status = f"빠른 코드 검색 · {reason} · {first}~{last}행 / 전체 {count}행 · " + ("색인 재사용" if reused else "현재 원문 색인 갱신")
         if persist and self.storage_error:
             status += " · DB 오류: 메모리 색인 사용"
