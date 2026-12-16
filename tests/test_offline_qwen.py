@@ -1,0 +1,74 @@
+import hashlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from urllib.request import Request
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+from app.offline import NoRedirect, loopback, network_guard, require_local_url
+from engine.model_profiles import defaults, optional, QWEN_ID
+from engine.phi import Phi
+from engine.studio import Studio
+
+
+class OfflineQwenTests(unittest.TestCase):
+    def test_local_only_network_boundary(self):
+        for host in ("127.0.0.1", "::1"):
+            self.assertTrue(loopback(host))
+            network_guard("socket.connect", (None, (host, 8080)))
+            network_guard("socket.getaddrinfo", (host, 8080, 0, 0, 0))
+        for host in ("example.org", "192.0.2.1", "8.8.8.8", "0.0.0.0"):
+            self.assertFalse(loopback(host))
+            with self.assertRaises(PermissionError):
+                network_guard("socket.connect", (None, (host, 443)))
+            with self.assertRaises(PermissionError):
+                network_guard("socket.getaddrinfo", (host, 443, 0, 0, 0))
+        self.assertEqual(require_local_url("http://127.0.0.1:8080/v1/chat/completions"),
+                         "http://127.0.0.1:8080/v1/chat/completions")
+        for url in ("https://example.org:443", "http://127.0.0.1@example.org:8080",
+                    "http://localhost:8080", "http://192.0.2.1:8080"):
+            with self.assertRaises(PermissionError):
+                require_local_url(url)
+        with self.assertRaises(PermissionError):
+            NoRedirect().redirect_request(Request("http://127.0.0.1:8080"), None, 302,
+                                          "redirect", {}, "https://example.org")
+
+    def test_qwen_is_optional_pinned_and_selectable(self):
+        self.assertNotIn(QWEN_ID, [row["id"] for row in defaults()])
+        row, = optional()
+        self.assertEqual(row["id"], QWEN_ID)
+        self.assertEqual(row["bytes"], 4683074336)
+        self.assertEqual(row["sha256"], "1664fccab734674a50763490a8c6931b70e3f2f8ec10031b54806d30e5f956b6")
+        self.assertIn("3b5304b3e9b8db006098e4c7e52a739eb0e58ac9", row["url"])
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        studio = Studio(base, model_dir=base)
+        self.assertIn(QWEN_ID, studio.phi.profiles)
+        self.assertNotIn(QWEN_ID, studio.phi.available())
+        with (
+            patch.object(studio.phi, "available", return_value=["phi4-mini", QWEN_ID]),
+            patch.object(studio.phi, "run", return_value="로컬 답변입니다.") as run,
+        ):
+            result = studio.chat("코드를 설명해 주세요.", model=QWEN_ID)
+            self.assertEqual(result["model"], QWEN_ID)
+            self.assertEqual(run.call_args.kwargs["model"], QWEN_ID)
+            result = studio.chat("코드를 설명해 주세요.")
+            self.assertEqual(result["model"], "phi4-mini")
+        with self.assertRaisesRegex(ValueError, "수동"):
+            studio.dispatch("engine-download", {"id": QWEN_ID})
+
+    def test_qwen_no_ollama_fallback(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        phi = Phi(base)
+        phi.ollama = True
+        with patch("engine.phi.wait_for_headroom"), patch.object(phi, "ollama_run") as run:
+            with self.assertRaisesRegex(ValueError, "llama.cpp"):
+                phi.run("system", "question", model=QWEN_ID)
+            run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
