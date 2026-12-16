@@ -62,6 +62,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--full", action="store_true", help="Install all three default models")
     parser.add_argument("--qwen", action="store_true", help="Also install verified Qwen2.5-Coder 7B offline")
+    parser.add_argument("--ministral8b", action="store_true", help="Install verified Ministral 3 8B offline")
     parser.add_argument("--granite8b", action="store_true", help="Also install verified IBM Granite 4.2 8B offline")
     parser.add_argument("--downloads", type=Path, help="Optional additional download folder")
     parser.add_argument("--open", action="store_true", help="Open the Model folder and local download guide")
@@ -75,8 +76,8 @@ def main():
         row for row in model.defaults()
         if args.full or row["id"] == "phi4-mini"
     ]
-    from engine.model_profiles import optional, QWEN_ID, GRANITE_8B_ID
-    selected = {key for key, enabled in ((QWEN_ID, args.qwen), (GRANITE_8B_ID, args.granite8b)) if enabled}
+    from engine.model_profiles import optional, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
+    selected = {key for key, enabled in ((QWEN_ID, args.qwen), (GRANITE_8B_ID, args.granite8b), (MINISTRAL_ID, args.ministral8b)) if enabled}
     rows.extend(row for row in optional() if row["id"] in selected)
     urls = {
         row["id"]: row["url"].replace(
@@ -97,7 +98,7 @@ def main():
         os.startfile(str(folder))
         os.startfile(str(folder / "download.html"))
         print(f"Save downloads to: {folder}", flush=True)
-        flags = (" --full" if args.full else "") + (" --qwen" if args.qwen else "") + (" --granite8b" if args.granite8b else "")
+        flags = (" --full" if args.full else "") + (" --qwen" if args.qwen else "") + (" --granite8b" if args.granite8b else "") + (" --ministral8b" if args.ministral8b else "")
         print(f"After downloading, run: python manual_install.py{flags} --start", flush=True)
         return 0
     model.CACHE.mkdir(exist_ok=True)
