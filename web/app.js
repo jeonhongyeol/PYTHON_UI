@@ -609,12 +609,117 @@ $("related").onclick=async()=>{
 let agentDraft=null;
 let diskRevision=null;
 let agentMessages=[], openPath="", diskText="", editorDirty=false, fileClipped=false, fileEditable=false, mentions=[], fileIndex=null;
+let syntaxComposing=false;
+function editorLanguage(path){
+  const ext=path.toLowerCase().split(".").pop();
+  return ({py:"Python",pyw:"Python",pyi:"Python",json:"JSON",ipynb:"JSON",js:"JavaScript",ts:"JavaScript",jsx:"JavaScript",tsx:"JavaScript",sql:"SQL",html:"HTML",htm:"HTML",xml:"HTML",css:"CSS",csv:"CSV",tsv:"TSV"})[ext]||"일반 텍스트";
+}
+function syntaxTokens(text, language){
+  const id=String.raw`[\p{ID_Start}_$][\p{ID_Continue}$]*`;
+  const number=String.raw`(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?[jJn]?)`;
+  const quoted=String.raw`"(?:\\[^\n]|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\[^\n]|[^'\\\n])*(?:'|(?=\n)|$)`;
+  const pyString=String.raw`(?:[rRbBuUfF]{1,2})?(?:'''(?:\\[\s\S]|(?!''')[\s\S])*(?:'''|$)|"""(?:\\[\s\S]|(?!""")[\s\S])*(?:"""|$)|`+quoted+")";
+  const blockComment=String.raw`\/\*[\s\S]*?(?:\*\/|$)`;
+  const rules={
+    Python:[["comment",String.raw`#[^\n]*`],["string",pyString],["decorator",String.raw`@`+id+String.raw`(?:\.`+id+`)*`],["number",number],["word",id],["punct",String.raw`[+\-*\/%=!<>:&|^~()[\]{},.;]`]],
+    JavaScript:[["comment",String.raw`//[^\n]*|`+blockComment],["string",quoted+"|"+String.raw`\x60(?:\\[\s\S]|[^\x60\\])*(?:\x60|$)`],["number",number],["word",id],["punct",String.raw`[+\-*\/%=!<>:&|^~()[\]{},.;?]`]],
+    JSON:[["string",String.raw`"(?:\\[^\n]|[^"\\\n])*(?:"|(?=\n)|$)`],["number",String.raw`-?`+number],["word",id],["punct",String.raw`[{}\[\],:]`]],
+    SQL:[["comment",String.raw`--[^\n]*|`+blockComment],["string",String.raw`'(?:''|[^'])*(?:'|$)|"(?:""|[^"])*(?:"|$)`],["number",number],["word",id],["punct",String.raw`[+\-*\/%=!<>:()[\],.;]`]],
+    HTML:[["comment",String.raw`<!--[\s\S]*?(?:-->|$)`],["tag",String.raw`<\/?[A-Za-z][\w:-]*|<!DOCTYPE\b|\/?>`],["string",quoted],["word",id],["punct","="]],
+    CSS:[["comment",blockComment],["string",quoted],["number",String.raw`#[0-9a-fA-F]{3,8}\b|`+number],["word",String.raw`[-A-Za-z_][\w-]*`],["punct",String.raw`[{}:;,.#()%]`]],
+    CSV:[["string",String.raw`"(?:[^"]|"")*(?:"|$)`],["punct",","],["number",String.raw`(?:^|(?<=,))-?\d+(?:\.\d+)?(?=,|$|\n)`]],
+    TSV:[["string",String.raw`"(?:[^"]|"")*(?:"|$)`],["punct",String.raw`\t`]]
+  };
+  if(!rules[language])return [{text,kind:""}];
+  const keywordLists={
+    Python:"and as assert async await break case class continue def del elif else except finally for from global if import in is lambda match nonlocal not or pass raise return try while with yield",
+    JavaScript:"as async await break case catch class const continue debugger default delete do else export extends finally for from function if import in instanceof let new of return static super switch throw try typeof var void while with yield interface type implements public private protected",
+    SQL:"select from where join inner outer left right full cross on group by order having as distinct union all insert into values update set delete create table alter drop limit offset with recursive case when then else end and or not in is exists between like asc desc over partition",
+    JSON:""
+  };
+  const keywords=new Set((keywordLists[language]||"").split(" "));
+  const builtins=new Set("abs all any bool bytes dict enumerate filter float int len list map max min next object open print range repr reversed round set sorted str sum super tuple type zip isinstance getattr setattr Exception ValueError TypeError KeyError RuntimeError".split(" "));
+  const constants=new Set((language==="Python"?"True False None":language==="SQL"?"true false null":"true false null undefined NaN Infinity").split(" "));
+  const re=new RegExp(rules[language].map(([kind,pattern])=>`(?<${kind}>${pattern})`).join("|"),"gu");
+  const tokens=[];let offset=0,decl="";
+  for(const m of text.matchAll(re)){
+    if(m.index>offset)tokens.push({text:text.slice(offset,m.index),kind:""});
+    let kind=Object.keys(m.groups).find(key=>m.groups[key]!==undefined);
+    const value=m[0], next=text.slice(m.index+value.length,m.index+value.length+80), before=text.slice(Math.max(0,m.index-2),m.index);
+    if(kind==="word"){
+      const word=language==="SQL"?value.toLowerCase():value;
+      if(decl){kind=decl;decl="";}
+      else if(keywords.has(word)){
+        kind="keyword";
+        if(word==="def"||word==="function")decl="function";
+        else if(word==="class")decl="class";
+      }else if(constants.has(word))kind="constant";
+      else if(language==="Python"&&builtins.has(word))kind="builtin";
+      else if((language==="Python"||language==="JavaScript"||language==="SQL")&&/^\s*\(/.test(next))kind="function";
+      else if(before.endsWith("."))kind="attribute";
+      else if(language==="HTML"&&/^\s*=/.test(next))kind="attribute";
+      else if(language==="CSS"&&/^\s*:/.test(next))kind="attribute";
+      else if(language==="Python"&&(word==="self"||word==="cls"))kind="attribute";
+      else kind="";
+    }else{
+      if(kind==="string"&&language==="JSON"&&/^\s*:/.test(next))kind="attribute";
+      if(kind!=="comment")decl="";
+    }
+    tokens.push({text:value,kind});
+    offset=m.index+value.length;
+  }
+  if(offset<text.length)tokens.push({text:text.slice(offset),kind:""});
+  return tokens;
+}
+function renderSyntax(text,language,target){
+  if(text.length>160000)return false;
+  const tokens=syntaxTokens(text,language);
+  if(tokens.length>30000)return false;
+  const fragment=document.createDocumentFragment();
+  for(const token of tokens){
+    if(token.kind){
+      const span=document.createElement("span");
+      span.className="syntax-"+token.kind;
+      span.textContent=token.text;
+      fragment.append(span);
+    }else fragment.append(document.createTextNode(token.text));
+  }
+  target.replaceChildren(fragment);
+  return true;
+}
+function syncCodeScroll(){
+  const view=$("codeview"),paint=$("codePaint"),highlight=$("codeHighlight");
+  $("linenos").scrollTop=view.scrollTop;
+  paint.style.width=view.clientWidth+"px";
+  paint.style.height=view.clientHeight+"px";
+  highlight.style.transform=`translate(${-view.scrollLeft}px,${-view.scrollTop}px)`;
+}
+function updateEditorPosition(){
+  const view=$("codeview");
+  const prefix=view.value.slice(0,view.selectionEnd);
+  const line=prefix.split("\n").length;
+  $("editorPosition").textContent=`${line}행 : ${prefix.length-prefix.lastIndexOf("\n")}열`;
+}
+function paintEditor(text){
+  const view=$("codeview"),paint=$("codePaint"),highlight=$("codeHighlight");
+  const language=editorLanguage(openPath);
+  let enabled=false;
+  if(openPath&&text&&!syntaxComposing&&language!=="일반 텍스트"){
+    try{enabled=renderSyntax(text,language,highlight);}catch{enabled=false;}
+  }
+  if(!enabled)highlight.replaceChildren();
+  view.classList.toggle("syntax-on",enabled);
+  paint.hidden=!enabled;
+  $("editorLanguage").textContent=language+(enabled?" · 문법 강조":openPath&&language!=="일반 텍스트"&&text&&!syntaxComposing?" · 일반 표시":"");
+  syncCodeScroll();
+  updateEditorPosition();
+}
 function lineNumbers(text){
   const count=Math.max(1,(text||"").split("\n").length);
   let numbers="";
   for(let index=1;index<=count;index+=1) numbers+=index+"\n";
   $("linenos").textContent=numbers.trimEnd();
-  $("linenos").scrollTop=$("codeview").scrollTop;
+  paintEditor(text||"");
 }
 let tabs=[];
 function markTab(){
@@ -788,7 +893,11 @@ function chatAnswer(text){
       catch(error){notice(error.message);}
     };
     header.append(copy);
-    panel.append(header,node("pre",match[2]));
+    const code=node("pre",match[2]);
+    const aliases={python:"Python",py:"Python",json:"JSON",javascript:"JavaScript",js:"JavaScript",typescript:"JavaScript",ts:"JavaScript",sql:"SQL",html:"HTML",xml:"HTML",css:"CSS",csv:"CSV"};
+    const language=aliases[match[1].trim().toLowerCase()];
+    if(language){try{renderSyntax(match[2],language,code);}catch{code.textContent=match[2];}}
+    panel.append(header,code);
     content.append(panel);
     last=match.index+match[0].length;
   }
@@ -1167,7 +1276,11 @@ $("codeview").addEventListener("input",()=>{
   lineNumbers(editorText());
   markTab();
 });
-$("codeview").addEventListener("scroll",()=>{$("linenos").scrollTop=$("codeview").scrollTop;});
+$("codeview").addEventListener("scroll",syncCodeScroll);
+for(const event of ["click","keyup","select","focus"])$("codeview").addEventListener(event,updateEditorPosition);
+$("codeview").addEventListener("compositionstart",()=>{syntaxComposing=true;paintEditor(editorText());});
+$("codeview").addEventListener("compositionend",()=>{syntaxComposing=false;paintEditor(editorText());});
+if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncCodeScroll).observe($("codeSurface"));
 $("codeview").addEventListener("keydown",event=>{
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="s"){
     event.preventDefault();
