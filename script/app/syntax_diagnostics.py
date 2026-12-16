@@ -1,11 +1,13 @@
 """Local syntax diagnostics for editor buffers and AI code blocks. Never executes code."""
+import ast
 import json
+import symtable
 from pathlib import PurePosixPath
 
 from app.edit_rules import syntax_error, LIMIT
 
 
-def diagnostics(source, path):
+def diagnostics(source, path, *, names=False):
     if not isinstance(source, str) or len(source.encode("utf-8")) > LIMIT:
         raise ValueError("문법 검사 원문은 2 MB 이하의 텍스트여야 합니다.")
     if not isinstance(path, str) or len(path) > 1000:
@@ -24,6 +26,8 @@ def diagnostics(source, path):
         except (ValueError, RecursionError) as exc:
             error = SyntaxError(str(exc))
     if error is None:
+        if names and ext in {".py", ".pyw", ".pyi"}:
+            return name_diagnostics(source)
         return {"supported": True, "errors": []}
     lines = source.split("\n")
     line = min(max(error.lineno or 1, 1), len(lines))
@@ -58,3 +62,103 @@ def diagnostics(source, path):
         "end": len(source[:end].encode("utf-16-le")) // 2,
         "message": message, "detail": raw[:240],
     }]}
+
+
+# Fixed allowlist: never import/execute arbitrary modules to discover a fix.
+IMPORTS = {
+    "pd": "import pandas as pd", "np": "import numpy as np",
+    "pandas": "import pandas", "numpy": "import numpy",
+    "Path": "from pathlib import Path", "date": "from datetime import date",
+    "timedelta": "from datetime import timedelta",
+    "os": "import os", "sys": "import sys", "re": "import re",
+    "json": "import json", "time": "import time", "csv": "import csv",
+    "math": "import math", "glob": "import glob", "shutil": "import shutil",
+    "requests": "import requests", "BeautifulSoup": "from bs4 import BeautifulSoup",
+    "webdriver": "from selenium import webdriver",
+    "By": "from selenium.webdriver.common.by import By",
+    "WebDriverWait": "from selenium.webdriver.support.ui import WebDriverWait",
+    "EC": "from selenium.webdriver.support import expected_conditions as EC",
+    "Keys": "from selenium.webdriver.common.keys import Keys",
+    "StringIO": "from io import StringIO", "BytesIO": "from io import BytesIO",
+}
+
+
+def name_diagnostics(source):
+    """Conservative unresolved-global check; no source execution or dependency install."""
+    from engine.code_validator import undefined
+    tree = ast.parse(source)
+    result = {"supported": True, "errors": [], "fix": None}
+    if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)
+           for n in ast.walk(tree)):
+        return result
+    candidates = set(undefined(tree))
+    # Symtable recognizes exception bindings, comprehensions and lexical scopes.
+    table = symtable.symtable(source, "<편집기>", "exec")
+    global_names = set()
+    def visit(scope):
+        global_names.update(s.get_name() for s in scope.get_symbols()
+                            if s.is_referenced() and s.is_global())
+        for child in scope.get_children():
+            visit(child)
+    visit(table)
+    missing = candidates & global_names
+    if not missing:
+        return result
+    lines = source.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line.encode("utf-16-le")) // 2)
+    uses = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load) and n.id in missing:
+            uses.setdefault(n.id, []).append(n)
+    imports = []
+    for name, nodes in sorted(uses.items(), key=lambda item: min(n.lineno for n in item[1])):
+        statement = IMPORTS.get(name)
+        if name == "datetime":
+            attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                     and isinstance(n.value, ast.Name) and n.value.id == name}
+            module_attrs = {"datetime", "date", "timedelta", "timezone", "time", "tzinfo"}
+            class_attrs = {"now", "today", "fromtimestamp", "strptime", "utcnow", "combine", "fromisoformat"}
+            if attrs and attrs <= module_attrs:
+                statement = "import datetime"
+            elif attrs and attrs <= class_attrs:
+                statement = "from datetime import datetime"
+        if statement:
+            imports.append(statement)
+        for n in sorted(nodes, key=lambda n: (n.lineno, n.col_offset)):
+            if len(result["errors"]) >= 50:
+                break
+            line = lines[n.lineno - 1]
+            # Python AST columns are UTF-8 bytes; textarea offsets are UTF-16.
+            prefix = line.encode("utf-8")[:n.col_offset].decode("utf-8")
+            start = offsets[n.lineno - 1] + len(prefix.encode("utf-16-le")) // 2
+            result["errors"].append({
+                "line": n.lineno, "column": len(prefix) + 1,
+                "start": start, "end": start + len(name.encode("utf-16-le")) // 2,
+                "message": f"{name} 이름 미정의 가능성",
+                "detail": statement or "정의 또는 import를 확인하세요.",
+                "kind": "unresolved", "name": name,
+            })
+    if not imports:
+        return result
+    # Preserve shebang, coding cookie, module docstring and future imports.
+    index = 0
+    while index < len(lines) and (not lines[index].strip() or lines[index].lstrip().startswith("#")):
+        index += 1
+    body = list(tree.body)
+    if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+        index = max(index, body.pop(0).end_lineno)
+    for n in body:
+        if isinstance(n, ast.ImportFrom) and n.module == "__future__":
+            index = max(index, n.end_lineno)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            index = max(index, n.end_lineno)
+        else:
+            break
+    point = sum(len(line) for line in lines[:index])
+    addition = ("\n" if point and source[point - 1] != "\n" else "") + "\n".join(dict.fromkeys(imports)) + "\n"
+    candidate = source[:point] + addition + source[point:]
+    if syntax_error(candidate) is None:
+        result["fix"] = {"offset": offsets[index], "text": addition, "imports": list(dict.fromkeys(imports))}
+    return result
