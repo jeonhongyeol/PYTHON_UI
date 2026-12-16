@@ -50,12 +50,57 @@ class FileMergeTests(unittest.TestCase):
     def test_large_context_and_read_only(self):
         self.assertTrue(wants_edit("clean 함수의 중복 제거 기능을 추가해 주세요"))
         self.assertFalse(wants_edit("수정 방법을 설명해 주세요"))
+        self.assertFalse(wants_edit("왜 이 함수에서 데이터가 삭제되는지 설명해 주세요"))
+        self.assertFalse(wants_edit("중복 제거하는 함수가 어디에 있나요?"))
+        self.assertTrue(wants_edit("중복 제거 기능을 넣어 주세요"))
         self.assertFalse(wants_edit("수정하지 말고 설명만 해주세요"))
         source = "# filler\n" * 500 + self.source
         parts, omitted = reference_parts(source, "clean 함수 수정", 1000)
         self.assertTrue(omitted)
         self.assertTrue(any("def clean(df):" in item for item in parts))
         self.assertTrue(all(item in source for item in parts))
+
+    def test_korean_question_preserves_exact_current_source(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "src"
+        root.mkdir()
+        (root / "test.py").write_text("stale_disk = 1\n", encoding="utf8")
+        app = Workspace(root, base / "state", base / "out")
+        source = "# 한글 주석\n" * 400 + self.source
+        question = "이 코드에서 데이터가 어떻게 처리되는지 설명해 주세요."
+        with (
+            patch.object(app.studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(app.studio.phi, "run", return_value="원문 설명입니다.") as run,
+        ):
+            for scope, code in (("file", source), ("selection", source[100:])):
+                result = app.handle("ask", {
+                    "chat_mode": "ai", "source_scope": scope, "focus": "test.py",
+                    "code": code, "question": question, "chat_style": "fast",
+                    "selection": {"start": 1, "end": 400},
+                    "mentions": ["test.py"],
+                })
+                payload = json.loads(run.call_args.args[1])
+                self.assertEqual(payload["source"], code)
+                self.assertEqual(payload["request"], question)
+                self.assertEqual(payload["source_scope"], scope)
+                self.assertIn("생략 없이", result["source_status"])
+                self.assertNotIn("merge_changes", result)
+                self.assertNotIn("stale_disk", run.call_args.args[1])
+            self.assertEqual(run.call_count, 2)
+
+    def test_explicit_context_overflow_never_silently_truncates(self):
+        from engine.studio import Studio
+        from engine.phi import InputContextError
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        studio = Studio(base)
+        with (
+            patch.object(studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(studio.phi, "run", side_effect=InputContextError("fixture")) as run,
+        ):
+            with self.assertRaisesRegex(ValueError, "원문을 임의로 발췌하지 않았습니다"):
+                studio.chat("선택 코드 설명", self.source, source_scope="selection")
+            run.assert_called_once()
 
     def test_full_file_route_returns_patch_without_writing(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
