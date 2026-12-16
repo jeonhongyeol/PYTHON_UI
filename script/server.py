@@ -96,18 +96,18 @@ class Workspace:
         data["text"] = repair_hint(data)
         return data
 
-    def browse(self, relative=""):
+    def browse(self, relative="", offset=0):
         from app.project import list_dir
         display = "예시 · examples/das" if self.root == HOME / "examples" / "das" else str(self.root)
         if not self.root.is_dir():
             return {"root": display, "path": "", "entries": [], "truncated": False}
-        entries, truncated = list_dir(self.root, relative)
-        return {"root": display, "path": str(relative or ""), "entries": entries, "truncated": truncated}
+        entries, truncated = list_dir(self.root, relative, offset=offset)
+        return {"root": display, "path": str(relative or ""), "entries": entries,
+                "truncated": truncated, "next_offset": offset + len(entries) if truncated else None}
 
     def view(self, name):
-        from app.project import decode, read_preview
-        raw, clipped = read_preview(self.root.resolve(), str(name or ""))
-        return {"path": str(name or ""), "code": decode(raw), "clipped": clipped, "revision":hashlib.sha256(raw).hexdigest()}
+        from app.project import editor_preview
+        return {"path": str(name or ""), **editor_preview(self.root.resolve(), name)}
 
     def files(self):
         from app.project import list_python
@@ -118,18 +118,18 @@ class Workspace:
         return {"hits": grep_text(self.root, query)}
 
     def save(self, name, code, revision=None):
-        from app.project import write_file, read_preview
+        from app.project import write_file, editor_preview
         with self.lock:
             written = write_file(self.root.resolve(), str(name or ""), code, expected=revision)
-            raw, _ = read_preview(self.root.resolve(), name)
-        return {"path": name, "bytes": written, "revision": hashlib.sha256(raw).hexdigest()}
+            saved = editor_preview(self.root.resolve(), name)
+        return {"path": name, "bytes": written, "revision": saved["revision"]}
 
     def diff(self, name, code):
-        from app.project import decode, read_preview
-        raw, clipped = read_preview(self.root.resolve(), str(name or ""))
-        if clipped:
-            raise ValueError("앞부분만 열려 있어 전체 변경점을 만들지 않습니다.")
-        before = decode(raw)
+        from app.project import editor_preview
+        preview = editor_preview(self.root.resolve(), name)
+        if not preview["editable"]:
+            raise ValueError("파일 전체를 편집할 수 없어 변경점을 만들지 않습니다.")
+        before = preview["code"]
         return {"path": str(name or ""), "diff": unified(before, restore_endings(before, code or "")) or "변경점이 없습니다."}
 
     def start(self, settings, background=True):
@@ -218,7 +218,7 @@ class Workspace:
         if action == "diagnose":
             return self.diagnose()
         if action == "browse":
-            return self.browse(str(body.get("path") or ""))
+            return self.browse(str(body.get("path") or ""), body.get("offset", 0))
         if action == "view":
             return self.view(body.get("path"))
         if action == "files":
