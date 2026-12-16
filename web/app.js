@@ -1258,6 +1258,41 @@ async function saveEditor(){
   markTab();
   notice("저장했습니다.");
 }
+function mergeExactEdits(base, changes){
+  if(typeof base!=="string"||!Array.isArray(changes)||changes.length>20)throw Error("잘못된 병합 요청입니다.");
+  const spans=changes.map(change=>{
+    if(!change||typeof change.old!=="string"||typeof change.new!=="string"||!change.old.trim())throw Error("변경 형식 오류");
+    const start=base.indexOf(change.old);
+    if(start<0||base.indexOf(change.old,start+1)>=0)throw Error("수정 원문이 없거나 중복됩니다.");
+    const end=start+change.old.length;
+    if((start&&base[start-1]!=="\n")||(end<base.length&&base[end-1]!=="\n"&&base[end]!=="\n"))throw Error("수정 행 범위 오류");
+    return {start,end,text:change.new};
+  }).sort((a,b)=>a.start-b.start);
+  let result="",last=0;
+  for(const span of spans){
+    if(span.start<last)throw Error("수정 범위가 겹칩니다.");
+    result+=base.slice(last,span.start)+span.text;last=span.end;
+  }
+  return result+base.slice(last);
+}
+function applyFileMerge(data,payload){
+  if(!Array.isArray(data.merge_changes)||!data.merge_changes.length)return "";
+  if(data.target!==payload.focus||openPath!==payload.focus||!fileEditable||fileClipped||editorText()!==payload.code)
+    return "자동 병합 보류: 요청 이후 열린 파일 또는 편집 내용이 변경되었습니다. 다시 요청해 주세요.";
+  try{
+    const merged=mergeExactEdits(payload.code,data.merge_changes);
+    if(merged===payload.code)return "변경된 내용이 없습니다.";
+    if(!merged.trim())throw Error("빈 파일로 변경할 수 없습니다.");
+    const view=$("codeview");
+    const top=view.scrollTop,left=view.scrollLeft,pos=view.selectionStart;
+    // Keep native input and existing save/revision behavior. Do not write to disk.
+    view.value=merged;
+    view.setSelectionRange(Math.min(pos,merged.length),Math.min(pos,merged.length));
+    view.dispatchEvent(new Event("input"));
+    view.scrollTop=top;view.scrollLeft=left;syncCodeScroll();
+    return "자동 병합 완료 · 변경점 확인 후 Ctrl+S로 저장하세요.";
+  }catch(error){return "자동 병합 보류: "+error.message;}
+}
 async function applyChange(msg){
   if(msg.target && msg.target!==openPath) await openFile(msg.target);
   if(openPath!==msg.target||!fileEditable) return;
@@ -1671,6 +1706,11 @@ $("composer").onsubmit=async e=>{
   const waiting=beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
     data=await api("ask", payload);
+    if(Array.isArray(data.merge_changes)&&data.merge_changes.length){
+      const status=applyFileMerge(data,payload);
+      data.text=(data.text||"")+"\n"+status;
+      notice(status);
+    }
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
     if((sampleText||url)&&data.example&&sampleId===sampleVersion&&url===$("sampleUrl").value.trim())clearSample();
     if(payload.journal_id&&journalId===payload.journal_id)pickJournal(null);
