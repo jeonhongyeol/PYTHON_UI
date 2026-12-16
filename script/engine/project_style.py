@@ -241,6 +241,7 @@ class ProjectStyle:
             return []
         ranked = []
         for name, paths in candidates.items():
+            paths = {path: line for path, line in paths.items() if path.replace('\\', '/').split('/')[0].casefold() != 'dl'}
             if len(paths) < 2:
                 continue
             folders = len({str(PurePosixPath(p).parent) for p in paths})
