@@ -2283,6 +2283,7 @@ $("composer").onsubmit=async e=>{
     payload.chat_model=$("chatModel").value;
     payload.request_id=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2);
     payload.source_scope=scope;
+    payload.auto_related=$("autoRelated").checked;
     payload.code_intent=$("codeIntent").value;
     if(scope==="selection"&&chosen){
       payload.focus=chosen.path;

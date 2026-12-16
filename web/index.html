@@ -122,6 +122,7 @@
           <label class="chatMode">답변 길이 <select id="chatStyle" aria-label="AI 답변 길이"><option value="fast" selected>빠른 답변</option><option value="normal">일반 답변</option><option value="detail">상세 · 전체 분석</option></select></label>
         </div>
         <label class="chatMode">참고 코드 <select id="sourceScope" aria-label="참고 코드 범위"><option value="none">질문만 (기본)</option><option value="indexed">빠른 코드 검색 · 커서/행 번호</option><option value="selection">선택한 코드 · 부분 병합</option><option value="file" title="검증된 변경 부분만 편집기에 병합합니다. 저장은 Ctrl+S입니다.">현재 파일 전체 · 부분 병합</option></select></label>
+        <label class="chatMode" title="선택한 Python 코드가 읽는 프로젝트 내 CSV·TSV·JSON 표본 및 관련 함수만 읽기 전용으로 참고합니다."><input type="checkbox" id="autoRelated" checked> 선택 코드 관련 파일 자동 참고</label>
         <div class="row" id="sourceSyncControls"><button type="button" id="syncSourceFile" title="저장본 색인 갱신 및 외부 변경 확인">현재 파일 동기화</button><button type="button" id="syncSourceProject" title="새 파일, 수정 및 삭제를 프로젝트 전체에 반영합니다.">프로젝트 색인 동기화</button><small id="sourceSyncStatus" role="status" aria-live="polite"></small></div>
         <label class="chatMode">출력 표시 <select id="chatDisplay" aria-label="답변 출력 표시"><option value="buffered">문장·묶음 단위 (기본)</option><option value="complete">완료 후 전체 표시</option></select></label>
         <label class="chatMode">코드 처리 <select id="codeIntent" aria-label="코드 처리 방식" title="수정 요청은 첫 답변에서 변경안을 생성합니다. 병합할 때 AI를 다시 호출하지 않습니다."><option value="auto">자동 · 첫 응답에 수정안 포함</option><option value="explain">설명 · 원인 분석만</option><option value="edit">수정안 생성 · 바로 병합 가능</option></select></label>

@@ -480,6 +480,20 @@ class Workspace:
             if scope == "selection" and editor_base:
                 bounds = selection_bounds(editor_base, code, selection)
                 surroundings = indexed_refs if indexed_status else selection_context(editor_base, bounds, min(1800, self.studio.phi.context // 2))
+                if body.get("auto_related", True) is True and focus.lower().endswith(".py"):
+                    from engine.related_data import related_data
+                    first = editor_base.count("\n", 0, bounds[0]) + 1
+                    last = editor_base.count("\n", 0, bounds[1]-1) + 1
+                    budget = min(2600, self.studio.phi.context // 2)
+                    related = related_data(self.root, focus, editor_base, first, last, question, budget)
+                    if not indexed_status:
+                        entry, _ = self.source_index.sync(focus, editor_base, persist=False)
+                        related.extend(self.source_index.dependency_refs(
+                            focus, editor_base, entry, code, first, last, self.indexed_dependency,
+                            budget-cost(related)))
+                    explicit = {item["path"] for item in attached}
+                    surroundings.extend(item for item in related
+                                        if item["path"] not in explicit and safe(item["code"]))
             edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
             if scope in ("file", "selection") and edit_requested:
                 # Use the exact submitted editor buffer, including unsaved changes.
