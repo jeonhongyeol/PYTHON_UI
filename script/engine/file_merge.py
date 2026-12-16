@@ -95,8 +95,15 @@ def reference_parts(source, question, budget):
     return grouped(chosen), True
 
 
-def merge_reply(source, reply, path, references, *, selection=None):
-    """Return verified, non-overlapping text edits; no filesystem writes."""
+MAX_MERGE_SPANS = 500
+
+
+def collect_changes(source, reply, references, *, selection=None, chunk=None):
+    """Validate anchors against a single immutable source range; do not compile partial edits."""
+    if chunk is not None:
+        outer_lo, outer_hi = selection if selection is not None else (0, len(source))
+        if not outer_lo <= chunk[0] < chunk[1] <= outer_hi:
+            raise ValueError("분할 수정 범위가 원본을 벗어났습니다.")
     clean = re.sub(r"^\s*\x60\x60\x60(?:json)?[ \t]*\r?\n|\r?\n\x60\x60\x60\s*$", "", reply.strip(), flags=re.I)
     try:
         result = json.loads(clean)
@@ -107,7 +114,7 @@ def merge_reply(source, reply, path, references, *, selection=None):
     message, changes = result["message"], result["changes"]
     if not isinstance(message, str) or len(message) > 2000 or not isinstance(changes, list) or len(changes) > 20:
         raise ValueError("수정안의 설명 또는 변경 목록이 올바르지 않습니다.")
-    lo, hi = selection if selection is not None else (0, len(source))
+    lo, hi = chunk if chunk is not None else (selection if selection is not None else (0, len(source)))
     if not 0 <= lo < hi <= len(source):
         raise ValueError("선택 범위가 원본과 일치하지 않습니다.")
     anchor = source[lo:hi]
@@ -133,12 +140,19 @@ def merge_reply(source, reply, path, references, *, selection=None):
         if end < len(source) and old.endswith("\n") and new and not new.endswith("\n"):
             raise ValueError("다음 원문 행과의 줄바꿈 경계를 유지해야 합니다.")
         operations.append((start, end, old, new))
+    return message, operations
+
+
+def finalize_changes(source, path, message, operations):
+    """Apply all validated ranges together, then check the complete result once."""
+    if len(operations) > MAX_MERGE_SPANS:
+        raise ValueError("변경 구간이 500개를 초과했습니다. 요청을 나누어 주세요. 원본은 유지됩니다.")
     if not operations:
-        return {"message": message or "변경할 부분을 찾지 못했습니다.", "changes": [], "diff": ""}
+        return {"message": message or "변경할 부분을 찾지 못했습니다.", "changes": [], "diff": "", "spans": [], "warnings": []}
     output, last = [], 0
     for start, end, old, new in sorted(operations):
-        if start < last:
-            raise ValueError("수정 범위가 겹칩니다. 원본은 유지됩니다.")
+        if start < last or not 0 <= start < end <= len(source) or source[start:end] != old:
+            raise ValueError("수정 범위가 겹치거나 원본과 일치하지 않습니다. 원본은 유지됩니다.")
         output.extend((source[last:start], new))
         last = end
     output.append(source[last:])
@@ -176,3 +190,9 @@ def merge_reply(source, reply, path, references, *, selection=None):
              for start, end, old, new in sorted(operations)]
     return {"message": message, "changes": [{"old": old, "new": new} for _, _, old, new in sorted(operations)],
             "spans": spans, "diff": diff, "warnings": warnings}
+
+
+def merge_reply(source, reply, path, references, *, selection=None):
+    """Return verified, non-overlapping text edits; no filesystem writes."""
+    message, operations = collect_changes(source, reply, references, selection=selection)
+    return finalize_changes(source, path, message, operations)
