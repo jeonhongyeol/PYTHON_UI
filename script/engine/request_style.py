@@ -10,7 +10,7 @@ TOPIC = re.compile(
 )
 
 
-def signatures(tree):
+def signatures(tree, *, values=False):
     aliases = {"requests": "requests"}
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
@@ -40,6 +40,18 @@ def signatures(tree):
             owner not in {"requests", "session", "sess", "client"}
             or method not in METHODS
         ):
+            continue
+        if values:
+            # Compare actual expressions locally. Never log URL or payload literals.
+            out.append(
+                (
+                    ast.dump(f),
+                    tuple(map(ast.dump, n.args)),
+                    tuple(
+                        sorted(ast.dump(k) for k in n.keywords if k.arg != "timeout")
+                    ),
+                )
+            )
             continue
         out.append(
             (method, len(n.args), tuple(sorted(k.arg or "**" for k in n.keywords)))
@@ -89,16 +101,4 @@ def compatible(question, source, items):
 
 
 def changed(before, after):
-    def shapes(tree):
-        return sorted(
-            (
-                method,
-                n,
-                tuple(
-                    k for k in keys if k in {"params", "json", "data", "files", "**"}
-                ),
-            )
-            for method, n, keys in signatures(tree)
-        )
-
-    return shapes(before) != shapes(after)
+    return signatures(before, values=True) != signatures(after, values=True)

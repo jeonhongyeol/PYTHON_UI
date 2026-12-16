@@ -107,8 +107,13 @@ class SourceIndex:
                     offsets.append(offsets[-1] + len(line) + 1)
                 previous = {"digest": digest, "lines": lines, "offsets": offsets,
                             "metadata": metadata, **metadata}
+                # Large full-file edits must not retain 20 whole versions of a long file.
+                # Estimate text and per-line overhead separately from persisted symbols.
+                previous["cache_weight"] = len(source) * 4 + len(lines) * 128
                 self.cache[key] = previous
-                while len(self.cache) > 20:
+                while len(self.cache) > 20 or sum(
+                    entry["cache_weight"] for entry in self.cache.values()
+                ) > 16 * 1024**2:
                     self.cache.popitem(last=False)
             if persist and self.db is not None:
                 try:

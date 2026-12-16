@@ -1,5 +1,6 @@
 """Local, incremental Python source catalogue. Never imports the target project."""
 import ast
+import codecs
 import csv
 import hashlib
 import json
@@ -10,7 +11,7 @@ import stat
 import tempfile
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 from app.crawl_review import Program, dotted
@@ -293,7 +294,7 @@ def editor_preview(root, name, *, search=False):
                 "revision": None, "note": "지원하지 않는 인코딩 또는 바이너리 파일입니다."}
     return {"code": text, "clipped": clipped, "editable": not clipped,
             "bytes": info.st_size, "encoding": encoding,
-            "revision": hashlib.sha256(raw).hexdigest()}
+            "revision": None if clipped else hashlib.sha256(raw).hexdigest()}
 
 
 def write_file(root, name, text, max_bytes=None, *, expected=None):
@@ -303,7 +304,10 @@ def write_file(root, name, text, max_bytes=None, *, expected=None):
     file, info = editor_file(root, name)
     if not editable_file(file, root):
         raise ValueError("텍스트 편집 미지원 또는 보호된 모델 폴더입니다.")
-    max_bytes = editor_limit(file) if max_bytes is None else min(max_bytes, editor_limit(file))
+    # A preview hash is never issued as a full-file revision. Large edits
+    # require an exact match against the entire original byte stream.
+    ceiling = DATA_PREVIEW if expected else editor_limit(file)
+    max_bytes = ceiling if max_bytes is None else min(max_bytes, ceiling)
     if info.st_size > max_bytes:
         raise ValueError("파일 전체가 열려 있지 않아 저장하지 않습니다.")
     with file.open("rb") as stream:
@@ -317,7 +321,22 @@ def write_file(root, name, text, max_bytes=None, *, expected=None):
     before, encoding = editor_decode(original, file.suffix.lower())
     if file.suffix.lower() in {".json", ".ipynb"}:
         json.loads(text)
-    data = restore_endings(before, text).encode(encoding)
+    edited = restore_endings(before, text)
+    try:
+        data = edited.encode(encoding)
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"{encoding}로 표현할 수 없는 문자가 있습니다. 원본은 유지됩니다.") from exc
+    if file.suffix.lower() == ".py" and data != original:
+        try:
+            previous = source_encoding(original)
+        except (ValueError, SyntaxError):
+            previous = encoding
+        try:
+            declared = source_encoding(data)
+        except (ValueError, SyntaxError) as exc:
+            raise ValueError("Python 인코딩 선언을 확인하세요. 원본은 유지됩니다.") from exc
+        if codecs.lookup(previous).name != codecs.lookup(declared).name:
+            raise ValueError("Python 인코딩 선언만 변경할 수 없습니다. 원본 인코딩을 유지하세요.")
     if len(data) > max_bytes:
         raise ValueError(f"저장은 {max_bytes:,} 바이트 이하입니다.")
     if data == original:
@@ -654,21 +673,60 @@ class Catalogue:
                 return removed
             for table in ("symbols", "files"):
                 con.executemany(f"DELETE FROM {table} WHERE path=?", [(p,) for p in removed])
-            stats = self.stats()
-            stats.update(python=0, json=0, csv=0, functions=0, calls=0, errors=0)
-            indexed = []
-            for name, mode, payload in con.execute("SELECT path, mode, meta FROM files"):
-                family = {".py":"python", ".csv":"csv", ".json":"json"}[Path(name).suffix.lower()]
-                meta = json.loads(payload or "{}")
-                stats[family] += 1
-                stats["errors"] += int(mode == "오류")
-                for field in ("functions", "calls"):
-                    stats[field] += meta.get(field, 0)
-                indexed.append((name, family, mode, meta.get("uses_common", False), meta.get("facts", {})))
-            common_patterns.rebuild(con)
-            stats["projects"] = classify_projects(indexed)
-            con.execute("UPDATE scan_stats SET data=?", (json.dumps(stats),))
+            self._recount(con)
             return removed
+
+    def refresh_learned(self, root, revisions):
+        """Update already learned Python files only, in one transaction per sync."""
+        if not revisions or root != self.root():
+            return 0
+        limit = self.stats()["max_bytes"]
+        count = 0
+        with closing(sqlite3.connect(self.db, timeout=0.5)) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            if con.execute("SELECT root FROM config").fetchone() != (str(root),):
+                return 0
+            for name, revision in revisions.items():
+                old = con.execute("SELECT digest FROM files WHERE path=?", (name,)).fetchone()
+                if not old or old[0] == revision:
+                    continue
+                info = (root/name).stat()
+                try:
+                    raw, digest = read_file(root, name, limit)
+                    recipes = {}
+                    mode, entries = analyze(raw, recipes)
+                except (SyntaxError, ValueError, LookupError, RecursionError, OverflowError) as exc:
+                    digest, mode, recipes = "", "오류", {}
+                    line = getattr(exc, "lineno", None) or 1
+                    entries = [("오류", type(exc).__name__, line, line, "")]
+                meta = _file_meta(name, entries)
+                meta["recipes_v2"] = recipes
+                con.execute("UPDATE files SET digest=?,mode=?,entries=?,bytes=?,mtime_ns=?,meta=? WHERE path=?",
+                            (digest,mode,json.dumps(entries,ensure_ascii=False),info.st_size,
+                             info.st_mtime_ns,json.dumps(meta,ensure_ascii=False),name))
+                _store_symbols(con, name, entries)
+                count += 1
+            if count:
+                self._recount(con)
+        return count
+
+    def _recount(self, con):
+        row = con.execute("SELECT data FROM scan_stats").fetchone()
+        stats = json.loads(row[0]) if row else self._empty_stats()
+        stats["updated"] = datetime.now(UTC).isoformat()
+        stats.update(python=0, json=0, csv=0, functions=0, calls=0, errors=0)
+        indexed = []
+        for name, mode, payload in con.execute("SELECT path, mode, meta FROM files"):
+            family = {".py":"python", ".csv":"csv", ".json":"json"}[Path(name).suffix.lower()]
+            meta = json.loads(payload or "{}")
+            stats[family] += 1
+            stats["errors"] += int(mode == "오류")
+            for field in ("functions", "calls"):
+                stats[field] += meta.get(field, 0)
+            indexed.append((name, family, mode, meta.get("uses_common", False), meta.get("facts", {})))
+        common_patterns.rebuild(con)
+        stats["projects"] = classify_projects(indexed)
+        con.execute("UPDATE scan_stats SET data=?", (json.dumps(stats),))
 
     def forget(self):
         with closing(sqlite3.connect(self.db)) as con, con:

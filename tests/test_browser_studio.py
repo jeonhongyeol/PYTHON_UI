@@ -182,6 +182,16 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("draft", el("codeview").get_attribute("value"))
         self.assertFalse(browser.find_elements("css selector", "#tree .file"))
 
+        large = folder / "large.py"
+        large.write_text("# " + "x" * 98000 + "\nlast = 1\n", encoding="utf8")
+        el("treeSync").click()
+        wait.until(lambda b: b.find_elements("css selector", '#tree [data-path="jobs/large.py"]'))[0].click()
+        wait.until(lambda _: el("openFull").is_displayed())
+        self.assertTrue(el("codeview").get_property("readOnly"))
+        el("openFull").click()
+        wait.until(lambda _: not el("codeview").get_property("readOnly"))
+        self.assertIn("last = 1", el("codeview").get_property("value"))
+
     def test_offline_workflow(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait

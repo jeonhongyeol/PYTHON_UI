@@ -785,15 +785,18 @@ function paintGutter(text){
   const changes=editorChanges(text);
   if(!bad.size&&!changes.size){$("linenos").textContent=Array.from({length:count},(_,i)=>i+1).join("\n");return;}
   const fragment=document.createDocumentFragment();
+  let plain="";
   for(let i=1;i<=count;i++){
-    if(i>1)fragment.append(document.createTextNode("\n"));
+    if(i>1)plain+="\n";
     const change=changes.get(i)||(i===count&&changes.has(count+1)?"deleted":"");
     if(bad.has(i)||change){
+      if(plain){fragment.append(document.createTextNode(plain));plain="";}
       const span=node("span",String(i),[bad.has(i)?"errorLine":"",change?"changedLine change-"+change:""].filter(Boolean).join(" "));
       span.title=[change==="added"?"추가된 행":change==="modified"?"수정된 행":change==="deleted"?"인접 삭제 위치":"",bad.has(i)?"오류 가능성":""].filter(Boolean).join(" · ");
       fragment.append(span);
-    }else fragment.append(document.createTextNode(String(i)));
+    }else plain+=String(i);
   }
+  if(plain)fragment.append(document.createTextNode(plain));
   $("linenos").replaceChildren(fragment);
 }
 function diagnosticStatus(label,error=null){
@@ -898,7 +901,7 @@ function rememberTab(){
   if(!openPath)return;
   const v=$("codeview");
   tabStates.set(openPath,{start:v.selectionStart,end:v.selectionEnd,top:v.scrollTop,left:v.scrollLeft,
-    revision:diskRevision,dirty:editorDirty,
+    revision:diskRevision,dirty:editorDirty,full:fileEditable&&!fileClipped,
     ...(editorDirty?{base:diskText,text:v.value}:{})});
 }
 function questionBar(){
@@ -946,6 +949,7 @@ $("toggleTree").onclick=()=>{
 function markTab(){
   const name=openPath||"파일 없음";
   $("tabName").textContent=fileClipped?name+" · 앞부분만":openPath&&!fileEditable?name+" · 읽기 전용":editorDirty?name+" · 수정됨":name;
+  $("openFull").hidden=!/\.py$/i.test(openPath)||fileEditable||(!fileClipped&&!diskRevision);
   $("saveFile").disabled=!openPath||!fileEditable||fileClipped||!editorDirty;
   $("welcome").hidden=!!openPath;
   $("tabName").title=name;
@@ -1449,7 +1453,7 @@ async function openFile(path, force, search=false){
   }
 
   const state=tabStates.get(path);
-  const data=state?.dirty?{code:state.base,revision:state.revision,editable:true}:await api("view",{path,search});
+  const data=state?.dirty?{code:state.base,revision:state.revision,editable:true}:await api("view",{path,search:search&&!state?.full,full:!!state?.full});
   if(id!==navigationId)return false;
   rememberTab();
   const text=data.note?`${path}\n파일 크기: ${Number(data.bytes||0).toLocaleString()} bytes\n${data.note}`:data.code||"";
@@ -1710,11 +1714,26 @@ $("sourceScope").onchange=()=>{
   }else pendingSelection=null;
   drawMentions();
 };
+$("openFull").onclick=async()=>{
+  const path=openPath, id=++navigationId, v=$("codeview");
+  const start=v.selectionStart,end=v.selectionEnd,top=v.scrollTop;
+  try{
+    const data=await api("view",{path,full:true});
+    if(id!==navigationId||path!==openPath||editorDirty)return;
+    if(!data.editable||data.clipped||!data.revision)return notice("전체 편집은 지원되는 2MB 이하 Python 파일만 가능합니다.");
+    setEditor(path,data.code,false,data.revision,true);
+    v.setSelectionRange(start,end);
+    v.scrollTop=top;syncCodeScroll();
+    notice("전체 원문을 열었습니다. 필요한 범위를 선택해 질문하세요.");
+  }catch(error){notice(error.message);}
+};
 async function saveEditor(){
   if(!openPath||!fileEditable||fileClipped) return;
   const code=editorText();
   const path=openPath;
   const saved=await api("save",{path,code,revision:diskRevision});
+  if(saved.learning_synced===false)notice("저장 완료 · 학습 색인 갱신 실패. 다시 동기화하세요.");
+  if(pinned?.path===path&&pinned.text===code){pinned.revision=saved.revision;pinned.saved=code;}
   if(path!==openPath){
     const state=tabStates.get(path);
     if(state?.dirty){
@@ -1728,7 +1747,7 @@ async function saveEditor(){
   if(fileIndex&&/\.py$/i.test(openPath)&&!fileIndex.includes(openPath)) fileIndex.push(openPath);
   markTab();
   if(/\.py$/i.test(path))$("sourceSyncStatus").textContent=saved.index_synced?"저장본 색인 동기화 완료":"저장 완료 · 색인은 다음 질문에서 확인";
-  notice("저장했습니다.");
+  if(saved.learning_synced!==false)notice("저장했습니다.");
 }
 function mergeExactEdits(base, changes){
   if(typeof base!=="string"||!Array.isArray(changes)||changes.length>20)throw Error("잘못된 병합 요청입니다.");
@@ -1900,6 +1919,7 @@ async function syncSourceIndex(project,folder=""){
     const removed=new Set(data.deleted||[]);
     if(data.missing)removed.add(path);
     const keepDraft=removed.has(openPath)&&editorDirty;
+    const savedDrafts=[...removed].filter(p=>p===openPath?keepDraft:tabStates.get(p)?.dirty);
     tabs=tabs.filter(p=>!removed.has(p)||tabStates.get(p)?.dirty||p===openPath&&keepDraft);
     for(const p of removed)if(!tabStates.get(p)?.dirty)tabStates.delete(p);
     if(pinned&&removed.has(pinned.path))releasePin();
@@ -1914,13 +1934,14 @@ async function syncSourceIndex(project,folder=""){
     await loadTree(true);
     const summary=project||data.missing?
       "갱신 "+data.updated+"개 · 재사용 "+data.reused+"개 · 삭제 반영 "+data.removed+"개 · 제외 "+data.skipped+"개 · 문법 오류 "+data.syntax_errors+"개"+
-      (data.persistent?"":" · DB 저장 오류")+(keepDraft?" · 삭제된 원본의 미저장 편집본 유지. 코드를 복사하세요.":""):"";
+      (data.persistent?"":" · DB 저장 오류")+(savedDrafts.length?" · 삭제된 원본의 미저장 편집본 유지 ("+savedDrafts.length+"개). 코드를 복사하세요.":""):"";
     status.textContent=summary;
+    if(data.learning_synced===false)notice("학습 색인 갱신 실패. 다시 동기화하세요.");
     if(data.missing)return;
     let current=data;
     if(project){
       if(!path||openPath!==path||removed.has(path)||!fileEditable||folder&&!path.startsWith(folder+"/"))return;
-      current=await api("view",{path});
+      current=await api("view",{path,full:true});
       if(!current.editable||current.clipped)return;
     }
     const changed=current.revision!==revision;
@@ -2504,6 +2525,8 @@ $("composer").onsubmit=async e=>{
   const waiting=beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
     const outbound={...payload};
+    if(payload.focus===ctx.path&&ctx.revision&&["file","selection"].includes(payload.source_scope))
+      outbound.editor_revision=ctx.revision;
     if(savedIndexed)delete outbound.code;
     data=await api("ask", outbound);
     if(Array.isArray(data.merge_changes)&&data.merge_changes.length){

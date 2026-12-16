@@ -124,9 +124,9 @@ class Workspace:
         return {"root": display, "path": str(relative or ""), "entries": entries,
                 "truncated": truncated, "next_offset": offset + len(entries) if truncated else None}
 
-    def view(self, name):
+    def view(self, name, *, full=False):
         from app.project import editor_preview
-        return {"path": str(name or ""), **editor_preview(self.root.resolve(), name)}
+        return {"path": str(name or ""), **editor_preview(self.root.resolve(), name, search=full)}
 
     @staticmethod
     def normalized_source(data):
@@ -142,6 +142,16 @@ class Workspace:
         except (OSError, ValueError):
             pass
         return None
+
+    def refresh_learned(self, revisions):
+        try:
+            if self.catalogue.refresh_learned(self.root, revisions):
+                self.stats = self.catalogue.stats()
+                self.assistant = LocalAssistant(self.catalogue)
+            return True
+        except (sqlite3.Error, OSError, ValueError):
+            # The user's file may already be saved. Report the index separately.
+            return False
 
     def sync_source_index(self, path=None, folder="", tracked=()):
         from app.project import editor_file, project_files
@@ -167,26 +177,33 @@ class Workspace:
             if not isinstance(path, str) or not path:
                 raise ValueError("파일 경로를 확인하세요.")
             if not missing(path):
-                data = self.view(path)
+                data = self.view(path, full=True)
                 if not data.get("editable") or data.get("clipped"):
                     raise ValueError("파일 전체를 색인할 수 없습니다.")
                 if not path.lower().endswith(".py") or not code_reference(path):
                     return {"path": path, "code": data["code"], "revision": data["revision"], "text_only": True}
                 entry, reused = self.source_index.sync(path, self.normalized_source(data), persist=True)
                 return {"path": path, "code": data["code"], "revision": data["revision"],
+                        "learning_synced": self.refresh_learned({path:data["revision"]}),
                         "reused": reused, "parsed": entry["parsed"],
                         "persistent": not self.source_index.storage_error}
+        revisions = {}
         updated = reused_count = skipped = invalid = failures = 0
         if path is None:
             for name in project_files(self.root, folder, {".py"}):
                 if not code_reference(name):
                     skipped += 1
                     continue
-                source = self.indexed_dependency(name)
-                if source is None:
+                try:
+                    data = self.view(name, full=True)
+                except (OSError, ValueError):
                     skipped += 1
                     continue
-                entry, reused = self.source_index.sync(name, source, persist=True)
+                if not data.get("editable") or data.get("clipped") or data.get("note"):
+                    skipped += 1
+                    continue
+                revisions[name] = data["revision"]
+                entry, reused = self.source_index.sync(name, self.normalized_source(data), persist=True)
                 reused_count += int(reused)
                 updated += int(not reused)
                 invalid += int(not entry["parsed"])
@@ -202,7 +219,7 @@ class Workspace:
         deleted.update(name for name in tracked if missing(name))
         if path is not None:
             deleted.add(path)
-        return {"updated": updated, "reused": reused_count, "skipped": skipped,
+        return {"learning_synced": self.refresh_learned(revisions), "updated": updated, "reused": reused_count, "skipped": skipped,
                 "removed": len(deleted), "deleted": sorted(deleted.intersection(
                     name for name in tracked if isinstance(name, str))),
                 "missing": path is not None, "syntax_errors": invalid, "storage_errors": failures,
@@ -220,16 +237,23 @@ class Workspace:
         from app.project import write_file, editor_preview
         with self.lock:
             written = write_file(self.root.resolve(), str(name or ""), code, expected=revision)
-            saved = editor_preview(self.root.resolve(), name)
+            saved = editor_preview(self.root.resolve(), name, search=True)
+            if not saved.get("editable") or self.normalized_source(saved) != code.replace("\r\n","\n").replace("\r","\n"):
+                raise ValueError("저장 직후 파일이 다시 변경됐습니다. 편집본을 유지하고 디스크 원본을 확인하세요.")
             indexed = code_reference(name) and str(name).lower().endswith(".py") and saved.get("editable") and not saved.get("clipped")
+            learning_synced = True
             if indexed:
-                self.source_index.sync(str(name), self.normalized_source(saved), persist=True)
+                learning_synced = self.refresh_learned({str(name):saved["revision"]})
+                try:
+                    self.source_index.sync(str(name), self.normalized_source(saved), persist=True)
+                except (sqlite3.Error, OSError, ValueError, RecursionError):
+                    indexed = False
         return {"path": name, "bytes": written, "revision": saved["revision"],
-                "index_synced": bool(indexed and not self.source_index.storage_error)}
+                "learning_synced": learning_synced, "index_synced": bool(indexed and not self.source_index.storage_error)}
 
     def diff(self, name, code):
         from app.project import editor_preview
-        preview = editor_preview(self.root.resolve(), name)
+        preview = editor_preview(self.root.resolve(), name, search=True)
         if not preview["editable"]:
             raise ValueError("파일 전체를 편집할 수 없어 변경점을 만들지 않습니다.")
         before = preview["code"]
@@ -322,6 +346,10 @@ class Workspace:
         if action not in {"ask", "edit", "engine-edit"}:
             return self._handle(action, body)
         started = time.monotonic()
+        if action=="ask" and body.get("editor_revision") is not None:
+            focus = body.get("focus")
+            if not isinstance(focus, str) or self.view(focus,full=True).get("revision") != body["editor_revision"]:
+                raise ValueError("질문 파일의 디스크 원본이 변경됐습니다. 편집본을 확인하고 동기화하세요.")
         body = dict(body)
         body.pop("_past", None)
         body.pop("_skip_journal", None)
@@ -354,7 +382,6 @@ class Workspace:
             if guide_answer is not None:
                 return guide_answer
         selected = str(body.get("journal_id") or "")
-        question = str(body.get("question") or "")
         if selected or action == "engine-edit" or (body.get("chat_mode") != "ai" and (body.get("auto_roles") or body.get("local_model"))):
             try:
                 hits = self.journal.recall(body)
@@ -440,7 +467,7 @@ class Workspace:
                 if body["path"].lower().endswith(".py") and data["bytes"] > PREVIEW:
                     data["editable"] = False
                 return data
-            return self.view(body.get("path"))
+            return self.view(body.get("path"), full=body.get("full") is True)
         if action == "files":
             return self.files()
         if action == "grep":
@@ -522,7 +549,7 @@ class Workspace:
             if scope == "indexed":
                 if not focus or not focus.lower().endswith(".py") or not code_reference(focus):
                     raise ValueError("빠른 코드 검색은 전체 Python 파일을 열어 사용하세요.")
-                current = self.view(focus)
+                current = self.view(focus, full=True)
                 if current.get("clipped") or not current.get("editable"):
                     raise ValueError("전체 파일을 편집할 수 없습니다.")
                 saved_source = self.normalized_source(current)
@@ -639,7 +666,7 @@ class Workspace:
                 # Other attachments are context only, never merge targets.
                 if not focus or not code.strip():
                     raise ValueError("수정할 전체 파일을 먼저 열어 주세요.")
-                current = self.view(focus)
+                current = self.view(focus, full=True)
                 if current.get("clipped") or current.get("editable") is False or current.get("note"):
                     raise ValueError("전체 원문을 편집할 수 없는 파일입니다. 자동 병합하지 않았습니다.")
                 references = [{"path": item["path"], "code": item["code"]} for item in attached if item["path"] != focus]

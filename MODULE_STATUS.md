@@ -1,5 +1,7 @@
 # 업무 모듈 현황
 
+기존 학습 데이터의 변경 파일 재분석, 전체 편집 및 버전 검사, HTTP 전달값 비교와 캐시 용량 제한을 추가했습니다. [검수 기록](RELEASE_REVIEW.md)
+
 engine/edit_policy.py에서 Python 형식과 운영 규칙을 확인하고 engine/adaptive.py에서 세션 측정치로 추론 스레드 수를 조절합니다. 월별 GET·POST 예시는 engine/instant.py에서 생성합니다.
 
 engine/request_style.py에서 HTTP 예시 호환성과 수정 전후 요청 구성을 검사합니다. engine/instant.py는 JSON 키·URL 파라미터 이름을 로컬에서 추출합니다.
