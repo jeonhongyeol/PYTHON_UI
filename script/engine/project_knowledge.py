@@ -1,5 +1,8 @@
 """DAS role-aware, read-only source evidence and deterministic FAQ generation."""
 import ast
+import json
+import sqlite3
+from contextlib import closing
 import os
 import re
 import tokenize
@@ -35,10 +38,15 @@ def classify(relative):
     return None, None
 
 class ProjectKnowledge:
-    def __init__(self, root, guide):
+    def __init__(self, root, guide, state=None):
         self.root = Path(root)
         self.guide = guide
-        self.cache = {}
+        self.db = Path(state) / 'project-knowledge.sqlite3' if state else None
+        if self.db:
+            self.db.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(self.db)) as con, con:
+                con.execute('CREATE TABLE IF NOT EXISTS evidence(path TEXT PRIMARY KEY, stamp TEXT, hits TEXT)')
+                con.execute('CREATE TABLE IF NOT EXISTS faq(question TEXT PRIMARY KEY, answer TEXT)')
 
     def folders(self, name):
         result = {}
@@ -65,7 +73,14 @@ class ProjectKnowledge:
                     stat = path.stat()
                     if stat.st_size > 256*1024:
                         continue
-                    key = (str(path), stat.st_mtime_ns, stat.st_size)
+                    relative = path.relative_to(self.root).as_posix()
+                    stamp = f'{stat.st_mtime_ns}:{stat.st_size}:v1'
+                    if self.db:
+                        with closing(sqlite3.connect(self.db)) as con:
+                            cached = con.execute('SELECT hits FROM evidence WHERE path=? AND stamp=?', (relative, stamp)).fetchone()
+                        if cached:
+                            result.append((relative, json.loads(cached[0])))
+                            continue
                     with tokenize.open(path) as stream:
                         tree = ast.parse(stream.read())
                     hits = []
@@ -77,10 +92,53 @@ class ProjectKnowledge:
                                     pair = (label, n.lineno)
                                     if label not in [h[0] for h in hits]:
                                         hits.append(pair)
-                    result.append((path.relative_to(self.root).as_posix(), hits))
+                    after = path.stat()
+                    if (after.st_mtime_ns, after.st_size) != (stat.st_mtime_ns, stat.st_size):
+                        continue
+                    if self.db:
+                        with closing(sqlite3.connect(self.db)) as con, con:
+                            con.execute('INSERT OR REPLACE INTO evidence VALUES(?,?,?)', (relative, stamp, json.dumps(hits, ensure_ascii=False)))
+                    result.append((relative, hits))
                 except (OSError, ValueError, SyntaxError, UnicodeError):
                     continue
         return result
+
+    def clear(self):
+        if self.db:
+            with closing(sqlite3.connect(self.db)) as con, con:
+                con.execute('DELETE FROM evidence')
+                con.execute('DELETE FROM faq')
+
+    def learn(self):
+        count = 0
+        answers = []
+        for name in self.guide.projects():
+            if name.casefold() in {'checklist', 'dl'}:
+                continue
+            for suffix in ('입수기간은?', '입수 방식은?', '검증 방식은?', '저장 방식은?', '스크린샷 보여줘'):
+                q = f'{name} {suffix}'
+                answer = self.answer(q) or self.guide.answer(q)
+                if answer:
+                    answers.append((q, json.dumps(answer, ensure_ascii=False)))
+            count += 1
+        if self.db:
+            with closing(sqlite3.connect(self.db)) as con, con:
+                con.execute('DELETE FROM faq')
+                con.executemany('INSERT INTO faq VALUES(?,?)', answers)
+                for (path,) in con.execute('SELECT path FROM evidence').fetchall():
+                    try:
+                        exists = safe_path(self.root, path).is_file()
+                    except (OSError, ValueError):
+                        exists = False
+                    if not exists:
+                        con.execute('DELETE FROM evidence WHERE path=?', (path,))
+        return {'projects': count, 'faq': len(answers)}
+
+    def questions(self):
+        if not self.db:
+            return []
+        with closing(sqlite3.connect(self.db)) as con:
+            return [row[0] for row in con.execute('SELECT question FROM faq ORDER BY question LIMIT 200')]
 
     def answer(self, question):
         if re.search(r"작성|수정|생성|변경|만들어|실행해", question):
