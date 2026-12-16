@@ -34,6 +34,30 @@ class SyntaxDiagnosticTests(unittest.TestCase):
         self.assertTrue(diagnostics('{"x":}', "test.json")["errors"])
         self.assertFalse(diagnostics("anything", "test.txt")["supported"])
 
+    def test_missing_import_quick_fix_preserves_header(self):
+        source = '#!/usr/bin/env python\n# -*- coding: utf-8 -*-\n"""한글 모듈"""\nfrom __future__ import annotations\n\nprint("😀", pd.DataFrame(), date.today(), unknown_value)\n'
+        result = diagnostics(source, "test.py", names=True)
+        self.assertEqual({e["name"] for e in result["errors"]}, {"pd", "date", "unknown_value"})
+        fix = result["fix"]
+        self.assertEqual(set(fix["imports"]), {"import pandas as pd", "from datetime import date"})
+        raw = source.encode("utf-16-le")
+        point = fix["offset"] * 2
+        updated = (raw[:point] + fix["text"].encode("utf-16-le") + raw[point:]).decode("utf-16-le")
+        self.assertTrue(updated.startswith('#!/usr/bin/env python\n# -*- coding: utf-8 -*-\n"""한글 모듈"""\nfrom __future__ import annotations\n'))
+        remaining = diagnostics(updated, "test.py", names=True)
+        self.assertEqual({e["name"] for e in remaining["errors"]}, {"unknown_value"})
+        self.assertIsNone(remaining["fix"])
+        for error in result["errors"]:
+            self.assertEqual(raw[error["start"]*2:error["end"]*2].decode("utf-16-le"), error["name"])
+
+    def test_name_checks_are_conservative(self):
+        self.assertEqual(diagnostics("print(pd)", "test.py")["errors"], [])
+        self.assertEqual(diagnostics("print(__name__)", "test.py", names=True)["errors"], [])
+        self.assertEqual(diagnostics("from foo import *\nprint(pd)", "test.py", names=True)["errors"], [])
+        self.assertEqual(diagnostics("def f(pd):\n    return pd.DataFrame()\n", "test.py", names=True)["errors"], [])
+        self.assertEqual(diagnostics("print(datetime.now())", "test.py", names=True)["fix"]["imports"], ["from datetime import datetime"])
+        self.assertEqual(diagnostics("print(datetime.date.today())", "test.py", names=True)["fix"]["imports"], ["import datetime"])
+
     def test_code_output_limit_retry_once(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         studio = Studio(base)
