@@ -56,9 +56,23 @@ GRANITE_8B = {
 }
 
 
+MINISTRAL_ID = "ministral-3-8b"
+MINISTRAL_REVISION = "65457cc28fafb2210c8fb885a068b107e8d7fab3"
+MINISTRAL = {
+    "id": MINISTRAL_ID, "level": 3, "name": "Ministral 3 8B Instruct",
+    "quant": "Q4_K_M", "repo": "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
+    "filename": "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf",
+    "sha256": "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761",
+    "bytes": 5198911904, "license": "Apache-2.0",
+    "license_note": "Mistral AI 공식 GGUF · 텍스트 전용 오프라인 실행",
+    "official": True, "architecture": "mistral3",
+    "llama": "Ministral 3 지원 llama.cpp 필요. 실제 로딩을 확인하세요.",
+}
+
+
 def optional():
     rows = []
-    for profile, revision in ((QWEN, QWEN_REVISION), (GRANITE_8B, GRANITE_8B_REVISION)):
+    for profile, revision in ((QWEN, QWEN_REVISION), (GRANITE_8B, GRANITE_8B_REVISION), (MINISTRAL, MINISTRAL_REVISION)):
         row = catalog_entry(profile)
         rows.append({**row, "url": row["url"].replace("/resolve/main/", f"/resolve/{revision}/")})
     return rows
@@ -80,7 +94,7 @@ def defaults():
 def extra(profile_id, name, repo, filename, sha256, size, architecture, level):
     if not re.fullmatch(r"[a-z0-9.-]{3,40}", profile_id):
         raise ValueError("추가 모델 아이디를 확인하세요.")
-    if profile_id in {row["id"] for row in DEFAULTS + [QWEN, GRANITE_8B]}:
+    if profile_id in {row["id"] for row in DEFAULTS + [QWEN, GRANITE_8B, MINISTRAL]}:
         raise ValueError("기본 모델 아이디는 바꿀 수 없습니다.")
     if not isinstance(level, int) or not 1 <= level <= 3:
         raise ValueError("추가 모델 단계는 1~3입니다.")
