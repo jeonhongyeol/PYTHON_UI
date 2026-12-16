@@ -62,7 +62,7 @@
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
   <aside id="chatpane">
-    <div class="pane-title">채팅 <button type="button" id="journalOpen">대화 기록</button><label><input type="checkbox" id="autoRoles" checked> 역할 자동 분담</label></div>
+    <div class="pane-title chat-title"><span>채팅</span><button type="button" id="agentNew">+ 새 채팅</button><button type="button" id="journalOpen">대화 기록</button><label><input type="checkbox" id="autoRoles" checked> 역할 자동 분담</label></div>
     <datalist id="agencyChoices"></datalist><datalist id="folderChoices"></datalist>
     <dialog id="journalBox">
       <form id="journalForm"><input id="journalQuery" placeholder="날짜 또는 키워드" aria-label="대화 기록 검색"><button>검색</button><button type="button" id="journalClose">닫기</button></form>
@@ -75,7 +75,8 @@
       <small id="journalFolder"></small><div id="journalResults"></div>
     </dialog>
     <div id="thread"></div>
-    <form id="composer">
+    <form id="composer" novalidate>
+      <div id="composerOptions">
       <details><summary>기관 · 폴더 분류</summary><div class="historyFields">
         <input id="agencyTag" list="agencyChoices" placeholder="기관명 (기본 최상위 폴더)" aria-label="저장 기관">
         <input id="folderTag" list="folderChoices" placeholder="폴더 (기본 열린 파일 경로)" aria-label="저장 폴더">
@@ -103,8 +104,11 @@
       <small id="speedResult"></small>
       <div id="mentions"></div>
       <div id="mentionBox" hidden></div>
-      <textarea id="prompt" rows="3" placeholder="긴 질문은 자동 분할·취합 · @파일"></textarea>
-      <button class="solid" type="submit">보내기</button>
+      </div>
+      <div id="composerInput">
+        <textarea id="prompt" rows="3" aria-label="새 채팅 질문" placeholder="질문을 입력하세요 · @파일"></textarea>
+        <button class="solid" type="submit">보내기</button>
+      </div>
     </form>
   </aside>
 </div>
