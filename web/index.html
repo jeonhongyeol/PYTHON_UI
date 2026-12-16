@@ -41,7 +41,7 @@
   </aside>
   <div id="splitTree" class="split" role="separator" aria-orientation="vertical" aria-label="디렉터리 너비" tabindex="0"></div>
   <div id="editorpane">
-    <div class="tab"><div id="tabs"></div><span id="tabName">파일 없음</span><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="saveFile" disabled>저장</button></div>
+    <div class="tab"><div id="tabs"></div><span id="tabName">파일 없음</span><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">변경 표시 초기화</button><button type="button" id="saveFile" disabled>저장</button></div>
     <div id="finder" hidden>
       <input id="findInput" maxlength="80" placeholder="현재 파일에서 찾기">
       <button type="button" id="findNext">다음</button>
@@ -61,7 +61,7 @@
     </dialog>
     <div id="editorHints" hidden></div>
     <div id="codewrap"><pre id="linenos" aria-hidden="true"></pre><div id="codeSurface"><div id="codePaint" aria-hidden="true" hidden><pre id="codeHighlight"></pre></div><textarea id="codeview" wrap="off" aria-label="프로젝트 코드 편집기" title="Ctrl+Space 제안 · Tab 입력 · Ctrl+/ 주석 전환" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="왼쪽 디렉터리에서 파일을 선택하세요."></textarea></div></div>
-    <div id="editorStatus"><span id="editorLanguage">일반 텍스트</span><button id="editorDiagnostic" type="button" hidden aria-live="polite" title="문법 오류 위치로 이동"></button><span id="editorPosition">1행 : 1열</span></div>
+    <div id="editorStatus"><span id="editorLanguage">일반 텍스트</span><button id="editorDiagnostic" type="button" hidden aria-live="polite" title="문법 오류 위치로 이동"></button><button type="button" id="fixImports" hidden title="확인된 import 추가 · AI 호출 없음">import 추가</button><span id="editorPosition">1행 : 1열</span></div>
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
   <aside id="chatpane">
@@ -116,7 +116,7 @@
         <div id="chatInputSettings">
         <label class="chatMode">답변 방식 <select id="chatMode" aria-label="답변 방식"><option value="ai" selected>AI 채팅 (기본)</option><option value="tools">내장 도구 · 코드 검증</option></select></label>
         <div class="chatQuickOptions">
-          <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Phi 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="granite-4.2-8b">IBM Granite 4.2 8B · 로컬</option><option value="phi4-mini">Phi-4-mini</option><option value="qwen2.5-coder-7b">Qwen2.5-Coder 7B · 로컬</option></select></label>
+          <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Phi 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="ministral-3-8b">Ministral 3 8B · 로컬</option><option value="granite-4.2-8b">IBM Granite 4.2 8B · 로컬</option><option value="phi4-mini">Phi-4-mini</option><option value="qwen2.5-coder-7b">Qwen2.5-Coder 7B · 로컬</option></select></label>
           <label class="chatMode">답변 길이 <select id="chatStyle" aria-label="AI 답변 길이"><option value="fast" selected>빠른 답변</option><option value="normal">일반 답변</option><option value="detail">상세 · 전체 분석</option></select></label>
         </div>
         <label class="chatMode">참고 코드 <select id="sourceScope" aria-label="참고 코드 범위"><option value="none">질문만 (기본)</option><option value="selection">선택한 코드 · 부분 병합</option><option value="file" title="검증된 변경 부분만 편집기에 병합합니다. 저장은 Ctrl+S입니다.">현재 파일 전체 · 부분 병합</option></select></label>
