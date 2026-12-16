@@ -18,6 +18,7 @@ from urllib.request import Request
 from app.offline import local_opener, require_local_url
 
 from engine.adaptive import ThreadBudget
+from engine import kv_policy
 from engine.memory_manager import snapshot
 from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
 
@@ -192,6 +193,10 @@ class Phi:
         self.threads = 1
         self.effective_threads = 1
         self.thread_budget = ThreadBudget()
+        self.kv = None
+        self.cache_override = None
+        self.startup = None
+        self.startup_model = ""
         self.ollama = False
         self.lock = threading.Lock()
         self.gate = threading.RLock()
@@ -352,6 +357,10 @@ class Phi:
             return json.loads(response.read(1_000_000))
 
     def start(self):
+        pair = self.cache_override or (self.kv.get(self.current) if self.kv else kv_policy.DEFAULT)
+        self._start_worker(pair)
+
+    def _start_worker(self, pair, fallback=False, legacy=False):
         if os.environ.get("PYNOTE_RUNTIME_FAILED") == "1":
             raise ValueError("실행기 준비 실패. repair_windows.bat로 다시 진단하세요.")
         with self.lock:
@@ -436,8 +445,14 @@ class Phi:
                 "--alias",
                 self.current,
             ]
+            startup = kv_policy.Startup(pair, fallback)
+            self.startup = startup
+            self.startup_model = self.current
+            if not legacy:
+                args.extend(kv_policy.flags(pair))
+                args.extend(["-lv","4"])
             self.child = subprocess.Popen(
-                args,
+                args, stderr=subprocess.PIPE,
                 env={
                     **{key: value for key, value in os.environ.items()
                        if not key.upper().startswith(("LLAMA_ARG_", "LLAMA_OFFLINE", "HF_", "HUGGING_FACE_", "HUGGINGFACE_"))
@@ -455,6 +470,8 @@ class Phi:
                 },
                 creationflags=0 if self.settings["limit"] == 0 and self.current != "gemma4-12b" else getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0),
             )
+            reader = threading.Thread(target=startup.consume, args=(self.child.stderr,), daemon=True)
+            reader.start()
             atexit.unregister(self.close)
             atexit.register(self.close)
             threading.Thread(target=self.watch, args=(self.child,), daemon=True).start()
@@ -467,10 +484,16 @@ class Phi:
                 break
             try:
                 if self.request("/health", timeout=1).get("status") == "ok":
+                    startup.ready = True
                     return
             except OSError:
                 pass
-        self.close()
+        self.close(switching=True)
+        reader.join(timeout=1)
+        if (not fallback and startup.unsupported and not startup.memory_error
+                and not self.pressure_stop and not self.cancel.is_set()):
+            self.chat_phase = "캐시 옵션 호환성 문제 · 기본 FP16으로 한 번 재시도"
+            return self._start_worker(("off","f16"), fallback=True, legacy=startup.legacy)
         if self.pressure_stop:
             raise ValueError(f"모델 로딩 중단 · {self.current} · {self.stop_reason or '자원 보호'}")
         raise ValueError(
@@ -638,6 +661,7 @@ class Phi:
                         now = time.monotonic()
                         if generation_started is None:
                             generation_started = now
+                            self.chat_metrics["first_seconds"] = round(now-self.chat_metrics.get("generation_id",now),3)
                         self.chat_phase = "수정안 생성 중" if structured else "답변 생성 중"
                         # Publish snapshots in batches, not once for every model token.
                         # The first delta is retained immediately for retry protection.
@@ -665,6 +689,8 @@ class Phi:
         self.start()
         if live:
             self.chat_metrics = {"load_seconds": round(time.monotonic() - started, 2), "structured": structured, "generation_id": started}
+            if self.startup:
+                self.chat_metrics["cache_status"] = self.startup.describe()
         reason = pressure_reason(snapshot(), self.settings)
         if reason:
             self.close()
@@ -711,7 +737,8 @@ class Phi:
             response = self.request("/v1/chat/completions", payload, 900)
         timing = response.get("timings") or {}
         if live:
-            self.thread_budget.observe(self.current,self.context,self.effective_threads,timing)
+            if self.cache_override is None:
+                self.thread_budget.observe(self.current,self.context,self.effective_threads,timing)
             self.chat_metrics = {**self.chat_metrics,"effective_threads":self.effective_threads}
         self.speed = timing.get("predicted_per_second")
         if (

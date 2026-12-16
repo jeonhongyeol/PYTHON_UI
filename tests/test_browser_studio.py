@@ -453,6 +453,16 @@ class BrowserTests(unittest.TestCase):
         Select(el("chatMode")).select_by_value("tools")
         el("perfOpen").click()
         wait.until(lambda _: el("perfDialog").is_displayed())
+        panel = browser.find_element("css selector", "#kvPanel summary")
+        panel.click()
+        wait.until(lambda _: "GGUF" in el("kvStatus").text and el("kvSave").is_enabled())
+        self.assertEqual(el("kvType").get_property("value"), "q8_0")
+        Select(el("kvFlash")).select_by_value("off")
+        self.assertFalse(el("kvType").is_enabled())
+        self.assertEqual(el("kvType").get_property("value"), "f16")
+        el("kvSave").click()
+        wait.until(lambda _: "저장 완료" in el("kvStatus").text)
+        panel.click()
         # Global light form styles must not make dark-dialog text unreadable.
         for selector in ("#perfFields select", "#perfFields select option"):
             colors = browser.execute_script("""

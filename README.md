@@ -1,5 +1,7 @@
 # PyNote — 로컬 Windows 코드 도우미
 
+메모리 절감 기본값은 Flash Attention 사용과 Q8_0입니다. [모델별 비교 및 Ollama 설정 안내](KV_MEMORY.md)를 참고하세요.
+
 [업무 개발자 검수 결과와 적용 순서](RELEASE_REVIEW.md) · 대형 파일 전체 편집, 외부 변경 감지, 인코딩과 학습 동기화
 
 [실무용 수정 보호와 속도 설정](LOCAL_PRIORITY.md) · day()와 CSV 옵션, 기존 코드 형식, 월별 GET·POST 템플릿, CPU·메모리 자동 조절

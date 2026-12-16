@@ -1,5 +1,11 @@
 # 검증 결과
 
+## Flash Attention 및 KV 캐시
+
+Python 3.13.5 전체 326건 중 325건 통과, 3.14 전용 1건 제외. Chrome 설정 저장 포함. 속도 경고 보완 후 캐시와 Windows Python 관련 8건을 재실행해 3.13.5에서 7건 통과 및 1건 제외, 3.14.3에서 8건 통과.
+
+Linux CPU llama.cpp b13358, SmolLM2 135M Q4_K_M, 4096 토큰, 1스레드에서 FA 사용 FP16과 Q8_0의 KV 할당량은 각각 90.00 및 47.81 MiB, 생성 속도는 71.18 및 50.36 tok/s였습니다. 세 조건 모두 예제 AST 불일치로 품질 추천은 보류했습니다. stories15M에서는 Q8_0 호환성 실패 후 FP16 복구와 종료를 확인했습니다. Ollama 환경 판독은 모의 테스트입니다. Windows i7 및 Phi 실측값은 없습니다.
+
 ## 업무 개발자 관점 회귀 검수
 
 - Python 3.13.5 Linux에서 TEST_HTTP_FIXTURE=1 TEST_CHROME=1 전체 321건 중 320건 통과, 3.14 문법 전용 1건 건너뜀. 소요 시간 63.564초.

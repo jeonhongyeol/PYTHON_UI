@@ -10,6 +10,7 @@ from pathlib import Path
 from app.local_model import LocalModel
 
 from engine.edits import edit, structure
+from engine import kv_policy
 from engine.knowledge import Knowledge
 from engine.memory_manager import snapshot
 from engine.model_manager import Hub
@@ -36,6 +37,8 @@ class Studio:
         self.catalogue = catalogue
         self.phi = Phi(model_dir or "Model")
         self.settings_path = Path(state) / "performance.json"
+        self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+        self.kv = self.phi.kv = kv_policy.Profiles(self.settings_path.with_name("cache_profiles.sqlite3"))
         self.settings_warning = ""
         if self.settings_path.exists():
             try:
@@ -109,9 +112,8 @@ class Studio:
             raise ValueError("AI 요청 ID를 확인하세요.")
         # This path only uses the owned local model or loopback Ollama.
         # Persistence checks belong to Journal, not the inference gate.
-        from engine.phi import low_memory_mode
         # Low-memory users prioritize releasing RAM over warm-start latency.
-        with self.phi.workflow(keep_warm=not low_memory_mode(self.phi.settings), chat_id=request_id):
+        with self.phi.workflow(keep_warm=False, chat_id=request_id):
             team = Team(self.phi, question, past)
             team.style_path = source_label
             if model and not team.manual and model not in team.models:
@@ -487,6 +489,37 @@ class Studio:
                 "metrics": dict(self.phi.chat_metrics)}
 
     def dispatch(self, action, body):
+        if action == "engine-kv-stop":
+            if self.phi.chat_id=="kv-test" and self.phi.cache_override is not None:
+                self.phi.close()
+            return {"stopped":self.phi.cancel.is_set()}
+        if action in ("engine-kv", "engine-kv-test"):
+            phi = self.phi
+            ids = ["phi4-mini"] if phi.ollama else list(phi.profiles) + list(kv_policy.GEMMA)
+            model = body.get("model","phi4-mini")
+            if model not in ids:
+                raise ValueError("등록된 모델 종류를 선택하세요.")
+            if action == "engine-kv-test":
+                rows = kv_policy.compare(self,model)
+                return {"results":rows,"advice":kv_policy.advice(rows)}
+            if "flash" in body:
+                pair = kv_policy.validate(body.get("flash"),body.get("cache"))
+                if not phi.gate.acquire(False):
+                    raise ValueError("작업 완료 후 다시 저장하세요.")
+                try:
+                    if phi.active or phi.workflow_active:
+                        raise ValueError("작업 완료 후 다시 저장하세요.")
+                    self.kv.save(model,pair)
+                    if phi.current == model:
+                        phi.close(switching=True)
+                finally:
+                    phi.gate.release()
+            pair = self.kv.get(model)
+            last = phi.startup.describe() if phi.startup and phi.startup_model == model else "실행 전 · 미확인"
+            rows=self.kv.results(model)
+            return {"models":ids,"flash":pair[0],"cache":pair[1],"results":rows,"advice":kv_policy.advice(rows),
+                    "status":kv_policy.ollama_status() if phi.ollama else last,
+                    "ollama":phi.ollama,"env":kv_policy.ollama_env(pair)}
         if action == "engine-performance":
             if "values" in body:
                 self.phi.configure(body["values"], self.settings_path)

@@ -1368,6 +1368,7 @@ function drawThread(forceBottom=false){
     if(msg.ai){
       box.append(node("small","로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
       const m=msg.metrics||{}, stats=[];
+      if(m.cache_status)stats.push(m.cache_status);
       if(Number.isFinite(m.total_seconds))stats.push("서버 전체 "+m.total_seconds.toFixed(2)+"초");
       if(Number.isFinite(m.effective_threads))stats.push("스레드 "+m.effective_threads+"개");
       if(Number.isFinite(m.input_tokens))stats.push("입력 "+m.input_tokens+"토큰");
@@ -2611,6 +2612,72 @@ newAgentChat();
 lineNumbers(editorText());
 refresh().then(()=>loadTree(true)).catch(()=>{$("state").textContent="연결 실패";notice("Python 서버 상태를 확인하세요.");});
 
+let kvSerial=0, kvRunning=false, kvEnvironment=null;
+function displayKv(data){
+  const report=$("kvReport");
+  report.replaceChildren();
+  for(const r of data.results||[]){
+    const line=node("div","");
+    const seconds=v=>Number.isFinite(v)?v.toFixed(2)+"초":"미측정";
+    const speed=Number.isFinite(r.speed)?r.speed.toFixed(2)+" tok/s":"속도 미측정";
+    const peak=r.peak?Math.round(r.peak/1048576)+" MiB":"미측정";
+    line.append(node("strong",r.flash+" / "+r.cache+" · "+(r.correct?"예제 일치":"예제 불일치")));
+    line.append(node("p","최대 앱 RSS "+peak+" · 전체 "+seconds(r.seconds)+" · 로딩 "+seconds(r.load)+" · 첫 출력 "+seconds(r.first)+" · "+speed+" · 스레드 "+r.threads+" · 컨텍스트 "+r.context));
+    line.append(node("small",r.status));
+    report.append(line);
+  }
+  if(data.advice)report.prepend(node("p",data.advice));
+}
+function kvBusy(value){
+  for(const id of ["kvSave","kvModel","kvRun","kvFlash","kvType","kvCmd"])$(id).disabled=value;
+  if(!value)$("kvType").disabled=$("kvFlash").value==="off";
+}
+async function readKv(save=false){
+  const serial=++kvSerial, model=$("kvModel").value;
+  kvBusy(true);
+  $("kvStatus").textContent="확인 중…";
+  try{
+    const data=await api("engine-kv",{model,...(save?{flash:$("kvFlash").value,cache:$("kvType").value}:{})});
+    if(serial!==kvSerial)return;
+    $("kvModel").replaceChildren(...data.models.map(id=>new Option(id,id)));
+    $("kvModel").value=model;
+    $("kvFlash").value=data.flash;
+    $("kvType").value=data.cache;
+    $("kvStatus").textContent=(save?"저장 완료 · ":"")+(data.ollama?"Ollama · ":"GGUF 최근 시작 · ")+data.status;
+    kvEnvironment=data.env;
+    $("kvCmd").hidden=!data.ollama;
+    $("kvRun").hidden=data.ollama;
+    $("kvHelp").textContent=data.ollama?"서버 전체 설정입니다. 저장 후 시작 파일을 받아 기존 Ollama를 종료하고 파일을 실행하세요. Windows 전역 설정은 유지됩니다.":"이 모델 설정 저장을 누르면 다음 실행부터 반영됩니다. ?는 미확인입니다. 비교 시 설치한 모델을 세 번 순차 로드합니다. 설정은 자동으로 바뀌지 않습니다.";
+    displayKv(data);
+    kvBusy(false);
+  }catch(e){$("kvStatus").textContent=e.message;}
+}
+$("kvPanel").ontoggle=()=>{if($("kvPanel").open&&!kvRunning)readKv();};
+$("kvModel").onchange=()=>readKv();
+$("kvFlash").onchange=$("kvType").onchange=()=>{
+  if($("kvFlash").value==="off")$("kvType").value="f16";
+  $("kvType").disabled=$("kvFlash").value==="off";
+  $("kvCmd").disabled=true;
+  $("kvStatus").textContent="변경 중 · 이 모델 설정 저장을 누르세요.";
+};
+$("kvSave").onclick=()=>readKv(true);
+$("kvCmd").onclick=()=>{
+  const lines=["@echo off","setlocal",...Object.entries(kvEnvironment).map(([key,value])=>'set "'+key+'='+value+'"'),"ollama serve","if errorlevel 1 pause","endlocal",""];
+  downloadFile("pynote_ollama.cmd",lines.join("\r\n"),"text/plain");
+};
+$("kvRun").onclick=async()=>{
+  if(kvRunning)return;
+  kvRunning=true;kvBusy(true);$("kvStop").hidden=false;
+  $("kvStatus").textContent="FP16 두 조건과 Q8_0을 순차 검사 중…";
+  try{
+    const data=await api("engine-kv-test",{model:$("kvModel").value});
+    displayKv(data);
+    $("kvStatus").textContent="비교 완료 · 생성 코드는 실행하지 않았습니다.";
+  }catch(e){$("kvStatus").textContent=e.message;}
+  finally{kvRunning=false;kvBusy(false);$("kvStop").hidden=true;}
+};
+$("kvStop").onclick=()=>api("engine-kv-stop").catch(e=>notice(e.message));
+
 const perfLabels={
   threads:["추론 스레드 상한","개"],start:["CPU 시작 보류 기준","%"],
   stop:["CPU 중지 기준","%"],seconds:["고부하 지속 시간","초"],
@@ -2654,6 +2721,7 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
     for(const [key,value] of Object.entries(data.defaults))$("perfForm").elements.namedItem(key).value=value;
     $("perfError").textContent="저장하면 기본값으로 돌아갑니다.";
   };
+  if($("kvPanel").open&&!kvRunning)readKv();
   $("perfDialog").showModal();
 };
 $("perfCancel").onclick=()=>$("perfDialog").close();

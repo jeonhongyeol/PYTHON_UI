@@ -1,5 +1,7 @@
 # 업무 모듈 현황
 
+[kv_policy](KV_MEMORY.md)는 캐시 옵션, 로그 판독, 모델별 SQLite 저장과 비교를 담당합니다. Phi가 실행기 수명을 관리합니다.
+
 기존 학습 데이터의 변경 파일 재분석, 전체 편집 및 버전 검사, HTTP 전달값 비교와 캐시 용량 제한을 추가했습니다. [검수 기록](RELEASE_REVIEW.md)
 
 engine/edit_policy.py에서 Python 형식과 운영 규칙을 확인하고 engine/adaptive.py에서 세션 측정치로 추론 스레드 수를 조절합니다. 월별 GET·POST 예시는 engine/instant.py에서 생성합니다.

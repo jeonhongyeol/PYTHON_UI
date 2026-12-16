@@ -543,3 +543,10 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 #recipesBox small {display:block;overflow-wrap:anywhere;color:var(--muted);margin:8px 0}
 #recipeList pre {padding:12px;background:#172330;color:#e0f4ff;border-radius:6px;overflow:auto;white-space:pre;font:13px/1.6 Consolas,monospace}
 #recipeList button {padding:4px 8px;background:#e3f3ec;color:var(--green)}
+#kvPanel{margin:12px 0;border:1px solid #505660;border-radius:8px;padding:12px}
+#kvPanel summary{cursor:pointer;font-weight:600;line-height:1.6}
+.kvInputs label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px}
+.kvInputs select{max-width:60%;font:inherit;background:#30343b;color:#f1f3f5;border:1px solid #737b87;border-radius:6px;padding:6px}
+#kvReport div{border-top:1px solid #505660;padding:10px 0}
+#kvReport small{color:#c4d4df}
+#kvPanel .row{flex-wrap:wrap}
