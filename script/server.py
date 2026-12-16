@@ -68,7 +68,7 @@ class Workspace:
         self.state_dir = Path(state)
         self.journal = Journal(self.state_dir, key)
         from engine.indexed_source import SourceIndex
-        self.source_index = SourceIndex()
+        self.source_index = SourceIndex(self.state_dir / f"source-index-v1-{key}.db")
         self.catalogue = Catalogue(self.state_dir / f"project-{key}.db")
         if self.catalogue.root() not in (None, self.root):
             raise ValueError("프로젝트와 색인 경로가 다릅니다.")
@@ -112,6 +112,51 @@ class Workspace:
         from app.project import editor_preview
         return {"path": str(name or ""), **editor_preview(self.root.resolve(), name)}
 
+    @staticmethod
+    def normalized_source(data):
+        return data["code"].replace("\r\n", "\n").replace("\r", "\n")
+
+    def indexed_dependency(self, path):
+        try:
+            data = self.view(path)
+            if data.get("editable") and not data.get("clipped") and not data.get("note") and path.lower().endswith(".py"):
+                return self.normalized_source(data)
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def sync_source_index(self, path=None):
+        if path is not None:
+            if not isinstance(path, str) or not path.lower().endswith(".py"):
+                raise ValueError("Python 파일만 색인할 수 있습니다.")
+            data = self.view(path)
+            if not data.get("editable") or data.get("clipped"):
+                raise ValueError("파일 전체를 색인할 수 없습니다.")
+            entry, reused = self.source_index.sync(path, self.normalized_source(data), persist=True)
+            return {"path": path, "code": data["code"], "revision": data["revision"],
+                    "reused": reused, "parsed": entry["parsed"],
+                    "persistent": not self.source_index.storage_error}
+        # Explicit project scan only. Repeated questions never walk the entire tree.
+        from app.project import list_tree
+        entries, truncated = list_tree(self.root, limit=4000)
+        paths = {item["path"] for item in entries if item["kind"] == "file"}
+        updated = reused_count = skipped = invalid = failures = 0
+        for name in sorted(paths):
+            source = self.indexed_dependency(name)
+            if source is None:
+                skipped += 1
+                continue
+            entry, reused = self.source_index.sync(name, source, persist=True)
+            reused_count += int(reused)
+            updated += int(not reused)
+            invalid += int(not entry["parsed"])
+            failures += int(self.source_index.storage_error)
+        if not truncated:
+            self.source_index.forget_missing(paths)
+        return {"updated": updated, "reused": reused_count, "skipped": skipped,
+                "syntax_errors": invalid, "storage_errors": failures,
+                "truncated": truncated, "persistent": not failures and not self.source_index.storage_error}
+
     def files(self):
         from app.project import list_python
         return {"paths": list_python(self.root)}
@@ -125,7 +170,11 @@ class Workspace:
         with self.lock:
             written = write_file(self.root.resolve(), str(name or ""), code, expected=revision)
             saved = editor_preview(self.root.resolve(), name)
-        return {"path": name, "bytes": written, "revision": saved["revision"]}
+            indexed = str(name).lower().endswith(".py") and saved.get("editable") and not saved.get("clipped")
+            if indexed:
+                self.source_index.sync(str(name), self.normalized_source(saved), persist=True)
+        return {"path": name, "bytes": written, "revision": saved["revision"],
+                "index_synced": bool(indexed and not self.source_index.storage_error)}
 
     def diff(self, name, code):
         from app.project import editor_preview
@@ -223,6 +272,12 @@ class Workspace:
             return self.diagnose()
         if action == "browse":
             return self.browse(str(body.get("path") or ""), body.get("offset", 0))
+        if action == "source-index-sync":
+            if self.busy:
+                raise ValueError("기존 프로젝트 학습이 끝난 후 동기화하세요.")
+            if body.get("project") is True:
+                return self.sync_source_index()
+            return self.sync_source_index(body.get("path", ""))
         if action == "syntax-check":
             from app.syntax_diagnostics import diagnostics
             code = body.get("code")
@@ -258,6 +313,7 @@ class Workspace:
                 if self.busy:
                     raise ValueError("학습이 끝난 후 삭제하세요.")
                 self.catalogue.forget()
+                self.source_index.clear()
                 self.stats = self.catalogue.stats()
                 self.assistant = LocalAssistant(self.catalogue)
                 self.error = ""
@@ -305,16 +361,29 @@ class Workspace:
                 current = self.view(focus)
                 if current.get("clipped") or not current.get("editable"):
                     raise ValueError("전체 파일을 편집할 수 없습니다.")
+                saved_source = self.normalized_source(current)
+                # Update disk metadata even if a draft exists or a stale editor must reload.
+                self.source_index.sync(focus, saved_source, persist=True)
                 revision = body.get("source_revision")
                 if revision is not None:
                     if not isinstance(revision, str) or revision != current.get("revision"):
                         raise ValueError("디스크 원본이 변경되었습니다. 파일을 다시 열고 질문하세요.")
                     if not code:
-                        code = current["code"].replace("\r\n", "\n").replace("\r", "\n")
+                        code = saved_source
                 if not code.strip():
                     raise ValueError("검색할 Python 원문이 없습니다.")
                 indexed_bounds, indexed_refs, indexed_status = self.source_index.retrieve(
-                    focus, code, question, body.get("cursor_line"), self.studio.phi.context)
+                    focus, code, question, body.get("cursor_line"), self.studio.phi.context,
+                    persist=code == saved_source, load=self.indexed_dependency)
+                if code != saved_source:
+                    indexed_status += " · 미저장 편집본 (메모리 색인)"
+                if body.get("chat_style", "fast") == "fast":
+                    if not re.search(r"아까|이전|앞서|방금|위\s*답변|이어서|그대로|다시|추가로|그\s*부분|그렇게|그걸", question):
+                        recent = []
+                    else:
+                        recent = recent[-2:]
+                        while recent and cost(recent) > 1200:
+                            recent.pop(0)
                 full_source = code
                 lo, hi = indexed_bounds
                 code = full_source[lo:hi]
@@ -355,7 +424,7 @@ class Workspace:
             editor_base = body.get("editor_base", "")
             if not isinstance(editor_base, str) or "\x00" in editor_base or len(editor_base.encode()) > LIMIT:
                 raise ValueError("병합 원본은 2 MB 이하의 텍스트여야 합니다.")
-            if not all(safe(value) for value in (question, source, other, sample, editor_base, *(item["content"] for item in recent))):
+            if not all(safe(value) for value in (question, source, other, sample, editor_base, *(item["content"] for item in recent), *(item["code"] for item in indexed_refs))):
                 body["_skip_journal"] = True
             style = body.get("chat_style", "fast")
             model = body.get("chat_model", "")
