@@ -28,6 +28,19 @@ DEFAULTS = [
 ]
 
 
+QWEN35_ID = "qwen3.5-9b"
+QWEN35_REVISION = "3885219b6810b007914f3a7950a8d1b469d598a5"
+QWEN35 = {
+    "id": QWEN35_ID, "level": 3, "name": "Qwen3.5 9B",
+    "quant": "Q4_K_M", "repo": "unsloth/Qwen3.5-9B-GGUF",
+    "filename": "Qwen3.5-9B-Q4_K_M.gguf",
+    "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+    "bytes": 5680522464, "license": "Apache-2.0",
+    "license_note": "Unsloth GGUF · 로컬 CPU 전용",
+    "official": False, "architecture": "qwen35",
+    "llama": "Windows CPU llama.cpp · KV 양자화 기본 해제",
+}
+
 QWEN_ID = "qwen2.5-coder-7b"
 QWEN_REVISION = "3b5304b3e9b8db006098e4c7e52a739eb0e58ac9"
 QWEN = {
@@ -72,7 +85,7 @@ MINISTRAL = {
 
 def optional():
     rows = []
-    for profile, revision in ((QWEN, QWEN_REVISION), (GRANITE_8B, GRANITE_8B_REVISION), (MINISTRAL, MINISTRAL_REVISION)):
+    for profile, revision in ((QWEN35, QWEN35_REVISION), (QWEN, QWEN_REVISION), (GRANITE_8B, GRANITE_8B_REVISION), (MINISTRAL, MINISTRAL_REVISION)):
         row = catalog_entry(profile)
         rows.append({**row, "url": row["url"].replace("/resolve/main/", f"/resolve/{revision}/")})
     return rows
@@ -94,7 +107,7 @@ def defaults():
 def extra(profile_id, name, repo, filename, sha256, size, architecture, level):
     if not re.fullmatch(r"[a-z0-9.-]{3,40}", profile_id):
         raise ValueError("추가 모델 아이디를 확인하세요.")
-    if profile_id in {row["id"] for row in DEFAULTS + [QWEN, GRANITE_8B, MINISTRAL]}:
+    if profile_id in {row["id"] for row in DEFAULTS + [QWEN35, QWEN, GRANITE_8B, MINISTRAL]}:
         raise ValueError("기본 모델 아이디는 바꿀 수 없습니다.")
     if not isinstance(level, int) or not 1 <= level <= 3:
         raise ValueError("추가 모델 단계는 1~3입니다.")

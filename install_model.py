@@ -18,7 +18,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "script"))
-from engine.model_profiles import defaults
+from engine.model_profiles import defaults, optional, QWEN35_ID, QWEN35_REVISION
 
 RUNTIME = "https://github.com/ggml-org/llama.cpp/releases/download/b13358/llama-b13358-bin-win-cpu-x64.zip"
 RUNTIME_SHA = "ac4bc027dd63c53e43baf0f9eedaeeedafc0e4abe71e482c0443bbc22fc500c6"
@@ -254,7 +254,7 @@ def runtime(verified, force=False, offline=False):
             raise
 
 
-def prepare(single=False, force=False, offline=False):
+def prepare(single=False, force=False, offline=False, *, qwen35=False):
     CACHE.mkdir(exist_ok=True)
     Path("Model").mkdir(exist_ok=True)
     manifest = CACHE / "verified.json"
@@ -271,8 +271,12 @@ def prepare(single=False, force=False, offline=False):
         except (OSError, ValueError, zipfile.BadZipFile, IncompleteRead) as exc:
             errors.append(f"llama.cpp: {exc}")
     rows = {r["id"]: r for r in defaults()}
-    for key, revision in REVISIONS.items():
-        if single and key != "phi4-mini":
+    revisions = REVISIONS
+    if qwen35:
+        rows = {r["id"]: r for r in optional()}
+        revisions = {QWEN35_ID: QWEN35_REVISION}
+    for key, revision in revisions.items():
+        if single and not qwen35 and key != "phi4-mini":
             continue
         row = rows[key]
         print(row["name"], row["license"], row["license_note"], flush=True)

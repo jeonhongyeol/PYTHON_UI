@@ -7,6 +7,13 @@ import sqlite3
 import time
 from contextlib import closing, nullcontext
 
+from engine.model_profiles import QWEN35_ID
+
+
+def default_pair(model):
+    return ("on", "f16") if model == QWEN35_ID else DEFAULT
+
+
 DEFAULT = ("on", "q8_0")
 MODES = ("auto", "on", "off")
 TYPES = ("f16", "q8_0", "q4_0")
@@ -138,7 +145,7 @@ class Profiles:
             row = db.execute(
                 "SELECT flash,cache FROM kv_preferences WHERE model=?", (model,)
             ).fetchone()
-        return validate(*row) if row else DEFAULT
+        return validate(*row) if row else default_pair(model)
 
     def save(self, model, pair):
         with closing(sqlite3.connect(self.path)) as db, db:

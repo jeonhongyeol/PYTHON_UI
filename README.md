@@ -1,6 +1,14 @@
 # PyNote — 로컬 Windows 코드 도우미
 
-메모리 절감 기본값은 Flash Attention 사용과 Q8_0입니다. [모델별 비교 및 Ollama 설정 안내](KV_MEMORY.md)를 참고하세요.
+## Qwen3.5 9B 기본 모델로 시작하기
+
+PyNote를 종료하고 설치 폴더의 Anaconda Prompt에서 최초 한 번 `python autostart.py qwen35`를 실행합니다. 인터넷 연결이 필요합니다. Windows CPU 실행기와 Unsloth Q4_K_M 텍스트 모델(5.68 GB)만 준비합니다. 모델 파일을 미리 받은 경우 `Model\Qwen3.5-9B-Q4_K_M.gguf`에 두면 파일 크기와 SHA-256을 검사합니다. 설치가 성공하면 다음 실행부터 `python autostart.py`로 오프라인 시작합니다.
+
+- GGUF 모드의 자동 채팅과 파일 수정은 설치된 Qwen3.5 9B를 우선합니다. 다른 모델을 쓰려면 채팅 모델 목록에서 직접 선택합니다. 역할 분담 모드는 설치된 해석·설계 모델을 유지합니다.
+- Flash Attention 사용, KV 양자화 해제(FP16), Thinking 끔, 컨텍스트 4,096, CPU 최대 3스레드, 배치 128/64입니다. 앱 메모리 중지 기준 8 GiB와 최소 여유 2.5 GiB를 적용합니다. 메모리 할당을 강제로 제한하는 값은 아니므로 사용량이 일시적으로 초과할 수 있습니다.
+- Qwen3.5 9B가 설치된 GGUF 환경의 성능 설정은 `performance-qwen35.json`에 저장합니다. 이 환경에서 다른 모델을 선택해도 공통 성능 설정은 유지됩니다. 기존 `performance.json`은 보존합니다. KV 설정은 모델별로 저장합니다. Ollama 모드는 기존 Phi 설정을 사용합니다.
+
+다른 모델의 KV 기본값은 Q8_0입니다. [모델별 비교 및 Ollama 설정 안내](KV_MEMORY.md)를 참고하세요.
 
 [업무 개발자 검수 결과와 적용 순서](RELEASE_REVIEW.md) · 대형 파일 전체 편집, 외부 변경 감지, 인코딩과 학습 동기화
 

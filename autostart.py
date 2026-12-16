@@ -176,6 +176,12 @@ def assets(mode):
     if mode in ("single", "ollama", "full"):
         config.write_text(mode, encoding="ascii")
     profile = config.read_text(encoding="ascii").strip() if config.exists() else "full"
+    if mode == "qwen35" or profile == "qwen35":
+        errors = install_model.prepare(qwen35=True, force=mode == "repair", offline=mode == "offline")
+        if not errors:
+            config.write_text("qwen35", encoding="ascii")
+            os.environ.pop("PYNOTE_LOCAL_URL", None)
+        return errors
     if profile == "ollama":
         os.environ["PYNOTE_LOCAL_URL"] = "http://127.0.0.1:11434/api/chat"
         if mode != "offline":
@@ -305,8 +311,8 @@ def main(mode):
     CACHE.mkdir(exist_ok=True)
     if mode == "check":
         return 0 if smoke(DEPS) else 1
-    if mode not in ("", "single", "full", "ollama", "repair", "offline"):
-        raise ValueError("지원 모드: full, single, ollama, offline, repair")
+    if mode not in ("", "single", "full", "ollama", "repair", "offline", "qwen35"):
+        raise ValueError("지원 모드: full, single, ollama, offline, repair, qwen35")
     with exclusive():
         log("PyNote 시작 검사 · " + (mode or "자동"))
         if os.name == "nt" and mode != "offline":

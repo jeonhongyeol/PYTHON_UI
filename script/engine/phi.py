@@ -20,19 +20,19 @@ from app.offline import local_opener, require_local_url
 from engine.adaptive import ThreadBudget
 from engine import kv_policy
 from engine.memory_manager import snapshot
-from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
+from engine.model_profiles import defaults, optional, QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID
 
 GIB = 1024**3
 EMERGENCY_BYTES = GIB // 2
 GEMMA12_SETTINGS = {"threads": 1, "start": 65, "stop": 90, "seconds": 3,
                     "reserve": 0.5, "limit": 0, "context": 2048}
 OPTIONS = {
-    "threads": [1, 2, 4, 6],
+    "threads": [1, 2, 3, 4, 6],
     "start": [65, 50, 55, 60, 70, 75, 0],
     "stop": [90, 80, 85, 95, 0],
     "seconds": [3, 2, 5, 8],
     "reserve": [2.5, 3, 3.5, 4, 0.25],
-    "limit": [4.5, 3.5, 4, 5, 5.5, 6, 0],
+    "limit": [4.5, 3.5, 4, 5, 5.5, 6, 8, 0],
     "context": [4096, 8192, 2048, 3072],
 }
 DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
@@ -357,7 +357,7 @@ class Phi:
             return json.loads(response.read(1_000_000))
 
     def start(self):
-        pair = self.cache_override or (self.kv.get(self.current) if self.kv else kv_policy.DEFAULT)
+        pair = self.cache_override or (self.kv.get(self.current) if self.kv else kv_policy.default_pair(self.current))
         self._start_worker(pair)
 
     def _start_worker(self, pair, fallback=False, legacy=False):
@@ -370,7 +370,7 @@ class Phi:
                 return
             root = Path(__file__).resolve().parents[2]
             bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
-            binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
+            binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
             row = getattr(self.override, "row", None) or self.profiles[self.current]
             model = (
                 Path(row["path"]) if "path" in row else self.folder / row["filename"]
@@ -385,7 +385,7 @@ class Phi:
                 )
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)
-            if self.current in (QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
+            if self.current in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID):
                 if model.is_symlink():
                     raise ValueError("선택 모델은 일반 로컬 GGUF 파일이어야 합니다.")
                 stat = model.stat()
@@ -426,9 +426,9 @@ class Phi:
                 "--threads-batch",
                 str(self.effective_threads),
                 "--batch-size",
-                "64" if self.current == "gemma4-12b" else "128" if low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
+                "64" if self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
                 "--ubatch-size",
-                "32" if self.current == "gemma4-12b" else "64" if low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
+                "32" if self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
                 "--poll",
                 "0",
                 "--poll-batch",

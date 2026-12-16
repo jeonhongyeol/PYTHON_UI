@@ -15,6 +15,7 @@ from engine.knowledge import Knowledge
 from engine.memory_manager import snapshot
 from engine.model_manager import Hub
 from engine.patch import Versions, describe, propose
+from engine.model_profiles import QWEN35_ID
 from engine.phi import DEFAULTS, OPTIONS, Phi
 from engine.pipeline import product_rows
 from engine.planner import plan_request, read_sample, render
@@ -33,10 +34,15 @@ def related_status(items, included):
 
 
 class Studio:
-    def __init__(self, state, model_dir=None, web_dir=None, key="", catalogue=None):
+    def __init__(self, state, model_dir=None, web_dir=None, key="", catalogue=None, *, ollama=False):
         self.catalogue = catalogue
         self.phi = Phi(model_dir or "Model")
-        self.settings_path = Path(state) / "performance.json"
+        self.phi.ollama = ollama
+        qwen35 = QWEN35_ID in self.phi.available()
+        self.performance_defaults = {**DEFAULTS, "threads": 3, "limit": 8} if qwen35 else DEFAULTS
+        self.settings_path = Path(state) / ("performance-qwen35.json" if qwen35 else "performance.json")
+        if qwen35:
+            self.phi.configure(self.performance_defaults)
         self.settings_path.parent.mkdir(parents=True, exist_ok=True)
         self.kv = self.phi.kv = kv_policy.Profiles(self.settings_path.with_name("cache_profiles.sqlite3"))
         self.settings_warning = ""
@@ -106,7 +112,7 @@ class Studio:
             raise ValueError("질문을 입력하세요.")
         if not self.phi.available():
             raise ValueError("로컬 AI 모델을 찾지 못했습니다. Model 폴더와 llama.cpp 설치 상태를 점검하세요.")
-        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
+        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN35_ID, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
@@ -118,7 +124,7 @@ class Studio:
             team.style_path = source_label
             if model and not team.manual and model not in team.models:
                 raise ValueError(f"선택한 {model} 모델이 설치되어 있지 않습니다.")
-            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
+            primary = team.manual or model or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             team.preferred = primary
@@ -315,7 +321,7 @@ class Studio:
 
         if not source.strip():
             raise ValueError("수정할 파일의 원문이 없습니다.")
-        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
+        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN35_ID, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
@@ -326,9 +332,10 @@ class Studio:
             team.style_path = path
             if model and not team.manual and model not in team.models:
                 raise ValueError("선택한 모델이 설치되어 있지 않습니다.")
-            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
+            primary = team.manual or model or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
+            team.preferred = primary
             budget = self.phi.context * 2
             target = source if selection is None else source[selection[0]:selection[1]]
             payload = {"request": question, "file": path, "source_parts": [target],
@@ -496,7 +503,7 @@ class Studio:
         if action in ("engine-kv", "engine-kv-test"):
             phi = self.phi
             ids = ["phi4-mini"] if phi.ollama else list(phi.profiles) + list(kv_policy.GEMMA)
-            model = body.get("model","phi4-mini")
+            model = body.get("model", QWEN35_ID if QWEN35_ID in phi.available() else "phi4-mini")
             if model not in ids:
                 raise ValueError("등록된 모델 종류를 선택하세요.")
             if action == "engine-kv-test":
@@ -524,7 +531,8 @@ class Studio:
             if "values" in body:
                 self.phi.configure(body["values"], self.settings_path)
                 self.settings_warning = ""
-            return {"values": self.phi.settings, "options": OPTIONS, "defaults": DEFAULTS,
+            return {"values": self.phi.settings, "options": OPTIONS, "defaults": self.performance_defaults,
+                    "kv_model": QWEN35_ID if QWEN35_ID in self.phi.available() else "phi4-mini",
                     "ram": snapshot(), "peak": self.phi.peak, "warning": self.settings_warning}
         if action == "engine-status":
             return self.status()
@@ -589,7 +597,7 @@ class Studio:
                 self.phi.close()
                 self.phi.context = context
             models = self.phi.available()
-            model = "phi4-mini" if "phi4-mini" in models or not models else models[0]
+            model = next((m for m in (QWEN35_ID, "phi4-mini") if m in models), models[0] if models else "phi4-mini")
             return {"status": self.phi.run("", "", model=model)}
         if action == "engine-edit":
             question = body["question"]

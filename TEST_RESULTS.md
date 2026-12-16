@@ -1,5 +1,9 @@
 # 검증 결과
 
+## Qwen3.5 9B 기본 설정
+
+Python 3.13.5 전체 329건 중 328건 통과, 버전 조건 1건 제외. 3.14.3에서 Qwen 및 Windows Python 테스트 6건 통과. Chrome 역할 분담 회귀 수정 후 재검증했습니다. 설치와 응답은 모의 테스트이며 Linux CPU llama.cpp b13358과 소형 SmolLM2 시험 모델로 FA on, K/V f16, 4096 컨텍스트 및 실행기 종료를 확인했습니다. 실제 Qwen 가중치와 Windows i7 실측은 포함하지 않습니다.
+
 ## Flash Attention 및 KV 캐시
 
 Python 3.13.5 전체 326건 중 325건 통과, 3.14 전용 1건 제외. Chrome 설정 저장 포함. 속도 경고 보완 후 캐시와 Windows Python 관련 8건을 재실행해 3.13.5에서 7건 통과 및 1건 제외, 3.14.3에서 8건 통과.

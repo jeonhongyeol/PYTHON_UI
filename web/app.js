@@ -2721,7 +2721,10 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
     for(const [key,value] of Object.entries(data.defaults))$("perfForm").elements.namedItem(key).value=value;
     $("perfError").textContent="저장하면 기본값으로 돌아갑니다.";
   };
-  if($("kvPanel").open&&!kvRunning)readKv();
+  if(!kvRunning){
+    $("kvModel").replaceChildren(new Option(data.kv_model,data.kv_model));
+    if($("kvPanel").open)readKv();
+  }
   $("perfDialog").showModal();
 };
 $("perfCancel").onclick=()=>$("perfDialog").close();

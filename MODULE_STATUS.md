@@ -1,5 +1,7 @@
 # 업무 모듈 현황
 
+Qwen3.5 9B는 autostart.py qwen35로 설치하고, Studio에서 GGUF 환경의 성능 설정을 분리하며, 모델별 캐시 설정은 SQLite에 보관합니다.
+
 [kv_policy](KV_MEMORY.md)는 캐시 옵션, 로그 판독, 모델별 SQLite 저장과 비교를 담당합니다. Phi가 실행기 수명을 관리합니다.
 
 기존 학습 데이터의 변경 파일 재분석, 전체 편집 및 버전 검사, HTTP 전달값 비교와 캐시 용량 제한을 추가했습니다. [검수 기록](RELEASE_REVIEW.md)
