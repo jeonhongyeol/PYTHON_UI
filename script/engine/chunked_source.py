@@ -80,7 +80,7 @@ def subdivide(source, lo, hi, *, editing, edges):
     return (lo, point), (point, hi)
 
 
-def chunked(team, primary, question, source, label, style, *, path=None, selection=None, system="", optional=None):
+def chunked(team, primary, question, source, label, style, *, path=None, selection=None, system="", optional=None, source_scope="file"):
     """Analyze or edit every range. Only a fully validated result can be merged."""
     editing = path is not None
     lo, hi = selection if selection is not None else (0, len(source))
@@ -96,7 +96,7 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
     system += (
         " 현재 chunk는 전체 원문의 한 구간이다. 전체 파일을 한 번에 본 것으로 주장하지 않는다. "
         "chunk의 행 번호와 source/source_parts 원문만 근거로 현재 요청과 관련된 내용을 처리한다. "
-        "surrounding은 수정 불가 참고 원문이다. 다른 구간의 정의가 필요하면 명시한다. "
+        "surrounding은 수정 불가 참고 원문이고 previous_report는 이전 구간의 불완전한 참고 메모다. 다른 구간의 정의가 필요하면 명시한다. "
     )
     if editing:
         system += "현재 구간에 필요한 변경만 반환하고 관련 없는 구간은 changes=[]로 반환한다. 다른 구간을 재작성하지 않는다."
@@ -118,10 +118,12 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
         if editing:
             payload.update(file=path, scope="selection" if selection is not None else "file")
         else:
-            payload.update(source_label=label, source_scope="selection" if selection is not None else "file")
+            payload.update(source_label=label, source_scope=source_scope)
         context = selection_context(source, (start, end), min(1400, runtime.context // 3))
         if context:
             payload["surrounding"] = context
+        if reports and cost(reports[-1]) <= 650:
+            payload["previous_report"] = reports[-1]
         # Short optional information only, never replace the current source.
         for key, value in (optional or {}).items():
             if value and cost({**payload, key: value}) <= runtime.context * 2:
@@ -130,7 +132,7 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
             try:
                 reply = team.call(role, [primary], system, payload, limit=None if editing else 512)
             except InputContextError:
-                minimal = {k: v for k, v in payload.items() if k not in {"surrounding", "sample", "references", "conversation"}}
+                minimal = {k: v for k, v in payload.items() if k not in {"surrounding", "sample", "references", "conversation", "previous_report"}}
                 if minimal == payload:
                     raise
                 reply = team.call(role, [primary], system, minimal, limit=None if editing else 512)
