@@ -56,9 +56,9 @@ class ModelManager:
     def register(self, profile_id, file, threads=None, context=None, thinking=None):
         item = profile(profile_id)
         header = inspect(file)
-        if profile_id in ("gemma4-e2b", "gemma4-e4b"):
+        if profile_id in ("gemma4-e2b", "gemma4-e4b", "gemma4-12b"):
             import re
-            size = re.search(r"e[24]b", header["name"], re.I)
+            size = re.search(r"(?<!\d)(?:e[24]b|12b)(?!\w)", header["name"], re.I)
             if header["architecture"] != "gemma4" or (size and size[0].lower() != profile_id[-3:]):
                 raise ValueError("선택한 Gemma 4 모델과 GGUF 메타데이터가 다릅니다.")
         threads = default_threads() if threads is None else threads
@@ -72,6 +72,10 @@ class ModelManager:
             raise ValueError("thinking 값은 참 또는 거짓이어야 합니다.")
         if thinking and not item["thinking"]:
             raise ValueError("이 프로필은 thinking을 끄고 켤 수 없습니다.")
+        if profile_id == "gemma4-12b":
+            threads, context, thinking = 1, 2048, False
+            if header["bytes"] > 10 * 1024**3:
+                raise ValueError("16GB PC에서는 10GiB 이하의 양자화 GGUF를 등록하세요.")
         match = header["architecture"] in item["architectures"]
         model_id = profile_id
         stamp = datetime.now(timezone.utc).isoformat()
@@ -190,8 +194,8 @@ class ModelManager:
             return [dict(row) for row in con.execute("SELECT * FROM runs ORDER BY id")]
 
     def gemma(self, model_id):
-        if model_id not in ("gemma4-e2b", "gemma4-e4b"):
-            raise ValueError("Gemma 4 E2B 또는 E4B를 선택하세요.")
+        if model_id not in ("gemma4-e2b", "gemma4-e4b", "gemma4-12b"):
+            raise ValueError("Gemma 4 E2B, E4B 또는 12B를 선택하세요.")
         row = self._row(model_id)
         header = inspect(row["path"])
         if (header["architecture"] != "gemma4" or header["bytes"] != row["bytes"]
