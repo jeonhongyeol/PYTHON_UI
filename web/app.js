@@ -1371,7 +1371,7 @@ editor.addEventListener("keydown",e=>{
   if(ctrl&&e.code==="Space"){
     e.preventDefault();showHints(true).catch(err=>notice(err.message));return;
   }
-  if(!hints.hidden&&["ArrowDown","ArrowUp","Tab","Escape"].includes(e.key)){
+  if(!hints.hidden&&editor.selectionStart===editor.selectionEnd&&!e.shiftKey&&["ArrowDown","ArrowUp","Tab","Escape"].includes(e.key)){
     e.preventDefault();e.stopImmediatePropagation();
     if(e.key==="Escape")return closeHints();
     if(e.key==="Tab")return hints.children[hintIndex].click();
@@ -1519,17 +1519,37 @@ $("editorDiagnostic").onclick=()=>{
   syncCodeScroll();updateEditorPosition();
 };
 if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncCodeScroll).observe($("codeSurface"));
+function indentationEdit(text,start,end,outdent=false){
+  const selected=end>start;
+  if(!selected&&!outdent)return {from:start,to:end,text:"    ",start:start+4,end:start+4};
+  const first=start===0?0:text.lastIndexOf("\n",start-1)+1;
+  const lastPos=selected&&text[end-1]==="\n"?end-1:end;
+  const newline=text.indexOf("\n",lastPos);
+  const last=newline===-1?text.length:newline;
+  const lines=text.slice(first,last).split("\n");
+  const edits=lines.map(line=>{
+    if(!outdent)return {line:"    "+line,delta:4};
+    const remove=line.match(/^(?: {1,4}|\t)/)?.[0].length||0;
+    return {line:line.slice(remove),delta:-remove};
+  });
+  const result=edits.map(e=>e.line).join("\n");
+  if(!selected){
+    const caret=Math.max(first,start+edits[0].delta);
+    return {from:first,to:last,text:result,start:caret,end:caret};
+  }
+  return {from:first,to:last,text:result,start:first,end:first+result.length};
+}
 $("codeview").addEventListener("keydown",event=>{
   if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="s"){
     event.preventDefault();
     saveEditor().catch(error=>notice(error.message));
   }
-  if(event.key==="Tab"&&!$("codeview").readOnly){
+  if(event.key==="Tab"&&!event.isComposing&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!$("codeview").readOnly){
     event.preventDefault();
-    const view=$("codeview");
-    const start=view.selectionStart, end=view.selectionEnd;
-    view.value=view.value.slice(0,start)+"    "+view.value.slice(end);
-    view.selectionStart=view.selectionEnd=start+4;
+    const view=$("codeview"),direction=view.selectionDirection;
+    const edit=indentationEdit(view.value,view.selectionStart,view.selectionEnd,event.shiftKey);
+    view.setRangeText(edit.text,edit.from,edit.to,"preserve");
+    view.setSelectionRange(edit.start,edit.end,direction);
     view.dispatchEvent(new Event("input"));
   }
 });
