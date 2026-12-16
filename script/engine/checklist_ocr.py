@@ -22,6 +22,9 @@ class ChecklistOCR:
         return str(candidate) if candidate.is_file() else None
 
     def text(self, path):
+        import psutil
+        if psutil.virtual_memory().available < 768 * 1024**2:
+            return "", "RAM 여유 부족 · OCR 보류"
         stat = path.stat()
         if stat.st_size > 10 * 1024**2:
             return "", "이미지 크기 제한"
