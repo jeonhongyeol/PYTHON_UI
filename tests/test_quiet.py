@@ -195,6 +195,30 @@ class QuietTests(unittest.TestCase):
         self.assertEqual(engine.idle, 120)
         engine.close(switching=True)
 
+    def test_low_memory_chat_releases_worker_after_reply(self):
+        from engine.studio import Studio
+        from engine.phi import DEFAULTS
+
+        studio = Studio(self.base)
+        studio.phi.configure(dict(DEFAULTS, start=0, stop=0, limit=0, reserve=0.25, context=3072))
+        child = Mock()
+        child.poll.return_value = None
+
+        def generate(*args, **kwargs):
+            studio.phi.child = child
+            return "답변입니다."
+
+        with (
+            patch.object(studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(studio.phi, "run", side_effect=generate) as run,
+        ):
+            result = studio.chat("안녕하세요")
+            run.assert_called_once()
+            self.assertEqual(result["text"], "답변입니다.")
+            child.terminate.assert_called_once()
+            child.wait.assert_called_once()
+            self.assertIsNone(studio.phi.child)
+
     def test_local_stream_collects_visible_tokens(self):
         import io
         engine = Phi(self.base)
