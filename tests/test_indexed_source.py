@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -23,6 +24,74 @@ class IndexedSourceTests(unittest.TestCase):
         self.assertIn("dropna", changed[lo:hi])
         self.assertIn("7~8행", status)
         self.assertIn("갱신", status)
+
+    def test_sqlite_reuse_after_restart_and_draft_isolation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "source.db"
+            saved = "def clean(df):\n    return df\n"
+            draft = "# unsaved\n" + saved.replace("return df", "return df.copy()")
+            first = SourceIndex(db)
+            entry, reused = first.sync("test.py", saved, persist=True)
+            self.assertFalse(reused)
+            with sqlite3.connect(db) as con:
+                original = con.execute("SELECT digest, metadata FROM source_symbols").fetchone()
+            self.assertEqual(original[0], entry["digest"])
+            self.assertNotIn("return df", original[1])
+            restarted = SourceIndex(db)
+            with patch.object(restarted, "analyze", side_effect=AssertionError("reparse")):
+                entry, reused = restarted.sync("test.py", saved, persist=True)
+            self.assertTrue(reused)
+            restarted.sync("test.py", draft)
+            with sqlite3.connect(db) as con:
+                self.assertEqual(con.execute("SELECT digest, metadata FROM source_symbols").fetchone(), original)
+            restarted.sync("test.py", draft, persist=True)
+            with sqlite3.connect(db) as con:
+                self.assertNotEqual(con.execute("SELECT digest FROM source_symbols").fetchone()[0], original[0])
+
+    def test_dependencies_are_rechecked_and_ambiguous_imports_skipped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory) / "source.db"
+            index = SourceIndex(db)
+            source = "import das_common as bot\n\nLIMIT = 5\n\ndef collect():\n    return bot.read_data(LIMIT)\n"
+            helper = "def read_data(limit):\n    return limit + 1\n"
+            files = {"shared/das_common.py": helper}
+            index.sync("shared/das_common.py", helper, persist=True)
+            _, refs, _ = index.retrieve("main.py", source, "collect 함수 설명", 5, 4096,
+                                       persist=True, load=files.get)
+            self.assertTrue(any("LIMIT = 5" in item["code"] for item in refs))
+            self.assertTrue(any(item.get("path") == "shared/das_common.py" and "limit + 1" in item["code"] for item in refs))
+            files["shared/das_common.py"] = helper.replace("+ 1", "+ 2")
+            _, refs, _ = index.retrieve("main.py", source, "collect 함수 설명", 5, 4096,
+                                       persist=True, load=files.get)
+            self.assertTrue(any("limit + 2" in item["code"] for item in refs))
+            self.assertFalse(any("limit + 1" in item["code"] for item in refs))
+            files["other/das_common.py"] = helper
+            index.sync("other/das_common.py", helper, persist=True)
+            _, refs, _ = index.retrieve("main.py", source, "collect 함수 설명", 5, 4096,
+                                       persist=True, load=files.get)
+            self.assertFalse(any(item.get("path") for item in refs))
+
+    def test_workspace_sync_unchanged_changed_and_deleted(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "src"
+        root.mkdir()
+        (root / "one.py").write_text("def one():\n    return 1\n", encoding="utf8")
+        (root / "two.py").write_text("def two():\n    return 2\n", encoding="utf8")
+        app = Workspace(root, base / "state", base / "out")
+        first = app.handle("source-index-sync", {"project": True})
+        self.assertEqual(first["updated"], 2)
+        self.assertTrue(first["persistent"])
+        again = Workspace(root, base / "state", base / "out")
+        unchanged = again.handle("source-index-sync", {"project": True})
+        self.assertEqual(unchanged["reused"], 2)
+        old = again.view("one.py")["revision"]
+        result = again.save("one.py", "def one():\n    return 10\n", old)
+        self.assertTrue(result["index_synced"])
+        (root / "two.py").unlink()
+        final = again.handle("source-index-sync", {"project": True})
+        self.assertEqual(final["reused"], 1)
+        with sqlite3.connect(again.source_index.db) as con:
+            self.assertEqual(con.execute("SELECT path FROM source_symbols").fetchall(), [("one.py",)])
 
     def test_saved_revision_retrieval_and_unsaved_merge(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -62,3 +131,5 @@ class IndexedSourceTests(unittest.TestCase):
         file.write_text("# changed\n" + source, encoding="utf8")
         with self.assertRaisesRegex(ValueError, "디스크 원본"):
             app.handle("ask", request)
+        with self.assertRaisesRegex(ValueError, "디스크 원본"):
+            app.handle("ask", {**request, "code": modified})
