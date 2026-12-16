@@ -2130,6 +2130,7 @@ $("composer").onsubmit=async e=>{
       payload.focus=pythonFocus;
       payload.code=editorText(); // local server only; the AI receives retrieved source ranges
       payload.cursor_line=cursorLine;
+      if(diskRevision&&payload.code===diskText)payload.source_revision=diskRevision;
     }else if(scope==="file"&&canRead){
       payload.focus=openPath;
       payload.code=editorText();
@@ -2164,9 +2165,15 @@ $("composer").onsubmit=async e=>{
   let data;
   const waiting=beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
-    data=await api("ask", payload);
+    const outbound={...payload};
+    if(outbound.source_scope==="indexed"&&outbound.source_revision&&!consoleText)delete outbound.code;
+    data=await api("ask", outbound);
     if(Array.isArray(data.merge_changes)&&data.merge_changes.length){
-      try{data.checkedMerge=checkedMerge(data,payload);}
+      try{
+        const request=payload.source_scope==="indexed"?{...payload,source_scope:"selection",editor_base:payload.code,selection:data.indexed_selection}:payload;
+        if(payload.source_scope==="indexed"&&(!Number.isSafeInteger(request.selection?.from)||!Number.isSafeInteger(request.selection?.to)||request.selection.from<0||request.selection.to<=request.selection.from||request.selection.to>payload.code.length))throw Error("검색 구간 검증 실패");
+        data.checkedMerge=checkedMerge(data,request);
+      }
       catch(error){data.text=(data.text||"")+"\n병합 보류: "+error.message;}
     }
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
