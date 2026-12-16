@@ -120,7 +120,8 @@
           <label class="chatMode">답변 길이 <select id="chatStyle" aria-label="AI 답변 길이"><option value="fast" selected>빠른 답변</option><option value="normal">일반 답변</option><option value="detail">상세 · 전체 분석</option></select></label>
         </div>
         <label class="chatMode">참고 코드 <select id="sourceScope" aria-label="참고 코드 범위"><option value="none">질문만 (기본)</option><option value="selection">선택한 코드 · 부분 병합</option><option value="file" title="검증된 변경 부분만 편집기에 병합합니다. 저장은 Ctrl+S입니다.">현재 파일 전체 · 부분 병합</option></select></label>
-        <label class="chatMode" title="체크하면 검증된 변경안을 자동 적용합니다. 해제하면 답변의 병합 버튼으로 적용합니다."><input type="checkbox" id="autoMerge" checked> 검증된 수정안 자동 병합</label>
+        <label class="chatMode">코드 처리 <select id="codeIntent" aria-label="코드 처리 방식"><option value="auto">자동 판단</option><option value="explain">설명 · 원인 분석만</option><option value="edit">수정안 생성 · 병합</option></select></label>
+        <label class="chatMode" title="문법 검사 통과가 실제 동작을 보장하지 않습니다. 먼저 변경점을 검토하는 것이 기본입니다."><input type="checkbox" id="autoMerge"> 수정안 자동 병합</label>
         </div>
         <textarea id="prompt" rows="3" aria-label="새 채팅 질문" placeholder="무엇이든 질문하세요 · Enter 전송 · Shift+Enter 줄바꿈"></textarea>
         <button id="chatSend" class="solid" type="submit">보내기</button>
