@@ -914,7 +914,7 @@ function closeHints(){
 }
 $("commentClose").onclick=()=>$("commentBox").close();
 $("showComments").onclick=async()=>{
-  if(!openPath)return notice("Python 파일을 먼저 열어 주세요.");
+  if(!/\.py$/i.test(openPath))return notice("Python 파일을 먼저 열어 주세요.");
   const code=editor.value;
   const data=await api("comments",{code});
   if(code!==editor.value)return;
@@ -942,7 +942,7 @@ $("showComments").onclick=async()=>{
   filter.focus();
 };
 function commentLines(){
-  if(editor.readOnly)return;
+  if(editor.readOnly||!/\.py$/i.test(openPath))return;
   const src=editor.value, from=editor.selectionStart, to=editor.selectionEnd;
   const begin=src.lastIndexOf("\n",from-1)+1;
   const next=src.indexOf("\n",to>from&&src[to-1]==="\n"?to-1:to);
@@ -955,7 +955,7 @@ function commentLines(){
 }
 async function showHints(force){
   closeHints();
-  if(editor.readOnly||editor.selectionStart!==editor.selectionEnd||document.activeElement!==editor)return;
+  if(editor.readOnly||!/\.py$/i.test(openPath)||editor.selectionStart!==editor.selectionEnd||document.activeElement!==editor)return;
   const pos=editor.selectionStart,version=hintVersion,src=editor.value;
   const prefix=src.slice(Math.max(0,pos-120),pos).match(/[\w.가-힣]+$/)?.[0]||"";
   const [term,receiver=""]=prefix.split(".").reverse();
@@ -1030,7 +1030,7 @@ async function saveEditor(){
   diskRevision=saved.revision;
   diskText=code;
   editorDirty=editorText()!==diskText;
-  if(fileIndex&&!fileIndex.includes(openPath)) fileIndex.push(openPath);
+  if(fileIndex&&/\.py$/i.test(openPath)&&!fileIndex.includes(openPath)) fileIndex.push(openPath);
   markTab();
   notice("저장했습니다.");
 }
@@ -1058,7 +1058,7 @@ $("codeview").addEventListener("keydown",event=>{
     event.preventDefault();
     saveEditor().catch(error=>notice(error.message));
   }
-  if(event.key==="Tab"){
+  if(event.key==="Tab"&&!$("codeview").readOnly){
     event.preventDefault();
     const view=$("codeview");
     const start=view.selectionStart, end=view.selectionEnd;
