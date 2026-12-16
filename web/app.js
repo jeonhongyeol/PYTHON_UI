@@ -1743,6 +1743,7 @@ const perfLabels={
   reserve:["최소 여유 메모리"," GiB"],limit:["앱 메모리 중지 기준"," GiB"],
   context:["컨텍스트"," 토큰"]
 };
+$("modelDownloads").onclick=()=>window.open("/model-download.html","_blank","noopener,noreferrer");
 $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
   const data=await api("engine-performance");
   const gib=value=>value?(value/1073741824).toFixed(2)+" GiB":"미측정";
