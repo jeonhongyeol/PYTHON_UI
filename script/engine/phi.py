@@ -49,6 +49,15 @@ class ResponseLimitError(ValueError):
         )
 
 
+class StylePrompt(str):
+    """Carry the unstyled alternative locally, never in the model's JSON."""
+    def __new__(cls, text, baseline):
+        obj = super().__new__(cls, text)
+        obj.baseline = baseline
+        obj.used = True
+        return obj
+
+
 class InputContextError(ValueError):
     """The tokenized prompt leaves insufficient room for a reply."""
 
@@ -630,20 +639,30 @@ class Phi:
             raise ValueError(f"AI 추론 보류 · 모델 {self.current} · 단계 {self.stage or '답변'} · {reason}")
         if not prompt:
             return "준비 완료"
-        messages = [
-            {"role": "system", "content": system},
-            {"role": "user", "content": prompt},
-        ]
-        opts = {
-            "messages": messages,
-            "chat_template_kwargs": {"enable_thinking": False},
-        }
-        rendered = self.request("/apply-template", opts)["prompt"]
-        count = len(
-            self.request("/tokenize", {"content": rendered, "parse_special": True})[
-                "tokens"
+        def measure(system, prompt):
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": prompt},
             ]
-        )
+            opts = {
+                "messages": messages,
+                "chat_template_kwargs": {"enable_thinking": False},
+            }
+            rendered = self.request("/apply-template", opts)["prompt"]
+            count = len(
+                self.request("/tokenize", {"content": rendered, "parse_special": True})[
+                    "tokens"
+                ]
+            )
+            return opts, count
+
+        opts, count = measure(system, prompt)
+        if isinstance(prompt, StylePrompt):
+            # Compare the complete rendered inputs before starting a single generation.
+            original, ceiling = measure(*prompt.baseline)
+            prompt.used = count <= ceiling
+            if not prompt.used:
+                opts, count = original, ceiling
         # User-facing code replies may use more than half the context, but
         # never exceed the actual remaining context or bypass memory checks.
         max_output = self.context * 3 // 4 if live or structured or self.stage.startswith("AI 채팅") else self.context // 2

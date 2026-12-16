@@ -76,7 +76,7 @@ class Workspace:
         self.local = LocalModel(local_url, local_model)
         self.studio = Studio(state, model_dir, web_dir, key, self.catalogue)
         from engine.project_style import ProjectStyle
-        self.studio.phi.project_style = ProjectStyle(self.catalogue, self.source_index, self.indexed_dependency)
+        self.studio.phi.project_style = ProjectStyle(self.catalogue, self.source_index, self.indexed_dependency, self.root)
         self.studio.phi.ollama = local_url=="http://127.0.0.1:11434/api/chat" and local_model=="phi4-mini"
         self.model_note = "대기" if local_url else "미설치"
         self.studio.model = self.model_note

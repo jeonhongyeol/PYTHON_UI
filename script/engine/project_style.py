@@ -5,7 +5,7 @@ import re
 import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from app.crawl_review import dotted
 
@@ -165,15 +165,46 @@ def example(source, line, name):
 
 
 class ProjectStyle:
-    def __init__(self, catalogue, index, read):
+    def __init__(self, catalogue, index, read, root):
+        self.root = root
         self.catalogue = catalogue
         self.index = index
         self.read = read
+        self.cache = {}
+
+    @staticmethod
+    def stamp(path):
+        try:
+            stat = Path(path).stat()
+            return stat.st_mtime_ns, stat.st_size
+        except OSError:
+            return None
 
     def lookup(self, question, source=""):
         groups = topics(question, source)
         if not any(groups):
             return []
+        revision = tuple(
+            self.stamp(str(db) + suffix)
+            for db in (self.index.db, self.catalogue.db)
+            for suffix in ("", "-wal")
+        )
+        calendar = bool(CALENDAR.search(question))
+        key = (revision, calendar, tuple(map(frozenset, groups)))
+        cached = self.cache.get(key)
+        if cached:
+            result, files = cached
+            if all(self.stamp(path) == stamp for path, stamp in files.items()):
+                return result
+        files = {}
+        result = self._lookup(groups, calendar, files)
+        if result:
+            if len(self.cache) >= 32:
+                self.cache.clear()
+            self.cache[key] = result, files
+        return result
+
+    def _lookup(self, groups, calendar, files):
         names = set().union(*groups)
         candidates = defaultdict(dict)
         # Saved editor revisions take precedence over the older training snapshot.
@@ -237,6 +268,9 @@ class ProjectStyle:
                 try:
                     if path not in reads:
                         reads[path] = self.read(path)
+                        if reads[path]:
+                            file = self.root / path
+                            files[file] = self.stamp(file)
                     text = reads[path]
                     sample = example(text, line, name) if text else None
                 except (SyntaxError, ValueError, OSError, RecursionError):
@@ -244,9 +278,7 @@ class ProjectStyle:
                 if not sample:
                     continue
                 shape, code = sample
-                if CALENDAR.search(question) and re.search(
-                    r"\b(?:8600|86400)\b|time\.time\(", code
-                ):
+                if calendar and re.search(r"\b(?:8600|86400)\b|time\.time\(", code):
                     continue
                 votes[shape] += 1
                 examples.setdefault(shape, code)
