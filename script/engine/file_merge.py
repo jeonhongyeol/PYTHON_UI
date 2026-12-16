@@ -1,0 +1,123 @@
+"""Exact local edits: never regenerate or silently overwrite the open file."""
+import ast
+import difflib
+import json
+import re
+from pathlib import PurePosixPath
+
+from engine.long_input import cost
+
+EDIT_REQUEST = re.compile(
+    r"수정|고쳐|변경|바꿔|추가|삭제|제거|개선|최적화|리팩|보완|적용|머지|"
+    r"주석.*(?:달아|넣어|작성)|(?:작성|구현|완성|만들어|짜)\s*(?:해|줘|주세요)|"
+    r"\b(?:fix|refactor|modify|replace|remove|add|update|implement|optimize)\b", re.I
+)
+READ_ONLY = re.compile(r"수정하지\s*말|변경하지\s*말|코드\s*변경\s*없이|설명만|분석만|검토만|리뷰만|적용하지\s*말")
+
+
+def wants_edit(question):
+    return bool(EDIT_REQUEST.search(question) and not READ_ONLY.search(question))
+
+
+def reference_parts(source, question, budget):
+    """Use whole original lines, never numbered/rewritten text as a patch anchor."""
+    if cost([source]) <= budget:
+        return [source], False
+    if budget < 256:
+        raise ValueError("수정 요청이 너무 길어 코드 참고 공간이 부족합니다.")
+    lines = source.splitlines(keepends=True)
+    terms = set(re.findall(r"[A-Za-z_][A-Za-z_0-9]{1,63}|[가-힣]{2,}", question.casefold()))
+    terms -= {"python", "코드", "파일", "전체", "함수", "수정", "변경", "추가", "해주세요", "해줘", "고쳐줘", "개선"}
+    ranked = sorted(
+        ((len(terms & set(re.findall(r"[A-Za-z_][A-Za-z_0-9]{1,63}|[가-힣]{2,}", line.casefold()))), i)
+         for i, line in enumerate(lines)), key=lambda row: (-row[0], row[1])
+    )
+    if not ranked or not ranked[0][0]:
+        raise ValueError("긴 파일입니다. 수정할 함수명·변수명 또는 원문 일부를 질문에 지정해 주세요. 원본은 유지됩니다.")
+    chosen = set()
+
+    def grouped(indices):
+        result = []
+        previous = -2
+        for i in sorted(indices):
+            if i != previous + 1:
+                result.append("")
+            result[-1] += lines[i]
+            previous = i
+        return result
+
+    # Matching lines first, then their local context. Include imports if space permits.
+    for distance in range(9):
+        for score, i in ranked[:12]:
+            if not score:
+                break
+            for at in {i-distance, i+distance}:
+                if 0 <= at < len(lines) and at not in chosen:
+                    candidate = chosen | {at}
+                    if cost(grouped(candidate)) <= budget:
+                        chosen = candidate
+    for i in range(min(8, len(lines))):
+        candidate = chosen | {i}
+        if cost(grouped(candidate)) <= budget:
+            chosen = candidate
+    if not chosen:
+        raise ValueError("수정할 원문 구간이 너무 큽니다. 더 작은 범위를 지정해 주세요.")
+    return grouped(chosen), True
+
+
+def merge_reply(source, reply, path, references):
+    """Return verified, non-overlapping text edits; no filesystem writes."""
+    clean = re.sub(r"^\s*\x60\x60\x60(?:json)?[ \t]*\r?\n|\r?\n\x60\x60\x60\s*$", "", reply.strip(), flags=re.I)
+    try:
+        result = json.loads(clean)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("AI 수정안이 완전한 JSON이 아닙니다. 원본은 유지됩니다.") from exc
+    if not isinstance(result, dict) or set(result) != {"message", "changes"}:
+        raise ValueError("AI 수정안 형식 오류. 원본은 유지됩니다.")
+    message, changes = result["message"], result["changes"]
+    if not isinstance(message, str) or len(message) > 2000 or not isinstance(changes, list) or len(changes) > 20:
+        raise ValueError("수정안의 설명 또는 변경 목록이 올바르지 않습니다.")
+    operations = []
+    for item in changes:
+        if not isinstance(item, dict) or set(item) != {"old", "new"}:
+            raise ValueError("수정안의 old/new 형식 오류.")
+        old, new = item["old"], item["new"]
+        if not isinstance(old, str) or not isinstance(new, str) or not old.strip() or "\x00" in new or "\ufffd" in new and "\ufffd" not in old:
+            raise ValueError("수정안 문자열이 올바르지 않습니다.")
+        if old == new:
+            continue
+        start = source.find(old)
+        if start < 0 or source.find(old, start + 1) != -1 or not any(old in ref for ref in references):
+            raise ValueError("수정 원문이 없거나 중복됩니다. 함수명과 원문 범위를 지정해 다시 요청하세요.")
+        end = start + len(old)
+        if start == 0 and end == len(source) and len(source.splitlines()) > 1:
+            raise ValueError("전체 파일 재작성은 자동 병합하지 않습니다. 변경 부분만 요청하세요.")
+        # Anchor on complete lines to prevent accidental edits inside names/strings.
+        if (start and source[start-1] != "\n") or (end < len(source) and source[end-1] != "\n" and source[end] != "\n"):
+            raise ValueError("수정안은 원문 행 단위로 정확히 일치해야 합니다.")
+        operations.append((start, end, old, new))
+    if not operations:
+        return {"message": message or "변경할 부분을 찾지 못했습니다.", "changes": [], "diff": ""}
+    output, last = [], 0
+    for start, end, old, new in sorted(operations):
+        if start < last:
+            raise ValueError("수정 범위가 겹칩니다. 원본은 유지됩니다.")
+        output.extend((source[last:start], new))
+        last = end
+    output.append(source[last:])
+    merged = "".join(output)
+    if not merged.strip():
+        raise ValueError("빈 파일로 변경하지 않습니다.")
+    ext = PurePosixPath(path).suffix.lower()
+    try:
+        if ext in {".py", ".pyw", ".pyi"}:
+            ast.parse(merged)
+            compile(merged, "merged.py", "exec")
+        elif ext in {".json", ".ipynb"}:
+            json.loads(merged)
+    except (SyntaxError, ValueError) as exc:
+        raise ValueError("병합 후 문법 검증 실패. 원본은 유지됩니다: " + str(exc)[:160]) from exc
+    diff = "".join(difflib.unified_diff(source.splitlines(True), merged.splitlines(True),
+                                       fromfile="원본", tofile="수정", n=2))
+    return {"message": message, "changes": [{"old": old, "new": new} for _, _, old, new in sorted(operations)],
+            "diff": diff}
