@@ -101,10 +101,14 @@ def name_diagnostics(source):
         for child in scope.get_children():
             visit(child)
     visit(table)
-    missing = candidates & global_names
+    bound = {s.get_name() for s in table.get_symbols()
+             if s.is_assigned() or s.is_imported() or s.is_namespace()}
+    implicit = {"__name__", "__file__", "__package__", "__spec__", "__loader__", "__cached__", "__builtins__", "__annotations__"}
+    missing = (candidates & global_names) - bound - implicit
     if not missing:
         return result
-    lines = source.splitlines(keepends=True)
+    parts = source.split("\n")
+    lines = [line + "\n" for line in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
     offsets = [0]
     for line in lines:
         offsets.append(offsets[-1] + len(line.encode("utf-16-le")) // 2)
