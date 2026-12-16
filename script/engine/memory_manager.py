@@ -8,7 +8,9 @@ APP_TARGET = 512 * 1024 ** 2
 def snapshot(reader=None, cpu_reader=None):
     available, rss, *physical = (reader or _read)()
     cpu = cpu_reader() if cpu_reader else _cpu()
+    commit, commit_limit = (None, None) if reader is not None else _windows_commit()
     return {"total": physical[0] if physical else None, "available": available, "rss": rss, "cpu": cpu,
+            "commit_available": commit, "commit_limit": commit_limit,
             "reserve_ok": None if available is None else available >= RESERVE,
             "under_target": None if rss is None else rss < APP_TARGET,
             "target_bytes": APP_TARGET, "measured": available is not None or rss is not None}
@@ -53,3 +55,36 @@ def _cpu():
         return None if value is None else float(value)
     except Exception:
         return None
+
+
+def _windows_commit():
+    """System-wide commit headroom, not pagefile free space or process quota."""
+    if os.name != "nt":
+        return None, None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PerformanceInformation(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                *[(name, ctypes.c_size_t) for name in (
+                    "CommitTotal", "CommitLimit", "CommitPeak", "PhysicalTotal",
+                    "PhysicalAvailable", "SystemCache", "KernelTotal",
+                    "KernelPaged", "KernelNonpaged", "PageSize")],
+                ("HandleCount", wintypes.DWORD),
+                ("ProcessCount", wintypes.DWORD),
+                ("ThreadCount", wintypes.DWORD),
+            ]
+
+        info = PerformanceInformation()
+        info.cb = ctypes.sizeof(info)
+        get = ctypes.WinDLL("psapi", use_last_error=True).GetPerformanceInfo
+        get.argtypes = [ctypes.POINTER(PerformanceInformation), wintypes.DWORD]
+        get.restype = wintypes.BOOL
+        if not get(ctypes.byref(info), info.cb) or not info.PageSize or not info.CommitLimit:
+            return None, None
+        return (max(0, info.CommitLimit - info.CommitTotal) * info.PageSize,
+                info.CommitLimit * info.PageSize)
+    except (OSError, AttributeError, ValueError):
+        return None, None
