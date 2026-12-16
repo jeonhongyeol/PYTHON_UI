@@ -73,6 +73,8 @@ class Workspace:
         if self.catalogue.root() not in (None, self.root):
             raise ValueError("프로젝트와 색인 경로가 다릅니다.")
         self.assistant = LocalAssistant(self.catalogue)
+        from engine.project_guide import ProjectGuide
+        self.project_guide = ProjectGuide(self.root)
         self.local = LocalModel(local_url, local_model)
         self.studio = Studio(state, model_dir, web_dir, key, self.catalogue)
         from engine.project_style import ProjectStyle
@@ -257,6 +259,10 @@ class Workspace:
         body = dict(body)
         body.pop("_past", None)
         body.pop("_skip_journal", None)
+        if action == "ask" and not body.get("console") and not body.get("sample") and not body.get("manual_model"):
+            guide_answer = self.project_guide.answer(str(body.get("question") or ""))
+            if guide_answer is not None:
+                return guide_answer
         selected = str(body.get("journal_id") or "")
         question = str(body.get("question") or "")
         if selected or action == "engine-edit" or (body.get("chat_mode") != "ai" and (body.get("auto_roles") or body.get("local_model"))):
@@ -752,6 +758,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         root = getattr(self.server, "web_root", WEB)
+        path = urlsplit(self.path).path
+        if path.startswith("/guide-image/"):
+            if self.headers.get("Host", "").partition(":")[0] not in {"localhost", "127.0.0.1"} or self.headers.get("Sec-Fetch-Site", "none") not in {"same-origin", "none"}:
+                return self.respond(403, {"error": "로컬 접속만 허용합니다."})
+            try:
+                data, mime = self.server.workspace.project_guide.image(path[len("/guide-image/"):])
+                return self.respond(200, data, mime)
+            except (OSError, ValueError):
+                return self.respond(404, {"error": "이미지를 찾지 못했습니다."})
         if self.path == "/das_common.py":
             published = root / "das_common.py"
             source = published if published.is_file() else HOME / "script" / "das_common.py"
