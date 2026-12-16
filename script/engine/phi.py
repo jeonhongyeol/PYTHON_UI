@@ -618,6 +618,7 @@ class Phi:
         structured = self.stage.startswith("파일 부분 수정")
         live = bool(self.chat_id and (self.stage.startswith("AI 채팅") or structured))
         if live:
+            self.chat_partial = ""
             self.chat_phase = "모델 준비"
         started = time.monotonic()
         self.start()
