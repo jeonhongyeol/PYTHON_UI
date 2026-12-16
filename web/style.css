@@ -228,16 +228,32 @@ section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome 
 #commentBox::backdrop{background:#0008}
 #commentList button{display:block;text-align:left;width:100%;margin:3px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 
-#perfDialog{width:min(430px,88vw);max-height:85vh;padding:22px;background:#202226;color:#eee;border:1px solid #51545a;border-radius:10px}
-#perfDialog::backdrop{background:#0008}
-#perfDialog h2{margin:0;font-size:18px}
-#perfDialog p{color:#bfc5ce;line-height:1.6}
-#perfStats{padding:10px;background:#16181b;border-radius:5px}
-#perfFields label{display:flex;align-items:center;justify-content:space-between;padding:5px 0}
-#perfFields select{width:115px;padding:5px}
-#perfError{color:#ffac95;margin-bottom:10px}
-#perfDialog .row{display:flex;gap:8px}
+/* Performance settings are always a dark dialog, independent of Windows theme. */
+#perfDialog{color-scheme:dark;width:min(560px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:22px;background:#202226;color:#f1f3f5;border:1px solid #626873;border-radius:12px}
+#perfDialog::backdrop{background:#0009}
+#perfDialog h2{margin:0;font-size:20px;color:#f1f3f5}
+#perfDialog p{color:#c8cdd4;line-height:1.65}
+#perfStats{padding:12px;background:#16181b;border:1px solid #454c56;border-radius:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#perfFields{display:grid;gap:4px}
+#perfFields label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;color:#e4e8ed}
+#perfFields select,#composerInput #sourceScope{color-scheme:dark;min-width:0;background:#30343b;color:#f1f3f5;border:1px solid #737b87;border-radius:6px;padding:7px 10px}
+#perfFields select{flex:0 1 150px;width:150px;min-height:34px}
+#perfFields select option,#composerInput #sourceScope option{background:#30343b;color:#f1f3f5}
+#perfFields select:hover,#composerInput #sourceScope:hover{border-color:#a1adbc}
+#perfFields select:focus-visible,#perfDialog button:focus-visible,#composerInput #sourceScope:focus-visible{outline:2px solid #8ac8ff;outline-offset:2px}
+#perfError{color:#ffc5aa;margin-bottom:10px;overflow-wrap:anywhere}
+#perfError:empty{display:none}
+#perfDialog .row{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+#perfDialog button{background:#343941;color:#f1f3f5;border:1px solid #626873;border-radius:6px;padding:8px 12px;min-height:36px}
+#perfDialog button:hover{background:#454d58}
+#perfDialog #perfFocus{background:#284a3f;border-color:#578b76;color:#e3f8ec}
+#perfDialog #perfFocus:hover{background:#376452}
+#perfDialog #perfSave{background:#0e639c;border-color:#438ac0;color:#fff}
+#perfDialog #perfSave:hover{background:#1579b7}
+#perfDialog button:disabled{opacity:.55;cursor:wait}
 #perfReset{margin-right:auto}
+#composerInput #sourceScope{flex:1;padding:4px}
+@media(max-width:480px){#perfDialog{padding:15px}#perfFields label{flex-wrap:wrap}#perfFields select{flex:1 1 120px}#perfReset{margin-right:0}}
 
 /* Keep the three IDE panes inside the viewport; only their content scrolls. */
 body.ide header.top{flex:0 0 42px;min-width:0}
