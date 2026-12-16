@@ -708,7 +708,7 @@ class Catalogue:
                 if cancelled():
                     raise InterruptedError("취소했습니다. 이전 색인을 유지합니다.")
                 dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d.casefold() not in SKIP
-                                 and d.casefold() not in HEAVY and not linked(Path(base, d))
+                                 and d.casefold() not in HEAVY and not (Path(base) == root and d.casefold() == "dl") and not linked(Path(base, d))
                                  and not Path(base, d, "pyvenv.cfg").is_file())
                 for file in sorted(files):
                     path = Path(base, file)
