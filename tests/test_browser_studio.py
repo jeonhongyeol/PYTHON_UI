@@ -41,6 +41,44 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(el("prompt").get_attribute("value"), "")
         self.assertEqual(browser.execute_script("return document.activeElement.id"), "prompt")
 
+        # Syntax colors are visual only: preserve the native editable text,
+        # Unicode/IME and selections, and never interpret source as HTML.
+        code = ('import pandas as pd\n'
+                'def collect(df):\n'
+                '    # 한글 주석\n'
+                '    return df.to_csv("<script>text</script>", index=False)\n')
+        browser.execute_script('setEditor("colors.py", arguments[0], false)', code)
+        self.assertEqual(el("codeview").get_attribute("value"), code)
+        self.assertEqual(el("codeHighlight").get_attribute("textContent"), code)
+        self.assertIn("Python", el("editorLanguage").text)
+        for kind, value in (("keyword", "def"), ("function", "collect"),
+                            ("comment", "# 한글 주석"), ("string", '"<script>text</script>"'),
+                            ("constant", "False")):
+            elements = browser.find_elements("css selector", "#codeHighlight .syntax-" + kind)
+            self.assertIn(value, [item.get_attribute("textContent") for item in elements])
+        self.assertFalse(browser.find_elements("css selector", "#codeHighlight script"))
+        browser.execute_script("""
+            const view=document.getElementById("codeview");
+            view.setRangeText("# 추가 주석\n",view.value.length,view.value.length,"end");
+            view.dispatchEvent(new Event("input"));
+        """)
+        self.assertEqual(el("codeHighlight").get_attribute("textContent"),
+                         el("codeview").get_attribute("value"))
+        self.assertIn("추가 주석", el("codeHighlight").get_attribute("textContent"))
+        browser.execute_script("""
+            const view=document.getElementById("codeview");
+            view.dispatchEvent(new CompositionEvent("compositionstart"));
+        """)
+        self.assertTrue(el("codePaint").get_attribute("hidden"))
+        browser.execute_script("""
+            document.getElementById("codeview").dispatchEvent(new CompositionEvent("compositionend"));
+        """)
+        self.assertFalse(el("codePaint").get_attribute("hidden"))
+        browser.execute_script('setEditor("data.json", arguments[0], false)', '{"name": "서울", "count": 1}')
+        self.assertEqual(browser.find_element("css selector", "#codeHighlight .syntax-attribute").get_attribute("textContent"), '"name"')
+        browser.execute_script('setEditor("notes.txt", "plain text", false)')
+        self.assertTrue(el("codePaint").get_attribute("hidden"))
+
         # Both code axes must scroll while keeping the input and line numbers visible.
         browser.set_window_size(1100, 650)
         browser.execute_script("""
@@ -53,7 +91,9 @@ class BrowserTests(unittest.TestCase):
         """)
         wait.until(lambda _: browser.execute_script("""
             const code=document.getElementById("codeview"), lines=document.getElementById("linenos");
-            return code.scrollTop>0 && code.scrollLeft>0 && Math.abs(code.scrollTop-lines.scrollTop)<2;
+            const transform=new DOMMatrix(getComputedStyle(document.getElementById("codeHighlight")).transform);
+            return code.scrollTop>0 && code.scrollLeft>0 && Math.abs(code.scrollTop-lines.scrollTop)<2
+                && Math.abs(transform.m41+code.scrollLeft)<2 && Math.abs(transform.m42+code.scrollTop)<2;
         """))
         self.assertTrue(browser.execute_script("""
             const prompt=document.getElementById("prompt").getBoundingClientRect();
