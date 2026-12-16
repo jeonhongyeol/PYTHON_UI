@@ -89,13 +89,13 @@ class Studio:
         from engine.long_input import cost
         from engine.phi import InputContextError, ResponseLimitError
         from engine.team import CODE, DESIGN, LIGHT
-        from engine.model_profiles import QWEN_ID, GRANITE_8B_ID
+        from engine.model_profiles import QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
 
         if not question.strip():
             raise ValueError("질문을 입력하세요.")
         if not self.phi.available():
             raise ValueError("로컬 AI 모델을 찾지 못했습니다. Model 폴더와 llama.cpp 설치 상태를 점검하세요.")
-        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN_ID, GRANITE_8B_ID):
+        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
@@ -105,7 +105,7 @@ class Studio:
             team = Team(self.phi, question, past)
             if model and not team.manual and model not in team.models:
                 raise ValueError(f"선택한 {model} 모델이 설치되어 있지 않습니다.")
-            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, GRANITE_8B_ID, QWEN_ID) if m in team.models), None)
+            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             team.preferred = primary
@@ -286,12 +286,12 @@ class Studio:
         from engine.phi import InputContextError
         from engine.long_input import cost
         from engine.team import CODE, DESIGN, LIGHT
-        from engine.model_profiles import QWEN_ID, GRANITE_8B_ID
+        from engine.model_profiles import QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
         from app.chrome_policy import chrome_request, instruction
 
         if not source.strip():
             raise ValueError("수정할 파일의 원문이 없습니다.")
-        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN_ID, GRANITE_8B_ID):
+        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
@@ -299,7 +299,7 @@ class Studio:
             team = Team(self.phi, question)
             if model and not team.manual and model not in team.models:
                 raise ValueError("선택한 모델이 설치되어 있지 않습니다.")
-            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, GRANITE_8B_ID, QWEN_ID) if m in team.models), None)
+            primary = team.manual or model or next((m for m in (CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             budget = self.phi.context * 2
