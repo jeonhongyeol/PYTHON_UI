@@ -1022,28 +1022,6 @@ function chatAnswer(text){
   if(last<text.length)content.append(node("div",formatChatProse(text.slice(last)),"chatProse"));
   return content;
 }
-async function prepareAnswerMerge(msg,button){
-  if(chatWait||inlineBusy)return notice("진행 중인 작업을 먼저 종료하세요.");
-  const original=msg.mergeRequest;
-  if(!original||openPath!==original.focus||!fileEditable||fileClipped||editorText()!==mergeBuffer(original))
-    return notice("원본이 바뀌었습니다. 현재 코드에서 다시 질문해 주세요.");
-  const payload={...original,question:original.question+"\n앞선 답변의 내용을 참고하여 요청에 필요한 변경만 수정안으로 만들어 주세요.",
-    merge_request:true,journal_id:"",conversation:[{role:"assistant",content:msg.text.slice(0,2500)}],
-    request_id:crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2)};
-  button.disabled=true;
-  const waiting=beginChatWait("답변을 병합용 수정안으로 변환 중…",true,payload.request_id);
-  try{
-    const data=await api("ask",payload);
-    if(!data.merge_changes?.length)throw Error(data.text||"병합할 변경을 찾지 못했습니다.");
-    const bot={role:"bot",ai:true,model:data.model,metrics:data.metrics,sourceStatus:data.source_status,
-      text:data.text,diff:data.diff,merge:checkedMerge(data,payload),applied:false};
-    msg.mergeRequest=null;msg.bubble=null;
-    agentMessages.push(bot);
-    drawThread();
-    if($("autoMerge").checked&&!bot.merge.warnings?.length)applyMergeProposal(bot);
-  }catch(error){notice(error.message);button.disabled=false;}
-  finally{finishChatWait(waiting);}
-}
 function recentConversation(){
   return agentMessages.filter(msg=>msg.role==="user"||msg.ai)
     .slice(-8).map(msg=>({role:msg.role==="user"?"user":"assistant",
@@ -1193,11 +1171,6 @@ function drawThread(forceBottom=false){
       apply.onclick=()=>msg.applied?undoMergeProposal(msg):applyMergeProposal(msg);
       controls.append(apply);
       box.append(controls);
-    }else if(msg.mergeRequest&&!msg.applied){
-      const prepare=node("button","이 답변으로 수정안 만들기");
-      prepare.type="button";
-      prepare.onclick=()=>prepareAnswerMerge(msg,prepare);
-      box.append(prepare);
     }
     if(msg.proposal&&!msg.applied){
       const apply=node("button",msg.reviewOnly?"편집기에 적용":"적용","solid");
@@ -2040,10 +2013,9 @@ $("composer").onsubmit=async e=>{
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
   const bot={role:"bot", ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
-  if(!bot.merge&&!bot.proposal&&bot.ai&&!consoleText&&!Array.isArray(data.merge_changes)&&data.metrics?.finish_reason!=="length"&&!bot.text.startsWith("[답변 일부")&&["file","selection"].includes(payload.source_scope))bot.mergeRequest=payload;
   agentMessages.push(bot);
   drawThread();
-  if(bot.merge&&$("autoMerge").checked&&!bot.merge.warnings?.length)applyMergeProposal(bot);
+  if(bot.merge&&data.merge_auto_allowed===true&&$("autoMerge").checked&&!bot.merge.warnings?.length)applyMergeProposal(bot);
 };
 $("paletteForm").onsubmit=event=>{
   event.preventDefault();
