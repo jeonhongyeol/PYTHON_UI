@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import sys
 import tempfile
 import unittest
@@ -33,7 +34,7 @@ class IndexedSourceTests(unittest.TestCase):
             first = SourceIndex(db)
             entry, reused = first.sync("test.py", saved, persist=True)
             self.assertFalse(reused)
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con:
                 original = con.execute("SELECT digest, metadata FROM source_symbols").fetchone()
             self.assertEqual(original[0], entry["digest"])
             self.assertNotIn("return df", original[1])
@@ -42,10 +43,10 @@ class IndexedSourceTests(unittest.TestCase):
                 entry, reused = restarted.sync("test.py", saved, persist=True)
             self.assertTrue(reused)
             restarted.sync("test.py", draft)
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con:
                 self.assertEqual(con.execute("SELECT digest, metadata FROM source_symbols").fetchone(), original)
             restarted.sync("test.py", draft, persist=True)
-            with sqlite3.connect(db) as con:
+            with closing(sqlite3.connect(db)) as con:
                 self.assertNotEqual(con.execute("SELECT digest FROM source_symbols").fetchone()[0], original[0])
 
     def test_dependencies_are_rechecked_and_ambiguous_imports_skipped(self):
@@ -90,7 +91,7 @@ class IndexedSourceTests(unittest.TestCase):
         (root / "two.py").unlink()
         final = again.handle("source-index-sync", {"project": True})
         self.assertEqual(final["reused"], 1)
-        with sqlite3.connect(again.source_index.db) as con:
+        with closing(sqlite3.connect(again.source_index.db)) as con:
             self.assertEqual(con.execute("SELECT path FROM source_symbols").fetchall(), [("one.py",)])
 
     def test_saved_revision_retrieval_and_unsaved_merge(self):
