@@ -1617,7 +1617,7 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
   for(const [key,[label,unit]] of Object.entries(perfLabels)){
     const field=node("label",label), select=document.createElement("select");
     select.name=key;
-    for(const n of [...data.options[key]].sort((a,b)=>a-b))select.add(new Option(n+unit,n));
+    for(const n of [...data.options[key]].sort((a,b)=>a-b))select.add(new Option(n===0&&["start","stop","limit"].includes(key)?"해제":n+unit,n));
     select.value=data.values[key];
     field.append(select);
     $("perfFields").append(field);
@@ -1628,10 +1628,10 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
     const free=data.ram.available||0,total=data.ram.total||0;
     const cpu=navigator.hardwareConcurrency||2;
     const enough=free>=8*gib&&total>=12*gib;
-    const values={...data.values,threads:cpu>=8?4:cpu>=4?2:1,start:75,stop:95,seconds:8,
-      context:enough?8192:4096,limit:enough?6:Math.max(data.values.limit,4.5)};
+    const values={...data.values,threads:cpu>=8?4:cpu>=4?2:1,start:0,stop:0,seconds:8,
+      context:enough?8192:4096,limit:0};
     for(const [key,value] of Object.entries(values))$("perfForm").elements.namedItem(key).value=value;
-    $("perfError").textContent=enough?"AI 집중 설정: 8192 컨텍스트 · 현재 여유 메모리 기준. 저장하면 적용합니다.":"AI 집중 설정: 메모리 여유를 고려해 4096을 유지합니다. 저장하면 적용합니다.";
+    $("perfError").textContent="CPU 시작·중지 제한과 앱 메모리 상한 해제 · "+values.context+" 컨텍스트 · 시스템 최소 여유 1GiB 또는 전체 RAM의 5% 보호는 유지. 저장하면 적용됩니다.";
   };
   $("perfReset").onclick=()=>{
     for(const [key,value] of Object.entries(data.defaults))$("perfForm").elements.namedItem(key).value=value;
