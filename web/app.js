@@ -1529,6 +1529,7 @@ async function saveEditor(){
   editorDirty=editorText()!==diskText;
   if(fileIndex&&/\.py$/i.test(openPath)&&!fileIndex.includes(openPath)) fileIndex.push(openPath);
   markTab();
+  if(/\.py$/i.test(path))$("sourceSyncStatus").textContent=saved.index_synced?"저장본 색인 동기화 완료":"저장 완료 · 색인은 다음 질문에서 확인";
   notice("저장했습니다.");
 }
 function mergeExactEdits(base, changes){
@@ -1673,6 +1674,42 @@ $("codeview").addEventListener("keydown",event=>{
   }
 });
 $("saveFile").onclick=()=>saveEditor().catch(error=>notice(error.message));
+let sourceSyncBusy=false;
+async function syncSourceIndex(project){
+  if(sourceSyncBusy)return;
+  if(!project&&(!openPath||!fileEditable||fileClipped||!/\.py$/i.test(openPath)))return notice("전체 Python 파일을 열어 주세요.");
+  const path=openPath, revision=diskRevision, before=editorText();
+  const wasDirty=editorDirty;
+  const position=$("codeview").selectionStart, scroll=$("codeview").scrollTop;
+  sourceSyncBusy=true;
+  $("syncSourceFile").disabled=$("syncSourceProject").disabled=true;
+  const status=$("sourceSyncStatus");
+  status.textContent=project?"프로젝트 색인 동기화 중…":"파일 색인 동기화 중…";
+  try{
+    const data=await api("source-index-sync",project?{project:true}:{path});
+    if(project){
+      status.textContent="갱신 "+data.updated+"개 · 재사용 "+data.reused+"개 · 제외 "+data.skipped+"개 · 문법 오류 "+data.syntax_errors+"개"+
+        (data.truncated?" · 목록 한도 도달":"")+(data.persistent?"":" · DB 저장 오류");
+      return;
+    }
+    const changed=data.revision!==revision;
+    if(changed&&openPath===path&&diskRevision===revision&&editorText()===before&&!wasDirty&&!editorDirty){
+      const scope=$("sourceScope").value;
+      setEditor(path,data.code,false,data.revision,true);
+      $("sourceScope").value=scope==="selection"?"indexed":scope;
+      pendingSelection=null;drawMentions();
+      const view=$("codeview");
+      view.setSelectionRange(Math.min(position,view.value.length),Math.min(position,view.value.length));
+      view.scrollTop=scroll;syncCodeScroll();
+    }
+    status.textContent=(data.reused?"색인 재사용":"색인 갱신")+(data.persistent?" · SQLite 저장":" · DB 오류: 메모리 색인")+
+      (!data.parsed?" · 문법 오류: 행 기준":"")+(changed?(openPath===path&&diskRevision===data.revision?" · 외부 변경 반영":" · 외부 변경 감지: 편집본 유지"):"")+
+      (openPath===path&&editorDirty?" · 미저장 코드는 다음 질문에서 별도 확인":"");
+  }catch(error){status.textContent=error.message;notice(error.message);}
+  finally{sourceSyncBusy=false;$("syncSourceFile").disabled=$("syncSourceProject").disabled=false;}
+}
+$("syncSourceFile").onclick=()=>syncSourceIndex(false);
+$("syncSourceProject").onclick=()=>syncSourceIndex(true);
 $("fixImports").onclick=()=>{
   const current=editorText(),fix=editorDiagnostic?.path===openPath&&editorDiagnostic.text===current?editorDiagnostic.fix:null;
   if(!fix||!fileEditable||fileClipped)return notice("현재 코드 검사를 먼저 완료하세요.");
@@ -2130,7 +2167,7 @@ $("composer").onsubmit=async e=>{
       payload.focus=pythonFocus;
       payload.code=editorText(); // local server only; the AI receives retrieved source ranges
       payload.cursor_line=cursorLine;
-      if(diskRevision&&payload.code===diskText)payload.source_revision=diskRevision;
+      if(diskRevision)payload.source_revision=diskRevision;
     }else if(scope==="file"&&canRead){
       payload.focus=openPath;
       payload.code=editorText();
@@ -2162,11 +2199,12 @@ $("composer").onsubmit=async e=>{
       payload.code=editorText();
     }
   }
+  const savedIndexed=payload.source_scope==="indexed"&&!!payload.source_revision&&payload.code===diskText&&!consoleText;
   let data;
   const waiting=beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
     const outbound={...payload};
-    if(outbound.source_scope==="indexed"&&outbound.source_revision&&!consoleText)delete outbound.code;
+    if(savedIndexed)delete outbound.code;
     data=await api("ask", outbound);
     if(Array.isArray(data.merge_changes)&&data.merge_changes.length){
       try{
