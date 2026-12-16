@@ -3,7 +3,8 @@ import json
 from app.chrome_policy import instruction, preference, chrome_request
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import Request
+from app.offline import local_opener, require_local_url
 
 SETUP = """로컬 Phi-4-mini가 연결되어 있지 않습니다. 질문과 코드는 외부로 보내지 않았고, 인터넷 모델로 다시 시도하지 않습니다.
 모델 파일은 처음 한 번만 받은 뒤 외부 통신을 끊고 사용하세요.
@@ -37,7 +38,7 @@ class LocalModel:
                 or parts.password or parts.query or parts.fragment or not parts.port):
             raise ValueError("로컬 모델은 인증정보 없는 http://127.0.0.1 또는 http://[::1]만 사용할 수 있습니다.")
         self.url = parts.geturl()
-        self.opener = build_opener(ProxyHandler({}))
+        self.opener = local_opener()
 
     def answer(self, question):
         if not self.url:
@@ -62,7 +63,7 @@ class LocalModel:
             payload["options"] = {"num_predict": 800}
         else:
             payload["max_tokens"] = 800
-        request = Request(self.url, json.dumps(payload).encode(), {"Content-Type": "application/json"})
+        request = Request(require_local_url(self.url), json.dumps(payload).encode(), {"Content-Type": "application/json"})
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(200_001)
