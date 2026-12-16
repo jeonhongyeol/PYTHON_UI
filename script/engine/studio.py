@@ -457,8 +457,14 @@ class Studio:
         if action == "engine-phi-status":
             child = self.phi.child
             live = bool(self.phi.chat_id and body.get("request_id") == self.phi.chat_id)
+            metrics = dict(self.phi.chat_metrics) if live else {}
+            partial = self.phi.chat_partial if live and not metrics.get("structured") and body.get("preview", True) else ""
+            if body.get("brief") is True:
+                # Chat polling does not need process-tree RAM scans or model inventory.
+                return {"partial": partial, "phase": self.phi.chat_phase if live else "",
+                        "stage": self.phi.stage, "active": self.phi.active, "metrics": metrics}
             return {
-                "partial": self.phi.chat_partial if live else "",
+                "partial": partial,
                 "phase": self.phi.chat_phase if live else "",
                 "metrics": dict(self.phi.chat_metrics) if live else {},
                 "available": self.phi.available(),
