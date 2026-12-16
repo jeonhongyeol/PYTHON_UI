@@ -321,7 +321,17 @@ class Workspace:
             if not isinstance(request_id, str) or len(request_id) > 80:
                 raise ValueError("AI 요청 ID를 확인하세요.")
             from engine.file_merge import wants_edit
-            if scope in ("file", "selection") and (wants_edit(question) or body.get("merge_request") is True):
+            from engine.code_context import selection_bounds, selection_context
+            intent = body.get("code_intent", "auto")
+            if intent not in ("auto", "explain", "edit"):
+                raise ValueError("코드 처리 방식을 확인하세요.")
+            bounds = None
+            surroundings = []
+            if scope == "selection" and editor_base:
+                bounds = selection_bounds(editor_base, code, selection)
+                surroundings = selection_context(editor_base, bounds, min(1800, self.studio.phi.context // 2))
+            edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_edit(question))
+            if scope in ("file", "selection") and edit_requested:
                 # Use the exact submitted editor buffer, including unsaved changes.
                 # Other attachments are context only, never merge targets.
                 if not focus or not code.strip():
@@ -331,33 +341,18 @@ class Workspace:
                     raise ValueError("전체 원문을 편집할 수 없는 파일입니다. 자동 병합하지 않았습니다.")
                 references = [{"path": item["path"], "code": item["code"]} for item in attached if item["path"] != focus]
                 base = code
-                bounds = None
                 if scope == "selection":
-                    # Browser offsets are UTF-16, Python indices are Unicode code points.
-                    # The complete buffer is used only for local validation, never sent to the model.
-                    left, right = selection.get("from"), selection.get("to")
-                    if type(left) is not int or type(right) is not int:
+                    if bounds is None:
                         raise ValueError("선택 코드 병합 위치를 다시 지정하세요.")
-                    raw = editor_base.encode("utf-16-le")
-                    if not 0 <= left < right <= len(raw) // 2:
-                        raise ValueError("선택 범위가 원본과 일치하지 않습니다.")
-                    try:
-                        before = raw[:left * 2].decode("utf-16-le")
-                        selected = raw[left * 2:right * 2].decode("utf-16-le")
-                    except UnicodeError as exc:
-                        raise ValueError("선택 문자 경계가 올바르지 않습니다.") from exc
-                    if selected != code:
-                        raise ValueError("선택 이후 원문이 바뀌었습니다. 다시 선택해 주세요.")
                     base = editor_base
-                    bounds = (len(before), len(before) + len(selected))
                 return self.studio.file_edit(question, base, focus, style=style, model=model,
                                              request_id=request_id, references=references, sample=sample,
-                                             selection=bounds, history=recent)
+                                             selection=bounds, history=recent, surrounding=surroundings)
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
             return self.studio.chat(question, source, past=body.get("_past"), history=recent,
                                     sample=sample, style=style, model=model, request_id=request_id,
-                                    source_scope=scope, source_label=label)
+                                    source_scope=scope, source_label=label, surrounding=surroundings)
         if action == "ask" and question:
             paths = body.get("mentions") or [body.get("focus")]
             in_valid = isinstance(paths, list) and any(valid_path(p) for p in paths if isinstance(p, str))
