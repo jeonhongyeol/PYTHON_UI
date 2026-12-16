@@ -11,7 +11,9 @@
 </head>
 <body class="ide">
 <header class="top">
-  <strong>PyNote</strong>
+  <strong><img src="icon.svg" width="21" height="21" alt="">PyNote</strong>
+  <button id="toggleTree" aria-expanded="true" aria-controls="filetree">탐색기</button>
+  <button id="quickOpen" title="Ctrl+P">파일 열기 <kbd>Ctrl P</kbd></button>
   <span id="projectName">프로젝트 불러오는 중</span>
   <button type="button" id="backAgent">작업 화면</button>
   <span id="state">서버 연결 중</span>
@@ -43,7 +45,8 @@
   </aside>
   <div id="splitTree" class="split" role="separator" aria-orientation="vertical" aria-label="디렉터리 너비" tabindex="0"></div>
   <div id="editorpane">
-    <div class="tab"><div id="tabs"></div><span id="tabName">파일 없음</span><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">변경 표시 초기화</button><button type="button" id="saveFile" disabled>저장</button></div>
+    <div id="tabs" aria-label="열린 파일"></div>
+    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button></div>
     <div id="finder" hidden>
       <input id="findInput" maxlength="256" placeholder="현재 파일에서 찾기">
       <button type="button" id="findNext">다음</button>
@@ -62,6 +65,14 @@
       <div id="commentList"></div>
     </dialog>
     <div id="editorHints" hidden></div>
+    <div id="welcome">
+      <div><img src="icon.svg" width="44" height="44" alt="">
+        <h2>프로젝트에서 시작하기</h2>
+        <button id="startOpen">파일 열기 <kbd>Ctrl P</kbd></button>
+        <button id="startFind">전체 코드 검색 <kbd>Ctrl Shift F</kbd></button>
+        <p>코드를 선택하고 <kbd>Ctrl L</kbd>로 질문하세요.<br>다른 파일도 살펴보려면 <b>질문 고정</b>을 누르세요.</p>
+      </div>
+    </div>
     <div id="codewrap"><pre id="linenos" aria-hidden="true"></pre><div id="codeSurface"><div id="codePaint" aria-hidden="true" hidden><pre id="codeHighlight"></pre></div><textarea id="codeview" wrap="off" aria-label="프로젝트 코드 편집기" title="Ctrl+Space 제안 · Tab 입력 · Ctrl+/ 주석 전환" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="왼쪽 디렉터리에서 파일을 선택하세요."></textarea></div></div>
     <div id="editorStatus"><span id="editorLanguage">일반 텍스트</span><button id="editorDiagnostic" type="button" hidden aria-live="polite" title="문법 오류 위치로 이동"></button><button type="button" id="fixImports" hidden title="확인된 import 추가 · AI 호출 없음">import 추가</button><span id="editorPosition">1행 : 1열</span></div>
   </div>
@@ -79,6 +90,10 @@
       <button type="button" id="journalPrev">이전</button><button type="button" id="journalNext">다음</button>
       <small id="journalFolder"></small><div id="journalResults"></div>
     </dialog>
+    <div id="questionBar" hidden>
+      <button id="goSource" type="button"></button>
+      <button id="unpinSource" type="button" title="질문 대상 고정 해제">해제</button>
+    </div>
     <div id="thread"></div>
     <div id="chatResize" role="separator" aria-orientation="horizontal" aria-label="채팅과 질문 입력 영역 높이 조절" aria-controls="composer" tabindex="0" title="위아래로 드래그 · 위/아래 방향키 · 더블클릭 초기화"><span aria-hidden="true"></span></div>
     <form id="composer">

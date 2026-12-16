@@ -12,6 +12,88 @@ from server import Handler, Workspace
 
 @unittest.skipUnless(os.getenv("TEST_CHROME") == "1", "Chrome 통합 검사")
 class BrowserTests(unittest.TestCase):
+    def test_question_while_browsing(self):
+        from threading import Event
+        from unittest.mock import patch
+        from selenium import webdriver
+        from selenium.webdriver.support.ui import WebDriverWait
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "project"
+        root.mkdir()
+        for name in ("a", "b", "c"):
+            (root / f"{name}.py").write_text(f"{name} = 1\n", encoding="utf8")
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.workspace = Workspace(root, base / "state", base / "out")
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        opts = webdriver.ChromeOptions()
+        opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1366,768")
+        browser = self.enterContext(webdriver.Chrome(options=opts))
+        browser.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(browser, 10)
+
+        def el(name):
+            return browser.find_element("id", name)
+
+        def go(name):
+            wait.until(lambda _: browser.find_elements("css selector", f'#tree [data-path="{name}.py"]'))[0].click()
+            wait.until(lambda _: el("tabName").get_attribute("title") == name + ".py")
+
+        started, release = Event(), Event()
+        original = server.workspace.handle
+        requests = []
+
+        def hold(action, body):
+            if action != "ask":
+                return original(action, body)
+            requests.append(body)
+            started.set()
+            release.wait(12)
+            return {"answer_mode": "ai", "text": "변경안", "target": "a.py",
+                    "merge_changes": [{"old": "a = 2", "new": "a = 3"}],
+                    "merge_spans": [{"start": 0, "end": 5, "old": "a = 2", "new": "a = 3"}],
+                    "merge_auto_allowed": True}
+
+        el("toggleTree").click()
+        self.assertFalse(el("filetree").is_displayed())
+        el("toggleTree").click()
+        go("a")
+        browser.execute_script("""
+            editor.value='a = 2';editor.dispatchEvent(new Event('input'));
+            editor.setSelectionRange(0,5);document.getElementById('autoMerge').checked=true;
+        """)
+        el("pinSource").click()
+        go("b")
+        el("prompt").send_keys("값을 3으로 수정해줘")
+        with patch.object(server.workspace, "handle", side_effect=hold):
+            try:
+                el("chatSend").click()
+                self.assertTrue(started.wait(4))
+                self.assertEqual(requests[0]["focus"], "a.py")
+                self.assertEqual(requests[0]["code"], "a = 2")
+                self.assertEqual(requests[0]["source_scope"], "selection")
+                go("c")
+                el("codeview").send_keys("# draft")
+                self.assertIn("a.py", el("goSource").text)
+                self.assertIn("답변 중", el("goSource").text)
+            finally:
+                release.set()
+            merge = wait.until(lambda _: browser.find_elements("css selector", ".mergeActions button"))[0]
+            self.assertIn("# draft", el("codeview").get_attribute("value"))
+            self.assertEqual(el("tabName").get_attribute("title"), "c.py")
+            el("goSource").click()
+            wait.until(lambda _: el("tabName").get_attribute("title") == "a.py")
+            self.assertEqual(browser.execute_script("return [editor.selectionStart,editor.selectionEnd]"), [0, 5])
+            go("c")
+            merge.click()
+            wait.until(lambda _: el("codeview").get_attribute("value") == "a = 3")
+            go("c")
+            self.assertIn("# draft", el("codeview").get_attribute("value"))
+            self.assertEqual((root / "a.py").read_text(), "a = 1\n")
+            self.assertEqual((root / "c.py").read_text(), "c = 1\n")
+
     def test_project_navigation(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait

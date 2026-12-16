@@ -435,3 +435,103 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #findHits button{flex:none;display:flex;gap:8px;white-space:normal;text-align:left;overflow-wrap:anywhere}
 #findHits strong{color:#93caff;font-weight:500}
 #findHits span{font-family:Consolas,monospace}
+
+/* Project workspace */
+body.ide {
+  --panel:#161d26; --canvas:#10161e; --edge:#2a3746; --accent:#70e0c1;
+  --secondary:#a2b3c7; --surface:#202b39;
+}
+body.ide header.top {
+  gap:7px; background:#111822; border-color:var(--edge); overflow-x:auto;
+  scrollbar-width:thin; white-space:nowrap;
+}
+body.ide header.top strong {display:flex;align-items:center;gap:8px;font-size:15px;color:#f4f7ff;margin-right:8px}
+body.ide header.top button {flex:none;color:#cdd9e7;font-size:12px;padding:5px 8px;border-radius:6px}
+body.ide header.top button:hover,#toggleTree[aria-expanded=true],#quickOpen {background:var(--surface)}
+body.ide header.top #state {color:var(--accent);font-size:11px}
+#projectName {color:var(--secondary);font-size:12px}
+body.ide kbd {font:11px/1.4 Consolas,monospace;white-space:nowrap;color:#c2d0e1;background:#283445;border:1px solid #3b495c;border-radius:4px;padding:1px 5px}
+body.ide #workspace {background:var(--canvas);color:#dae2ed;scrollbar-color:#425166 var(--panel);scrollbar-width:thin}
+body.ide #workspace.treeClosed {grid-template-columns:minmax(180px,1fr) 6px var(--chat-w)}
+body.ide #workspace.treeClosed :is(#filetree,#splitTree) {display:none}
+body.ide #workspace>aside {background:var(--panel);border-color:var(--edge)}
+.split {background:var(--edge);border-inline:2px solid var(--panel)}
+.split:is(:hover,.dragging) {background:var(--accent)}
+#treeTools,#folderTools,#chatpane .chat-title {background:var(--panel);border-color:var(--edge);padding:6px 8px}
+#treeTools #searchAll,#tree .folder.active {color:#adf4de;background:#173d3d;box-shadow:inset 2px 0 var(--accent)}
+#tree .file.active {background:#223e59;box-shadow:inset 3px 0 #78bcff}
+#tree button {min-height:28px}
+#tree button:hover {background:#283748}
+#tree .file .twist {font:600 10px Consolas,monospace;width:23px;color:#83bff9}
+#tree .folder .twist {color:#e9c37a}
+#editorpane,#codeSurface,#linenos,#codewrap {background:var(--canvas)}
+#linenos {color:#8294a9}
+#editorStatus {background:var(--panel);color:#b7c8dd;border-top:1px solid var(--edge);overflow:auto;white-space:nowrap}
+#tabs {flex:none;gap:0;background:#131a23;scrollbar-width:thin}
+#tabs:empty {display:none}
+#tabs .tabitem {border-radius:0;flex:none;border-right:1px solid var(--edge);border-top:2px solid transparent;padding:2px 4px}
+#tabs .tabitem:has(.tabon) {border-top-color:var(--accent);background:var(--surface)}
+#tabs button {font-size:12px;white-space:nowrap;max-width:260px;display:block;overflow:hidden;text-overflow:ellipsis}
+#tabs button:hover {background:#334155}
+#tabs .tabon {background:transparent;color:white;font-weight:600}
+#tabs .tabx {color:var(--secondary);font-size:16px;padding:1px 6px}
+#tabs .modified button:first-child::before {content:"● ";color:#efbb65}
+#tabs .asking button:first-child::after {content:"  AI";color:var(--accent);font-size:11px}
+body.ide .tab {flex:none;min-height:36px;gap:4px;padding:3px 8px;background:var(--surface);border-color:var(--edge);overflow-x:auto;white-space:nowrap}
+#tabName {font-size:12px;color:#becfe3;min-width:50px;direction:rtl;text-align:left}
+body.ide .tab button {padding:4px 7px;font-size:12px;flex:none}
+body.ide .tab button:hover {background:#354559}
+body.ide .tab #pinSource {background:#18433f;color:#b2f4e4}
+body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
+#welcome {flex:1;display:grid;place-items:center;overflow:auto;padding:22px}
+#welcome:not([hidden])~#codewrap {display:none}
+#welcome h2 {font-size:20px;letter-spacing:-.04em;margin:12px 0 20px;color:#e6eef9}
+#welcome button {display:flex;justify-content:space-between;width:100%;background:var(--surface);color:#deeafa;border:1px solid #314257;margin:8px 0;padding:10px 12px;border-radius:7px}
+#welcome button:hover {border-color:var(--accent)}
+#welcome p {font-size:12px;line-height:2;color:var(--secondary);margin-top:20px}
+#welcome b {color:var(--accent)}
+#chatpane .chat-title>span {color:var(--accent);font-size:13px}
+#questionBar {display:flex;align-items:center;flex:none;background:#163a39;border-block:1px solid #275955}
+#questionBar button,#thread .originLink {padding:6px 9px;font-size:12px;text-align:left;color:#95ebd6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+#goSource {flex:1;min-width:0}
+#questionBar button:hover,#thread .originLink:hover {background:#21524e}
+#thread .originLink {max-width:100%;border:1px solid #305552;border-radius:6px;margin:0 0 8px}
+#chatpane #thread {padding:14px;gap:18px;background:#131a23}
+#thread .bubble {margin:0;line-height:1.65;flex:none}
+#thread .user {background:#233e58;color:#e3f2ff;border-radius:12px 12px 3px 12px}
+#thread .bot {color:#d9e4f1}
+#thread .aiLabel {color:#9bc4ec}
+#chatpane #composer {background:var(--panel);border-color:var(--edge);padding:9px}
+#composerInput #prompt {background:var(--canvas);border:1px solid #415571;border-radius:8px;color:#e5edf8}
+#composerInput #prompt:focus {outline:none;border-color:var(--accent)}
+#composerInput #chatSend {background:#68d9bb;color:#0c2b26;font-weight:700;border-radius:6px;min-width:84px}
+#chatInputSettings select,#chatExtras {background:var(--surface);border-color:#34475b;color:#d6e4f5}
+#workspace input[type=checkbox] {accent-color:var(--accent)}
+#workspace button:disabled {cursor:default}
+@media(max-width:1050px){
+  body.ide header.top {gap:3px;padding-inline:6px}
+  #quickOpen kbd,body.ide .offlineState {display:none}
+  body.ide #workspace {overflow-x:auto}
+}
+/* Keep room for the conversation even with model controls expanded. */
+#composer label {border:0;padding:0;justify-content:flex-start}
+#composerInput .chatMode {min-height:22px;flex:none}
+#composerInput .chatQuickOptions {flex:none}
+#composerInput #chatInputSettings select {padding:3px 5px;min-height:26px;background:var(--surface);border:1px solid #394c61;color:#dae5f1}
+#chatInputSettings {gap:6px}
+#sourceSyncControls {flex-wrap:wrap;gap:4px}
+#sourceSyncControls button {font-size:11px;flex:1;padding:4px;white-space:nowrap;background:var(--surface);color:#b4cde7;border-radius:5px}
+#sourceSyncControls button:hover {background:#344960}
+#sourceSyncStatus:not(:empty) {flex-basis:100%;color:var(--secondary)}
+#chatpane #composer {max-height:calc(100% - 150px)}
+#chatpane:not(:has(#questionBar[hidden])) #composer {max-height:calc(100% - 178px)}
+#chatpane:has(#teamProgress:not([hidden])) #chatInputSettings {max-height:14vh}
+#chatpane #composerInput #prompt {min-height:54px}
+#chatpane #thread .chatWaiting {padding:10px 12px;border-color:#34485e;background:#192533}
+#chatpane #chatResize {background:var(--panel)}
+#chatpane #chatResize:hover span {background:var(--accent)}
+#editorpane:has(#welcome:not([hidden])) :is(.tab,#editorStatus) {display:none}
+@media(max-height:620px) {
+  #chatpane #composerInput #prompt {min-height:38px}
+  #chatpane #chatInputSettings {max-height:19vh}
+}
