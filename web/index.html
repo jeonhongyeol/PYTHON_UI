@@ -65,7 +65,7 @@
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
   <aside id="chatpane">
-    <div class="pane-title chat-title"><span>채팅</span><button type="button" id="agentNew">+ 새 채팅</button><button type="button" id="journalOpen">대화 기록</button><label><input type="checkbox" id="autoRoles" checked> 도구 역할 분담</label></div>
+    <div class="pane-title chat-title"><span>채팅</span><button type="button" id="agentNew">+ 새 채팅</button><button type="button" id="journalOpen">대화 기록</button><button type="button" id="chatSettingsToggle" aria-controls="chatInputSettings" aria-expanded="true" title="모델, 답변 방식, 참고 코드 설정 접기">설정 접기</button><button type="button" id="chatExtrasToggle" aria-controls="chatExtras" aria-expanded="false" title="기관·폴더 분류, 첨부, 오류 로그, 속도 검사">부가 옵션 ▾</button></div>
     <datalist id="agencyChoices"></datalist><datalist id="folderChoices"></datalist>
     <dialog id="journalBox">
       <form id="journalForm"><input id="journalQuery" placeholder="날짜 또는 키워드" aria-label="대화 기록 검색"><button>검색</button><button type="button" id="journalClose">닫기</button></form>
@@ -78,13 +78,15 @@
       <small id="journalFolder"></small><div id="journalResults"></div>
     </dialog>
     <div id="thread"></div>
+    <div id="chatResize" role="separator" aria-orientation="horizontal" aria-label="채팅과 질문 입력 영역 높이 조절" aria-controls="composer" tabindex="0" title="위아래로 드래그 · 위/아래 방향키 · 더블클릭 초기화"><span aria-hidden="true"></span></div>
     <form id="composer">
       <div id="composerOptions">
-      <details><summary>기관 · 폴더 분류</summary><div class="historyFields">
+      <div id="chatExtras" hidden>
+      <label class="chatRoleOption"><input type="checkbox" id="autoRoles" checked> 도구 역할 분담</label>
+      <details id="agencyFolderBox"><summary>기관 · 폴더 분류</summary><div class="historyFields">
         <input id="agencyTag" list="agencyChoices" placeholder="기관명 (기본 최상위 폴더)" aria-label="저장 기관">
         <input id="folderTag" list="folderChoices" placeholder="폴더 (기본 열린 파일 경로)" aria-label="저장 폴더">
       </div></details>
-      <button type="button" hidden id="journalPicked"></button>
       <details id="pyLogBox"><summary>PyCharm 오류·실행 결과 붙여넣기 / 로그 첨부</summary>
       <input type="file" id="pyLogFile" accept=".log,.txt" aria-label="PyCharm 로그 파일">
       <button type="button" id="fixLog">로컬 AI로 수정안 만들기</button>
@@ -97,24 +99,28 @@
         <button type="button" id="sampleClear">첨부 해제</button>
         <small>인증정보는 제거하세요. URL에 자동 접속하지 않습니다.</small>
       </details>
-      <small id="sampleState"></small>
       <div class="modelChoice"><select id="manualModel" aria-label="다음 질문 모델">
         <option value="">기본 모델</option>
         <option value="gemma4-e2b">Gemma 4 E2B · 1회</option>
         <option value="gemma4-e4b">Gemma 4 E4B · 1회</option>
       </select><button type="button" id="speedTest">속도 검사</button></div>
       <small id="speedResult"></small>
+      </div>
+      <button type="button" hidden id="journalPicked"></button>
+      <small id="sampleState"></small>
       <div id="mentions"></div>
       <div id="mentionBox" hidden></div>
       </div>
       <div id="composerInput">
         <div id="teamProgress" hidden><span id="teamStage" role="status"></span> <button type="button" id="teamStop">중지</button></div>
+        <div id="chatInputSettings">
         <label class="chatMode">답변 방식 <select id="chatMode" aria-label="답변 방식"><option value="ai" selected>AI 채팅 (기본)</option><option value="tools">내장 도구 · 코드 검증</option></select></label>
         <div class="chatQuickOptions">
           <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Phi 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="phi4-mini">Phi-4-mini</option><option value="qwen2.5-coder-7b">Qwen2.5-Coder 7B · 로컬</option></select></label>
           <label class="chatMode">답변 길이 <select id="chatStyle" aria-label="AI 답변 길이"><option value="fast" selected>빠른 답변</option><option value="normal">일반 답변</option><option value="detail">상세 · 전체 분석</option></select></label>
         </div>
         <label class="chatMode">참고 코드 <select id="sourceScope" aria-label="참고 코드 범위"><option value="none">질문만 (기본)</option><option value="selection">선택한 코드</option><option value="file" title="수정 요청은 변경 부분만 받아 편집기에 자동 병합합니다. 저장은 Ctrl+S입니다.">현재 파일 전체 · 수정 자동 병합</option></select></label>
+        </div>
         <textarea id="prompt" rows="3" aria-label="새 채팅 질문" placeholder="무엇이든 질문하세요 · Enter 전송 · Shift+Enter 줄바꿈"></textarea>
         <button id="chatSend" class="solid" type="submit">보내기</button>
       </div>
