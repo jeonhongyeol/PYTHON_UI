@@ -18,7 +18,7 @@ from urllib.request import Request
 from app.offline import local_opener, require_local_url
 
 from engine.memory_manager import snapshot
-from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID
+from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
 
 GIB = 1024**3
 OPTIONS = {
@@ -304,7 +304,7 @@ class Phi:
                 return
             root = Path(__file__).resolve().parents[2]
             bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
-            binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, GRANITE_8B_ID) else None)
+            binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
             row = getattr(self.override, "row", None) or self.profiles[self.current]
             model = (
                 Path(row["path"]) if "path" in row else self.folder / row["filename"]
@@ -319,7 +319,7 @@ class Phi:
                 )
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)
-            if self.current in (QWEN_ID, GRANITE_8B_ID):
+            if self.current in (QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
                 if model.is_symlink():
                     raise ValueError("선택 모델은 일반 로컬 GGUF 파일이어야 합니다.")
                 stat = model.stat()
