@@ -265,6 +265,31 @@ def preview(body, *, source_only=False):
     def invalid_number(value):
         raise ValueError(f"JSON에 비표준 숫자가 있습니다 ({value})")
 
+    from engine.sample_fragment import sample_kind, observed_keys
+    kind, partial = sample_kind(text)
+    if kind == "JSON" and partial:
+        # A prefix cannot establish actual row counts or prove an array path.
+        # Return an informative draft instead of claiming a successful preview.
+        keys = observed_keys(text)
+        check(str(keys))
+        path_hint = body.get("path", "").strip()
+        code = (
+            "import json\nimport pandas as pd\n\n"
+            "# 전체 API 응답을 전달해야 합니다. 발췌 표본은 직접 파싱하지 않습니다.\n"
+            "def parse_response(response_text):\n"
+            "    data = json.loads(response_text)\n"
+        )
+        if path_hint:
+            code += f"    for key in {path_hint.split('.')!r}:\n        data = data[key]\n"
+        else:
+            code += "    # 실제 응답에서 객체 배열 경로를 확인한 후 지정하세요.\n"
+        code += "    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):\n        raise ValueError('객체 배열 경로를 확인하세요.')\n    return pd.json_normalize(data)\n"
+        compile(code, "draft.py", "exec")
+        return {"code": code, "rows": [], "partial_sample": True,
+                "stats": {"검사": "JSON 발췌 표본 · 실제 행 미검증",
+                          "관찰된 키 후보": keys,
+                          "안내": "완전한 API 응답으로 배열 경로를 검증해야 합니다. 아래는 파싱 함수 초안이며 전체 입수/저장 코드가 아닙니다."},
+                "plan": {"path": path_hint.split(".") if path_hint else [], "partial": True}}
     sample = text if html else json.loads(text, parse_constant=invalid_number)
     path = body.get("path", "").strip()
     if html and not path:
