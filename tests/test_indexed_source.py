@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
-from engine.indexed_source import SourceIndex
+from engine.indexed_source import SourceIndex, question_lines
 from server import Workspace
 
 
@@ -23,7 +23,7 @@ class IndexedSourceTests(unittest.TestCase):
         changed = "# 새 주석\n" + source.replace("return df", "return df.dropna()")
         (lo, hi), _, status = index.retrieve("test.py", changed, "8행 설명", 1, 4096)
         self.assertIn("dropna", changed[lo:hi])
-        self.assertIn("7~8행", status)
+        self.assertIn("8~8행", status)
         self.assertIn("갱신", status)
 
     def test_sqlite_reuse_after_restart_and_draft_isolation(self):
@@ -134,3 +134,46 @@ class IndexedSourceTests(unittest.TestCase):
             app.handle("ask", request)
         with self.assertRaisesRegex(ValueError, "디스크 원본"):
             app.handle("ask", {**request, "code": modified})
+
+
+    def test_explicit_line_forms_and_exact_range(self):
+        for question, expected in (
+            ("150행 수정해줘", (150, 150)),
+            ("라인 150 수정", (150, 150)),
+            ("150~170행 수정", (150, 170)),
+            ("150행부터 170행까지 개선해줘", (150, 170)),
+            ("150~170 수정", (150, 170)),
+            ("150 수정해줘", (150, 150)),
+            ("line 150 설명", (150, 150)),
+            ("150", (150, 150)),
+            ("2025년 데이터 수집", None),
+            ("timeout=30으로 변경", None),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(question_lines(question), expected)
+        source = "def clean(df):\n    x = df.copy()\n    return x\n"
+        index = SourceIndex()
+        (lo, hi), refs, _ = index.retrieve("test.py", source, "2행 수정", 1, 4096)
+        self.assertEqual(source[lo:hi], "    x = df.copy()\n")
+        self.assertTrue(any("def clean" in ref["code"] for ref in refs))
+        with self.assertRaises(ValueError):
+            index.retrieve("test.py", source, "99행 수정", 1, 4096)
+
+    def test_question_only_row_auto_routes_to_patch(self):
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = base / "src"
+        root.mkdir()
+        source = "# 한글 😀\ndef clean(df):\n    return df\n"
+        file = root / "test.py"
+        file.write_text(source, encoding="utf8")
+        app = Workspace(root, base / "state", base / "out")
+        reply = json.dumps({"message":"수정안", "changes":[{"old":"    return df","new":"    return df.dropna()"}]})
+        with (
+            patch.object(app.studio.phi, "available", return_value=["phi4-mini"]),
+            patch.object(app.studio.phi, "run", return_value=reply),
+        ):
+            result = app.handle("ask", {"chat_mode":"ai","source_scope":"none",
+                "focus":"test.py","question":"3행 수정해줘","code_intent":"edit"})
+        self.assertEqual(result["merge_spans"][0]["old"], "    return df")
+        self.assertEqual(result["indexed_selection"]["from"], len(source.split("    return")[0].encode("utf-16-le"))//2)
+        self.assertEqual(file.read_text(encoding="utf8"), source)
