@@ -10,7 +10,7 @@ from collections import deque
 
 from engine.long_input import cost
 from engine.code_context import selection_context
-from engine.file_merge import collect_changes, finalize_changes
+from engine.file_merge import collect_changes, finalize_changes, review_candidates
 from engine.phi import InputContextError, ResponseLimitError
 
 from app.source_parse import parse_source
@@ -89,11 +89,14 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
     runtime = team.runtime
     edges = boundaries(source)
     # Keep enough space for request/instructions, read-only context and output.
-    budget = max(256, runtime.context * 2 - min(cost(question), runtime.context))
+    budget = max(256, runtime.context - min(cost(question), runtime.context // 2))
     pending = deque(ranges(source, lo, hi, budget, editing=editing, edges=edges))
     completed = 0
     cursor = lo
-    reports, operations = [], []
+    reports, operations, candidates = [], [], []
+    def failed(exc, extra=()):
+        exc.manual_candidates = [*candidates, *extra][:100]
+        return exc
     role = "파일 부분 수정" if editing else "AI 채팅 · 원문 분석"
     system += (
         " 현재 chunk는 전체 원문의 한 구간이다. 전체 파일을 한 번에 본 것으로 주장하지 않는다. "
@@ -141,13 +144,22 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
         except (InputContextError, ResponseLimitError) as exc:
             smaller = subdivide(source, start, end, editing=editing, edges=edges)
             if smaller is None:
-                raise ValueError(f"{first}~{last}행을 더 나눌 수 없습니다. 질문 또는 한 행의 수정량이 너무 큽니다. 원본은 유지됩니다.\n{exc}") from exc
+                if editing:
+                    raise failed(exc, review_candidates(getattr(exc, "partial", ""), path))
+                if reports:
+                    return "\n\n".join(reports) + f"\n\n{first}~{last}행 이후 분석 미완료: {exc}", completed, "일부 구간 분석 · 전체 미완료"
+                raise
             pending.extendleft(reversed(smaller))
             continue
         if not reply.strip():
             raise ValueError(f"{first}~{last}행 응답이 비었습니다. 원본은 유지됩니다.")
         if editing:
-            message, changes = collect_changes(source, reply, [part], selection=selection, chunk=(start, end))
+            recovered = review_candidates(reply, path)
+            try:
+                message, changes = collect_changes(source, reply, [part], selection=selection, chunk=(start, end))
+            except ValueError as exc:
+                raise failed(exc, recovered)
+            candidates.extend(recovered)
             operations.extend(changes)
             if changes or message:
                 reports.append(f"{first}~{last}행: {message or '변경안 생성'}")
@@ -159,7 +171,10 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
         raise ValueError("처리되지 않은 원문 구간이 있습니다. 원본은 유지됩니다.")
     status = f"전체 요청 범위 {completed}개 구간 · 원문 생략 없이 순차 처리"
     if editing:
-        patch = finalize_changes(source, path, "\n".join(reports), operations)
+        try:
+            patch = finalize_changes(source, path, "\n".join(reports), operations)
+        except ValueError as exc:
+            raise failed(exc)
         if patch["changes"]:
             patch["warnings"].append("분할 수정안: 여러 구간 사이의 의존성과 실제 동작은 직접 검토하세요.")
         return patch, completed, status
