@@ -616,9 +616,10 @@ def py_script(spec, source_kind):
         )
         body = (
             "def main():\n"
+            "    import json\n"
             "    import requests\n"
             + call
-            + "    frame = transform(collect(response.text))\n"
+            + "    frame = transform(collect(json.dumps(response.json(), ensure_ascii=False)))\n"
             "    Path('crawled').mkdir(exist_ok=True)\n"
             "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
             "    print(file_nm, len(frame))\n"
@@ -918,6 +919,7 @@ def build(body, db_path=""):
         else:
             spec["json_code"] = excerpt(spec["json_code"]) if spec["json_code"] else default_json(columns)
             notes.append("요청 값이 비어 있는 변수는 실행 전에 입력하세요.")
+            notes.append("응답은 상태 확인 뒤 JSON만 읽습니다. 조회 기간 반복은 월별 수집 설정에 있습니다.")
             call, _used = learned_request(db_path, spec["method"])
             if call:
                 spec["learned_request"] = (call, _used)

@@ -1069,6 +1069,95 @@ class CodegenTests(unittest.TestCase):
         self.assertNotIn("secret.invalid", posted["code"])
         compile(job["code"], "job.py", "exec")
 
+    def test_py_code_reads_mock_status_and_json_only(self):
+        collect = (
+            "\ndef collect(text):\n"
+            "    import json\n"
+            "    import pandas as pd\n"
+            "    data = json.loads(text)\n"
+            "    rows = data['items']\n"
+            "    return pd.DataFrame([[row['name'], str(row['price'])] for row in rows], columns=['name', 'price'])\n"
+        )
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "url": "https://example.invalid/api",
+            "params": ["startDt"],
+            "json_code": collect,
+            "job": "sample",
+        })
+        code = job["code"]
+        self.assertIn("response.raise_for_status()", code)
+        self.assertIn("response.json()", code)
+        self.assertNotIn("response.text", code)
+        self.assertNotIn("for month", code)
+        self.assertTrue(any("JSON만" in note and "월별 수집" in note for note in job["notes"]))
+        html_job = build_job({
+            "role": "PY",
+            "source": "html",
+            "html_code": "\ndef collect(html):\n    import pandas as pd\n    return pd.DataFrame([['연필']], columns=['name'])\n",
+        })
+        self.assertNotIn("response.json", html_job["code"])
+        self.assertNotIn("for month", html_job["code"])
+
+        class Response:
+            def __init__(self, status, payload):
+                self.status = status
+                self.payload = payload
+
+            def raise_for_status(self):
+                if self.status >= 400:
+                    raise RuntimeError("상태 오류")
+
+            def json(self):
+                seen["json"] = seen.get("json", 0) + 1
+                return self.payload
+
+            @property
+            def text(self):
+                raise AssertionError("response.text")
+
+        class Requests:
+            def request(self, method, url, **kwargs):
+                seen["method"] = method
+                seen["url"] = url
+                seen["kwargs"] = kwargs
+                return Response(200, {"items": [{"name": "연필", "price": 1000}]})
+
+        seen = {}
+        previous = sys.modules.get("requests")
+        sys.modules["requests"] = Requests()
+        origin = Path.cwd()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                os.chdir(folder)
+                execute(code)["main"]()
+                saved = list(Path(folder, "crawled").glob("*.csv"))
+                self.assertEqual(len(saved), 1)
+                stored = saved[0].read_text(encoding="utf-8-sig")
+                self.assertIn("연필", stored)
+                self.assertIn("1000", stored)
+                self.assertEqual(seen["url"], "https://example.invalid/api")
+                self.assertEqual(seen["json"], 1)
+                self.assertNotIn("headers", seen["kwargs"])
+                seen.clear()
+
+                class Failing(Requests):
+                    def request(self, method, url, **kwargs):
+                        return Response(500, {"items": []})
+
+                sys.modules["requests"] = Failing()
+                with self.assertRaises(RuntimeError) as raised:
+                    execute(code)["main"]()
+                self.assertIn("상태", str(raised.exception))
+                self.assertNotIn("json", seen)
+        finally:
+            os.chdir(origin)
+            if previous is None:
+                sys.modules.pop("requests", None)
+            else:
+                sys.modules["requests"] = previous
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html
@@ -1144,6 +1233,13 @@ class PageTests(unittest.TestCase):
         self.assertIn("info.rows", script)
         self.assertIn("HTML 표 → CSV", html)
         self.assertIn("입수·검증 코드", html)
+        monthly = html.split('id="monthlyOptions"', 1)[1].split("</details>", 1)[0]
+        self.assertIn("월별 수집", monthly)
+        self.assertIn('id="monthFrom"', monthly)
+        self.assertIn('id="monthTo"', monthly)
+        dialog = html.split('id="nocodeDialog"', 1)[1].split("</dialog>", 1)[0]
+        self.assertNotIn("monthFrom", dialog)
+        self.assertNotIn("월별", dialog)
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)
 
     def test_merge_pattern_sets_a_key_name_without_secrets(self):

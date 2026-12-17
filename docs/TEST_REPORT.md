@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 49건 통과, 약 1.5초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 50건 통과, 약 1.6초.
 
 추가 확인:
 
@@ -41,6 +41,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 잘린 OpenAPI `GET /items` 코드에 `to_csv`는 없고 `def safe_cell`이 있다. 안내에 `수식 문자`와 `바꾸지 않습니다`가 있다. 생성 `collect`는 `=cmd, +1`, `@sum, -12`, `-12a, 1000`을 그대로 두고, `safe_cell`로 다시 쓴 CSV는 `'=cmd,'+1`, `'@sum,-12`, `'-12a,1000`이다. `-12.5`는 그대로다. `serviceKey`와 `user:pass`는 코드에 없다.
 - `columns=["price","name"]`이면 행은 `1000, 연필`, `5000, 노트`이고 CSV 머리글은 `price,name`이다. `code`는 CSV에 없고 생성 `COLUMNS`는 `['price', 'name']`이다. 생성 `collect`의 열 순서도 같다. 안내에 `요청한 순서`가 있다. `없는열`은 `컬럼` 오류, `api_key`는 `인증` 오류다. 자동 결과 CSV에는 `hidden`이 없다.
 - 완전한 `response.body.items` 두 행은 `partial`이 아니고 `count`는 2다. 안내와 생성 코드에 `표본 범위 밖`이 있고 `검증되었`는 없다. 생성 `collect`는 `연필, 1000`, `노트, 5000`이다. 잘린 표본도 `완전한 레코드`와 `표본 범위 밖`을 말한다.
+- JSON 입수 코드에 `response.raise_for_status()`와 `response.json()`이 있고 `response.text`와 `for month`는 없다. 안내에 `JSON만`과 `월별 수집`이 있다. 모의 `requests.request`의 200 JSON은 CSV에 `연필`, `1000`을 남긴다. 주소는 `https://example.invalid/api`이고 헤더는 없다. 500 응답은 `상태` 오류이고 `json` 호출은 없다. HTML 입수 코드에는 `response.json`이 없다. `monthFrom`은 `monthlyOptions` 안에 있고 `nocodeDialog`에는 없다.
 
 추가 확인:
 
