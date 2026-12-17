@@ -549,6 +549,9 @@ class Workspace:
                     raise ValueError("변경점 기준 원문이 너무 큽니다.")
                 result["diff"] = unified(baseline, code) if baseline != code else ""
             return result
+        if action == "project-syntax":
+            from app.syntax_diagnostics import project_syntax
+            return project_syntax(self.root)
         if action == "run-status":
             return self.runner.status()
         if action == "run-stop":

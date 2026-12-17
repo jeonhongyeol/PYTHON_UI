@@ -2702,6 +2702,34 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("scheduleSyntaxCheck", script)
         self.assertNotIn("경고 없음", script)
 
+    def test_project_syntax_reports_only_real_errors(self):
+        from app.syntax_diagnostics import project_syntax
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "ok.py").write_text("print(unknown_value)\n", encoding="utf-8")
+            (root / "bad.py").write_text("print(1\n", encoding="utf-8")
+            (root / "note.txt").write_text("print(1\n", encoding="utf-8")
+            (root / "data.json").write_text('{"ok": 1}\n', encoding="utf-8")
+            result = project_syntax(root)
+            self.assertEqual([item["path"] for item in result["files"]], ["bad.py"])
+            self.assertEqual(result["files"][0]["errors"][0]["severity"], "error")
+            self.assertEqual(result["count"], 1)
+            self.assertGreaterEqual(result["checked"], 3)
+            clean = root / "only"
+            clean.mkdir()
+            (clean / "ok.py").write_text("print(1)\n", encoding="utf-8")
+            empty = project_syntax(clean)
+            self.assertEqual(empty["files"], [])
+            self.assertEqual(empty["count"], 0)
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        server = (ROOT / "script" / "server.py").read_text(encoding="utf-8")
+        self.assertIn("checkProject", script)
+        self.assertIn('id="checkProject"', html)
+        self.assertIn('action == "project-syntax"', server)
+        self.assertNotIn("pandas_sum", script[script.find("checkProject"):script.find("checkProject") + 900])
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html

@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 95건 통과, 약 6.2초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 96건 통과, 약 6.2초.
 
 추가 확인:
 
@@ -88,6 +88,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - requests HTML 코드는 `requests.get(`, `response.text`, `raise_for_status()`가 있고 `input.html`은 없다. `html_fetch`가 `browser`이면 `저장된 파일 또는 requests`로 거절한다. `pandas_sum`은 없다.
 - `01`이 두 번이고 `NA`가 있는 중복 제거의 `checked.rows`는 `01`, `NA`이고 `match`는 참이다. 행이 없는 PY와 클릭 VALID에는 `checked`가 없다. 예외가 나는 `transform`과 `pandas_sum`의 비교 결과는 `None`이다. `web/app.js`에는 `비교 결과 없음`과 `생성 transform 결과`가 없다.
 - `print(1`의 검사는 `severity` `error`, `kind` `syntax`다. `unknown_value`와 `missing_mod`는 `warning`이다. `except ImportError` 안의 import 결과는 빈 목록이다. `winreg`는 `platform` 경고이고 메시지에 `Windows`가 있다. `web/app.js`에는 `확정 오류`가 있고 `경고 없음`은 없다. `pandas_sum`은 없다.
+- 프로젝트 검사의 오류 파일은 `bad.py` 하나다. `ok.py`의 `unknown_value`, `data.json`, `note.txt`는 확정 오류가 아니다. 정상 파일만 있는 폴더는 `files`가 빈 목록이고 `count`는 0이다. 화면에는 `checkProject`와 `project-syntax`가 있다. `pandas_sum`은 없다.
 
 추가 확인:
 

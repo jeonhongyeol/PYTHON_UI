@@ -2112,6 +2112,32 @@ function renderProblems(){
   }
 }
 $("showProblems").onclick=()=>showIdeConsole("problems");
+$("checkProject").onclick=async()=>{
+  showIdeConsole("problems");
+  const panel=$("problemList");
+  panel.replaceChildren(node("small","프로젝트 문법 검사 중"));
+  try{
+    const result=await api("project-syntax");
+    const files=Array.isArray(result.files)?result.files:[];
+    panel.replaceChildren();
+    if(!files.length){
+      panel.append(node("small","확정 문법 오류 없음 · 검사 "+(result.checked||0)+"개 · 실행 미검증"));
+      return;
+    }
+    for(const file of files){
+      for(const error of file.errors||[]){
+        if(error.severity==="warning")continue;
+        const button=node("button",`확정 오류 · ${file.path} · ${error.line}행 · ${error.message}`,"ideProblem");
+        button.type="button";
+        button.onclick=()=>{openFile(file.path).then(()=>jumpProblem(error)).catch(failure=>notice(failure.message));};
+        panel.append(button);
+      }
+    }
+    if(!panel.childElementCount)panel.append(node("small","확정 문법 오류 없음 · 검사 "+(result.checked||0)+"개 · 실행 미검증"));
+  }catch(error){
+    panel.replaceChildren(node("small",error.message||"프로젝트 검사 실패"));
+  }
+};
 $("showRunOutput").onclick=()=>showIdeConsole("output");
 $("openRunConsole").onclick=()=>showIdeConsole("output");
 $("closeIdeConsole").onclick=()=>{$("ideConsole").hidden=true;};
