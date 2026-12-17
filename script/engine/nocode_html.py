@@ -580,6 +580,9 @@ def limit_columns(result, columns):
 
 
 def build(html, selector="", mode="auto", fields=None, columns=None, join="", on=""):
+    sample = html.lstrip("\ufeff \r\n\t") if isinstance(html, str) else ""
+    if sample.startswith(("```", "{", "[")):
+        raise ValueError("JSON 표본입니다. 작업을 JSON 파싱으로 바꾸면 CSV로 저장할 수 있습니다.")
     result = parse(html, selector, mode, fields)
     key = on.strip() if isinstance(on, str) else ""
     other_selector = ""

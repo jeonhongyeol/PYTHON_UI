@@ -77,6 +77,11 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(merged["rows"], [["A", "1"], ["A", "2"]])
         self.assertTrue(any("병합" in note for note in merged["notes"]))
 
+    def test_json_sample_asks_for_the_json_parser(self):
+        with self.assertRaises(ValueError) as caught:
+            build_html('{"items":[{"name":"연필","price":"1000"}]}')
+        self.assertIn("JSON 파싱", str(caught.exception))
+
     def test_column_choice_and_formula_csv(self):
         result = build_html("<table><tr><th>상품명</th><th>가격</th></tr><tr><td>=cmd</td><td>1000</td></tr></table>", columns=["가격"])
         self.assertEqual(result["columns"], ["가격"])
@@ -654,6 +659,9 @@ class PageTests(unittest.TestCase):
         for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom"):
             self.assertIn(f'id="{extra_id}"', extra)
         self.assertIn("nocodeMergeOn", script)
+        self.assertIn("function nocodeCsvName()", script)
+        self.assertIn("HTML 표 → CSV", html)
+        self.assertIn("입수·검증 코드", html)
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)
 
     def test_merge_pattern_sets_a_key_name_without_secrets(self):

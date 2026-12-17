@@ -3425,7 +3425,11 @@ $("nocodeMergeOn").onchange=()=>{
 };
 $("nocodeAnalyze").onclick=()=>runNocode(true);
 $("nocodePreview").onclick=()=>runNocode(false);
-$("nocodeCsv").onclick=()=>{if(nocodeResult?.csv)downloadFile("result.csv","\ufeff"+nocodeResult.csv,"text/csv;charset=utf-8");};
+function nocodeCsvName(){
+  const name=String(nocodeResult?.filename||"");
+  return /^[\w.-]{1,80}$/.test(name)?(name.toLowerCase().endsWith(".csv")?name:name+".csv"):"result.csv";
+}
+$("nocodeCsv").onclick=()=>{if(nocodeResult?.csv)downloadFile(nocodeCsvName(),"\ufeff"+nocodeResult.csv,"text/csv;charset=utf-8");};
 $("nocodePy").onclick=()=>{if(nocodeResult?.code)downloadFile(nocodeResult.kind==="json"?"parse_json.py":nocodeResult.kind==="job"?"job.py":"parse_html.py",nocodeResult.code,"text/plain;charset=utf-8");};
 $("nocodeCopy").onclick=async()=>{if(nocodeResult?.code){try{await navigator.clipboard.writeText(nocodeResult.code);notice("Python 코드 복사 완료");}catch(error){notice(error.message);}}};
 $("nocodeUse").onclick=()=>{if(nocodeResult?.code)placeInEditor(nocodeResult.code,true);};

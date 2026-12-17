@@ -1,0 +1,19 @@
+# 테스트 기록
+
+## 2026-12-17
+
+명령:
+
+```text
+node --check web/app.js
+PYTHONPATH=script python3 -m unittest tests.test_nocode -q
+```
+
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 25건 통과, 약 1.1초.
+
+이번 추가 확인:
+
+- JSON 객체 표본을 HTML 파서에 넣으면 `JSON 파싱`이 들어 있는 `ValueError`가 난다.
+- 페이지 원문에 `HTML 표 → CSV`, `입수·검증 코드`, `nocodeCsvName`이 있다.
+
+확인하지 않은 것: 브라우저 클릭, 실제 기관, 실제 Chrome, 로컬 GGUF. `tests.test_team`의 모델 전환은 이 환경에서 여유 메모리를 측정하지 못하면 실패한다.

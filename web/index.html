@@ -84,8 +84,8 @@
       <div id="commentList"></div>
     </dialog>
     <dialog id="nocodeDialog">
-      <div class="nocodeHead"><strong>자동 코드 생성</strong><small>AI 미사용 · 실행은 직접</small><button type="button" id="nocodeClose">닫기</button></div>
-      <label>작업<select id="nocodeKind"><option value="html">HTML 파싱</option><option value="json">JSON 파싱</option><option value="job">업무 코드 조립</option></select></label>
+      <div class="nocodeHead"><strong>자동 코드 생성</strong><small>모델 없이 표를 CSV까지 저장 · 실행은 직접</small><button type="button" id="nocodeClose">닫기</button></div>
+      <label>작업<select id="nocodeKind"><option value="html">HTML 표 → CSV</option><option value="json">JSON → CSV</option><option value="job">입수·검증 코드</option></select></label>
       <label id="nocodePasteLabel" for="nocodeHtml">1. HTML / JSON 붙여넣기</label>
       <textarea id="nocodeHtml" rows="7" spellcheck="false" placeholder="개발자 도구에서 복사한 HTML 또는 JSON을 붙여넣으세요. 닫는 태그나 괄호가 없어도 됩니다."></textarea>
       <div class="nocodeRow"><button id="nocodeFromEditor" type="button">현재 코드 가져오기</button><button id="nocodeAnalyze" type="button" class="solid">자동 분석</button></div>
