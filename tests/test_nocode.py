@@ -3775,7 +3775,7 @@ class OfflineVerificationTests(unittest.TestCase):
         from engine.long_input import pieces
         from engine.memory_manager import fits
         from engine.nocode_codegen import recommend
-        from engine.phi import InputContextError, ResponseLimitError
+        from engine.phi import DEFAULTS, InputContextError, ResponseLimitError, check_budget
         from app.edit_rules import syntax_error
         import local_gguf_check
 
@@ -3809,8 +3809,12 @@ class OfflineVerificationTests(unittest.TestCase):
         self.assertEqual(error_info(mismatch.exception, "file_edit")["code"], 604)
         self.assertFalse(fits(1024, 1024 ** 3))
         self.assertFalse(fits(None, 1))
-        self.assertEqual(error_info(ValueError("메모리 자원 보호로 모델 로드를 보류했습니다."), "engine")["code"], 605)
-        self.assertEqual(error_info(ConnectionError("llama-server 연결 실패"), "engine")["code"], 606)
+        with self.assertRaises(ValueError) as memory_guard:
+            check_budget({"available": 1024, "rss": 0, "total": 8 * 1024 ** 3}, 1024, 512, DEFAULTS)
+        self.assertIn("메모리 보호", str(memory_guard.exception))
+        self.assertEqual(error_info(memory_guard.exception, "engine")["code"], 605)
+        self.assertEqual(error_info(RuntimeError("llama-server 연결에 실패했습니다."), "engine")["code"], 606)
+        self.assertEqual(error_info(ValueError("AI 통신 실패 · llama-server 콘솔을 확인하세요."), "engine")["code"], 606)
         with self.assertRaises(RuntimeError):
             generate("질문", "def collect():\n    return 1\n", model="local", source="llama")
         with self.assertRaises(RuntimeError):
@@ -3829,10 +3833,17 @@ class OfflineVerificationTests(unittest.TestCase):
         compile(job["code"], "job.py", "exec")
         self.assertTrue(preview_static(job["code"]))
         self.assertNotIn("pandas_sum", job["code"])
+        deduped = execute(job["code"])
+        frame = deduped["transform"](deduped["collect"]('{"items":[{"name":"연필","price":"1000"},{"name":"연필","price":"1000"}]}'))
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"]])
         valid = build_job({"role": "VALID", "steps": [{"call": "click_element", "by": "id", "identifier": "go"}]})
         compile(valid["code"], "valid.py", "exec")
         self.assertIn("from das_common import das_common", valid["code"])
-        self.assertEqual(recommend({"role": "PY", "question": "중복 제거"})["kind"], "similar")
+        found = recommend({"role": "PY", "question": "중복 제거"})
+        self.assertEqual(found["kind"], "similar")
+        self.assertEqual(found["similar"][0]["label"], "중복 제거")
+        self.assertIn("drop_duplicates", found["similar"][0]["code"])
+        self.assertNotIn("pandas_sum", found["similar"][0]["code"])
         page = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
         workflow = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
         self.assertIn('id="localGgufNote"', page)
@@ -3858,7 +3869,21 @@ class OfflineVerificationTests(unittest.TestCase):
             app = Workspace(root, Path(folder) / "state")
             built = app.handle("nocode-build", {"role": "PY", "method": "GET", "json_code": parsed["code"], "columns": parsed["columns"], "sample_rows": parsed["rows"]})
             self.assertIn("requests.request", built["code"])
+            app.handle("nocode-html", {"html": "<p class='name'>연필</p>"})
+            app.handle("nocode-json", {"text": '{"items":[{"name":"연필","price":"1000"}]}'})
+            app.handle("nocode-build", {"role": "VALID", "steps": [{"call": "click_element", "by": "id", "identifier": "go"}]})
+            app.handle("nocode-similar", {"role": "PY", "question": "중복 제거"})
             self.assertEqual(calls, [])
+        with patch.dict(os.environ, {"HF_TOKEN": "secret", "HTTP_PROXY": "http://proxy"}, clear=False):
+            env = local_gguf_check.offline_env()
+        self.assertNotIn("HF_TOKEN", env)
+        self.assertNotIn("HTTP_PROXY", env)
+        self.assertEqual(env["LLAMA_OFFLINE"], "1")
+        self.assertEqual(local_gguf_check.quality_score("한 줄로 준비 완료라고만 답하세요.", "준비 완료"), 1)
+        self.assertEqual(local_gguf_check.quality_score("한 줄로 준비 완료라고만 답하세요.", "다른 말"), 0)
+        self.assertIsNone(local_gguf_check.quality_score("확인", "준비 완료"))
+        self.assertIsNone(local_gguf_check.process_rss(None))
+        self.assertEqual(local_gguf_check.tail_text([b"llama failed"]), "llama failed")
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
@@ -3883,6 +3908,8 @@ class OfflineVerificationTests(unittest.TestCase):
         self.assertEqual(measured["text"], "준비 완료")
         self.assertEqual(measured["prompt_tokens"], 7)
         self.assertEqual(measured["completion_tokens"], 2)
+        self.assertIsNone(measured["quality"])
+        self.assertIsNone(measured["max_rss_bytes"])
         self.assertNotIn("pandas_sum", json.dumps(measured))
 
 

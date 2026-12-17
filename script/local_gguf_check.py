@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -32,6 +33,51 @@ def report():
     }
 
 
+def offline_env():
+    prefixes = ("LLAMA_ARG_", "LLAMA_OFFLINE", "HF_", "HUGGING_FACE_", "HUGGINGFACE_")
+    blocked_keys = {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"}
+    env = {
+        key: value for key, value in os.environ.items()
+        if not key.upper().startswith(prefixes) and key.upper() not in blocked_keys
+    }
+    env.update({
+        "LLAMA_OFFLINE": "1",
+        "LLAMA_ARG_OFFLINE": "1",
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "HF_HUB_DISABLE_TELEMETRY": "1",
+        "NO_PROXY": "127.0.0.1,::1",
+    })
+    return env
+
+
+def quality_score(prompt, text):
+    if "준비 완료" not in str(prompt):
+        return None
+    return 1 if "준비 완료" in str(text) else 0
+
+
+def process_rss(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        import psutil
+        return int(psutil.Process(pid).memory_info().rss)
+    except Exception:
+        status = Path(f"/proc/{pid}/status")
+        if not status.is_file():
+            return None
+        for line in status.read_text(encoding="utf-8", errors="replace").splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1]) * 1024
+    return None
+
+
+def tail_text(chunks):
+    text = b"".join(chunks).decode("utf-8", "replace").strip()
+    return text[-400:]
+
+
 def find_binary():
     bundled = next(Path(__file__).resolve().parents[1].glob("runtime/**/llama-server*"), None)
     if bundled and bundled.is_file():
@@ -40,7 +86,7 @@ def find_binary():
     return Path(found) if found else None
 
 
-def read_completion(base, key, prompt, timeout=120):
+def read_completion(base, key, prompt, timeout=120, pid=None):
     if not str(base).startswith("http://127.0.0.1:"):
         raise ValueError("로컬 주소만 사용합니다.")
     payload = {
@@ -61,29 +107,25 @@ def read_completion(base, key, prompt, timeout=120):
     with urlopen(req, timeout=timeout) as response:
         body = json.loads(response.read(1_000_000))
     usage = body.get("usage") or {}
+    timings = body.get("timings") or {}
     choice = (body.get("choices") or [{}])[0]
     text = ((choice.get("message") or {}).get("content") or "")
     elapsed = round(time.monotonic() - started, 3)
     completion = usage.get("completion_tokens")
-    speed = None
-    if isinstance(completion, int) and elapsed > 0:
+    speed = timings.get("predicted_per_second")
+    if not isinstance(speed, (int, float)) and isinstance(completion, int) and elapsed > 0:
         speed = round(completion / elapsed, 3)
+    elif isinstance(speed, (int, float)):
+        speed = round(float(speed), 3)
     return {
         "text": text,
         "prompt_tokens": usage.get("prompt_tokens"),
         "completion_tokens": completion,
         "elapsed_seconds": elapsed,
         "tokens_per_sec": speed,
-        "max_rss_bytes": _rss(),
+        "max_rss_bytes": process_rss(pid),
+        "quality": quality_score(prompt, text),
     }
-
-
-def _rss():
-    try:
-        import psutil
-        return int(psutil.Process().memory_info().rss)
-    except Exception:
-        return None
 
 
 def run_local(model, binary, prompt):
@@ -99,6 +141,7 @@ def run_local(model, binary, prompt):
         port = sock.getsockname()[1]
     key = os.urandom(16).hex()
     base = f"http://127.0.0.1:{port}"
+    notes = []
     child = subprocess.Popen(
         [
             str(binary), "-m", str(path), "--host", "127.0.0.1", "--port", str(port),
@@ -106,23 +149,32 @@ def run_local(model, binary, prompt):
             "--no-webui", "--offline",
         ],
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        env={**os.environ, "LLAMA_OFFLINE": "1", "HF_HUB_OFFLINE": "1", "NO_PROXY": "127.0.0.1,::1"},
+        stderr=subprocess.PIPE,
+        env=offline_env(),
     )
+    reader = threading.Thread(target=lambda: notes.extend(child.stderr), daemon=True)
+    reader.start()
+
+    def detail():
+        reader.join(0.5)
+        return tail_text(notes)
+
     try:
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             if child.poll() is not None:
-                raise RuntimeError("llama-server가 곧장 종료되었습니다.")
+                reason = detail()
+                raise RuntimeError("llama-server가 곧장 종료되었습니다." + (f" {reason}" if reason else ""))
             try:
                 with urlopen(base + "/health", timeout=1) as response:
                     if json.loads(response.read(10000)).get("status") == "ok":
                         break
-            except OSError:
+            except (OSError, json.JSONDecodeError, ValueError):
                 time.sleep(0.3)
         else:
-            raise RuntimeError("llama-server 연결에 실패했습니다.")
-        measured = read_completion(base, key, prompt, timeout=120)
+            reason = detail()
+            raise RuntimeError("llama-server 연결에 실패했습니다." + (f" {reason}" if reason else ""))
+        measured = read_completion(base, key, prompt, timeout=120, pid=child.pid)
         measured["gguf_started"] = True
         measured["model"] = path.name
         return measured
@@ -133,6 +185,9 @@ def run_local(model, binary, prompt):
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 child.kill()
+        if child.stderr:
+            child.stderr.close()
+        reader.join(0.5)
 
 
 def main(argv=None):

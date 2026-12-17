@@ -2184,6 +2184,8 @@ def builtin_similar(role, question):
         if re.search(r"post", text, re.I):
             rows = [rows[1], rows[0], rows[2], rows[3]]
         hints = []
+        if re.search(r"중복|dedupe|drop_duplicates", text, re.I):
+            hints.append(("중복 제거", "frame = frame.drop_duplicates()"))
         if re.search(r"concat|이어", text, re.I):
             hints.append(("표 이어붙이기", "pd.concat([left, right], ignore_index=True)"))
         if re.search(r"merge|병합|조인", text, re.I):
