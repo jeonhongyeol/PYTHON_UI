@@ -361,6 +361,7 @@ class QuietTests(unittest.TestCase):
                 self.assertTrue(loader.verified_file(path, row))
             read.assert_called_once()
         path.write_bytes(b"bad")
-        stamp = path.stat().st_mtime_ns + 1
+        # Windows timestamps ignore a 1 ns bump, so the cached hash would stay valid.
+        stamp = path.stat().st_mtime_ns + 1_000_000_000
         os.utime(path, ns=(stamp, stamp))
         self.assertFalse(loader.verified_file(path, row))

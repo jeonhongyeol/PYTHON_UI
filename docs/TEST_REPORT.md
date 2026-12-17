@@ -145,3 +145,4 @@ PYTHONPATH=script python3 -m unittest discover -s tests -q
 
 - 최초 HTML 후속 수정 a0a13186의 노코드 CI에서 기존 CSS `body > table`이 달라지는 회귀 1건을 발견했다. 파서를 전환하지 않고 후속 HTML 조각을 기존 문서 안에 보존하는 방식으로 재수정한다. Linux 로컬 bs4/lxml에서 원래 표 선택자와 추가 표 선택자를 함께 확인했다. 전체 결과는 최신 CI에서 확인한다.
 - baseline은 기존 main의 비교 기록이며 후보의 테스트 실패를 숨기지 않는다. 기준 브랜치의 기존 실패는 후보의 필수 검사를 막지 않도록 PR 비교 작업만 비차단으로 설정한다.
+- 082bbf88 push의 Windows 후보만 `test_hash_cache` 1건이 실패했다. 같은 크기 덮어쓰기 뒤 1ns 시각 변경은 Windows에서 반영되지 않아 캐시가 남았다. 같은 테스트의 PR Windows 후보는 통과했다. 시각은 1초 단위로 올린다. Linux와 Windows 기준 비교 실패는 기존 main 기록이다.
