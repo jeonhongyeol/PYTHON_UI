@@ -274,8 +274,12 @@ class Team:
                     brief = brief.replace("전체 파일 모드에서는 연속된 완전한 행을, selection에서는 선택 영역의 정확한 일부도 허용한다. 추가는 인접 원문 행을 포함해 대체하고 삭제는 new를 빈 문자열로 한다. 변경 범위는 겹치지 않는다. 전체 재작성·불필요한 변경 금지.", "파일은 연속 온전한 행, selection은 선택 내 일부 허용. 추가는 인접 행 포함, 삭제는 new 빈 문자열. 중첩·전면 수정 금지.")
                 if "sample_value_" in row["example"]:
                     brief += " sample_value_N은 가린 값. 답변에 복사 금지."
-                if len(brief.encode()) + len(candidate.encode()) <= len(system.encode()) + len(prompt.encode()):
+                if row.get("contract"):
+                    brief += " 실제 das_common 정의를 우선한다. 시그니처에 없는 인자나 함수를 추측하지 않는다. …는 기본값 표시이며 코드에 복사하지 않는다."
+                if row.get("contract") or len(brief.encode()) + len(candidate.encode()) <= len(system.encode()) + len(prompt.encode()):
                     prompt = StylePrompt(candidate, (system, prompt))
+                    if row.get("contract"):
+                        prompt.contract = True
                     system = brief
                     conventions = [row]
         try:
