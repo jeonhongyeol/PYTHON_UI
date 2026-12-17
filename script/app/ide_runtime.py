@@ -245,6 +245,15 @@ def _project_file(root, path_text):
     return relative.as_posix()
 
 
+def run_log_question(output, error_code=None):
+    """A question only from captured output. Blank output creates no text."""
+    if not isinstance(output, str) or not output.strip():
+        return {}
+    failed = error_code == 613 or "Traceback (most recent call last)" in output
+    question = "실행 결과의 오류 원인을 확인하고 필요한 부분만 수정해줘." if failed else "실행 결과를 확인해줘."
+    return {"log": output[-24000:], "question": question}
+
+
 def append_output(current, piece, limit=OUTPUT_LIMIT):
     """Keep the tail once the captured text is too long. An empty piece adds nothing."""
     if not piece:

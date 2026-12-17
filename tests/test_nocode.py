@@ -2881,6 +2881,28 @@ class CodegenTests(unittest.TestCase):
         self.assertIn('id="runLocations"', html)
         self.assertNotIn("pandas_sum", view)
 
+    def test_run_question_uses_only_real_output(self):
+        from app.ide_runtime import run_log_question
+
+        self.assertEqual(run_log_question(""), {})
+        self.assertEqual(run_log_question("  \n"), {})
+        self.assertEqual(run_log_question(None, 613), {})
+        plain = run_log_question("완료")
+        self.assertEqual(plain, {"log": "완료", "question": "실행 결과를 확인해줘."})
+        trace = "앞\nTraceback (most recent call last):\nValueError: 없음\n"
+        asked = run_log_question(trace, 613)
+        self.assertEqual(asked["log"], trace)
+        self.assertIn("오류 원인", asked["question"])
+        long = run_log_question("가" * 24001)
+        self.assertEqual(len(long["log"]), 24000)
+        self.assertTrue(long["log"].endswith("가"))
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        view = script[script.find("function runLogQuestion"):script.find("function runLogQuestion") + 900]
+        self.assertIn("if(!text.trim())return null;", view)
+        self.assertIn("ask.log", view)
+        self.assertIn("ask.question", view)
+        self.assertNotIn("pandas_sum", view)
+
     def test_shutdown_stops_only_the_started_run(self):
         import os
         import signal

@@ -2176,7 +2176,7 @@ function renderRun(data){
   if(follow)output.scrollTop=output.scrollHeight;
   $("stopPython").disabled=!data.running;
   $("runPython").disabled=!!data.running;
-  $("askRunError").disabled=!!data.running||!data.output;
+  $("askRunError").disabled=!!data.running||!String(data.output||"").trim();
 }
 async function openTrace(spot){
   if(!spot||typeof spot.path!=="string"||!Number.isInteger(spot.line)||spot.line<1)return;
@@ -2218,15 +2218,22 @@ $("runPython").onclick=async()=>{
   finally{runStarting=false;}
 };
 $("stopPython").onclick=async()=>{try{renderRun(await api("run-stop"));pollRun();}catch(error){notice(error.message);}};
+function runLogQuestion(output, errorCode){
+  const text=String(output??"");
+  if(!text.trim())return null;
+  const failed=errorCode===613||text.includes("Traceback (most recent call last)");
+  return {log:text.slice(-24000), question:failed?"실행 결과의 오류 원인을 확인하고 필요한 부분만 수정해줘.":"실행 결과를 확인해줘."};
+}
 $("askRunError").onclick=async()=>{
-  if(!lastRun?.output||lastRun.running)return;
+  const ask=runLogQuestion(lastRun?.output, lastRun?.error_code);
+  if(!ask||lastRun?.running)return;
   if(openPath!==lastRun.path&&!await openFile(lastRun.path))return;
   if(openPath!==lastRun.path)return;
   if(pinned)releasePin();
   clearAutoRowPrefix();pendingSelection=null;
   $("chatMode").value="ai";$("sourceScope").value="file";
-  $("pyLog").value=lastRun.output.slice(-24000);
-  $("prompt").value="실행 결과의 오류 원인을 확인하고 필요한 부분만 수정해줘.";
+  $("pyLog").value=ask.log;
+  $("prompt").value=ask.question;
   drawMentions();$("prompt").focus();
 };
 if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncCodeScroll).observe($("codeSurface"));
