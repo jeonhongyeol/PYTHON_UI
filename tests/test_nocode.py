@@ -101,6 +101,23 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_preview_keeps_two_hundred_rows_and_csv_keeps_all(self):
+        body = "".join(f"<tr><td>항목{i}</td><td>{i}</td></tr>" for i in range(201))
+        html = "<table><tr><th>이름</th><th>번호</th></tr>" + body + "</table>"
+        result = build_html(html)
+        self.assertEqual(result["count"], 201)
+        self.assertEqual(len(result["rows"]), 200)
+        self.assertEqual(result["rows"][0], ["항목0", "0"])
+        self.assertEqual(result["rows"][-1], ["항목199", "199"])
+        self.assertNotIn("항목200", "\n".join(",".join(row) for row in result["rows"]))
+        lines = result["csv"].splitlines()
+        self.assertEqual(len(lines), 202)
+        self.assertTrue(lines[-1].startswith("항목200"))
+        self.assertTrue(any("200행" in note and "전체 행" in note for note in result["notes"]))
+        frame = execute(result["code"])["collect"](html)
+        self.assertEqual(len(frame), 201)
+        self.assertEqual(frame.values.tolist()[-1], ["항목200", "200"])
+
     def test_nested_table_stays_out_of_the_outer_rows(self):
         html = (
             '<table id="outer"><tr><th>상품명</th><th>가격</th></tr>'

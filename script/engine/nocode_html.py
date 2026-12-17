@@ -948,5 +948,7 @@ def build(html, selector="", mode="auto", fields=None, columns=None, join="", on
     if len(stream.getvalue().encode("utf-8")) > 4_000_000:
         raise ValueError("CSV 결과가 4MB를 초과합니다. 추출 범위를 좁혀 주세요.")
     result.update(code=source, csv=stream.getvalue(), count=len(result["rows"]), kind="html", join=other_selector, on=key)
+    if result["count"] > 200:
+        result["notes"].append("미리보기는 200행까지입니다. CSV와 생성 코드는 전체 행을 유지합니다.")
     result["rows"] = result["rows"][:200]
     return result

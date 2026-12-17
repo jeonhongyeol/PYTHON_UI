@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 40건 통과, 약 1.3초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 41건 통과, 약 1.4초.
 
 추가 확인:
 
@@ -31,6 +31,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `<td></td>`인 가격은 빈 칸이고 안내에 `빈 셀은 빈 칸`이 있다. 행은 `연필, 빈 칸`, `노트, 5000`이며 생성 `collect`도 같다. 공백 칸도 빈 칸이다. `span`이 있는 칸과 빈 칸이 같이 있으면 행은 `연필, 빈 칸`이다.
 - thead 한 줄과 tbody 둘의 열은 `상품명, 가격`이고 행은 `연필, 1000`, `노트, 5000`이다. 안내에 `thead와 tbody`가 있고 생성 `collect`도 같다. thead가 `그룹`과 `상품명, 가격`이면 열은 마지막 머리글이고 tbody의 `소계` 행은 빠진다.
 - `#outer` 칸 안의 `#inner` 표는 바깥 CSV에 없다. 바깥 행은 `연필, 1000`이고 안내에 `안쪽 표`가 있다. 생성 `collect`도 같다. `#inner`를 고르면 `빨강, 3`만 있고 `연필`은 없다.
+- 데이터 201행의 미리보기는 200행이고 마지막 미리보기 행은 `항목199`다. `count`는 201이고 CSV는 머리글을 포함해 202줄이며 마지막은 `항목200`이다. 생성 `collect`는 201행이고 마지막은 `항목200, 200`이다. 안내에 `200행`과 `전체 행`이 있다.
 
 추가 확인:
 
