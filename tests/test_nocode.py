@@ -1336,6 +1336,53 @@ class CodegenTests(unittest.TestCase):
         self.assertEqual(frame["day"].tolist(), ["2024-02-29", "", "", "", "01", "", "2024-02-03"])
         self.assertEqual(frame["code"].tolist(), ["01", "02", "03", "04", "05", "06", "07"])
 
+    def test_base_day_stays_apart_from_today_and_keeps_leap_day(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "job": "sample",
+            "filename": "{job}_{day}",
+            "date_format": "%Y%m%d",
+            "base_day": "2024-02-29",
+            "json_code": source,
+        })
+        self.assertEqual(job["filename"], "sample_20240229")
+        self.assertIn("run_day = date.today()", job["code"])
+        self.assertIn("base_day = date(2024, 2, 29)", job["code"])
+        self.assertIn("day = base_day.strftime(DATE_FORMAT)", job["code"])
+        self.assertNotIn("\nday = date.today()", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        self.assertTrue(any("업무 기준일 20240229" in note and "run_day" in note for note in job["notes"]))
+        namespace = execute(job["code"])
+        self.assertEqual(namespace["base_day"].isoformat(), "2024-02-29")
+        self.assertEqual(namespace["day"], "20240229")
+        self.assertEqual(namespace["file_nm"], "sample_20240229")
+        self.assertNotEqual(namespace["run_day"], namespace["base_day"])
+        dashed = build_job({
+            "role": "PY",
+            "job": "sample",
+            "filename": "{day}_{job}",
+            "date_format": "%Y-%m-%d",
+            "base_day": "20240229",
+            "json_code": source,
+        })
+        dashed_ns = execute(dashed["code"])
+        self.assertEqual(dashed_ns["day"], "2024-02-29")
+        self.assertEqual(dashed_ns["file_nm"], "2024-02-29_sample")
+        plain = build_job({"role": "PY", "job": "sample", "json_code": source})
+        self.assertIn("date.today().strftime", plain["code"])
+        self.assertNotIn("base_day", plain["code"])
+        with self.assertRaises(ValueError):
+            build_job({"role": "PY", "base_day": "2023-02-29", "json_code": source})
+        with self.assertRaises(ValueError):
+            build_job({"role": "PY", "base_day": "20240231", "json_code": source})
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="nocodeBaseDay"', html)
+        self.assertNotIn("nocodeBaseDay", html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0])
+        main = html.split('class="nocodeChecks"', 1)[1].split("</div>", 1)[0]
+        self.assertNotIn("nocodeBaseDay", main)
+
     def test_blank_dates_warn_and_keep_the_source_file(self):
         page = (
             "<table><tr><th>day</th><th>code</th></tr>"
@@ -1865,7 +1912,7 @@ class PageTests(unittest.TestCase):
             "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn",
             "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeStripColumn",
             "nocodeReplaceColumn", "nocodeReplaceOld", "nocodeReplaceNew",
-            "nocodeSplitColumn", "nocodeSplitSep",
+            "nocodeSplitColumn", "nocodeSplitSep", "nocodeBaseDay",
             "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
@@ -1880,6 +1927,7 @@ class PageTests(unittest.TestCase):
         extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
         for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom", "nocodeStripColumn", "nocodeReplaceColumn", "nocodeSplitColumn"):
             self.assertIn(f'id="{extra_id}"', extra)
+        self.assertNotIn("nocodeBaseDay", extra)
         self.assertIn("nocodeMergeOn", script)
         self.assertIn("function nocodeCsvName()", script)
         self.assertIn("candidate_info", script)

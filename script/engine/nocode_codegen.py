@@ -93,8 +93,9 @@ def file_stem(template, job):
     return template
 
 
-def example_name(template, job):
-    return template.format(job=job, day=date.today().strftime("%Y%m%d"))
+def example_name(template, job, base_day=None):
+    stamp = (base_day or date.today()).strftime("%Y%m%d")
+    return template.format(job=job, day=stamp)
 
 
 def filename_code(template):
@@ -107,14 +108,37 @@ def filename_code(template):
     return "day"
 
 
-def header(date_format, job, template):
-    return (
-        "from datetime import date\n\n"
-        f"DATE_FORMAT = {date_format!r}\n"
-        f"job = {job!r}\n"
-        "day = date.today().strftime(DATE_FORMAT)\n"
-        f"file_nm = {filename_code(template)}\n"
-    )
+def header(date_format, job, template, base_day=None):
+    lines = [
+        "from datetime import date\n\n",
+        f"DATE_FORMAT = {date_format!r}\n",
+        f"job = {job!r}\n",
+    ]
+    if base_day is None:
+        lines.append("day = date.today().strftime(DATE_FORMAT)\n")
+    else:
+        lines.append("run_day = date.today()\n")
+        lines.append(f"base_day = date({base_day.year}, {base_day.month}, {base_day.day})\n")
+        lines.append("day = base_day.strftime(DATE_FORMAT)\n")
+    lines.append(f"file_nm = {filename_code(template)}\n")
+    return "".join(lines)
+
+
+def clean_base_day(raw):
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("업무 기준일을 확인하세요.")
+    text = raw.strip()
+    if not text:
+        return None
+    if contains_secret(text):
+        raise ValueError("업무 기준일에 인증값은 넣지 않습니다.")
+    formatted = calendar_day(text)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", formatted):
+        raise ValueError("업무 기준일은 달력에 있는 YYYYMMDD입니다.")
+    year, month, day_number = (int(part) for part in formatted.split("-"))
+    return date(year, month, day_number)
 
 
 PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip", "replace", "split"}
@@ -683,7 +707,7 @@ def valid_script(spec, steps):
         "from pathlib import Path\n"
         "from selenium.webdriver.common.by import By\n"
         "from das_common import das_common\n\n"
-        + header(spec["date_format"], spec["job"], spec["filename"])
+        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"])
         + "\ntarget_url = "
         + repr(spec["url"])
         + "\ndown_path = 'download'\n\n"
@@ -812,7 +836,7 @@ def py_script(spec, source_kind):
     source = (
         '"""PyNote PY 입수 코드. 인증값과 기관 고유값은 복사하지 않습니다. 실행 전에 주소와 빈 변수를 확인하세요."""\n'
         "from pathlib import Path\n\n"
-        + header(spec["date_format"], spec["job"], spec["filename"])
+        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"])
         + "\n"
         + request
         + extra
@@ -1186,6 +1210,7 @@ def normalize(body):
         raise ValueError("날짜 형식을 확인하세요.")
     job = body.get("job") or "sample"
     template = file_stem(body.get("filename") or "{job}_{day}", job)
+    base_day = clean_base_day(body.get("base_day"))
     steps = clean_pandas(
         body.get("pandas") or [],
         body.get("rename") or [],
@@ -1210,6 +1235,7 @@ def normalize(body):
         "date_format": date_format,
         "job": job,
         "filename": template,
+        "base_day": base_day,
         "steps_pandas": steps,
         "columns": columns,
         "rows": rows,
@@ -1254,9 +1280,13 @@ def build(body, db_path=""):
         planned = resolved_steps(columns, spec["steps_pandas"], numbers, dates, spec["rows"])
     spec["planned"] = planned
     notes = [
-        "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다.",
+        (
+            f"파일명의 날짜는 업무 기준일 {spec['base_day'].strftime('%Y%m%d')}입니다. 실행 시점의 오늘은 run_day입니다."
+            if spec["base_day"] else
+            "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다."
+        ),
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
-        f"예시 파일명 · {example_name(spec['filename'], spec['job'])}",
+        f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'])}",
     ]
     lost = blanked_date_count(columns, spec["rows"], planned)
     if lost:
@@ -1307,7 +1337,7 @@ def build(body, db_path=""):
         "similar": similar(db_path, spec["role"], spec["question"]),
         "code": code,
         "csv": csv_value,
-        "filename": example_name(spec["filename"], spec["job"]),
+        "filename": example_name(spec["filename"], spec["job"], spec["base_day"]),
     }
 
 
@@ -1326,7 +1356,7 @@ def default_json(columns):
 
 
 OWNED_ASSIGN = {"DATE_FORMAT", "file_nm", "METHOD", "URL", "PARAMS", "target_url", "down_path"}
-HEADER_ASSIGN = OWNED_ASSIGN | {"job", "day"}
+HEADER_ASSIGN = OWNED_ASSIGN | {"job", "day", "run_day", "base_day"}
 JOB_FUNCS = {"main", "run"}
 
 

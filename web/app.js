@@ -3487,6 +3487,7 @@ $("nocodeAssemble").onclick=async()=>{
       role:$("nocodeRole").value,method:$("nocodeMethod").value,url:$("nocodeUrl").value,
       params:$("nocodeParams").value.split(",").map(item=>item.trim()).filter(Boolean),
       job:$("nocodeJobName").value,date_format:$("nocodeDate").value,filename:$("nocodeFile").value,
+      base_day:$("nocodeBaseDay").value.trim(),
       ...nocodePandas(),
       columns:parsed?.columns||columns,sample_rows:parsed?.rows||[],sample_columns:parsed?.columns||[],
       source:kind==="html"?"html":"json",html_code:kind==="html"?parsed?.code||"":"",json_code:kind==="json"?parsed?.code||"":"",
