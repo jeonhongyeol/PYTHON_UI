@@ -22,26 +22,42 @@ def import_diagnostics(source, root, relative):
     tree = ast.parse(source)
     folder = (Path(root) / relative).parent
     search = list(dict.fromkeys([str(folder), str(root), *sys.path]))
-    lines = source.splitlines(keepends=True)
+    lines = source.split("\n")
+    lines = [line + "\n" for line in lines[:-1]] + [lines[-1]]
     offsets = [0]
     for line in lines:
         offsets.append(offsets[-1] + len(line.encode("utf-16-le")) // 2)
     errors = []
+    cache = {}
+    def exists(module):
+        if module in cache:
+            return cache[module]
+        parts = module.split(".")
+        top = parts[0]
+        try:
+            spec = (importlib.machinery.BuiltinImporter.find_spec(top)
+                    or importlib.machinery.FrozenImporter.find_spec(top)
+                    or importlib.machinery.PathFinder.find_spec(top, search))
+            for index in range(1, len(parts)):
+                if spec is None or spec.submodule_search_locations is None:
+                    spec = None
+                    break
+                spec = importlib.machinery.PathFinder.find_spec(
+                    ".".join(parts[:index+1]), spec.submodule_search_locations)
+            answer = spec is not None
+        except (OSError, ImportError, ValueError, AttributeError):
+            answer = None
+        cache[module] = answer
+        return answer
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            modules = [a.name.split(".")[0] for a in node.names]
+            modules = [a.name for a in node.names]
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            modules = [node.module.split(".")[0]]
+            modules = [node.module]
         else:
             continue
         for name in modules:
-            try:
-                exists = (name in sys.builtin_module_names
-                          or importlib.machinery.FrozenImporter.find_spec(name) is not None
-                          or importlib.machinery.PathFinder.find_spec(name, search) is not None)
-            except (OSError, ImportError, ValueError):
-                continue
-            if exists:
+            if exists(name) is not False:
                 continue
             line = lines[node.lineno-1]
             prefix = line.encode("utf8")[:node.col_offset].decode("utf8")
@@ -66,6 +82,8 @@ class ScriptRunner:
         self.reason = ""
         self.started = 0
         self.done = True
+        self.truncated = False
+        self.elapsed = 0
 
     def start(self, path):
         import psutil
@@ -84,6 +102,7 @@ class ScriptRunner:
             self.process, self.token, self.path = process, secrets.token_hex(12), path
             self.output, self.exit_code, self.reason = "", None, ""
             self.started, self.done = time.monotonic(), False
+            self.truncated, self.elapsed = False, 0
             threading.Thread(target=self._read, args=(process,), daemon=True).start()
             threading.Thread(target=self._watch, args=(process,), daemon=True).start()
             return self.status()
@@ -97,11 +116,14 @@ class ScriptRunner:
                 if not data:
                     break
                 with self.lock:
-                    self.output = (self.output + decoder.decode(data))[-160000:]
+                    combined = self.output + decoder.decode(data)
+                    self.truncated |= len(combined) > 160000
+                    self.output = combined[-160000:]
             code = process.wait()
             with self.lock:
                 self.output = (self.output + decoder.decode(b"", final=True))[-160000:]
                 self.exit_code, self.done = code, True
+                self.elapsed = round(time.monotonic()-self.started,1)
         finally:
             process.stdout.close()
 
@@ -137,4 +159,5 @@ class ScriptRunner:
         with self.lock:
             return {"run_id":self.token,"path":self.path,"output":self.output,
                     "running":not self.done,"exit_code":self.exit_code,"reason":self.reason,
-                    "interpreter":interpreter(),"seconds":round(time.monotonic()-self.started,1) if self.started else 0}
+                    "interpreter":interpreter(),"seconds":round(time.monotonic()-self.started,1) if not self.done else self.elapsed,
+                    "truncated":self.truncated,"error_code":613 if self.done and self.exit_code not in (0,None) and not self.reason else None}
