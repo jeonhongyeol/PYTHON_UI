@@ -570,3 +570,8 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 #chatQuickBar #chatSend{margin-left:auto}
 #chatInputSettings[hidden],#sourceScope[hidden],#autoMerge[hidden],#chatExtras[hidden],#chatInputSettings label[hidden]{display:none!important}
 #chatInputSettings:not([hidden]){max-height:32vh;overflow:auto;min-height:0}
+
+/* Directory context menu: fixed to the viewport, independent of tree scrolling. */
+.folderContextMenu{position:fixed;z-index:10000;min-width:190px;max-width:calc(100vw - 8px);padding:4px;background:var(--panel,#252b35);border:1px solid #536174;border-radius:6px;box-shadow:0 5px 18px #0008}
+.folderContextMenu button{display:block;width:100%;padding:8px 12px;border:0;border-radius:4px;background:transparent;color:#e2e8f0;text-align:left;font-size:12px;cursor:pointer;white-space:normal}
+.folderContextMenu button:hover,.folderContextMenu button:focus-visible{background:#344c64;outline:1px solid #68d9bb;outline-offset:-1px}
