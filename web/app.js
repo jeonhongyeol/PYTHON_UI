@@ -3476,7 +3476,10 @@ $("nocodeCopy").onclick=async()=>{if(nocodeResult?.code){try{await navigator.cli
 $("nocodeUse").onclick=()=>{if(nocodeResult?.code)placeInEditor(nocodeResult.code,true);};
 $("nocodeRecommend").onclick=async()=>{
   try{
-    const result=await api("nocode-similar",{role:$("nocodeRole").value,question:$("nocodeParams").value||$("nocodeRole").value,url:$("nocodeUrl").value});
+    const payload={role:$("nocodeRole").value,question:$("nocodeParams").value||$("nocodeRole").value,url:$("nocodeUrl").value};
+    const agency=$("nocodeAgency").value.trim();
+    if(agency)payload.agency=agency;
+    const result=await api("nocode-similar",payload);
     showSimilar(result.similar||[]);
     $("nocodeStatus").textContent="유사 코드 "+(result.similar||[]).length+"건 · 값은 복사하지 않습니다 · AI 미사용";
   }catch(error){$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;}

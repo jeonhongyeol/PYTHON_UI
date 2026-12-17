@@ -1369,7 +1369,40 @@ def accepted_valid_recipe(code):
     return code if saw else ""
 
 
-def learned_similar(db_path, role, question):
+def stored_agencies(items):
+    names = []
+    seen = set()
+    for item in items:
+        for row in source_evidence(item.get("sources") or []):
+            name = row.get("agency") or ""
+            folded = name.casefold()
+            if name and folded not in seen:
+                seen.add(folded)
+                names.append(name)
+    return names
+
+
+def matched_agency(raw, known):
+    """Use an agency only when that name is already stored on a source."""
+    if not isinstance(raw, str):
+        return ""
+    name = raw.strip()
+    if (
+        not name
+        or len(name) > 40
+        or contains_secret(name)
+        or re.search(r"[\s/\\]", name)
+        or not re.fullmatch(r"[A-Za-z0-9가-힣_-]{1,40}", name)
+    ):
+        return ""
+    folded = name.casefold()
+    for item in known:
+        if item.casefold() == folded:
+            return item
+    return ""
+
+
+def learned_similar(db_path, role, question, agency=""):
     if not db_path or not Path(db_path).is_file():
         return []
     try:
@@ -1380,8 +1413,22 @@ def learned_similar(db_path, role, question):
         items = catalogue(db_path, role)
     except (sqlite3.Error, OSError, ValueError):
         return []
-    chosen = choose(items, question or "") if question else None
-    visible = [chosen] if chosen else items[:5]
+    known = stored_agencies(items)
+    preferred = matched_agency(agency, known)
+    ordered = list(items)
+    if preferred:
+        folded = preferred.casefold()
+        ordered.sort(
+            key=lambda row: not any(
+                evidence.get("agency", "").casefold() == folded
+                for evidence in source_evidence(row.get("sources") or [])
+            )
+        )
+    if question:
+        chosen = choose(items, question, preferred.casefold() if preferred else "")
+        visible = [chosen] if chosen else ordered[:5]
+    else:
+        visible = ordered[:5]
     result = []
     for item in visible:
         if not item:
@@ -1410,8 +1457,8 @@ def learned_similar(db_path, role, question):
     return result
 
 
-def similar(db_path, role, question):
-    learned = learned_similar(db_path, role, question)
+def similar(db_path, role, question, agency=""):
+    learned = learned_similar(db_path, role, question, agency)
     return (learned + builtin_similar(role, question))[:8]
 
 
@@ -1918,4 +1965,5 @@ def merge_sources(base, generated):
 
 def recommend(body, db_path=""):
     spec = normalize(body) if isinstance(body, dict) else {"role": "PY", "question": ""}
-    return {"similar": similar(db_path, spec.get("role", "PY"), spec.get("question", "")), "kind": "similar"}
+    agency = body.get("agency") if isinstance(body, dict) else ""
+    return {"similar": similar(db_path, spec.get("role", "PY"), spec.get("question", ""), agency), "kind": "similar"}

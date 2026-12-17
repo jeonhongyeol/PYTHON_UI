@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 78건 통과, 약 3.9초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 79건 통과, 약 3.9초.
 
 추가 확인:
 
@@ -70,6 +70,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `VALID/agency/c.py:8`과 `branch/sample.py:21`만 참고 근거가 된다. 기관은 `agency`와 `branch`다. `notes/only.py`, `:12`, `token/a.py:3`, `../secret/a.py:4`, `/tmp/a.py:4`, `C:/agency/a.py:4`는 근거가 없다. 학습 `requests.get`의 `evidence`는 `VALID/agency/c.py` 8행뿐이다. 공통 레시피의 `evidence`는 빈 목록이고 항목에 `file` 키는 없다. 화면은 `evidence`가 있을 때만 `참고`를 붙인다. `참고 파일 없음`과 `unknown.py`는 없다. 코드에 `pandas_sum`은 없다.
 - 공통 GET 요청의 `ways`는 `requests.request`뿐이다. JSON 목록의 `ways`는 빈 목록이다. CSV 저장은 `frame.to_csv`이고, VALID 클릭은 `common.click_element`다. `rows = data['items']`, `frame['price'].sum()`, `pandas_sum(frame)`의 처리 방식은 없다. 학습된 GET의 `ways`는 `requests.get`뿐이고 `requests.request`와 `requests.post`는 없다. 화면은 `ways`가 있을 때만 `처리`를 붙인다. `처리 방식 없음`은 없다.
 - 고른 GET의 `block`은 `response = requests.request('GET', url, params=params, timeout=(3, 20))`뿐이다. POST 코드는 그 블록에 없다. JSON 목록의 `block`은 빈 문자열이다. VALID 클릭 블록은 `common.click_element(By.ID, identifier)`이고 `file_save`는 없다. `import requests`와 `requests.get(url)`은 남고 `password`, `selenium`, `.sum(`은 빠진다. `rows = data['items']`의 블록은 빈 문자열이다. 화면은 `item.block`만 `placeInEditor`에 넘긴다. `placeInEditor(item.code,false)`와 `재사용 없음`은 없다.
+- PY 학습 `bok`(9개 기관)와 `kosis`(2개 기관)는 질문 없이도 그 순서로 공통 레시피보다 앞에 있다. 질문 `get`의 학습 결과는 `bok`다. 기관 `kosis`를 주면 첫 학습 결과는 `kosis`다. `missing`과 `password`는 `bok`를 유지한다. VALID `click_element`는 PY 결과에 없다. 코드에 `pandas_sum`은 없다. `nocodeAgency`는 추가 가공 밖에 있고, 화면은 기관 칸이 있을 때만 `payload.agency`를 보낸다. `agency:"kosis"`는 없다.
 
 추가 확인:
 

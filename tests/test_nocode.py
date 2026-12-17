@@ -2755,6 +2755,48 @@ class PageTests(unittest.TestCase):
         self.assertIn("재사용 · ", show)
         self.assertNotIn("재사용 없음", show)
 
+    def test_same_role_learned_recipes_stay_ahead_of_builtins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "project.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "body:sample:fetch.get", 9, 2, json.dumps("response = requests.get(url)\n"), json.dumps(["VALID/bok/a.py:4"])),
+                )
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "body:sample:load.get", 2, 2, json.dumps("response = requests.get(url)\n"), json.dumps(["VALID/kosis/c.py:8"])),
+                )
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("VALID", "body:sample:click", 20, 2, json.dumps("common.click_element(by, identifier)\n"), json.dumps(["VALID/kosis/d.py:2"])),
+                )
+            plain = similar(path, "PY", "")
+            asked = similar(path, "PY", "get")
+            preferred = similar(path, "PY", "get", "kosis")
+            missing = similar(path, "PY", "get", "missing")
+            secret = similar(path, "PY", "get", "password")
+        learned = [item for item in plain if item["learned"]]
+        self.assertEqual([item["evidence"][0]["agency"] for item in learned], ["bok", "kosis"])
+        self.assertLess(plain.index(learned[0]), next(index for index, item in enumerate(plain) if not item["learned"]))
+        self.assertNotIn("click_element", "\n".join(item["code"] for item in plain))
+        self.assertEqual(asked[0]["evidence"][0]["agency"], "bok")
+        self.assertTrue(asked[0]["learned"])
+        self.assertFalse(asked[1]["learned"])
+        self.assertEqual(preferred[0]["evidence"][0]["agency"], "kosis")
+        self.assertEqual(missing[0]["evidence"][0]["agency"], "bok")
+        self.assertEqual(secret[0]["evidence"][0]["agency"], "bok")
+        self.assertNotIn("pandas_sum", "\n".join(item["code"] for item in plain + preferred))
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('id="nocodeAgency"', html)
+        extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
+        self.assertNotIn("nocodeAgency", extra)
+        self.assertIn("if(agency)payload.agency=agency", script)
+        self.assertNotIn('agency:"kosis"', script)
+        self.assertNotIn("agency:'kosis'", script)
+
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar
 
