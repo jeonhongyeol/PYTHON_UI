@@ -792,6 +792,8 @@ def build(text, selector="", columns=None, join="", on=""):
     writer.writerows([safe_cell(value) for value in row] for row in rows)
     if len(stream.getvalue().encode("utf-8")) > 4_000_000:
         raise ValueError("CSV 결과가 4MB를 초과합니다.")
+    if len(rows) > 200:
+        notes.append("미리보기는 200행까지입니다. CSV와 생성 코드는 전체 행을 유지합니다.")
     suggestions = [{"name": name, "selector": "", "attribute": "text", "secret": bool(SECRET_KEY.fullmatch(leaf_key(name)))} for name in available]
     return {
         "selector": path,

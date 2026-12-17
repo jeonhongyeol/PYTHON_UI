@@ -387,6 +387,25 @@ class HtmlTests(unittest.TestCase):
 
 
 class JsonTests(unittest.TestCase):
+    def test_json_preview_keeps_two_hundred_rows_and_csv_keeps_all(self):
+        items = [{"name": f"항목{i}", "code": str(i)} for i in range(201)]
+        text = json.dumps({"items": items}, ensure_ascii=False)
+        result = build_json(text)
+        self.assertEqual(result["columns"], ["name", "code"])
+        self.assertEqual(result["count"], 201)
+        self.assertEqual(len(result["rows"]), 200)
+        self.assertEqual(result["rows"][0], ["항목0", "0"])
+        self.assertEqual(result["rows"][-1], ["항목199", "199"])
+        lines = result["csv"].splitlines()
+        self.assertEqual(len(lines), 202)
+        self.assertTrue(lines[-1].startswith("항목200"))
+        self.assertTrue(any("200행" in note and "전체 행" in note for note in result["notes"]))
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(len(frame), 201)
+        self.assertEqual(frame.values.tolist()[-1], ["항목200", "200"])
+        short = build_json('{"items":[{"name":"연필","code":"01"}]}')
+        self.assertFalse(any("200행" in note for note in short["notes"]))
+
     def test_partial_sample_generates_code_for_the_complete_payload(self):
         fragment = '{"response":{"body":{"items":[{"name":"연필","price":1000,"api_key":"secret-value"},{"name":"노'
         repaired = repair_json(fragment)
