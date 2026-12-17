@@ -14,6 +14,26 @@ from engine.long_input import cost
 from app.source_parse import parse_source
 
 
+def question_lines(question):
+    """Recognize explicit row labels or leading numeric edit requests only."""
+    if not isinstance(question, str):
+        return None
+    patterns = (
+        r"(?<![\w.])(\d{1,7})\s*(?:행|라인|줄)?\s*(?:~|–|—|-|부터)\s*(\d{1,7})\s*(?:행|라인|줄)(?:까지)?",
+        r"(?:라인|행|줄|lines?\b)\s*(\d{1,7})\s*(?:~|–|—|-|부터)\s*(\d{1,7})(?:\s*(?:행|라인|줄|까지))*",
+        r"^\s*(\d{1,7})\s*(?:~|–|—|-)\s*(\d{1,7})(?=\s*(?:$|수정|변경|고쳐|설명|분석|검토|추가|삭제|개선|:))",
+        r"(?<![\w.])(\d{1,7})\s*(?:행|라인|줄)",
+        r"(?:라인|행|줄|line\b)\s*(\d{1,7})(?![\d.])",
+        r"^\s*(\d{1,7})(?=\s*(?:$|수정|변경|고쳐|설명|분석|검토|추가|삭제|개선|:))",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, question, re.I)
+        if match:
+            values = tuple(map(int, match.groups()))
+            return values if len(values) == 2 else (values[0], values[0])
+    return None
+
+
 class SourceIndex:
     """Persist symbol metadata for verified saved revisions, never draft source."""
     def __init__(self, db=None):
@@ -278,31 +298,25 @@ class SourceIndex:
         def containing(line):
             matches = [d for d in definitions if d[1] <= line <= d[2]]
             return min(matches, key=lambda d: d[2] - d[1]) if matches else None
-        # Explicit requested line takes priority over named symbols and cursor.
-        match = re.search(r"(?<!\d)(\d{1,7})\s*(?:~|–|-)\s*(\d{1,7})\s*(?:행|라인|줄)", question)
-        single = re.search(r"(?<!\d)(\d{1,7})\s*(?:행|라인|줄)|\bline\s+(\d{1,7})\b", question, re.I)
+        # Explicit row requests are exact editable ranges. Neighboring code
+        # remains read-only; never widen a user's single-line edit to a function.
+        requested_lines = question_lines(question)
         reason = "커서 주변"
         anchor = cursor
-        if match:
-            first, last = map(int, match.groups())
+        if requested_lines:
+            first, last = requested_lines
             if not 1 <= first <= last <= count:
                 raise ValueError("질문에 지정한 행 범위가 현재 파일을 벗어납니다.")
-            reason, anchor = "지정 행 범위", first
+            reason, anchor = "지정 행" if first == last else "지정 행 범위", first
         else:
-            if single:
-                anchor = int(single.group(1) or single.group(2))
-                if not 1 <= anchor <= count:
-                    raise ValueError("질문에 지정한 행이 현재 파일을 벗어납니다.")
-                reason = "지정 행"
-            else:
-                terms = set(re.findall(r"\b[^\W\d]\w*\b", question))
-                named = [d for d in definitions if d[0] in terms]
-                if named:
-                    exact = [d for d in named if d[1] <= cursor <= d[2]]
-                    if len(named) != 1 and len(exact) != 1:
-                        raise ValueError("여러 함수가 일치합니다. 함수의 행 번호를 지정하거나 전체 코드 모드를 사용하세요.")
-                    chosen = exact[0] if len(exact) == 1 else named[0]
-                    anchor, reason = chosen[1], "함수·클래스 이름"
+            terms = set(re.findall(r"\b[^\W\d]\w*\b", question))
+            named = [d for d in definitions if d[0] in terms]
+            if named:
+                exact = [d for d in named if d[1] <= cursor <= d[2]]
+                if len(named) != 1 and len(exact) != 1:
+                    raise ValueError("여러 함수가 일치합니다. 함수의 행 번호를 지정하거나 전체 코드 모드를 사용하세요.")
+                chosen = exact[0] if len(exact) == 1 else named[0]
+                anchor, reason = chosen[1], "함수·클래스 이름"
             owner = containing(anchor)
             if owner:
                 first, last = owner[1], owner[2]
@@ -311,7 +325,7 @@ class SourceIndex:
         # A huge function gets a bounded neighborhood, not an unmarked truncation.
         requested = (first, last)
         budget = max(512, context * 2)
-        if not match and cost(source[slice(*region(first, last))]) > budget:
+        if not requested_lines and cost(source[slice(*region(first, last))]) > budget:
             # Binary search an inclusive line radius around the requested row.
             # Do not repeatedly encode a large function one row at a time.
             left, right = 0, max(anchor - first, last - anchor)
@@ -328,7 +342,8 @@ class SourceIndex:
         lo, hi = region(first, last)
         if not source[lo:hi].strip():
             raise ValueError("관련 코드가 없습니다. 코드가 있는 행을 선택하세요.")
-        references = []
+        from engine.code_context import selection_context
+        references = selection_context(source, (lo, hi), min(700, context // 4)) if requested_lines else []
         target = source[lo:hi]
         lookup_text = target + "\n" + question
         names = set(re.findall(r"\b[^\W\d]\w*\b", lookup_text))
