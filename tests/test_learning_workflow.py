@@ -1,7 +1,9 @@
 import sqlite3
 import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +62,93 @@ class LearningWorkflow(unittest.TestCase):
         reopened.start({}, background=False)
         self.assertFalse(reopened.learning_paused.exists())
         self.assertEqual(reopened.stats["python"], 1)
+
+    def test_ask_during_automatic_scan(self):
+        app = self.app
+        worker = AutoLearning(app)
+        worker.tick()
+        self.assertFalse(app.error)
+        (self.root / "DEMO/new.py").write_text("def new_func(): pass")
+        entered, resume = threading.Event(), threading.Event()
+        scan = app.catalogue.scan
+
+        def held_scan(*args, **kwargs):
+            def progress(count):
+                entered.set()
+                if not resume.wait(10):
+                    raise RuntimeError("scan timed out")
+
+            kwargs["progress"] = progress
+            return scan(*args, **kwargs)
+
+        with (
+            patch.object(app.catalogue, "scan", held_scan),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            job = pool.submit(worker.tick)
+            try:
+                self.assertTrue(entered.wait(5))
+                self.assertTrue(app.busy)
+                self.assertEqual(app.catalogue.stats()["python"], 2)
+                self.assertTrue(app.handle("search", {"question": "job.py"})["hits"])
+                guide = app.handle(
+                    "ask", {"question": "아실 입수기간 설명", "chat_mode": "ai"}
+                )
+                self.assertIn("2024", guide["text"])
+                with (
+                    patch.object(
+                        app.studio.phi, "available", return_value=["phi4-mini"]
+                    ),
+                    patch.object(
+                        app.studio.phi, "run", return_value="입수 코드 설명"
+                    ) as run,
+                ):
+                    answer = app.handle(
+                        "ask",
+                        {
+                            "question": "이 코드를 설명해줘",
+                            "chat_mode": "ai",
+                            "source_scope": "file",
+                            "focus": "DEMO/job.py",
+                            "code": self.source.read_text(),
+                            "code_intent": "explain",
+                        },
+                    )
+                    self.assertIn("입수 코드 설명", answer["text"])
+                    run.assert_called_once()
+                with self.assertRaisesRegex(ValueError, "삭제"):
+                    app.handle("forget", {})
+                self.assertTrue(app.busy)
+            finally:
+                resume.set()
+            job.result(timeout=10)
+        self.assertFalse(app.busy)
+        self.assertFalse(app.error)
+        self.assertEqual(app.catalogue.stats()["python"], 3)
+
+    def test_first_manual_scan_yields_then_resumes(self):
+        app = self.app
+        paused = threading.Event()
+        wait = app.learning_stop.wait
+
+        def signal_wait(timeout):
+            paused.set()
+            return wait(timeout)
+
+        with (
+            patch.object(app.learning_stop, "wait", signal_wait),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            with app.studio.phi.workflow():
+                job = pool.submit(app.start, {}, background=False)
+                self.assertTrue(paused.wait(5))
+                self.assertTrue(app.busy)
+                self.assertFalse(job.done())
+                self.assertFalse(app.catalogue.stats().get("updated"))
+            job.result(timeout=10)
+        self.assertFalse(app.busy)
+        self.assertFalse(app.error)
+        self.assertEqual(app.stats["python"], 2)
 
     def test_guide_does_not_override_editor(self):
         body = {"chat_mode": "ai", "question": "아실 입수기간 설명"}

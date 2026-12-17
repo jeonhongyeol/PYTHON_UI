@@ -274,6 +274,11 @@ class Workspace:
             last_check = 0
             def cancelled():
                 nonlocal last_check
+                # Yield at file boundaries; never hold the inference gate for a scan.
+                phi = self.studio.phi
+                while phi.active or phi.workflow_active:
+                    if self.learning_stop.wait(0.1):
+                        return True
                 if self.learning_stop.is_set():
                     return True
                 now = time.monotonic()
@@ -362,7 +367,7 @@ class Workspace:
             if direct:
                 return direct
         # Guide lookups must never consume an editor request or its selection.
-        if (action == "ask" and not self.busy and body.get("source_scope") in (None, "", "none")
+        if (action == "ask" and body.get("source_scope") in (None, "", "none")
                 and body.get("code_intent") != "edit"
                 and not any(body.get(k) for k in ("focus", "code", "selection", "editor_base", "console",
                                                  "sample", "manual_model", "merge_request", "mentions", "journal_id"))):
@@ -509,8 +514,7 @@ class Workspace:
                 self.assistant = LocalAssistant(self.catalogue)
                 self.error = ""
                 return self.status()
-        if self.busy:
-            raise ValueError("학습이 끝난 후 다시 시도하세요.")
+        # Readers use the last committed index while a new scan is in progress.
         question = str(body.get("question", ""))
         question.encode("utf-8")
         code = body.get("code", "")

@@ -110,12 +110,12 @@ async function refresh(){
     el.title=data.root;
   });
   const healthy=data.health&&data.health.ok;
-  $("state").textContent=data.busy?"학습 중":data.error?"학습 오류":healthy?`오프라인 · v${data.health.version}`:"점검 필요";
+  $("state").textContent=data.busy?"학습 중 · 질문 가능":data.error?"학습 오류":healthy?`오프라인 · v${data.health.version}`:"점검 필요";
   $("state").title=data.health?`프로그램 ${data.health.program_mb}MB · GGUF 제외`:"";
   $("contextCount").textContent=data.busy?`${data.progress}개 확인 중`:s.updated?`${s.python+s.json+s.csv}개 파일`:"학습 설정";
   $("stats").replaceChildren(...Object.entries({Python:s.python,JSON:s.json,CSV:s.csv,"함수":s.functions,"호출":s.calls})
     .map(([k,v])=>node("span",`${k} ${v.toLocaleString()}`)));
-  $("scanInfo").textContent=data.busy?`학습 중 · ${data.progress}개 파일 확인`:data.error||
+  $("scanInfo").textContent=data.busy?`학습 중 · ${data.progress}개 파일 확인 · 질문은 저장된 자료를 참고합니다`:data.error||
     (s.updated?`${new Date(s.updated).toLocaleString("ko-KR")} 갱신 · 재사용 ${s.reused} · 크기 초과 ${s.large} · 옵션 제외 ${s.disabled} · 오류 ${s.errors}`:"아직 색인이 없습니다. 아래에서 학습을 시작하세요.");
   if(data.knowledge?.auto) $("scanInfo").textContent += " · "+data.knowledge.auto;
   if(data.knowledge?.documents!==undefined) $("scanInfo").textContent += " · 문서 "+data.knowledge.documents+"건 · 원본 학습 (FAQ 보류)";

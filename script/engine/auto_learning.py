@@ -75,29 +75,27 @@ class AutoLearning:
             return
         if before == self.previous() and w.stats.get("updated"):
             return
-        # Do not run concurrently with Phi inference. Gate is reentrant in this worker.
-        if not phi.gate.acquire(False):
+        # Inference can begin during fingerprinting or scanning. Workspace yields
+        # between files so a question never has to wait for the entire scan.
+        if phi.active or phi.workflow_active:
             return
-        try:
-            if w.busy or self.stop.is_set():
-                return
-            w.start(settings, background=False, automatic=True)
-            if not w.error and not self.stop.is_set() and not w.learning_paused.exists():
-                after, _ = fingerprint(w.root, settings)
-                if before == after:
-                    # OCR failures must not be silently treated as completed.
-                    ocr = w.knowledge_stats.get("ocr", {})
-                    complete = not any(k not in {"OCR 완료", "OCR 캐시"} and v for k,v in ocr.items())
-                    if complete:
-                        temp = self.marker.with_suffix(".tmp")
-                        temp.write_text(json.dumps({"fingerprint": after, "files": count}), encoding="utf8")
-                        temp.replace(self.marker)
-                    else:
-                        self.retry_revision = before
-                        self.retry_after = time.monotonic() + 1800
-                        w.knowledge_stats = {**w.knowledge_stats, "auto": "OCR 미완료 자료 있음 · 30분 후 재시도"}
-        finally:
-            phi.gate.release()
+        if w.busy or self.stop.is_set():
+            return
+        w.start(settings, background=False, automatic=True)
+        if not w.error and not self.stop.is_set() and not w.learning_paused.exists():
+            after, _ = fingerprint(w.root, settings)
+            if before == after:
+                # OCR failures must not be silently treated as completed.
+                ocr = w.knowledge_stats.get("ocr", {})
+                complete = not any(k not in {"OCR 완료", "OCR 캐시"} and v for k,v in ocr.items())
+                if complete:
+                    temp = self.marker.with_suffix(".tmp")
+                    temp.write_text(json.dumps({"fingerprint": after, "files": count}), encoding="utf8")
+                    temp.replace(self.marker)
+                else:
+                    self.retry_revision = before
+                    self.retry_after = time.monotonic() + 1800
+                    w.knowledge_stats = {**w.knowledge_stats, "auto": "OCR 미완료 자료 있음 · 30분 후 재시도"}
 
     def run(self):
         if self.stop.wait(5):

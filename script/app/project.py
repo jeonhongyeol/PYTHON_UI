@@ -623,6 +623,8 @@ class Catalogue:
         self.db = Path(db)
         self.db.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.db)) as con:
+            # Keep committed rows readable even when a large scan spills pages.
+            con.execute("PRAGMA journal_mode=WAL")
             con.executescript("""
                 CREATE TABLE IF NOT EXISTS common_recipes(
                     role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT,
