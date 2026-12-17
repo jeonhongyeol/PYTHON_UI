@@ -2800,6 +2800,44 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("scheduleSyntaxCheck", script)
         self.assertNotIn("경고 없음", script)
 
+    def test_package_versions_come_from_metadata_only(self):
+        import inspect
+        from app import ide_runtime
+        from app.ide_runtime import environment_report
+
+        self.assertNotIn("pip install", inspect.getsource(environment_report))
+        self.assertNotIn("importlib.import_module", inspect.getsource(ide_runtime.packages_in))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            metadata = root / "pandas-2.2.2.dist-info" / "METADATA"
+            metadata.parent.mkdir()
+            metadata.write_text("Name: pandas\nVersion: 2.2.2\n", encoding="utf-8")
+            (root / "secret.py").write_text("raise RuntimeError('imported')\n", encoding="utf-8")
+            report = environment_report(directories=[root])
+            pandas = next(item for item in report["packages"] if item["name"] == "pandas")
+            requests_row = next(item for item in report["packages"] if item["name"] == "requests")
+            self.assertEqual(pandas["version"], "2.2.2")
+            self.assertTrue(pandas["present"])
+            self.assertFalse(requests_row["present"])
+            self.assertEqual(requests_row["version"], "")
+            self.assertFalse(report["auto_install"])
+            self.assertRegex(report["version"], r"^\d+\.\d+\.\d+$")
+            bind = root / "bin"
+            bind.mkdir()
+            link = bind / "python"
+            link.symlink_to(sys.executable)
+            selected = environment_report(executable=link, directories=[root])
+            self.assertEqual(selected["path"], str(link.parent.resolve() / "python"))
+            self.assertNotEqual(selected["path"], str(Path(sys.executable).resolve()))
+            self.assertRegex(selected["version"], r"^\d+\.\d+\.\d+$")
+            self.assertFalse(selected["auto_install"])
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function interpreterLabel", script)
+        self.assertIn("environment:result.environment||null", script)
+        server = (ROOT / "script" / "server.py").read_text(encoding="utf-8")
+        self.assertIn("environment_report()", server)
+        self.assertNotIn("pandas_sum", json.dumps(report, ensure_ascii=False))
+
     def test_project_syntax_reports_only_real_errors(self):
         from app.syntax_diagnostics import project_syntax
 

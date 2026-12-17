@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 104건 통과, 약 5.2초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 105건 통과, 약 5.3초.
 
 추가 확인:
 
@@ -97,6 +97,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - Traceback이 없는 출력, `ValueError`만 있는 출력, 프로젝트 밖 파일, `line 0`은 위치가 빈 목록이거나 `locations` 키가 없다. 프로젝트 파일 12행만 `script/app/ide_runtime.py`로 남는다. 화면에는 `runLocations`와 `openTrace`가 있다. `pandas_sum`은 없다.
 - 빈 문자열, 공백, `None`은 빈 결과다. `완료`의 질문은 `실행 결과를 확인해줘`이고 로그는 `완료`다. Traceback은 원문 로그와 `오류 원인` 질문이다. 24001자는 24000자로 잘리고 끝은 `가`다. 화면은 `if(!text.trim())return null`이다. `pandas_sum`은 없다.
 - 모듈 수준 `open()`이 있는 생성은 `ran.txt`를 만들지 않는다. `executed`는 거짓이다. 빈 `das_common`이 있어도 PY는 생성된다. `das/VALID/das_common.py`의 `file_save`는 `file_nm`만 넘긴다. 이름 충돌 병합은 원문을 유지한다. 선택 Diff와 날짜·페이지 반복, 가상환경 링크 보존을 확인했다. `pandas_sum`은 없다.
+- `pandas` METADATA는 버전 `2.2.2`다. 없는 `requests`는 빈 버전이고 `auto_install`은 거짓이다. 가상환경 `python` 링크의 경로는 유지된다. 화면은 `interpreterLabel`을 쓴다. `pandas_sum`은 없다.
 
 추가 확인:
 

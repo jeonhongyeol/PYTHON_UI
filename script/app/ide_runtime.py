@@ -28,6 +28,99 @@ def interpreter_path(executable):
 def interpreter():
     return interpreter_path(sys.executable)
 
+
+WATCHED_PACKAGES = ("pandas", "requests", "beautifulsoup4", "lxml")
+_PACKAGE_NAME = re.compile(r"(?im)^Name:\s*([A-Za-z0-9_.-]+)\s*$")
+_PACKAGE_VERSION = re.compile(r"(?im)^Version:\s*([A-Za-z0-9_.+-]+)\s*$")
+_PY_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+
+
+def site_folders(executable):
+    """Site-packages next to an interpreter. The packages themselves are not imported."""
+    path = Path(interpreter_path(executable))
+    root = path.parent.parent
+    folders = []
+    library = root / "lib"
+    if library.is_dir():
+        folders.extend(item for item in sorted(library.glob("python*/site-packages")) if item.is_dir())
+    windows = root / "Lib" / "site-packages"
+    if windows.is_dir():
+        folders.append(windows)
+    return folders
+
+
+def read_package(metadata):
+    path = Path(metadata)
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 1_000_000:
+            return None
+        text = path.read_text(encoding="utf-8", errors="replace")[:8000]
+    except OSError:
+        return None
+    name = _PACKAGE_NAME.search(text)
+    if name is None:
+        return None
+    version = _PACKAGE_VERSION.search(text)
+    return {"name": name.group(1), "version": version.group(1) if version else ""}
+
+
+def packages_in(directories):
+    found = []
+    seen = set()
+    for folder in directories:
+        root = Path(folder)
+        if not root.is_dir():
+            continue
+        for metadata in sorted(root.glob("*.dist-info/METADATA")):
+            item = read_package(metadata)
+            if item is None:
+                continue
+            key = item["name"].lower().replace("_", "-")
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(item)
+            if len(found) >= 200:
+                return found
+    return found
+
+
+def probe_version(executable):
+    """Ask the interpreter for its own version. This does not import project packages."""
+    path = interpreter_path(executable)
+    if not Path(path).is_file():
+        return ""
+    try:
+        completed = subprocess.run(
+            [path, "-c", "import sys; print(sys.version.split()[0], end='')"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    text = (completed.stdout or "").strip()
+    return text if completed.returncode == 0 and _PY_VERSION.fullmatch(text) else ""
+
+
+def environment_report(executable=None, directories=None):
+    """Package names and versions from METADATA. Nothing is installed or imported."""
+    path = interpreter_path(executable) if executable else interpreter()
+    if directories is None:
+        folders = list(sys.path) if path == interpreter() else site_folders(path)
+    else:
+        folders = list(directories)
+    found = {}
+    for item in packages_in(folders):
+        found.setdefault(item["name"].lower().replace("_", "-"), item)
+    packages = []
+    for name in WATCHED_PACKAGES:
+        item = found.get(name)
+        packages.append({"name": name, "version": item["version"] if item else "", "present": item is not None})
+    if executable is None or path == interpreter():
+        version = ".".join(str(part) for part in sys.version_info[:3])
+    else:
+        version = probe_version(path)
+    return {"path": path, "version": version, "packages": packages, "auto_install": False}
+
 WINDOWS_MODULES = {"winreg", "msvcrt", "winsound", "nt", "_winapi"}
 UNIX_MODULES = {"fcntl", "pwd", "grp", "termios", "resource", "syslog"}
 

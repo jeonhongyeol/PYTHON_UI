@@ -947,7 +947,7 @@ async function runSyntaxCheck(){
     const result=await api("syntax-check",body);
     if(job.serial!==diagnosticSerial||job.path!==openPath||job.text!==editorText()||syntaxComposing)return;
     const errors=Array.isArray(result.errors)?result.errors:[];
-    editorDiagnostic={path:job.path,text:job.text,baseline:job.baseline,errors,fix:result.fix||null,supported:result.supported,diff:result.diff||"",interpreter:result.interpreter||"",marks:changedLineMarks(result.diff||"")};
+    editorDiagnostic={path:job.path,text:job.text,baseline:job.baseline,errors,fix:result.fix||null,supported:result.supported,diff:result.diff||"",interpreter:result.interpreter||"",environment:result.environment||null,marks:changedLineMarks(result.diff||"")};
     renderProblems();
     paintGutter(job.text);
     paintEditor(job.text);
@@ -2097,11 +2097,17 @@ function showIdeConsole(tab){
   $("showRunOutput").setAttribute("aria-pressed",String(tab==="output"));
   renderProblems();
 }
+function interpreterLabel(source){
+  const env=source?.environment;
+  if(!env||typeof env.version!=="string")return "Python: "+(source?.interpreter||"PyNote 실행 환경");
+  const packs=Array.isArray(env.packages)?env.packages.map(item=>item.name+" "+(item.present?item.version:"없음")).join(", "):"";
+  return ["Python "+env.version, env.path||source.interpreter, packs].filter(Boolean).join(" · ");
+}
 function renderProblems(){
   const panel=$("problemList");
   const current=editorDiagnostic?.path===openPath&&editorDiagnostic.text===editorText()?editorDiagnostic:null;
   panel.replaceChildren();
-  $("ideInterpreter").textContent="Python: "+(lastRun?.interpreter||current?.interpreter||"PyNote 실행 환경");
+  $("ideInterpreter").textContent=interpreterLabel(current||lastRun);
   if(!current){panel.append(node("small","현재 파일 검사 대기 중"));return;}
   if(!current.errors.length){panel.append(node("small",current.supported?"정적 검사 통과 · 실제 실행 결과는 별도 확인":"이 파일 형식은 정적 검사 대상이 아닙니다."));return;}
   for(const e of current.errors){

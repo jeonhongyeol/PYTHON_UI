@@ -537,11 +537,12 @@ class Workspace:
             code = body.get("code")
             result = diagnostics(code, body.get("path"), names=body.get("names") is True)
             if body.get("dependencies") is True and str(body.get("path", "")).lower().endswith(".py") and not any(e.get("kind") != "unresolved" for e in result["errors"]):
-                from app.ide_runtime import import_diagnostics, interpreter
+                from app.ide_runtime import environment_report, import_diagnostics, interpreter
                 from app.project import editor_file
                 editor_file(self.root, body["path"])
                 result["errors"].extend(import_diagnostics(code, self.root, body["path"]))
                 result["interpreter"] = interpreter()
+                result["environment"] = environment_report()
                 result["dependencies_checked"] = True
             baseline = body.get("baseline")
             if baseline is not None:
