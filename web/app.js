@@ -916,6 +916,7 @@ function scheduleSyntaxCheck(text){
     return;
   }
   editorDiagnostic=null;
+  renderProblems();
   diagnosticStatus("문법 검사 대기");
   const job={serial,path:openPath,text,baseline};
   diagnosticTimer=setTimeout(()=>{
@@ -930,16 +931,17 @@ async function runSyntaxCheck(){
   diagnosticPending=null;
   diagnosticBusy=true;
   try{
-    const body={path:job.path,code:job.text,names:true};
+    const body={path:job.path,code:job.text,names:true,dependencies:/\.py$/i.test(job.path)};
     if(job.baseline!==job.text)body.baseline=job.baseline;
     const result=await api("syntax-check",body);
     if(job.serial!==diagnosticSerial||job.path!==openPath||job.text!==editorText()||syntaxComposing)return;
     const errors=Array.isArray(result.errors)?result.errors:[];
-    editorDiagnostic={path:job.path,text:job.text,baseline:job.baseline,errors,fix:result.fix||null,supported:result.supported,diff:result.diff||"",marks:changedLineMarks(result.diff||"")};
+    editorDiagnostic={path:job.path,text:job.text,baseline:job.baseline,errors,fix:result.fix||null,supported:result.supported,diff:result.diff||"",interpreter:result.interpreter||"",marks:changedLineMarks(result.diff||"")};
+    renderProblems();
     paintGutter(job.text);
     paintEditor(job.text);
     const e=errors[0];
-    diagnosticStatus(e?e.line+"행 · "+e.message:result.supported?"문법 오류 없음":"",e);
+    diagnosticStatus(e?errors.length+"개 문제 · "+e.line+"행 · "+e.message:result.supported?"검사 통과 · 실행 미검증":"",e);
   }catch{
     if(job.serial===diagnosticSerial)diagnosticStatus("문법 검사 실패");
   }finally{
@@ -2060,8 +2062,7 @@ $("codeview").addEventListener("scroll",syncCodeScroll);
 for(const event of ["click","keyup","select","focus"])$("codeview").addEventListener(event,updateEditorPosition);
 $("codeview").addEventListener("compositionstart",()=>{syntaxComposing=true;scheduleSyntaxCheck(editorText());paintEditor(editorText());});
 $("codeview").addEventListener("compositionend",()=>{syntaxComposing=false;lineNumbers(editorText());});
-$("editorDiagnostic").onclick=()=>{
-  const e=editorErrors(editorText())[0];
+function jumpProblem(e){
   if(!e)return;
   const view=$("codeview");
   view.focus();
@@ -2069,6 +2070,86 @@ $("editorDiagnostic").onclick=()=>{
   const height=parseFloat(getComputedStyle(view).lineHeight)||20;
   view.scrollTop=Math.max(0,(e.line-3)*height);
   syncCodeScroll();updateEditorPosition();
+}
+$("editorDiagnostic").onclick=()=>{showIdeConsole("problems");jumpProblem(editorErrors(editorText())[0]);};
+let lastRun=null,runPoll=null,runStarting=false;
+function showIdeConsole(tab){
+  $("ideConsole").hidden=false;
+  $("problemList").hidden=tab!=="problems";
+  $("runOutput").hidden=tab!=="output";
+  $("showProblems").setAttribute("aria-pressed",String(tab==="problems"));
+  $("showRunOutput").setAttribute("aria-pressed",String(tab==="output"));
+  renderProblems();
+}
+function renderProblems(){
+  const panel=$("problemList");
+  const current=editorDiagnostic?.path===openPath&&editorDiagnostic.text===editorText()?editorDiagnostic:null;
+  panel.replaceChildren();
+  $("ideInterpreter").textContent="Python: "+(lastRun?.interpreter||current?.interpreter||"PyNote 실행 환경");
+  if(!current){panel.append(node("small","현재 파일 검사 대기 중"));return;}
+  if(!current.errors.length){panel.append(node("small",current.supported?"정적 검사 통과 · 실제 실행 결과는 별도 확인":"이 파일 형식은 정적 검사 대상이 아닙니다."));return;}
+  for(const e of current.errors){
+    const code=e.code|| (e.kind==="unresolved"?603:603);
+    const button=node("button",`오류코드 ${code} · ${e.line}행 ${e.column}열 · ${e.message}`,"ideProblem");
+    button.type="button";button.title=e.detail||"";
+    button.onclick=()=>{if(current.path===openPath&&current.text===editorText())jumpProblem(e);};
+    panel.append(button);
+  }
+}
+$("showProblems").onclick=()=>showIdeConsole("problems");
+$("showRunOutput").onclick=()=>showIdeConsole("output");
+$("openRunConsole").onclick=()=>showIdeConsole("output");
+$("closeIdeConsole").onclick=()=>{$("ideConsole").hidden=true;};
+$("checkCode").onclick=()=>{
+  if(!openPath||!fileEditable||fileClipped)return notice("전체 편집 가능한 파일을 열어 주세요.");
+  showIdeConsole("problems");
+  editorDiagnostic=null;
+  clearTimeout(diagnosticTimer);
+  diagnosticPending={serial:++diagnosticSerial,path:openPath,text:editorText(),baseline:changeBaselines.get(openPath)??editorText()};
+  diagnosticStatus("정적 검사 중");
+  runSyntaxCheck();
+};
+function renderRun(data){
+  lastRun=data;
+  $("runState").textContent=(data.path||"")+" · "+(data.running?"실행 중":data.reason||("종료 코드 "+(data.exit_code??"-")));
+  $("ideInterpreter").textContent="Python: "+data.interpreter;
+  const output=$("runOutput"),follow=output.scrollHeight-output.clientHeight-output.scrollTop<40;
+  output.textContent=data.output||"출력 대기 중";
+  if(follow)output.scrollTop=output.scrollHeight;
+  $("stopPython").disabled=!data.running;
+  $("runPython").disabled=!!data.running;
+  $("askRunError").disabled=!!data.running||!data.output;
+}
+async function pollRun(){
+  clearTimeout(runPoll);
+  try{const data=await api("run-status");renderRun(data);if(data.running)runPoll=setTimeout(pollRun,750);}
+  catch(error){notice(error.message);}
+}
+$("runPython").onclick=async()=>{
+  if(runStarting||lastRun?.running)return;
+  if(!/\.py$/i.test(openPath)||!fileEditable||fileClipped)return notice("편집 가능한 Python 파일을 열어 주세요.");
+  if(editorDirty)return notice("먼저 Ctrl+S로 저장한 뒤 실행하세요.");
+  const path=openPath,revision=diskRevision;
+  if(!confirm(path+" 파일을 실행하시겠습니까? 실제 파일 변경·외부 접속 등 코드의 동작이 수행될 수 있습니다."))return;
+  runStarting=true;
+  try{
+    showIdeConsole("output");
+    renderRun(await api("run-python",{path,revision,confirmed:true}));
+    pollRun();
+  }catch(error){notice(error.message);showIdeConsole("problems");}
+  finally{runStarting=false;}
+};
+$("stopPython").onclick=async()=>{try{renderRun(await api("run-stop"));pollRun();}catch(error){notice(error.message);}};
+$("askRunError").onclick=async()=>{
+  if(!lastRun?.output||lastRun.running)return;
+  if(openPath!==lastRun.path&&!await openFile(lastRun.path))return;
+  if(openPath!==lastRun.path)return;
+  if(pinned)releasePin();
+  clearAutoRowPrefix();pendingSelection=null;
+  $("chatMode").value="ai";$("sourceScope").value="file";
+  $("pyLog").value=lastRun.output.slice(-24000);
+  $("prompt").value="실행 결과의 오류 원인을 확인하고 필요한 부분만 수정해줘.";
+  drawMentions();$("prompt").focus();
 };
 if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncCodeScroll).observe($("codeSurface"));
 function indentationEdit(text,start,end,outdent=false){
