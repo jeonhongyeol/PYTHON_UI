@@ -3173,7 +3173,8 @@ function showNocode(result){
     const described=new Map((result.candidate_info||[]).map(item=>[item.selector,item]));
     $("nocodeCandidates").replaceChildren(...(options.length?options:[""]).map(css=>{
       const info=described.get(css);
-      const label=info?`${info.kind} ${info.count}개 · ${css}${info.attr?" · "+info.attr:""}${info.sample?" · "+info.sample:""}`:(css||"배열 전체");
+      const rows=info&&Number.isInteger(info.rows)?` · 예상 ${info.rows}행`:"";
+      const label=info?`${info.kind} ${info.count}개${rows} · ${css}${info.name?" · name="+info.name:""}${info.attr?" · "+info.attr:""}${info.sample?" · "+info.sample:""}`:(css||"배열 전체");
       return new Option(label,css);
     }));
     if(result.selector)$("nocodeCandidates").value=result.selector;

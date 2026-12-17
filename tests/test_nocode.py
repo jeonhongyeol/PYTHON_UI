@@ -101,6 +101,19 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_candidate_describes_name_and_expected_rows(self):
+        html = '<select name="region" id="region"><option value="01">서울</option><option value="02">경기</option></select>'
+        result = build_html(html)
+        info = {item["selector"]: item for item in result["candidate_info"]}
+        self.assertEqual(info["#region"]["name"], "region")
+        self.assertEqual(info["#region"]["rows"], 2)
+        table = build_html("<table><tr><th>상품명</th><th>가격</th></tr><tr><td>연필</td><td>1000</td></tr><tr><td>노트</td><td>5000</td></tr></table>")
+        table_info = next(item for item in table["candidate_info"] if item["kind"] == "table")
+        self.assertEqual(table_info["rows"], 2)
+        secret = build_html('<select name="password" id="secret"><option value="01">서울</option></select>')
+        self.assertNotIn("password", str(secret["candidate_info"]))
+        self.assertEqual(secret["rows"], [["01", "서울"]])
+
     def test_data_attribute_is_described_and_selectable(self):
         html = '<div data-code="01">연필</div><div data-code="02">노트</div><div data-token="hidden">숨김</div>'
         result = build_html(html)
@@ -796,6 +809,8 @@ class PageTests(unittest.TestCase):
         self.assertIn("function nocodeCsvName()", script)
         self.assertIn("candidate_info", script)
         self.assertIn("info.attr", script)
+        self.assertIn("info.name", script)
+        self.assertIn("info.rows", script)
         self.assertIn("HTML 표 → CSV", html)
         self.assertIn("입수·검증 코드", html)
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)

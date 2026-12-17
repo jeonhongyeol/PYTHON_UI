@@ -436,6 +436,31 @@ def option_selector(selector, nodes):
     return selector
 
 
+def safe_name(tag):
+    value = tag.get("name")
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][\w.-]{0,40}", value) or DATA_SECRET.search(value):
+        return ""
+    return value
+
+
+def expected_rows(nodes):
+    total = 0
+    for node in nodes:
+        if node.name == "table":
+            rows = [tr for tr in node.find_all("tr") if tr.find_parent("table") is node]
+            if not rows:
+                continue
+            header = rows[0].find_all(["th", "td"], recursive=False)
+            total += len(rows) - (1 if header and all(cell.name == "th" for cell in header) else 0)
+        elif node.name == "select":
+            total += len(node.find_all("option"))
+        elif node.name in {"ul", "ol"}:
+            total += len(node.find_all("li", recursive=False))
+        else:
+            total += 1
+    return total
+
+
 def describe_candidates(soup, candidates):
     described = []
     for css in candidates:
@@ -448,7 +473,15 @@ def describe_candidates(soup, candidates):
         sample = found[0].get_text(" ", strip=True)[:24]
         attrs = safe_data(found[0])
         attr = f"{attrs[0][0]}={attrs[0][1]}" if attrs and attrs[0][1] else attrs[0][0] if attrs else ""
-        described.append({"selector": css, "kind": found[0].name, "count": len(found), "sample": sample, "attr": attr})
+        described.append({
+            "selector": css,
+            "kind": found[0].name,
+            "count": len(found),
+            "rows": expected_rows(found),
+            "name": safe_name(found[0]),
+            "sample": sample,
+            "attr": attr,
+        })
     return described
 
 

@@ -8,8 +8,8 @@
 
 |단계|상태|현재 소스|
 |---|---|---|
-|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 33건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
-|Phase 1 HTML|부분 검증|옵션 짧은 코드, 후보 종류·개수, 빈 표 건너뛰기, value만 선택, 여러 줄 머리글, `data-*` 후보 설명, 단순 표의 `pandas.read_html`은 검증 완료. 브라우저 클릭과 후보의 `name`·예상 행 수는 남아 있다.|
+|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 34건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
+|Phase 1 HTML|부분 검증|옵션 짧은 코드, 후보 종류·개수, 빈 표 건너뛰기, value만 선택, 여러 줄 머리글, `data-*` 후보 설명, 단순 표의 `pandas.read_html`, 후보의 `name`과 예상 행 수는 검증 완료. 브라우저 클릭과 복수 select의 id/name 지정은 남아 있다.|
 |Phase 2 JSON|부분 검증|점 있는 키, `json_normalize`, 빈 배열, 혼합 타입, 선행 0 문자열, 배열 인덱스 경로는 검증 완료. 브라우저에서 경로를 고르는 동작은 남아 있다.|
 |Phase 3 PY|부분 검증|학습된 requests 인자만 사용한다. 헤더·쿠키·주소 값은 복사하지 않는다. 이 환경에는 `/das` 학습 원본이 없다.|
 |Phase 4 VALID|부분 검증|`script/das_common.py` 계약과 대역 호출을 테스트했다. 실제 `/das/VALID/das_common.py` 우선 선택은 이 환경에 그 트리가 없어 미실행이다.|
@@ -31,7 +31,8 @@
 - 목록 안의 목록은 `payload[0]`처럼 인덱스 경로로 읽는다. 생성 `PATH`는 `['payload', 0]`이고, `payload[1]`과 `["payload", 0]`로 다시 고를 수 있다. 범위를 벗어나면 거절한다.
 - `data-code`가 두 요소에 있으면 후보는 `div[data-code]`이고 설명은 `data-code=01`이다. 행은 `연필`, `노트`다. `data-token` 값 `hidden`은 후보와 CSV에 없다.
 - 머리글 한 줄짜리 표는 `pd.read_html(..., flavor="lxml", header=0, displayed_only=False, keep_default_na=False, thousands=None)`로 읽고 `"01"`을 `01`로 남긴다. 생성 `collect`도 같다. `attrs` 값은 복사하지 않는다. 병합 셀은 이 호출을 쓰지 않는다.
+- `#region` 후보 설명은 `name=region`이고 예상 행 수는 2다. 머리글 한 줄과 데이터 두 행인 표의 예상 행 수도 2다. `name="password"`는 후보 설명에 없다.
 
 ## 다음
 
-Phase 1에서 남은 코드 항목은 후보 설명에 `name` 속성과 예상 행 수를 보여주는 일이다.
+Phase 1에서 남은 코드 항목은 select가 둘 이상일 때 정확한 id 또는 name으로 대상을 고르는 일이다.
