@@ -454,7 +454,7 @@ def step_line(step):
     if call == "wait_for_page_load":
         return "common.wait_for_page_load()"
     if call == "file_save":
-        return "common.file_save(file_nm=file_nm)"
+        return "common.file_save(file_nm=file_nm, down_path=down_path)"
     by = BY[step["by"]]
     identifier = repr(step["identifier"])
     if call == "set_input_value":
@@ -649,7 +649,7 @@ def builtin_similar(role, question):
         rows = [
             ("요소 클릭", "common.click_element(By.ID, identifier)"),
             ("값 입력", "common.set_input_value(By.ID, identifier, value)"),
-            ("파일 저장", "common.file_save(file_nm=file_nm)"),
+            ("파일 저장", "common.file_save(file_nm=file_nm, down_path=down_path)"),
             ("화면 대기", "common.wait_for_page_load()"),
         ]
     else:
@@ -913,6 +913,8 @@ def build(body, db_path=""):
     if spec["role"] == "VALID":
         code = valid_script(spec, clean_steps(spec["valid_steps"]))
         notes.append("VALID 코드는 das_common 정의만 사용하며 PY 입수 코드와 분리되어 있습니다.")
+        if "common.file_save(" in code:
+            notes.append("파일 저장은 common.file_save(file_nm=file_nm, down_path=down_path)와 down_path만 사용합니다. 생성 코드는 webdriver.Chrome을 호출하지 않습니다.")
     else:
         if spec["source"] == "html":
             spec["html_code"] = excerpt(spec["html_code"])

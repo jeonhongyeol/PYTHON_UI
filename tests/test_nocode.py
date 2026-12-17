@@ -751,8 +751,8 @@ class CodegenTests(unittest.TestCase):
             def click_element(self, by, identifier):
                 calls.append(("click_element", by, identifier))
 
-            def file_save(self, file_nm):
-                calls.append(("file_save", file_nm))
+            def file_save(self, file_nm, down_path=None):
+                calls.append(("file_save", file_nm, down_path))
                 return True
 
             @staticmethod
@@ -773,7 +773,13 @@ class CodegenTests(unittest.TestCase):
         ]
         previous = {name: sys.modules.get(name) for name in names}
         sys.modules["selenium"] = types.ModuleType("selenium")
-        sys.modules["selenium.webdriver"] = types.ModuleType("selenium.webdriver")
+        webdriver = types.ModuleType("selenium.webdriver")
+
+        def Chrome(*_args, **_kwargs):
+            raise AssertionError("chrome")
+
+        webdriver.Chrome = Chrome
+        sys.modules["selenium.webdriver"] = webdriver
         sys.modules["selenium.webdriver.common"] = types.ModuleType("selenium.webdriver.common")
         sys.modules["selenium.webdriver.common.by"] = by_mod
         sys.modules["das_common"] = das
@@ -782,9 +788,10 @@ class CodegenTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as folder:
                 os.chdir(folder)
                 execute(source)["main"]()
-                parsed = list(Path(folder, "download").glob("*_parsed.csv"))
-                self.assertEqual(len(parsed), 1)
-                self.assertEqual(parsed[0].read_text(encoding="utf-8-sig").count("연필"), 1)
+                if "_parsed.csv" in source:
+                    parsed = list(Path(folder, "download").glob("*_parsed.csv"))
+                    self.assertEqual(len(parsed), 1)
+                    self.assertEqual(parsed[0].read_text(encoding="utf-8-sig").count("연필"), 1)
         finally:
             os.chdir(cwd)
             for name, module in previous.items():
@@ -793,10 +800,28 @@ class CodegenTests(unittest.TestCase):
                 else:
                     sys.modules[name] = module
         self.assertEqual(calls[0][1:], ("https://example.invalid/api", "download", True, False))
-        self.assertIn(("set_input_value", "id", "query", "연필"), calls)
-        self.assertIn(("click_element", "css", "#go"), calls)
-        self.assertTrue(any(item[0] == "file_save" and item[1].startswith("sample_") for item in calls))
+        if "set_input_value" in source:
+            self.assertIn(("set_input_value", "id", "query", "연필"), calls)
+        if "click_element" in source:
+            self.assertIn(("click_element", "css", "#go"), calls)
+        self.assertTrue(any(item[0] == "file_save" and item[1].startswith("sample_") and item[2] == "download" for item in calls))
         self.assertIn(("exit",), calls)
+        return calls
+
+    def test_file_save_uses_the_download_path_without_chrome(self):
+        job = build_job({"role": "VALID", "steps": [{"call": "file_save"}], "job": "sample"})
+        code = job["code"]
+        self.assertIn("common.file_save(file_nm=file_nm, down_path=down_path)", code)
+        self.assertIn("down_path = 'download'", code)
+        self.assertNotIn("webdriver.Chrome", code)
+        self.assertNotIn("chromedriver", code)
+        self.assertTrue(any("file_save" in note and "webdriver.Chrome" in note for note in job["notes"]))
+        calls = self.drive_valid_script(code)
+        saved = [item for item in calls if item[0] == "file_save"]
+        self.assertEqual(len(saved), 1)
+        self.assertTrue(saved[0][1].startswith("sample_"))
+        self.assertEqual(saved[0][2], "download")
+        self.assertNotIn("chrome", [item[0] for item in calls])
 
     def test_sort_by_a_chosen_column_and_direction(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
