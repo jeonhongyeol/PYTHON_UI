@@ -45,22 +45,25 @@ def signature(node, bound=False):
 BUNDLED = Path(__file__).resolve().parents[1] / "das_common.py"
 
 
+def contract_candidates(root):
+    """Project files only. Another machine /das directory is not a candidate."""
+    if root is None:
+        return []
+    base = Path(root)
+    found = [base / "VALID" / "das_common.py"]
+    if base.name.lower() != "das":
+        found.append(base / "das" / "VALID" / "das_common.py")
+    return found
+
+
 def contract_source(root=None):
-    """Prefer VALID/das_common.py. The bundled copy is not a VALID selection."""
-    bases = []
-    if root is not None:
-        bases.append(Path(root))
-    das = Path("/das")
-    if das not in bases:
-        bases.append(das)
-    for base in bases:
+    """Prefer the project's VALID/das_common.py. The bundled copy is example mode."""
+    for path in contract_candidates(root):
         try:
-            if not base.exists() or base.is_symlink():
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024**2:
                 continue
-            path = safe_path(base, "VALID/das_common.py")
-            if path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024**2:
-                return path, "valid"
-        except (OSError, ValueError):
+            return path, "valid"
+        except OSError:
             continue
     return BUNDLED, "script"
 

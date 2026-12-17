@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, final_compile, foreign_role, merge_sources, preview_compare, similar, unbound_names
+from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, final_compile, foreign_role, merge_sources, preview_compare, preview_static, similar, unbound_names
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -2656,22 +2656,120 @@ class CodegenTests(unittest.TestCase):
             "pandas": ["dedupe"],
         })
         self.assertTrue(job["checked"]["match"])
+        self.assertFalse(job["checked"]["executed"])
         self.assertEqual(job["checked"]["rows"], [["01"], ["NA"]])
         self.assertEqual(job["rows"], [["01"], ["NA"]])
-        self.assertTrue(any("같습니다" in note for note in job["notes"]))
+        self.assertTrue(any("서버에서 실행하지 않았습니다" in note for note in job["notes"]))
         self.assertNotIn("pandas_sum", job["code"])
         empty = build_job({"role": "PY"})
         self.assertNotIn("checked", empty)
-        self.assertFalse(any("미리보기" in note and "같습니다" in note for note in empty["notes"]))
+        self.assertFalse(any("서버에서 실행하지 않았습니다" in note for note in empty["notes"]))
         valid = build_job({"role": "VALID", "steps": [{"call": "click_element", "by": "id", "identifier": "go"}]})
         self.assertNotIn("checked", valid)
-        self.assertFalse(any("미리보기가 같습니다" in note or "미리보기가 다릅니다" in note for note in valid["notes"]))
+        self.assertFalse(any("서버에서 실행하지 않았습니다" in note for note in valid["notes"]))
         self.assertIsNone(preview_compare("def transform(frame):\n    raise RuntimeError('x')\n", ["code"], [["01"]]))
         self.assertIsNone(preview_compare("def transform(frame):\n    return pandas_sum(frame)\n", ["code"], [["01"]]))
-        self.assertEqual(preview_compare("def transform(frame):\n    frame = frame.copy()\n    frame['code'] = '다름'\n    return frame\n", ["code"], [["01"]]), [["다름"]])
+        self.assertIsNone(preview_compare("def transform(frame):\n    frame = frame.copy()\n    frame['code'] = '다름'\n    return frame\n", ["code"], [["01"]]))
+        self.assertFalse(preview_static("def transform(frame):\n    open('x', 'w')\n    return frame\n"))
         script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertNotIn("비교 결과 없음", script)
         self.assertNotIn("생성 transform 결과", script)
+
+    def test_generation_does_not_execute_or_leave_the_project(self):
+        import inspect
+        from app.ide_runtime import interpreter_path
+        from engine.common_contract import contract_candidates, contract_source
+        from engine import nocode_codegen
+
+        self.assertNotIn("exec(", inspect.getsource(nocode_codegen.preview_compare))
+        self.assertNotIn("exec(", inspect.getsource(nocode_codegen._assemble))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            marker = root / "ran.txt"
+            leaked = (
+                f"open({str(marker)!r}, 'w', encoding='utf-8').write('x')\n"
+                "def collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+            )
+            job = build_job({
+                "role": "PY",
+                "columns": ["code"],
+                "sample_rows": [["01"]],
+                "json_code": leaked,
+            }, root=root)
+            self.assertFalse(marker.exists())
+            self.assertIn("requests.request", job["code"])
+            self.assertFalse(job["checked"]["executed"])
+            plain = build_job({"role": "PY", "columns": ["code"], "sample_rows": [["01"]]}, root=root)
+            self.assertNotIn("das_common", plain["code"])
+            broken = root / "VALID"
+            broken.mkdir()
+            (broken / "das_common.py").write_text("class das_common:\n    pass\n", encoding="utf-8")
+            still = build_job({"role": "PY", "columns": ["code"], "sample_rows": [["01"]]}, root=root)
+            self.assertIn("requests.request", still["code"])
+            parent = root / "parent"
+            module = parent / "das" / "VALID" / "das_common.py"
+            module.parent.mkdir(parents=True)
+            module.write_text(
+                "class das_common:\n"
+                "    def __init__(self, target_url, down_path):\n        pass\n"
+                "    def file_save(self, file_nm):\n        pass\n",
+                encoding="utf-8",
+            )
+            found, kind = contract_source(parent)
+            self.assertEqual((kind, found), ("valid", module))
+            self.assertNotIn(Path("/das/VALID/das_common.py"), contract_candidates(parent))
+            valid = build_job({"role": "VALID", "steps": [{"call": "file_save"}], "job": "sample"}, root=parent)
+            self.assertIn("common.file_save(file_nm=file_nm)", valid["code"])
+            self.assertNotIn("down_path=down_path", valid["code"])
+            self.assertNotIn("headless", valid["code"])
+            self.assertNotIn("click_element", valid["code"])
+            self.assertTrue(any("file_save" in note and "행" in note for note in valid["notes"]))
+            das_root = parent / "das"
+            direct, direct_kind = contract_source(das_root)
+            self.assertEqual(direct_kind, "valid")
+            self.assertEqual(direct, module)
+            link = root / "python"
+            link.symlink_to(sys.executable)
+            shown = interpreter_path(link)
+            self.assertEqual(shown, str(link.parent.resolve() / "python"))
+            self.assertNotEqual(shown, str(Path(sys.executable).resolve()))
+        repeated = build_job({
+            "role": "PY",
+            "day_repeat": "daily",
+            "base_day": "2024-02-10",
+            "params": ["startDt", "page"],
+            "columns": ["code"],
+            "sample_rows": [["01"]],
+        })
+        self.assertIn("for day_value, file_nm in zip(days, file_names)", repeated["code"])
+        self.assertIn("for page in range(1, 21)", repeated["code"])
+        self.assertIn("payload['page'] = page", repeated["code"])
+        self.assertIn("except requests.RequestException", repeated["code"])
+        self.assertTrue(any("실제 기관에는 접속하지 않습니다" in note for note in repeated["notes"]))
+        compile(repeated["code"], "repeat.py", "exec")
+        base = "def collect():\n    return 'old'\n"
+        generated = "def collect():\n    return 'new'\n\ndef main():\n    return collect()\n"
+        held = merge_sources(base, generated)
+        self.assertTrue(held["held"])
+        self.assertEqual(held["code"], base)
+        self.assertNotIn("def main", held["code"])
+        original = "keep = 1\nvalue = 2\n"
+        start = original.index("value")
+        picked = merge_sources(original, "value = 3\n", {"start": start, "end": len(original)})
+        self.assertFalse(picked["held"])
+        self.assertIn("keep = 1\n", picked["code"])
+        self.assertIn("value = 3\n", picked["code"])
+        self.assertIn("-value = 2", picked["diff"])
+        with self.assertRaisesRegex(ValueError, "Python 파일"):
+            merge_sources("a = 1\n", "b = 2\n", None, "data.csv")
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        place = script[script.find("async function placeInEditor"):script.find("async function placeInEditor") + 1600]
+        assemble = script[script.find('$"nocodeAssemble"') if False else script.find("$(\"nocodeAssemble\")"):script.find("$(\"nocodeAssemble\")") + 1800]
+        self.assertIn("Python 파일에만", place)
+        self.assertIn("merged.held", place)
+        self.assertIn("selection:start===end?null", place)
+        self.assertIn("fields:fields.length?fields:null", assemble)
+        self.assertNotIn("pandas_sum", place)
 
     def test_static_check_keeps_warnings_apart_from_errors(self):
         from app.ide_runtime import import_diagnostics

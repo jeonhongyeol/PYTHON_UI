@@ -3450,32 +3450,42 @@ async function placeInEditor(code, merge){
   if(!code)return;
   const view=$("codeview");
   if(view.readOnly){notice("읽기 전용 편집기입니다. 코드를 복사해 사용하세요.");return;}
+  if(openPath&&!/\.py$/i.test(openPath)){
+    notice("Python 코드는 Python 파일에만 넣습니다. 복사하거나 새 파일로 저장하세요.");
+    return;
+  }
   const before=view.value, start=view.selectionStart, end=view.selectionEnd;
-  if(merge&&/\.py$/i.test(openPath)&&before.trim()&&start===end){
-    const path=openPath;
+  const path=openPath, revision=diskRevision;
+  if(merge&&/\.py$/i.test(path)&&(before.trim()||start!==end)){
     let merged;
     try{
-      merged=await api("nocode-merge",{base:before, generated:code});
+      merged=await api("nocode-merge",{base:before, generated:code, path, revision, selection:start===end?null:{start,end}});
     }catch(error){
       notice("오류코드 "+(error.info?.code||699)+" · "+error.message);
       return;
     }
-    if(editorText()!==before||openPath!==path){
+    if(editorText()!==before||openPath!==path||diskRevision!==revision){
       notice("편집기 내용이 바뀌어 병합을 보류했습니다.");
       return;
     }
     const panel=$("editdiff");
     panel.hidden=false;
     const review=diffNode(merged.diff||"변경 없음",{target:path,after:false,expected:merged.code});
-    const apply=node("button", merged.preserved?"원본 유지":"검토 후 병합");
+    const apply=node("button", merged.preserved?"원본 유지":merged.held?"코드 복사":"검토 후 병합");
     apply.type="button";
-    apply.onclick=()=>{
-      if(editorText()!==before||openPath!==path){
+    apply.onclick=async()=>{
+      if(editorText()!==before||openPath!==path||diskRevision!==revision){
         notice("편집기 내용이 바뀌어 병합을 보류했습니다.");
         return;
       }
       if(merged.preserved){
         notice("문법 오류가 있는 원본은 그대로 둡니다.");
+        return;
+      }
+      if(merged.held){
+        try{await navigator.clipboard.writeText(code);}catch(error){notice(error.message);return;}
+        downloadFile("job.py", code, "text/plain;charset=utf-8");
+        notice("겹치는 이름이 있어 편집기는 유지했습니다. 코드를 복사하고 새 파일로 저장했습니다.");
         return;
       }
       view.value=merged.code;
@@ -3514,7 +3524,6 @@ async function runNocode(auto){
   const text=$("nocodeHtml").value;
   const kind=nocodeKind();
   if(!text.trim()){invalidateNocode();$("nocodeStatus").textContent="HTML 또는 JSON 원문을 붙여넣어 주세요.";return;}
-  if(auto){$("nocodeSelector").value="";$("nocodeMode").value="auto";}
   const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()]))).filter(field=>field.name);
   const columnBox=$("nocodeColumns").querySelector("input");
   const columns=auto||!columnBox?null:nocodeColumns();
@@ -3637,9 +3646,10 @@ $("nocodeAssemble").onclick=async()=>{
   try{
     const kind=$("nocodeRole").value==="VALID"?"valid":nocodeKind();
     let parsed=nocodeResult;
+    const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()]))).filter(field=>field.name);
     const columns=nocodeColumns();
     if(kind!=="valid"&&$("nocodeHtml").value.trim()){
-      const payload={html:$("nocodeHtml").value,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,columns:$("nocodeColumns").querySelector("input")?columns:null};
+      const payload={html:$("nocodeHtml").value,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null,columns:$("nocodeColumns").querySelector("input")?columns:null};
       if((kind==="json"||kind==="html")&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value)throw new Error("맞출 열을 쓰려면 이어 붙일 위치를 고르세요.");
       if((kind==="json"||kind==="html")&&$("nocodeJoin").value){
         payload.join=$("nocodeJoin").value;

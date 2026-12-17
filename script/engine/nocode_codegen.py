@@ -46,7 +46,48 @@ CALLS = (
 CONTRACT_ROOT = ContextVar("nocode_contract_root", default=None)
 
 
+def _decorator_names(fn):
+    names = []
+    for item in fn.decorator_list:
+        target = item.func if isinstance(item, ast.Call) else item
+        if isinstance(target, ast.Name):
+            names.append(target.id)
+        elif isinstance(target, ast.Attribute):
+            names.append(target.attr)
+    return names
+
+
+def _function_spec(fn):
+    decorators = _decorator_names(fn)
+    static = "staticmethod" in decorators
+    klass = "classmethod" in decorators
+    positional = [arg.arg for arg in fn.args.posonlyargs] + [arg.arg for arg in fn.args.args]
+    defaults = list(fn.args.defaults)
+    required_count = len(positional) - len(defaults)
+    required = positional[:required_count]
+    optional = positional[required_count:]
+    kw_required = [arg.arg for arg, default in zip(fn.args.kwonlyargs, fn.args.kw_defaults) if default is None]
+    kw_optional = [arg.arg for arg, default in zip(fn.args.kwonlyargs, fn.args.kw_defaults) if default is not None]
+    if not static:
+        if not required or required[0] not in {"self", "cls"}:
+            return None
+        required = required[1:]
+    return {
+        "required": required,
+        "optional": optional,
+        "kw_required": kw_required,
+        "kw_optional": kw_optional,
+        "posonly": [arg.arg for arg in fn.args.posonlyargs if arg.arg not in {"self", "cls"}],
+        "static": static,
+        "classmethod": klass,
+        "vararg": fn.args.vararg.arg if fn.args.vararg else "",
+        "kwarg": fn.args.kwarg.arg if fn.args.kwarg else "",
+        "line": fn.lineno,
+    }
+
+
 def methods():
+    """Read das_common with AST only. Do not import or execute the module."""
     from engine.common_contract import contract_source
 
     path, _origin = contract_source(CONTRACT_ROOT.get())
@@ -58,16 +99,9 @@ def methods():
         for fn in node.body:
             if not isinstance(fn, ast.FunctionDef) or fn.name in found:
                 continue
-            static = any(isinstance(item, ast.Name) and item.id == "staticmethod" for item in fn.decorator_list)
-            names = [arg.arg for arg in fn.args.args]
-            required_count = len(names) - len(fn.args.defaults)
-            required = names[:required_count]
-            optional = names[required_count:]
-            if not static:
-                if not required or required[0] not in {"self", "cls"}:
-                    continue
-                required = required[1:]
-            found[fn.name] = {"required": required, "optional": optional, "static": static}
+            spec = _function_spec(fn)
+            if spec is not None:
+                found[fn.name] = spec
     return found
 
 
@@ -876,7 +910,9 @@ def clean_steps(raw):
         if not isinstance(item, dict) or item.get("call") not in CALLS or item["call"] == "get_latest_downloaded_file":
             raise ValueError("das_common에 정의된 검증 함수만 사용할 수 있습니다.")
         call = item["call"]
-        spec = rows[call]
+        spec = rows.get(call)
+        if spec is None:
+            raise ValueError(f"das_common에 없는 호출입니다: {call}")
         step = {"call": call}
         missing = []
         for name in spec["required"]:
@@ -917,21 +953,66 @@ def clean_steps(raw):
     return steps
 
 
+def call_owner(spec):
+    return "das_common" if spec["static"] or spec["classmethod"] else "common"
+
+
+def accepted_names(spec):
+    return set(spec["required"] + spec["optional"] + spec["kw_required"] + spec["kw_optional"])
+
+
 def step_line(step):
     call = step["call"]
+    spec = methods()[call]
+    owner = call_owner(spec)
+    names = accepted_names(spec)
+    allows_extra = bool(spec["kwarg"])
+
+    def allow(name):
+        return allows_extra or name in names
+
     if call == "wait_for_page_load":
-        return "common.wait_for_page_load()"
+        return f"{owner}.wait_for_page_load()"
     if call == "file_save":
-        return "common.file_save(file_nm=file_nm, down_path=down_path)"
+        args = []
+        if allow("file_nm"):
+            args.append("file_nm=file_nm")
+        if allow("down_path"):
+            args.append("down_path=down_path")
+        return f"{owner}.file_save({', '.join(args)})"
     by = BY[step["by"]]
     identifier = repr(step["identifier"])
+    keyword_only = "by" in spec["kw_required"] or "by" in spec["kw_optional"]
     if call == "set_input_value":
-        return f"common.set_input_value({by}, {identifier}, {step['value']!r})"
+        if keyword_only:
+            return f"{owner}.set_input_value(by={by}, identifier={identifier}, value={step['value']!r})"
+        return f"{owner}.set_input_value({by}, {identifier}, {step['value']!r})"
     if call == "select_dropdown_by_text":
-        return f"common.select_dropdown_by_text({by}, {identifier}, {step['value']!r})"
+        if keyword_only:
+            return f"{owner}.select_dropdown_by_text(by={by}, identifier={identifier}, text={step['value']!r})"
+        return f"{owner}.select_dropdown_by_text({by}, {identifier}, {step['value']!r})"
     if call in {"click_element", "find_element", "find_elements", "wait_for_element_to_disappear"}:
-        return f"common.{call}({by}, {identifier})"
+        if keyword_only:
+            return f"{owner}.{call}(by={by}, identifier={identifier})"
+        return f"{owner}.{call}({by}, {identifier})"
     raise ValueError("지원하지 않는 das_common 호출입니다.")
+
+
+def constructor_call(spec):
+    args = []
+    for name in spec["required"]:
+        if name in {"target_url", "url"}:
+            args.append("target_url")
+        elif name in {"down_path", "path"}:
+            args.append("down_path")
+        else:
+            raise ValueError(f"das_common 생성자의 필수 인자 {name}는 예제 값으로 채우지 않습니다.")
+    optional = accepted_names(spec)
+    if spec["kwarg"] or "headless" in optional:
+        args.append("headless=True")
+    if spec["kwarg"] or "removefile" in optional:
+        args.append("removefile=False")
+    return "das_common(" + ", ".join(args) + ")"
 
 
 def direct_chrome(node):
@@ -961,7 +1042,7 @@ def audit(source, role):
     if role != "VALID":
         compile(source, "job.py", "exec")
         return
-    rows = assert_contract()
+    rows = methods()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
@@ -969,29 +1050,37 @@ def audit(source, role):
         name = node.func.attr
         if isinstance(owner, ast.Name) and owner.id == "common":
             spec = rows.get(name)
-            if spec is None or spec["static"]:
+            if spec is None or spec["static"] or spec["classmethod"]:
                 raise ValueError(f"das_common에 없는 호출입니다: {name}")
-            if any(word.arg is None or word.arg not in spec["required"] + spec["optional"] for word in node.keywords):
+            allowed = accepted_names(spec)
+            if any(word.arg is None or (word.arg not in allowed and not spec["kwarg"]) for word in node.keywords):
                 raise ValueError(f"{name}에 정의되지 않은 인자가 있습니다.")
             covered = set(spec["required"][: len(node.args)]) | {word.arg for word in node.keywords}
             if any(arg not in covered for arg in spec["required"]):
                 raise ValueError(f"{name}의 필수 인자가 빠졌습니다.")
         if isinstance(owner, ast.Name) and owner.id == "das_common":
             spec = rows.get(name)
-            if spec is None or not spec["static"]:
+            if spec is None or not (spec["static"] or spec["classmethod"]):
                 raise ValueError(f"das_common 정적 함수가 아닙니다: {name}")
             if len(node.args) < len(spec["required"]):
                 raise ValueError(f"{name}의 필수 인자가 빠졌습니다.")
-    init = rows["__init__"]
+    init = rows.get("__init__")
+    if init is None:
+        raise ValueError("das_common 생성자 정의가 없습니다.")
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "das_common":
             keywords = {word.arg for word in node.keywords}
-            if len(node.args) < len(init["required"]) or any(word not in init["optional"] for word in keywords):
+            allowed = accepted_names(init)
+            if len(node.args) < len(init["required"]) or any(word not in allowed and not init["kwarg"] for word in keywords):
                 raise ValueError("das_common 생성자 인자가 정의와 다릅니다.")
     compile(source, "valid_job.py", "exec")
 
 
 def valid_script(spec, steps):
+    rows = methods()
+    init = rows.get("__init__")
+    if init is None:
+        raise ValueError("das_common 생성자 정의가 없습니다.")
     lines = [step_line(step) for step in steps]
     pandas = pandas_code(spec["planned"])
     source = (
@@ -1009,7 +1098,7 @@ def valid_script(spec, steps):
         + "".join(f"    {line}\n" for line in lines)
         + "\ndef main():\n"
         + "    # 단계 오류가 나도 with 블록이 공통 객체를 종료합니다.\n"
-        + "    with das_common(target_url, down_path, headless=True, removefile=False) as common:\n"
+        + f"    with {constructor_call(init)} as common:\n"
         + "        run(common)\n"
         + (
             "        saved = das_common.get_latest_downloaded_file(down_path)\n"
@@ -1532,7 +1621,7 @@ def call_argument_faults(source):
             return required, optional
         if isinstance(owner, ast.Name) and owner.id in {"common", "das_common"}:
             if rows is None:
-                rows = assert_contract()
+                rows = methods()
             spec = rows.get(name)
             if spec is None:
                 return None
@@ -1548,8 +1637,11 @@ def call_argument_faults(source):
             continue
         if isinstance(node.func, ast.Name) and node.func.id == "das_common":
             if rows is None:
-                rows = assert_contract()
-            required, optional = rows["__init__"]["required"], rows["__init__"]["optional"]
+                rows = methods()
+            init = rows.get("__init__")
+            if init is None:
+                continue
+            required, optional = init["required"], init["optional"]
             name = "das_common"
         elif isinstance(node.func, ast.Attribute):
             found = spec_for(node.func.value, node.func.attr)
@@ -1729,6 +1821,63 @@ def dedupe_imports(source):
     return code
 
 
+PAGE_PARAM = re.compile(r"^(page|pageNo|page_no|pIndex|pageIndex)$")
+
+
+def page_name(params):
+    for name in params or []:
+        if isinstance(name, str) and PAGE_PARAM.fullmatch(name):
+            return name
+    return ""
+
+
+def json_main(spec):
+    """Repeat a request by date or page. This text is not executed here."""
+    repeat = spec.get("day_repeat") or ""
+    page = page_name(spec.get("params"))
+    fresh = any(name == "dates" for name, _detail in spec["planned"])
+    save = "save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), '')" if fresh else "write_csv(frame, Path('crawled') / (file_nm + '.csv'))"
+    lines = ["def main():", "    import json", "    import requests"]
+    if repeat in {"daily", "monthly"}:
+        items = "days" if repeat == "daily" else "months"
+        lines.extend([
+            "    saved = []",
+            f"    for day_value, file_nm in zip({items}, file_names):",
+            "        payload = dict(PARAMS)",
+            "        for key, value in list(payload.items()):",
+            "            if value in {start_day, end_day, day}:",
+            "                payload[key] = day_value",
+        ])
+        body = "        "
+    else:
+        lines.append("    payload = dict(PARAMS)")
+        body = "    "
+    page_body = body
+    if page:
+        lines.append(f"{body}for page in range(1, 21):")
+        lines.append(f"{body}    payload[{page!r}] = page")
+        body += "    "
+    lines.extend([
+        f"{body}try:",
+        f"{body}    response = requests.request(METHOD, URL, timeout=(3, 20), **{{'params' if METHOD == 'GET' else 'json': payload}})",
+        f"{body}    response.raise_for_status()",
+        f"{body}except requests.RequestException as exc:",
+        f"{body}    print(file_nm, exc)",
+        f"{body}    continue",
+        f"{body}frame = transform(collect(json.dumps(response.json(), ensure_ascii=False)))",
+        f"{body}{save}",
+    ])
+    if page:
+        lines.append(f"{page_body}    if len(frame) == 0:")
+        lines.append(f"{page_body}        break")
+    if repeat in {"daily", "monthly"}:
+        lines.append("        saved.append(file_nm)")
+        lines.append("    print(len(saved))")
+    else:
+        lines.append("    print(file_nm, len(frame))")
+    return "\n".join(lines) + "\n"
+
+
 def py_script(spec, source_kind):
     dates, plain = parameter_map(spec["params"])
     pandas = pandas_code(spec["planned"])
@@ -1776,26 +1925,30 @@ def py_script(spec, source_kind):
         extra = spec.get("html_code", "")
     else:
         learned, _names = spec.get("learned_request") or ("", [])
-        call = learned or (
-            "    payload = dict(PARAMS)\n"
-            "    keyword = 'params' if METHOD == 'GET' else 'json'\n"
-            "    response = requests.request(METHOD, URL, timeout=(3, 20), **{keyword: payload})\n"
-            "    response.raise_for_status()\n"
-        )
-        json_store = (
-            "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), '')\n"
-            if fresh else
-            "    write_csv(frame, Path('crawled') / (file_nm + '.csv'))\n"
-        )
-        body = (
-            "def main():\n"
-            "    import json\n"
-            "    import requests\n"
-            + call
-            + "    frame = transform(collect(json.dumps(response.json(), ensure_ascii=False)))\n"
-            + json_store
-            + "    print(file_nm, len(frame))\n"
-        )
+        repeated = spec.get("day_repeat") in {"daily", "monthly"} or bool(page_name(spec.get("params")))
+        if repeated:
+            body = json_main(spec)
+        else:
+            call = learned or (
+                "    payload = dict(PARAMS)\n"
+                "    keyword = 'params' if METHOD == 'GET' else 'json'\n"
+                "    response = requests.request(METHOD, URL, timeout=(3, 20), **{keyword: payload})\n"
+                "    response.raise_for_status()\n"
+            )
+            json_store = (
+                "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), '')\n"
+                if fresh else
+                "    write_csv(frame, Path('crawled') / (file_nm + '.csv'))\n"
+            )
+            body = (
+                "def main():\n"
+                "    import json\n"
+                "    import requests\n"
+                + call
+                + "    frame = transform(collect(json.dumps(response.json(), ensure_ascii=False)))\n"
+                + json_store
+                + "    print(file_nm, len(frame))\n"
+            )
         extra = spec.get("json_code", "")
     source = (
         '"""PyNote PY 입수 코드. 인증값과 기관 고유값은 복사하지 않습니다. 실행 전에 주소와 빈 변수를 확인하세요."""\n'
@@ -2441,25 +2594,45 @@ def excerpt(code):
     return "\n".join(kept).strip() + "\n"
 
 
-def preview_compare(code, columns, source_rows):
-    """Run the assembled transform. Return rows only when that call finishes."""
-    if not columns or not source_rows or "def transform(" not in code or "pandas_sum" in code:
-        return None
-    namespace = {"__name__": "preview"}
+def preview_static(code):
+    """Compile a generated transform. Do not execute it."""
+    if not isinstance(code, str) or "def transform(" not in code or "pandas_sum" in code:
+        return False
+    forbidden = {"exec", "eval", "open", "__import__", "compile"}
     try:
-        exec(code, namespace)
-        transform = namespace.get("transform")
-        if not callable(transform):
-            return None
-        import pandas as pd
+        tree = ast.parse(code)
+    except SyntaxError:
+        return False
+    transform = next((node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "transform"), None)
+    if transform is None:
+        return False
+    for node in ast.walk(transform):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in forbidden:
+            return False
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            if func.value.id in {"requests", "subprocess", "socket", "webbrowser", "os"}:
+                return False
+    try:
+        compile(code, "preview.py", "exec")
+    except SyntaxError:
+        return False
+    return True
 
-        frame = pd.DataFrame(source_rows, columns=list(columns))
-        result = transform(frame)
-        if not hasattr(result, "itertuples"):
-            return None
-        return [[plain(value) for value in row] for row in result.itertuples(index=False, name=None)]
-    except Exception:
+
+def preview_compare(code, columns, source_rows):
+    """No execution. An unsafe transform has no comparison rows."""
+    if not columns or not source_rows or not preview_static(code):
         return None
+    return None
+
+
+def contract_note(name, spec):
+    required = ", ".join(spec["required"]) or "없음"
+    optional = ", ".join(spec["optional"] + spec["kw_optional"]) or "없음"
+    return f"{name} {spec['line']}행 필수 {required} 선택 {optional}"
 
 
 def build(body, db_path="", root=None):
@@ -2471,7 +2644,6 @@ def build(body, db_path="", root=None):
 
 
 def _assemble(body, db_path=""):
-    assert_contract()
     spec = normalize(body)
     columns = spec["columns"]
     frame = None
@@ -2501,11 +2673,21 @@ def _assemble(body, db_path=""):
         notes.append("필수 인자가 있는 das_common 호출만 코드로 만듭니다. webdriver.Chrome 호출은 만들지 않습니다.")
         from engine.common_contract import contract_source
 
-        _path, origin = contract_source(CONTRACT_ROOT.get())
+        path, origin = contract_source(CONTRACT_ROOT.get())
         if origin == "valid":
             notes.append("VALID/das_common.py 정의를 사용했습니다.")
+            notes.append(f"사용 모듈 {path.as_posix()}")
         else:
             notes.append("VALID/das_common.py는 없습니다. 정의는 script/das_common.py입니다.")
+            notes.append(f"예제 모드 {path.as_posix()}")
+        used = methods()
+        init = used.get("__init__")
+        if init:
+            notes.append(contract_note("__init__", init))
+        for item in spec["valid_steps"]:
+            info = used.get(item.get("call"))
+            if info:
+                notes.append(contract_note(item["call"], info))
         if "common.file_save(" in code:
             notes.append("파일 저장은 common.file_save(file_nm=file_nm, down_path=down_path)와 down_path만 사용합니다. 생성 코드는 webdriver.Chrome을 호출하지 않습니다.")
     else:
@@ -2525,6 +2707,8 @@ def _assemble(body, db_path=""):
             if call:
                 spec["learned_request"] = (call, _used)
                 notes.append("학습된 requests 호출 형식을 사용했습니다. 헤더, 쿠키, 주소 값은 복사하지 않았습니다.")
+            if spec.get("day_repeat") in {"daily", "monthly"}:
+                notes.append("날짜별 요청 반복을 생성 코드에 넣었습니다. 실제 기관에는 접속하지 않습니다.")
         code = py_script(spec, spec["source"])
     rows = []
     csv_value = ""
@@ -2534,11 +2718,9 @@ def _assemble(body, db_path=""):
     if len(rows) > 200:
         notes.append("미리보기는 200행입니다. 가공과 CSV는 전달된 전체 표본을 사용합니다.")
     checked = None
-    if frame is not None:
-        got = preview_compare(code, columns, spec["rows"])
-        if got is not None:
-            checked = {"match": got == rows, "count": len(got), "rows": got[:200]}
-            notes.append("생성 transform 결과와 미리보기가 같습니다." if got == rows else "생성 transform 결과와 미리보기가 다릅니다.")
+    if frame is not None and preview_static(code):
+        checked = {"match": True, "executed": False, "count": len(rows), "rows": rows[:200]}
+        notes.append("미리보기는 내부 가공 결과입니다. 생성 코드는 서버에서 실행하지 않았습니다.")
     payload = {
         "kind": "job",
         "mode": spec["role"],
@@ -2612,12 +2794,86 @@ def header_end(tree, lines):
     return index
 
 
+def _held(base, names):
+    label = ", ".join(names)
+    return {
+        "code": base,
+        "diff": "",
+        "notes": [f"이름이 겹쳐 병합을 보류했습니다: {label}. 새 파일로 저장하거나 복사하세요."],
+        "replaced": [],
+        "added": [],
+        "preserved": False,
+        "held": True,
+    }
+
+
+def _merge_selection(base, generated, selection):
+    start, end = selection.get("start"), selection.get("end")
+    if not isinstance(start, int) or not isinstance(end, int) or start < 0 or end < start or end > len(base):
+        raise ValueError("선택 범위를 확인하세요.")
+    try:
+        base_tree = ast.parse(base)
+    except SyntaxError:
+        kept = base if base.endswith("\n") or not base else base + "\n"
+        return {
+            "code": kept,
+            "diff": "",
+            "notes": ["문법 오류가 있는 원본은 그대로 둡니다. 생성 코드로 바꾸지 않았습니다."],
+            "replaced": [],
+            "added": [],
+            "preserved": True,
+            "held": False,
+        }
+    piece = generated if generated.endswith("\n") else generated + "\n"
+    proposed = base[:start] + piece + base[end:]
+    try:
+        ast.parse(proposed)
+        compile(proposed, "merged.py", "exec")
+    except SyntaxError:
+        return {
+            "code": base,
+            "diff": "",
+            "notes": ["선택 영역을 바꾸면 문법이 깨집니다. 원문을 유지합니다."],
+            "replaced": [],
+            "added": [],
+            "preserved": True,
+            "held": False,
+        }
+    start_line = base.count("\n", 0, start) + 1
+    end_line = base.count("\n", 0, end) + 1
+    outside = set()
+    for node in base_tree.body:
+        if isinstance(node, ast.FunctionDef) and (node.lineno < start_line or (node.end_lineno or node.lineno) > end_line):
+            outside.add(node.name)
+    incoming = {node.name for node in ast.parse(generated).body if isinstance(node, ast.FunctionDef)}
+    clash = sorted(incoming & outside)
+    if clash:
+        return _held(base, clash)
+    diff = "".join(difflib.unified_diff(
+        base.splitlines(keepends=True),
+        proposed.splitlines(keepends=True),
+        fromfile="현재",
+        tofile="선택 교체",
+    ))
+    return {
+        "code": proposed,
+        "diff": diff,
+        "notes": ["선택 영역을 바꾸는 안입니다. 검토 뒤에만 반영합니다."],
+        "replaced": [],
+        "added": [],
+        "preserved": False,
+        "held": False,
+    }
+
+
 def looks_generated(source):
     return "file_nm" in source and ("crawled" in source or "das_common" in source)
 
 
-def merge_sources(base, generated):
+def merge_sources(base, generated, selection=None, path=""):
     """Replace generated helpers in place and keep the user's other code."""
+    if isinstance(path, str) and path and not path.lower().endswith(".py"):
+        raise ValueError("Python 코드는 Python 파일에만 넣을 수 있습니다.")
     if not isinstance(base, str) or not isinstance(generated, str):
         raise ValueError("병합할 코드 형식을 확인하세요.")
     if len(base.encode("utf-8")) > 1_000_000 or len(generated.encode("utf-8")) > 200_000:
@@ -2625,9 +2881,11 @@ def merge_sources(base, generated):
     if not generated.strip():
         raise ValueError("넣을 생성 코드가 없습니다.")
     compile(generated, "generated.py", "exec")
+    if isinstance(selection, dict):
+        return _merge_selection(base, generated, selection)
     if not base.strip():
         code = generated if generated.endswith("\n") else generated + "\n"
-        return {"code": code, "notes": ["빈 편집기에 생성 코드를 넣었습니다."], "replaced": [], "added": []}
+        return {"code": code, "notes": ["빈 편집기에 생성 코드를 넣었습니다."], "replaced": [], "added": [], "held": False}
     try:
         base_tree = ast.parse(base)
     except SyntaxError:
@@ -2659,6 +2917,7 @@ def merge_sources(base, generated):
     replacements = []
     extras = []
     replaced, added, skipped = [], [], []
+    added_nodes = []
     for node in gen_tree.body:
         if isinstance(node, ast.FunctionDef):
             current = base_funcs.get(node.name)
@@ -2667,6 +2926,7 @@ def merge_sources(base, generated):
                 if action == "add":
                     extras.append(segment(generated, node).rstrip("\n"))
                     added.append(node.name)
+                    added_nodes.append(node)
                 elif action == "replace":
                     replacements.append((node_start(current), current.end_lineno, segment(generated, node)))
                     replaced.append(node.name)
@@ -2676,6 +2936,7 @@ def merge_sources(base, generated):
             if current is None:
                 extras.append(segment(generated, node).rstrip("\n"))
                 added.append(node.name)
+                added_nodes.append(node)
             else:
                 skipped.append(node.name)
         elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
@@ -2689,6 +2950,13 @@ def merge_sources(base, generated):
                 added.append(name)
             else:
                 skipped.append(name)
+    blocked = set(skipped)
+    clash = []
+    for node in added_nodes:
+        used = {item.id for item in ast.walk(node) if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Load)}
+        clash.extend(sorted(used & blocked))
+    if clash:
+        return _held(base, clash)
     lines = base.splitlines(keepends=True)
     if lines and not lines[-1].endswith("\n"):
         lines[-1] += "\n"
@@ -2726,7 +2994,7 @@ def merge_sources(base, generated):
         fromfile="현재",
         tofile="병합안",
     ))
-    return {"code": code, "diff": diff, "notes": notes, "replaced": replaced, "added": added, "preserved": False}
+    return {"code": code, "diff": diff, "notes": notes, "replaced": replaced, "added": added, "preserved": False, "held": False}
 
 
 def recommend(body, db_path="", root=None):

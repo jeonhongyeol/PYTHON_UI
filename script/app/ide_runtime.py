@@ -17,8 +17,16 @@ import secrets
 
 from app.project import editor_file
 
+def interpreter_path(executable):
+    """Keep a virtualenv symlink. Resolving it would point at the base interpreter."""
+    path = Path(executable)
+    if path.is_symlink():
+        return str(path.parent.resolve() / path.name)
+    return str(path.resolve())
+
+
 def interpreter():
-    return str(Path(sys.executable).resolve())
+    return interpreter_path(sys.executable)
 
 WINDOWS_MODULES = {"winreg", "msvcrt", "winsound", "nt", "_winapi"}
 UNIX_MODULES = {"fcntl", "pwd", "grp", "termios", "resource", "syslog"}

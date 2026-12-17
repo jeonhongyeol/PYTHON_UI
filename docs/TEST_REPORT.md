@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 103건 통과, 약 6.3초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 104건 통과, 약 5.2초.
 
 추가 확인:
 
@@ -96,6 +96,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 실행이 없으면 `error_code`가 없다. 종료 코드 0도 없다. 종료 코드 1은 `613`, 제목 `Python 실행 오류`, 안내 `Traceback과 종료 코드`다. 사용자 중지의 종료 코드 `-9`와 실행 중에는 `error_code`가 없다. 화면은 `data.error_code===613`과 `종료 코드 `를 함께 둔다. `pandas_sum`은 없다.
 - Traceback이 없는 출력, `ValueError`만 있는 출력, 프로젝트 밖 파일, `line 0`은 위치가 빈 목록이거나 `locations` 키가 없다. 프로젝트 파일 12행만 `script/app/ide_runtime.py`로 남는다. 화면에는 `runLocations`와 `openTrace`가 있다. `pandas_sum`은 없다.
 - 빈 문자열, 공백, `None`은 빈 결과다. `완료`의 질문은 `실행 결과를 확인해줘`이고 로그는 `완료`다. Traceback은 원문 로그와 `오류 원인` 질문이다. 24001자는 24000자로 잘리고 끝은 `가`다. 화면은 `if(!text.trim())return null`이다. `pandas_sum`은 없다.
+- 모듈 수준 `open()`이 있는 생성은 `ran.txt`를 만들지 않는다. `executed`는 거짓이다. 빈 `das_common`이 있어도 PY는 생성된다. `das/VALID/das_common.py`의 `file_save`는 `file_nm`만 넘긴다. 이름 충돌 병합은 원문을 유지한다. 선택 Diff와 날짜·페이지 반복, 가상환경 링크 보존을 확인했다. `pandas_sum`은 없다.
 
 추가 확인:
 
