@@ -3168,20 +3168,22 @@ function nocodeColumns(){
 }
 function showNocode(result){
   nocodeResult=result;
-  const options=[...new Set([result.selector,...(result.candidates||[])].filter(value=>value!==undefined&&value!==null&&value!==""))];
-  $("nocodeCandidates").replaceChildren(...(options.length?options:[""]).map(css=>new Option(css||"배열 전체",css)));
-  if(result.selector)$("nocodeCandidates").value=result.selector;
-  if(result.selector)$("nocodeSelector").value=result.selector;
-  const selected=new Set(result.columns||[]);
-  const suggestions=result.suggestions?.length?result.suggestions:(result.columns||[]).map(name=>({name}));
-  $("nocodeColumns").replaceChildren(...suggestions.map(item=>{
-    const label=document.createElement("label");
-    const input=document.createElement("input");
-    input.type="checkbox";input.dataset.name=item.name;input.checked=!item.secret&&selected.has(item.name);
-    label.append(input,document.createTextNode(item.name+(item.secret?" · 제외":"")));
-    input.onchange=()=>invalidateNocode(true);
-    return label;
-  }));
+  if(result.kind==="html"||result.kind==="json"||result.kind==="openapi"){
+    const options=[...new Set([result.selector,...(result.candidates||[])].filter(value=>value!==undefined&&value!==null&&value!==""))];
+    $("nocodeCandidates").replaceChildren(...(options.length?options:[""]).map(css=>new Option(css||"배열 전체",css)));
+    if(result.selector)$("nocodeCandidates").value=result.selector;
+    if(result.selector)$("nocodeSelector").value=result.selector;
+    const selected=new Set(result.columns||[]);
+    const suggestions=result.suggestions?.length?result.suggestions:(result.columns||[]).map(name=>({name}));
+    $("nocodeColumns").replaceChildren(...suggestions.map(item=>{
+      const label=document.createElement("label");
+      const input=document.createElement("input");
+      input.type="checkbox";input.dataset.name=item.name;input.checked=!item.secret&&selected.has(item.name);
+      label.append(input,document.createTextNode(item.name+(item.secret?" · 제외":"")));
+      input.onchange=()=>invalidateNocode(true);
+      return label;
+    }));
+  }
   const table=node("table","");
   if(result.columns?.length){
     const head=node("thead",""),tr=node("tr","");
@@ -3245,7 +3247,15 @@ function applyPattern(item){
     syncNocodeKind();
     addNocodeStep(call);
   }
-  $("nocodeStatus").textContent="패턴을 조립 설정에 반영했습니다. 인증값과 기관 고유값은 넣지 않았습니다.";
+  let note="패턴을 조립 설정에 반영했습니다. 인증값과 기관 고유값은 넣지 않았습니다.";
+  if(/json_normalize|record_path/.test(code))note="중첩 목록은 추출 위치에서 그 경로를 고르세요.";
+  if(/\bconcat\b/.test(code))note="이어 붙일 JSON 경로를 고르고, 맞출 열은 비우세요.";
+  const on=(code.match(/\bon\s*=\s*['"]([A-Za-z_][A-Za-z0-9_]{0,40})['"]/)||[])[1];
+  if(/\bmerge\b/.test(code)){
+    if(on)$("nocodeMergeOn").value=on;
+    note=on?"맞출 열에 "+on+"을 넣었습니다. 실제 열 이름으로 바꿀 수 있습니다.":"맞출 열 이름과 이어 붙일 경로를 고르세요.";
+  }
+  $("nocodeStatus").textContent=note;
 }
 function nocodePandas(){
   const pandas=["nocodeNumeric","nocodeDedupe","nocodeSort","nocodeFill","nocodeDates"].filter(id=>$(id).checked).map(id=>$(id).value);

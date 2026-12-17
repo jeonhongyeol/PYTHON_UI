@@ -523,6 +523,14 @@ def builtin_similar(role, question):
         ]
         if re.search(r"post", text, re.I):
             rows = [rows[1], rows[0], rows[2], rows[3]]
+        hints = []
+        if re.search(r"concat|이어", text, re.I):
+            hints.append(("표 이어붙이기", "pd.concat([left, right], ignore_index=True)"))
+        if re.search(r"merge|병합|조인", text, re.I):
+            hints.append(("표 병합", "left.merge(right, on='id', how='left')"))
+        if re.search(r"json_normalize|정규화|펼치", text, re.I):
+            hints.append(("JSON 펼치기", "pd.json_normalize(records, record_path='items')"))
+        rows = hints + rows
     return [{"label": label, "code": code, "learned": False, "agencies": 0, "sources": []} for label, code in rows]
 
 

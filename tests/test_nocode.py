@@ -391,7 +391,20 @@ class PageTests(unittest.TestCase):
         for action in ("nocode-html", "nocode-json", "nocode-build", "nocode-similar", "nocode-merge"):
             self.assertIn(action, script)
             self.assertIn(f'action == "{action}"', (ROOT / "script" / "server.py").read_text(encoding="utf-8"))
+        self.assertIn('result.kind==="html"||result.kind==="json"||result.kind==="openapi"', script)
+        self.assertIn("nocodeMergeOn", script)
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)
+
+    def test_merge_pattern_sets_a_key_name_without_secrets(self):
+        from engine.nocode_codegen import builtin_similar
+
+        items = builtin_similar("PY", "표 병합")
+        self.assertEqual(items[0]["label"], "표 병합")
+        self.assertIn("on='id'", items[0]["code"])
+        self.assertNotIn("http", items[0]["code"])
+        self.assertNotIn("api_key", items[0]["code"])
+        stacked = builtin_similar("PY", "이어붙이기")
+        self.assertIn("concat", stacked[0]["code"])
 
 
 if __name__ == "__main__":
