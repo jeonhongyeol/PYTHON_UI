@@ -204,6 +204,20 @@ class JsonTests(unittest.TestCase):
         frame = execute(result["code"])["collect"](text)
         self.assertEqual(frame.values.tolist(), [["A", "연필"], ["B", "연필"], ["C", "노트"]])
 
+    def test_dotted_json_key_stays_one_path_part(self):
+        text = '{"response":{"item.name":[{"id":"A","값.1":"서울","meta":{"color":"red"},"api_key":"hidden"}]}}'
+        result = build_json(text)
+        self.assertEqual(result["selector"], 'response."item.name"')
+        self.assertIn("PATH = ['response', 'item.name']", result["code"])
+        self.assertEqual(result["columns"], ["id", '"값.1"', "meta.color"])
+        self.assertEqual(result["rows"], [["A", "서울", "red"]])
+        self.assertNotIn("hidden", result["csv"])
+        self.assertTrue(any("키 목록" in note for note in result["notes"]))
+        again = build_json(text, '["response", "item.name"]', ['"값.1"'])
+        self.assertEqual(again["rows"], [["서울"]])
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(frame.values.tolist(), [["A", "서울", "red"]])
+
     def test_root_array_and_selected_columns(self):
         result = build_json('[{"id":"A","value":1},{"id":"B","value":2}]', columns=["id"])
         self.assertEqual(result["selector"], "$")

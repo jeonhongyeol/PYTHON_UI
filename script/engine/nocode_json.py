@@ -123,19 +123,20 @@ def parse_document(text):
         return value, True, notes
 
 
-def paths_of(document, prefix="", depth=0):
+def paths_of(document, prefix=None, depth=0):
     if depth > 8:
         return []
+    prefix = list(prefix or [])
     found = []
     if isinstance(document, list) and any(isinstance(item, dict) for item in document):
-        found.append(prefix)
+        found.append(list(prefix))
     if isinstance(document, dict):
         for key, value in document.items():
-            if not isinstance(key, str):
+            if not isinstance(key, str) or not key or len(key) > 80 or key.strip() != key:
                 continue
-            path = f"{prefix}.{key}" if prefix else key
+            path = prefix + [key]
             if isinstance(value, list) and any(isinstance(item, dict) for item in value):
-                found.append(path)
+                found.append(list(path))
             if isinstance(value, (dict, list)):
                 found.extend(paths_of(value, path, depth + 1))
     elif isinstance(document, list):
@@ -146,19 +147,78 @@ def paths_of(document, prefix="", depth=0):
         if path not in unique:
             unique.append(path)
     if not unique and isinstance(document, dict) and flatten(document):
-        unique.append("")
+        unique.append([])
     return unique[:60]
+
+
+def encode_key(key):
+    if re.fullmatch(r"[^\s.\"'\\\[\]{}]{1,80}", key):
+        return key
+    return json.dumps(key, ensure_ascii=False)
+
+
+def encode_path(parts):
+    if not parts:
+        return "$"
+    return ".".join(encode_key(part) for part in parts)
 
 
 def parts_of(path):
     if path in {"", "$", "."}:
         return []
-    if not isinstance(path, str) or len(path) > 500:
+    if isinstance(path, list):
+        parts = path
+    elif isinstance(path, str) and path.startswith("["):
+        try:
+            parts = json.loads(path)
+        except json.JSONDecodeError as exc:
+            raise ValueError("JSON 경로를 확인하세요.") from exc
+    elif isinstance(path, str) and len(path) <= 500:
+        parts = []
+        index = 0
+        while index < len(path):
+            if path[index] == '"':
+                try:
+                    key, end = json.JSONDecoder().raw_decode(path, index)
+                except json.JSONDecodeError as exc:
+                    raise ValueError("JSON 경로를 확인하세요.") from exc
+                if not isinstance(key, str):
+                    raise ValueError("JSON 경로를 확인하세요.")
+                parts.append(key)
+                index = end
+            else:
+                dot = path.find(".", index)
+                key = path[index:] if dot < 0 else path[index:dot]
+                parts.append(key)
+                index = len(path) if dot < 0 else dot
+            if index >= len(path):
+                break
+            if path[index] != ".":
+                raise ValueError("JSON 경로를 확인하세요.")
+            index += 1
+            if index >= len(path):
+                raise ValueError("JSON 경로를 확인하세요.")
+    else:
         raise ValueError("JSON 경로를 확인하세요.")
-    parts = path.split(".")
-    if any(not part or len(part) > 80 or part.strip() != part or "." in part for part in parts):
+    if (
+        not isinstance(parts, list)
+        or len(parts) > 12
+        or any(not isinstance(part, str) or not part or len(part) > 80 or part.strip() != part for part in parts)
+    ):
         raise ValueError("JSON 경로를 확인하세요.")
-    return parts
+    return list(parts)
+
+
+def leaf_key(name):
+    if isinstance(name, list):
+        return name[-1] if name else ""
+    if not isinstance(name, str) or ("." not in name and not name.startswith(('"', "["))):
+        return name if isinstance(name, str) else ""
+    try:
+        parts = parts_of(name)
+    except ValueError:
+        return name.split(".")[-1]
+    return parts[-1] if parts else name
 
 
 def scalars(row):
@@ -215,7 +275,7 @@ def flatten(row, prefix=""):
     for key, value in row.items():
         if not isinstance(key, str) or SECRET_KEY.fullmatch(key):
             continue
-        name = f"{prefix}.{key}" if prefix else key
+        name = f"{prefix}.{encode_key(key)}" if prefix else encode_key(key)
         if isinstance(value, dict):
             found.update(flatten(value, name))
         elif isinstance(value, list):
@@ -226,8 +286,18 @@ def flatten(row, prefix=""):
 
 
 def dig(row, column):
+    if isinstance(column, list):
+        parts = column
+    elif isinstance(column, str) and isinstance(row, dict) and column in row and not isinstance(row[column], (dict, list)):
+        current = row[column]
+        return "" if current is None else current
+    else:
+        try:
+            parts = parts_of(column) if isinstance(column, str) else []
+        except ValueError:
+            return ""
     current = row
-    for part in column.split("."):
+    for part in parts:
         if not isinstance(current, dict) or part not in current:
             return ""
         current = current[part]
@@ -414,16 +484,15 @@ def build_openapi(document, selector, partial, notes, columns=None):
 
 def choose_path(document, selector, found):
     if selector:
-        parts_of(selector if selector != "$" else "")
-        return "$" if selector == "" else selector
+        return encode_path(parts_of("" if selector == "$" else selector))
     if not found:
         raise ValueError("객체 배열 경로를 찾지 못했습니다. 경로를 직접 입력하세요.")
-    return found[0] or "$"
+    return encode_path(found[0])
 
 
 def merge_rows(left, right, key):
     key = key.strip()
-    if not key or len(key) > 80 or any(char in key for char in "\n\r\"'\\") or SECRET_KEY.fullmatch(key.split(".")[-1]):
+    if not key or len(key) > 80 or any(char in key for char in "\n\r\"'\\") or SECRET_KEY.fullmatch(leaf_key(key)):
         raise ValueError("맞출 열 이름을 확인하세요.")
     index = {}
     for row in right:
@@ -450,7 +519,7 @@ def merge_rows(left, right, key):
         match = index.get(value, {})
         merged = dict(row)
         for name, item in match.items():
-            if name not in merged and not SECRET_KEY.fullmatch(str(name).split(".")[-1]):
+            if name not in merged and not SECRET_KEY.fullmatch(leaf_key(str(name))):
                 merged[name] = item
         rows.append(merged)
     return rows
@@ -461,6 +530,8 @@ def render_code(path, columns, join="", on=""):
     if join and on:
         joined = (
             f"JOIN = {parts_of(join)!r}\nON = {on!r}\n\n"
+            + dedent(getsource(leaf_key))
+            + "\n"
             + dedent(getsource(merge_rows))
             + "\ndef records_from(data):\n"
             + "    return project_rows(merge_rows(descend(data, PATH), descend(data, JOIN), ON), COLUMNS)\n\n"
@@ -477,6 +548,8 @@ def render_code(path, columns, join="", on=""):
         '"""PyNote JSON 파싱. 잘린 표본 복구는 하지 않고 전체 JSON에 json.loads를 사용합니다."""\n'
         "import csv\nimport json\nimport re\nfrom pathlib import Path\n\n"
         f"PATH = {parts_of(path)!r}\nCOLUMNS = {columns!r}\n"
+        + dedent(getsource(parts_of))
+        + "\n"
         + dedent(getsource(dig))
         + "\n"
         + dedent(getsource(cell))
@@ -511,7 +584,7 @@ def render_code(path, columns, join="", on=""):
 def extra_records(document, path, join):
     if not isinstance(join, str) or not join.strip():
         return "", []
-    other = "$" if join.strip() in {"", "$"} else join.strip()
+    other = "$" if join.strip() in {"", "$"} else encode_path(parts_of(join.strip()))
     if other == path:
         raise ValueError("같은 경로는 이어 붙일 수 없습니다.")
     try:
@@ -533,6 +606,8 @@ def build(text, selector="", columns=None, join="", on=""):
     found = paths_of(document)
     path = choose_path(document, selector.strip() if isinstance(selector, str) else "", found)
     parts = parts_of(path)
+    if any("." in part for part in parts):
+        notes.append("키 이름에 점이 있어 경로는 키 목록으로 저장합니다.")
     records = descend(document, parts)
     other, extra = extra_records(document, path, join)
     if key and not other:
@@ -550,8 +625,8 @@ def build(text, selector="", columns=None, join="", on=""):
     if not available:
         raise ValueError("배열 안에서 객체 필드를 찾지 못했습니다.")
     if columns is None:
-        columns = [name for name in available if not SECRET_KEY.fullmatch(name.split(".")[-1])]
-    elif not isinstance(columns, list) or not columns or any(name not in available or SECRET_KEY.fullmatch(name.split(".")[-1]) for name in columns):
+        columns = [name for name in available if not SECRET_KEY.fullmatch(leaf_key(name))]
+    elif not isinstance(columns, list) or not columns or any(name not in available or SECRET_KEY.fullmatch(leaf_key(name)) for name in columns):
         raise ValueError("결과 컬럼을 확인하세요. 인증 필드는 자동으로 넣지 않습니다.")
     if extra:
         notes.append(f"{path or '$'} {len(records)}행과 {other} {len(extra)}행을 이어 붙입니다. 한쪽에만 있는 값은 빈 칸입니다.")
@@ -567,7 +642,7 @@ def build(text, selector="", columns=None, join="", on=""):
     writer.writerows([safe_cell(value) for value in row] for row in rows)
     if len(stream.getvalue().encode("utf-8")) > 4_000_000:
         raise ValueError("CSV 결과가 4MB를 초과합니다.")
-    suggestions = [{"name": name, "selector": "", "attribute": "text", "secret": bool(SECRET_KEY.fullmatch(name.split(".")[-1]))} for name in available]
+    suggestions = [{"name": name, "selector": "", "attribute": "text", "secret": bool(SECRET_KEY.fullmatch(leaf_key(name)))} for name in available]
     return {
         "selector": path,
         "mode": "json",
@@ -575,7 +650,7 @@ def build(text, selector="", columns=None, join="", on=""):
         "columns": list(columns),
         "rows": rows[:200],
         "count": len(rows),
-        "candidates": [item or "$" for item in found],
+        "candidates": [encode_path(item) for item in found],
         "suggestions": suggestions,
         "fields": [{"name": name, "selector": "", "attribute": "text"} for name in columns],
         "notes": notes,
