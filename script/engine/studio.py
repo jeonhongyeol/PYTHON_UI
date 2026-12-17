@@ -220,6 +220,8 @@ class Studio:
                 # be represented as complete code or automatically applied.
                 if not exc.partial.strip() or not self.phi.stage.startswith("AI 채팅"):
                     raise
+                from engine.error_codes import error_info
+                self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask")}
                 text = "[답변 일부 · 코드가 완전하지 않을 수 있습니다.]\n" + str(exc) + "\n\n" + exc.partial.rstrip()
             if not text.strip():
                 raise ValueError("로컬 AI가 빈 답변을 반환했습니다. 다시 요청하세요.")
@@ -310,6 +312,8 @@ class Studio:
         except ResponseLimitError as exc:
             if not exc.partial.strip():
                 raise
+            from engine.error_codes import error_info
+            self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask")}
             text = "[답변 일부 · 출력 한도 도달 · 미완성 코드를 사용하지 마세요.]\n" + str(exc) + "\n\n" + exc.partial.rstrip()
         if not text.strip():
             raise ValueError("로컬 AI가 빈 답변을 반환했습니다.")
@@ -499,6 +503,8 @@ class Studio:
         except ResponseLimitError as exc:
             if not exc.partial.strip():
                 raise
+            from engine.error_codes import error_info
+            self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask")}
             text = "[답변 일부 · 코드가 완전하지 않을 수 있습니다.]\n" + str(exc) + "\n\n" + exc.partial.rstrip()
         if not text.strip():
             raise ValueError("로컬 AI가 빈 답변을 반환했습니다.")
