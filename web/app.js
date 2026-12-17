@@ -1281,7 +1281,7 @@ function beginChatWait(label, canStop=true, requestId=""){
   const progress=node("small","","waitingElapsed");
   bubble.insertBefore(progress,preview);
   const start=performance.now();
-  const task={bubble,title,elapsed,preview,progress,requestId,start,lastReveal:start,shown:0,display:$("chatDisplay").value,polling:false,stopping:false,timer:null};
+  const task={bubble,title,elapsed,preview,progress,requestId,start,lastReveal:start,shown:0,display:requestId?"complete":$("chatDisplay").value,polling:false,stopping:false,timer:null};
   chatWait=task;
   $("teamProgress").hidden=false;
   $("teamStage").textContent=label;
@@ -1370,6 +1370,7 @@ function drawThread(forceBottom=false){
       if(Number.isFinite(m.effective_threads))stats.push("스레드 "+m.effective_threads+"개");
       if(Number.isFinite(m.input_tokens))stats.push("입력 "+m.input_tokens+"토큰");
       if(Number.isFinite(m.generated_tokens))stats.push("생성 "+m.generated_tokens+"토큰");
+      if(m.continuation_parts>1)stats.push("분할 "+m.continuation_parts+"회 · "+(m.continuation_incomplete?"병합 미완료":"병합 완료"));
       if(Number.isFinite(m.load_seconds))stats.push("모델 준비 "+m.load_seconds.toFixed(1)+"초");
       if(Number.isFinite(m.prompt_seconds))stats.push("입력 분석 "+m.prompt_seconds.toFixed(1)+"초");
       if(Number.isFinite(m.generation_seconds))stats.push("생성 "+m.generation_seconds.toFixed(1)+"초");
