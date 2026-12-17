@@ -175,6 +175,8 @@ class ProjectStyle:
         self.read = read
         self.cache = {}
         self.recipe_cache = {}
+        from engine.common_contract import CommonContract
+        self.common_contract = CommonContract(root)
 
     @staticmethod
     def stamp(path):
@@ -203,6 +205,14 @@ class ProjectStyle:
                     return [{"call":local,"local":True,"example":local}]
             if local_csv(question, source):
                 return []
+        from engine.learning_domain import code_reference
+        from app.chrome_policy import preference
+        if (path and not code_reference(path)) or IGNORE.search(question) or not preference(question):
+            return []
+        role = common_patterns.scope(path)[0] or ('VALID' if re.search(r'\bvalid\b|검증용', question, re.I) else 'PY')
+        contract = self.common_contract.suggest(question, source, role)
+        if contract:
+            return [contract]
         row = self.recipe(question, source, path)
         if row:
             return [row]
