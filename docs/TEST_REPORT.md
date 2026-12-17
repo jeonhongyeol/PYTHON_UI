@@ -142,3 +142,6 @@ PYTHONPATH=script python3 -m unittest discover -s tests -q
 - 7ca24202 PR Linux 후보 전체: 471건 실행, 실패/오류 0, skip 7 (24.854초). Actions 50185246752, job 154768194583.
 - 기존 9f986798 Windows 후보: 470건, 실패 9, 오류 19, skip 8. 기존 main 356건, 실패 9, 오류 3, skip 7. 로그에서 임시 디렉터리 CWD 정리, SQLite 연결 수명, POSIX 전용 테스트, Windows 경로 및 줄바꿈 차이, 포트 중복 바인딩 문제를 확인했다.
 - CHECKLIST SQLite 연결 닫기, Windows 독점 소켓 바인딩, 닫힌 HTML 뒤의 발췌 표본 보존, 테스트 CWD/DB/경로/프로세스 정리를 개선했다. 수정 결과는 새 커밋 CI에서 확인해야 한다.
+
+- 최초 HTML 후속 수정 a0a13186의 노코드 CI에서 기존 CSS `body > table`이 달라지는 회귀 1건을 발견했다. 파서를 전환하지 않고 후속 HTML 조각을 기존 문서 안에 보존하는 방식으로 재수정한다. Linux 로컬 bs4/lxml에서 원래 표 선택자와 추가 표 선택자를 함께 확인했다. 전체 결과는 최신 CI에서 확인한다.
+- baseline은 기존 main의 비교 기록이며 후보의 테스트 실패를 숨기지 않는다. 기준 브랜치의 기존 실패는 후보의 필수 검사를 막지 않도록 PR 비교 작업만 비차단으로 설정한다.
