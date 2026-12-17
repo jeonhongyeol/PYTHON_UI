@@ -36,12 +36,26 @@ function apiBase(){
 }
 const API=apiBase();
 async function api(route, body={}){
-  const response=await fetch(API+"/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-PyNote":"1"},body:JSON.stringify(body)});
-  const data=await response.json();
-  if(!response.ok) throw new Error(data.error||"서버 오류");
+  let response,data;
+  try{response=await fetch(API+"/api/"+route,{method:"POST",headers:{"Content-Type":"application/json","X-PyNote":"1"},body:JSON.stringify(body)});}
+  catch{throw codedError("로컬 서버에 연결할 수 없습니다.",{code:606,title:"로컬 서버 연결 오류",action:route,hint:"PyNote 서버 실행 상태를 확인하세요."});}
+  try{data=await response.json();}catch{throw codedError("서버 응답 형식이 올바르지 않습니다.",{code:699,title:"서버 응답 오류",action:route});}
+  if(!response.ok)throw codedError(data.error||"서버 오류",data.error_info||{code:response.status===403?607:699,title:"서버 요청 오류",action:route});
   return data;
 }
-window.addEventListener("unhandledrejection",e=>notice(e.reason.message));
+function codedError(message,info){const error=new Error(message);error.info=info;return error;}
+function errorPanel(info,message=""){
+  const panel=node("div","","chatErrorPanel");
+  panel.append(node("strong",`오류코드 ${info.code||699} · ${info.title||"처리 오류"}`));
+  if(message)panel.append(node("div",message,"errorDetail"));
+  const context=[info.action&&"기능: "+info.action,info.exception&&"예외: "+info.exception,info.location&&"위치: "+info.location].filter(Boolean).join(" · ");
+  if(context)panel.append(node("small",context));
+  if(info.hint)panel.append(node("div",info.hint,"errorHint"));
+  const copy=node("button","오류 정보 복사");copy.type="button";
+  copy.onclick=async()=>{try{await navigator.clipboard.writeText([`PyNote 오류코드 ${info.code||699} · ${info.title||"처리 오류"}`,message,context,info.hint].filter(Boolean).join("\n"));copy.textContent="복사 완료";}catch(e){notice(e.message);}};
+  panel.append(copy);return panel;
+}
+window.addEventListener("unhandledrejection",e=>notice(e.reason?.info?`오류코드 ${e.reason.info.code} · ${e.reason.message}`:String(e.reason?.message||e.reason)));
 const aside=document.querySelector("aside");
 function view(id){
   document.querySelectorAll("section").forEach(section=>section.hidden=section.id!==id);
@@ -1218,10 +1232,20 @@ function codeAnswerPanel(source,language="python"){
   // Use the shared display without interpreting code as HTML or markdown.
   return makeCodePanel(code,language,true);
 }
-function makeCodePanel(source,language="python",closed=true){
+function inferAnswerLanguage(source,language=""){
+  if(language.trim())return language.trim();
+  const text=source.trim();
+  if(/^(?:<!doctype|<\/?[a-z][\w:-]*(?:\s|>|\/))/i.test(text))return "html";
+  if(/^[{\[]/.test(text)&&/["][^"\n]+["]\s*:/.test(text))return "json";
+  if(/^(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b/i.test(text))return "sql";
+  if(/(?:^|\n)\s*(?:from\s+\w+\s+import|import\s+\w+|def\s+\w+\s*\(|class\s+\w+|[A-Za-z_]\w*\s*=|(?:return|for|if|try)\b)/.test(text))return "python";
+  return "text";
+}
+function makeCodePanel(source,language="",closed=true){
   const panel=node("div","","chatCode");
   const header=node("div","","chatCodeHeader");
-  header.append(node("small",language||"코드"));
+  language=inferAnswerLanguage(source,language);
+  header.append(node("small","코드 답변 · "+(language||"TEXT").toUpperCase()));
   const copy=node("button",closed?"복사":"미완성 코드");copy.type="button";copy.disabled=!closed;
   copy.onclick=async()=>{if(!closed)return;try{await navigator.clipboard.writeText(source);copy.textContent="복사 완료";}catch(e){notice(e.message);}};
   header.append(copy);
@@ -1235,9 +1259,9 @@ function makeCodePanel(source,language="python",closed=true){
     const status=node("div","독립 코드 문법 검사 중…","codeDiagnostic");panel.append(status);
     api("syntax-check",{path:lang==="Python"?"reply.py":"reply.json",code:source}).then(result=>{
       const e=result.errors?.[0];
-      if(e){status.classList.add("error");status.textContent=e.line+"행 · "+e.message+" (독립 코드 기준)";}
+      if(e){status.classList.add("error");status.replaceChildren(errorPanel({code:603,title:"코드 문법 검사",action:"syntax-check",location:e.line+"행",hint:"부분 코드라면 전체 파일에서 검사하세요."},e.message));try{renderSyntax(source,lang,pre,result.errors||[]);}catch{}}
       else status.textContent="문법 오류 없음 · 실행 미검증";
-    }).catch(()=>{status.textContent="문법 검사 미완료";});
+    }).catch(error=>{status.replaceChildren(errorPanel(error.info||{code:699,title:"문법 검사 미완료",action:"syntax-check"},error.message));});
   }
   return panel;
 }
@@ -1251,7 +1275,14 @@ function chatAnswer(text,incomplete=false){
     content.append(makeCodePanel(match[2],match[1].trim(),match[3]==="```"&&!incomplete));
     last=match.index+match[0].length;
   }
-  if(last<text.length)content.append(node("div",formatChatProse(text.slice(last)),"chatProse"));
+  if(last<text.length){
+    const rest=text.slice(last);
+    // Only recognize a wholly code-like unfenced answer. Mixed prose is not
+    // guessed into executable code.
+    const lang=inferAnswerLanguage(rest);
+    if(last===0&&lang!=="text"&&(/^\s*(?:from\s+\w+\s+import|import\s+\w+|def\s+\w+\s*\(|class\s+\w+|[A-Za-z_]\w*\s*=|<|[\[{]|SELECT\b|WITH\b)/i.test(rest))&&!/^\s*[가-힣][^=\n]*[.!?]\s*$/m.test(rest))content.append(makeCodePanel(rest,lang,!incomplete));
+    else content.append(node("div",formatChatProse(rest),"chatProse"));
+  }
   return content;
 }
 function recentConversation(){
@@ -1364,6 +1395,7 @@ function drawThread(forceBottom=false){
       back.onclick=()=>openFile(msg.origin).catch(error=>notice(error.message));
       box.append(back);
     }
+    if(msg.errorInfo)box.append(errorPanel(msg.errorInfo,msg.errorMessage||""));
     if(msg.ai){
       box.append(node("small","로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
       const m=msg.metrics||{}, stats=[];
@@ -2699,7 +2731,7 @@ $("composer").onsubmit=async e=>{
         if(payload.source_scope==="indexed"&&(!Number.isSafeInteger(request.selection?.from)||!Number.isSafeInteger(request.selection?.to)||request.selection.from<0||request.selection.to<=request.selection.from||request.selection.to>payload.code.length))throw Error("검색 구간 검증 실패");
         data.checkedMerge=checkedMerge(data,request);
       }
-      catch(error){data.text=(data.text||"")+"\n병합 보류: "+error.message;}
+      catch(error){data.error_info={code:604,title:"수정안 병합 보류",action:"merge",hint:"대상 코드와 원문 범위를 확인하고 다시 요청하세요."};data.error_message=error.message;data.text=(data.text||"")+"\n병합 보류";}
     }
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
     updateQuickModel();
@@ -2707,7 +2739,7 @@ $("composer").onsubmit=async e=>{
     if(payload.journal_id&&journalId===payload.journal_id)pickJournal(null);
     if(data.journal_status&&mode!=="ai")data.text=(data.text||"")+"\n"+data.journal_status;
   }
-  catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:error.message};}
+  catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:"요청을 완료하지 못했습니다.",error_info:error.info||{code:699,title:"처리 오류",action:"ask"},error_message:error.message};}
   finally{finishChatWait(waiting);}
   if(data.proposal&&payload.focus&&data.target!==payload.focus){
     data.proposal="";data.text=(data.text||"")+"\n적용 보류 · 질문 파일과 수정 대상이 다릅니다.";
@@ -2715,7 +2747,7 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  const bot={role:"bot",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
+  const bot={role:"bot",errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
   agentMessages.push(bot);
   drawThread();
   // Both partial and full edits always require explicit review and apply.
