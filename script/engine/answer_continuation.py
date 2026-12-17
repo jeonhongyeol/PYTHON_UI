@@ -11,9 +11,16 @@ def append_part(previous, fragment, anchor):
     """Only join at an exact repeated boundary; never guess missing code."""
     if not anchor or not previous.endswith(anchor):
         raise ValueError("이어쓰기 기준점 불일치")
-    if not fragment.startswith(anchor):
+    # Models sometimes repeat more than requested. Accept only a unique,
+    # sufficiently long exact suffix/prefix match, never fuzzy code matching.
+    overlap = len(anchor) if fragment.startswith(anchor) else 0
+    for size in range(min(len(previous), len(fragment), 1024), max(24, overlap), -1):
+        if previous.endswith(fragment[:size]) and fragment[:size].strip():
+            overlap = size
+            break
+    if not overlap:
         raise ValueError("이어쓰기 응답의 기준점 불일치")
-    suffix = fragment[len(anchor):]
+    suffix = fragment[overlap:]
     if not suffix.strip():
         raise ValueError("이어쓰기 진행 없음")
     return previous + suffix
@@ -42,14 +49,16 @@ def continue_reply(runtime, model, system, prompt, error, trace):
         exc = ResponseLimitError(model, runtime.stage, runtime.context, None,
                                  error.output_limit, partial=combined)
         exc.continuation_failed = True
+        exc.unmatched_fragment = unmatched
         return exc
     parts = 1
+    unmatched = ""
     generated_total = runtime.chat_metrics.get("generated_tokens")
     while parts < MAX_PARTS and len(combined) < MAX_CHARS:
         if runtime.cancel.is_set():
             raise ValueError("이어쓰기를 중지했습니다. 원본은 유지됩니다.")
-        anchor = combined[-min(64, len(combined)):]
-        tail = combined[-min(360, max(120, runtime.context // 5)):]
+        anchor = combined[-min(48, len(combined)):]
+        tail = combined[-min(240, max(100, runtime.context // 8)):]
         continuation = {**payload, "continuation": {"tail": tail, "anchor": anchor,
             "instruction": "응답 첫 글자부터 anchor 문자열을 정확히 반복하고 바로 뒤부터 이어서 작성. 앞부분 재작성, 설명 추가, 새 코드 블록 시작 금지. 들여쓰기와 줄바꿈 유지."}}
         guidance = system + "\ncontinuation은 직전 답변의 끝이다. anchor를 문자 그대로 출력한 다음 남은 답변만 이어 쓴다. 답변 완료 시 정상 종료한다."
@@ -63,7 +72,8 @@ def continue_reply(runtime, model, system, prompt, error, trace):
             limited = True
         except InputContextError:
             # Retry once with less optional context, never trim explicit source.
-            continuation.pop("surrounding", None)
+            for key in ("surrounding", "references", "sample", "examples", "conversation", "history_reference"):
+                continuation.pop(key, None)
             continuation["continuation"]["tail"] = anchor
             try:
                 fragment = runtime.run(guidance, json.dumps(continuation, ensure_ascii=False, separators=(",", ":")), model=model, limit=None)
@@ -75,7 +85,24 @@ def continue_reply(runtime, model, system, prompt, error, trace):
         try:
             merged = append_part(combined, fragment, anchor)
         except ValueError:
-            raise incomplete()
+            # Retry once with an even shorter exact boundary; retain the
+            # original output and never concatenate an unverified fragment.
+            unmatched = fragment
+            anchor = combined[-min(32, len(combined)):]
+            continuation["continuation"] = {"anchor": anchor,
+                "instruction": "anchor를 정확히 반복한 직후 이어서 출력. 앞부분이나 설명을 다시 쓰지 말 것."}
+            try:
+                limited = False
+                try:
+                    fragment = runtime.run(guidance, json.dumps(continuation, ensure_ascii=False, separators=(",", ":")), model=model, limit=None)
+                except ResponseLimitError as exc:
+                    fragment, limited = exc.partial, True
+                merged = append_part(combined, fragment, anchor)
+                unmatched = ""
+            except (InputContextError, ValueError):
+                if runtime.cancel.is_set():
+                    raise
+                raise incomplete()
         if len(merged) > MAX_CHARS:
             raise incomplete()
         combined = merged
