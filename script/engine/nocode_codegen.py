@@ -2,6 +2,7 @@
 import ast
 import csv
 import io
+import json
 import re
 import sqlite3
 from datetime import date
@@ -414,6 +415,44 @@ def parameter_map(names):
     return dates, plain
 
 
+def learned_request(db_path, method):
+    """Use a learned requests call shape. Never copy headers, cookies, or URL values."""
+    if method not in {"GET", "POST"} or not db_path or not Path(db_path).is_file():
+        return "", []
+    try:
+        from app.common_patterns import catalogue
+        items = catalogue(db_path, "PY")
+    except (sqlite3.Error, OSError, ValueError, json.JSONDecodeError):
+        return "", []
+    key = "requests.get" if method == "GET" else "requests.post"
+    row = next((item for item in items if item.get("key") == key and item.get("direct")), None)
+    if not row or contains_secret(row["direct"]) or re.search(r"https?://", row["direct"]):
+        return "", []
+    try:
+        tree = ast.parse(row["direct"])
+    except SyntaxError:
+        return "", []
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == key.rsplit(".", 1)[1]:
+            names = [word.arg for word in node.keywords if word.arg in {"params", "json", "data", "timeout", "stream"}]
+            break
+    arguments = []
+    if method == "GET":
+        arguments.append("params=PARAMS")
+    elif "json" in names or "data" not in names:
+        arguments.append("json=PARAMS")
+    else:
+        arguments.append("data=PARAMS")
+    if "timeout" in names:
+        arguments.append("timeout=(3, 20)")
+    if "stream" in names:
+        arguments.append("stream=False")
+    call = "get" if method == "GET" else "post"
+    kept = [name for name in ("params", "json", "data", "timeout", "stream") if name in names or name == ("params" if method == "GET" else "json")]
+    return f"    response = requests.{call}(URL, {', '.join(arguments)})\n    response.raise_for_status()\n", kept
+
+
 def py_script(spec, source_kind):
     dates, plain = parameter_map(spec["params"])
     pandas = pandas_code(spec["planned"])
@@ -432,14 +471,18 @@ def py_script(spec, source_kind):
         )
         extra = spec.get("html_code", "")
     else:
-        body = (
-            "def main():\n"
-            "    import requests\n"
+        learned, _names = spec.get("learned_request") or ("", [])
+        call = learned or (
             "    payload = dict(PARAMS)\n"
             "    keyword = 'params' if METHOD == 'GET' else 'json'\n"
             "    response = requests.request(METHOD, URL, timeout=(3, 20), **{keyword: payload})\n"
             "    response.raise_for_status()\n"
-            "    frame = transform(collect(response.text))\n"
+        )
+        body = (
+            "def main():\n"
+            "    import requests\n"
+            + call
+            + "    frame = transform(collect(response.text))\n"
             "    Path('crawled').mkdir(exist_ok=True)\n"
             "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
             "    print(file_nm, len(frame))\n"
@@ -630,6 +673,10 @@ def build(body, db_path=""):
         else:
             spec["json_code"] = excerpt(spec["json_code"]) if spec["json_code"] else default_json(columns)
             notes.append("요청 값이 비어 있는 변수는 실행 전에 입력하세요.")
+            call, _used = learned_request(db_path, spec["method"])
+            if call:
+                spec["learned_request"] = (call, _used)
+                notes.append("학습된 requests 호출 형식을 사용했습니다. 헤더, 쿠키, 주소 값은 복사하지 않았습니다.")
         code = py_script(spec, spec["source"])
     rows = []
     csv_value = ""

@@ -239,6 +239,38 @@ class CodegenTests(unittest.TestCase):
             self.assertTrue(any(item["learned"] for item in valid_items))
             self.assertNotIn("requests.get", "\n".join(item["code"] for item in valid_items if item["learned"]))
 
+    def test_learned_get_uses_project_call_shape_without_headers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "project.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "requests.get", 2, 3, json.dumps(["params", "timeout", "headers"]), json.dumps(["A/a.py:2"])),
+                )
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "requests.post", 2, 2, json.dumps(["data", "timeout"]), json.dumps(["https://secret.invalid"])),
+                )
+            job = build_job({
+                "role": "PY",
+                "method": "GET",
+                "params": ["startDt"],
+                "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+            }, path)
+            posted = build_job({
+                "role": "PY",
+                "method": "POST",
+                "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+            }, path)
+        self.assertIn("requests.get(URL, params=PARAMS, timeout=(3, 20))", job["code"])
+        self.assertNotIn("requests.request", job["code"])
+        self.assertNotIn("headers", job["code"])
+        self.assertNotIn("A/a.py", job["code"])
+        self.assertIn("requests.post(URL, data=PARAMS, timeout=(3, 20))", posted["code"])
+        self.assertNotIn("secret.invalid", posted["code"])
+        compile(job["code"], "job.py", "exec")
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html
