@@ -1095,6 +1095,67 @@ class CodegenTests(unittest.TestCase):
                 "json_code": source,
             })
 
+    def test_split_divides_one_column_without_a_sum(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "columns": ["name", "code"],
+            "sample_rows": [["연필-문구", "01"], ["01", "02"], ["a-b-c", "03"]],
+            "split": {"column": "name", "sep": "-"},
+            "json_code": source,
+        })
+        self.assertEqual(job["columns"], ["name", "name_2", "code"])
+        self.assertEqual(job["rows"], [["연필", "문구", "01"], ["01", "", "02"], ["a", "b-c", "03"]])
+        self.assertIn("pandas_split(frame, 'name', '-')", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        import pandas as pd
+        frame = execute(job["code"])["transform"](pd.DataFrame({
+            "name": ["연필-문구", "01", "a.b", None],
+            "code": ["01", "02", "03", "04"],
+        }))
+        self.assertEqual(list(frame.columns), ["name", "name_2", "code"])
+        self.assertEqual(frame["name"].tolist(), ["연필", "01", "a.b", ""])
+        self.assertEqual(frame["name_2"].tolist(), ["문구", "", "", ""])
+        self.assertEqual(frame["code"].tolist(), ["01", "02", "03", "04"])
+        dotted = build_job({
+            "role": "PY",
+            "columns": ["name"],
+            "sample_rows": [["a.b"]],
+            "split": {"column": "name", "sep": "."},
+            "json_code": source,
+        })
+        self.assertEqual(dotted["rows"], [["a", "b"]])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name", "name_2"],
+                "sample_rows": [["연필", "있음"]],
+                "split": {"column": "name", "sep": "-"},
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "split": {"column": "missing", "sep": "-"},
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "split": {"column": "name", "sep": "--"},
+                "json_code": source,
+            })
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
+        self.assertIn('id="nocodeSplitColumn"', extra)
+        main = html.split('class="nocodeChecks"', 1)[1].split("</div>", 1)[0]
+        self.assertNotIn("nocodeSplitColumn", main)
+
     def test_replace_changes_one_column_without_a_sum(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         job = build_job({
@@ -1710,6 +1771,7 @@ class PageTests(unittest.TestCase):
             "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn",
             "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeStripColumn",
             "nocodeReplaceColumn", "nocodeReplaceOld", "nocodeReplaceNew",
+            "nocodeSplitColumn", "nocodeSplitSep",
             "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
@@ -1722,7 +1784,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('id="nocodeJoin"', advanced)
         self.assertIn('id="nocodeMergeOn"', advanced)
         extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
-        for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom", "nocodeStripColumn", "nocodeReplaceColumn"):
+        for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom", "nocodeStripColumn", "nocodeReplaceColumn", "nocodeSplitColumn"):
             self.assertIn(f'id="{extra_id}"', extra)
         self.assertIn("nocodeMergeOn", script)
         self.assertIn("function nocodeCsvName()", script)

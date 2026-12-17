@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 62건 통과, 약 2.6초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 63건 통과, 약 2.7초.
 
 추가 확인:
 
@@ -54,6 +54,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 학습 추천의 `calls`는 `click_element, file_save`, `file_save, click_element`, `das_common, click_element, file_save`이고 코드 문자열도 그 순서다. 클릭과 저장 사이에 `webdriver.Chrome()`이 있으면 그 학습 코드는 빠지고, 클릭 다음 저장만 한 번 남는다. 추천 코드에 `webdriver.Chrome`은 없다.
 - `name`만 앞뒤 공백을 지우면 행은 `연필,  01 `과 `연 필, 02`다. 생성 코드는 `pandas_strip(frame, 'name')`이고 `transform`도 `연필`, `연 필`, 빈 칸이다. `code`의 ` 01 `은 그대로다. 없는 열과 `api_key`는 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeStripColumn`은 `nocodePandasAdvanced` 안에 있고 첫 체크 목록에는 없다.
 - `name`에서 `시`를 빈 글자로 바꾸면 행은 `연필, 01`과 `서울, 02`다. 생성 코드는 `pandas_replace(frame, 'name', '시', '')`이고 `transform`의 `a.b`는 그대로다. `code`의 `01`도 그대로다. `.`을 `-`로 바꾸면 `a-b`다. 없는 열, `password`, 빈 찾을 글자는 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeReplaceColumn`은 추가 가공 안에 있고 첫 체크 목록에는 없다.
+- `name`을 `-`로 나누면 열은 `name`, `name_2`, `code`이고 행은 `연필, 문구, 01`, `01, 빈 칸, 02`, `a, b-c, 03`이다. 생성 코드는 `pandas_split(frame, 'name', '-')`이고 `transform`의 `a.b`는 한 칸에 남는다. `.`으로 나누면 `a, b`다. 이미 `name_2`가 있으면 거절하고, 기준 `--`도 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeSplitColumn`은 추가 가공 안에 있고 첫 체크 목록에는 없다.
 
 추가 확인:
 

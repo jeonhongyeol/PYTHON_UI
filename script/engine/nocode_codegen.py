@@ -117,7 +117,7 @@ def header(date_format, job, template):
     )
 
 
-PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip", "replace"}
+PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip", "replace", "split"}
 DATE_VALUE = re.compile(r"\d{8}|\d{4}[-/]\d{2}[-/]\d{2}")
 
 
@@ -210,6 +210,25 @@ def pandas_count(frame, column):
     return counted.groupby(column, sort=False, dropna=False).size().reset_index(name="건수")
 
 
+def pandas_split(frame, column, sep):
+    import pandas as pd
+
+    new_name = f"{column}_2"
+    left, right = [], []
+    for value in frame[column].tolist():
+        text = "" if pd.isna(value) else str(value)
+        if sep in text:
+            head, tail = text.split(sep, 1)
+        else:
+            head, tail = text, ""
+        left.append(head)
+        right.append(tail)
+    frame = frame.copy()
+    frame[column] = left
+    frame.insert(list(frame.columns).index(column) + 1, new_name, right)
+    return frame
+
+
 def pandas_replace(frame, column, old, new):
     import pandas as pd
 
@@ -295,6 +314,18 @@ def resolved_steps(columns, steps, numbers, dates, rows=None):
             if actual not in current:
                 raise ValueError("없는 열 이름입니다.")
             planned.append(("replace", (actual, old, new)))
+        elif name == "split":
+            column, sep = step[1]
+            actual = live.get(column, column)
+            if actual not in current:
+                raise ValueError("없는 열 이름입니다.")
+            new_name = f"{actual}_2"
+            if new_name in current:
+                raise ValueError("나눈 열 이름이 이미 있습니다.")
+            planned.append(("split", (actual, sep)))
+            position = current.index(actual) + 1
+            current = current[:position] + [new_name] + current[position:]
+            live[new_name] = new_name
         elif name == "keep":
             column, text = step[1]
             actual = live.get(column, column)
@@ -338,7 +369,7 @@ def resolved_steps(columns, steps, numbers, dates, rows=None):
             planned.append(("rename", mapping))
             current = [mapping.get(column, column) for column in current]
         else:
-            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름, 앞뒤 공백, 글자 바꾸기입니다.")
+            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름, 앞뒤 공백, 글자 바꾸기, 글자 나누기입니다.")
     return planned
 
 
@@ -364,6 +395,9 @@ def pandas_code(planned):
         elif name == "replace":
             column, old, new = detail
             lines.append(f"    frame = pandas_replace(frame, {column!r}, {old!r}, {new!r})")
+        elif name == "split":
+            column, sep = detail
+            lines.append(f"    frame = pandas_split(frame, {column!r}, {sep!r})")
         elif name == "keep":
             column, text = detail
             lines.append(f"    frame = pandas_keep(frame, {column!r}, {text!r})")
@@ -388,6 +422,8 @@ def pandas_code(planned):
         helper += dedent(getsource(pandas_strip)) + "\n"
     if any(name == "replace" for name, _detail in planned):
         helper += dedent(getsource(pandas_replace)) + "\n"
+    if any(name == "split" for name, _detail in planned):
+        helper += dedent(getsource(pandas_split)) + "\n"
     if any(name == "keep" for name, _detail in planned):
         helper += dedent(getsource(pandas_keep)) + "\n"
     if any(name == "count" for name, _detail in planned):
@@ -422,6 +458,9 @@ def apply_steps(columns, rows, steps):
         elif name == "replace":
             column, old, new = detail
             frame = pandas_replace(frame, column, old, new)
+        elif name == "split":
+            column, sep = detail
+            frame = pandas_split(frame, column, sep)
         elif name == "keep":
             column, text = detail
             frame = pandas_keep(frame, column, text)
@@ -970,6 +1009,23 @@ def clean_sort(raw):
     return column, descending
 
 
+def clean_split(raw):
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("나눌 글자를 확인하세요.")
+    column = raw.get("column") or ""
+    sep = raw.get("sep") if isinstance(raw.get("sep"), str) else ""
+    if not str(column).strip() and not sep:
+        return None
+    column = column_name(column)
+    if len(sep) != 1 or sep in "\n\r":
+        raise ValueError("나누는 기준은 한 글자여야 합니다.")
+    if contains_secret(sep):
+        raise ValueError("나누는 글자에 인증값은 넣지 않습니다.")
+    return column, sep
+
+
 def clean_replace(raw):
     if not raw:
         return None
@@ -1004,13 +1060,15 @@ def clean_strip(raw):
     return column_name(column)
 
 
-def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, strip=None, replace=None):
+def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, strip=None, replace=None, split=None):
     if not isinstance(raw, list) or any(step not in PANDAS for step in raw):
-        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름, 앞뒤 공백, 글자 바꾸기입니다.")
+        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름, 앞뒤 공백, 글자 바꾸기, 글자 나누기입니다.")
     if any(step == "strip" for step in raw) and not strip:
         raise ValueError("앞뒤 공백을 지울 열 이름을 입력하세요.")
     if any(step == "replace" for step in raw) and not replace:
         raise ValueError("바꿀 글자를 입력하세요.")
+    if any(step == "split" for step in raw) and not split:
+        raise ValueError("나누는 기준 글자를 입력하세요.")
     if any(step == "keep" for step in raw) and not keep:
         raise ValueError("남길 열 이름을 입력하세요.")
     if any(step == "count" for step in raw) and not count:
@@ -1032,7 +1090,7 @@ def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, st
             steps.append(("rename", pairs))
         elif step == "sort":
             steps.append(("sort", sort if sort else ("", False)))
-        elif step in {"keep", "count", "flatten", "strip", "replace"}:
+        elif step in {"keep", "count", "flatten", "strip", "replace", "split"}:
             continue
         else:
             steps.append(step)
@@ -1046,6 +1104,8 @@ def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, st
         extra.append(("strip", strip))
     if replace:
         extra.append(("replace", replace))
+    if split:
+        extra.append(("split", split))
     if flatten:
         extra.append(("flatten", flatten))
     if keep:
@@ -1083,6 +1143,7 @@ def normalize(body):
         clean_sort(body.get("sort")),
         clean_strip(body.get("strip")),
         clean_replace(body.get("replace")),
+        clean_split(body.get("split")),
     )
     columns = body.get("columns") or []
     rows = body.get("sample_rows") or []

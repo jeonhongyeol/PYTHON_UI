@@ -3324,7 +3324,10 @@ function nocodePandas(){
   const replaceOld=$("nocodeReplaceOld").value;
   const replaceNew=$("nocodeReplaceNew").value;
   const replaceText=replaceColumn||replaceOld||replaceNew?{column:replaceColumn,old:replaceOld,new:replaceNew}:undefined;
-  return {pandas, rename, keep, count, flatten, sort, strip, replace:replaceText};
+  const splitColumn=$("nocodeSplitColumn").value.trim();
+  const splitSep=$("nocodeSplitSep").value;
+  const split=splitColumn||splitSep?{column:splitColumn,sep:splitSep}:undefined;
+  return {pandas, rename, keep, count, flatten, sort, strip, replace:replaceText, split};
 }
 async function placeInEditor(code, merge){
   if(!code)return;
