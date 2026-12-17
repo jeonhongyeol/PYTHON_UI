@@ -3760,5 +3760,131 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("api_key", counted[0]["code"])
 
 
+class OfflineVerificationTests(unittest.TestCase):
+    def test_ai_errors_and_nocode_stay_offline(self):
+        import contextlib
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from unittest.mock import patch
+        from engine.answer_continuation import append_part, continue_reply
+        from engine.benchmark import run_real
+        from engine.chunked_source import ranges
+        from engine.error_codes import error_info
+        from engine.file_merge import merge_reply
+        from engine.inference_engine import generate
+        from engine.long_input import pieces
+        from engine.memory_manager import fits
+        from engine.nocode_codegen import recommend
+        from engine.phi import InputContextError, ResponseLimitError
+        from app.edit_rules import syntax_error
+        import local_gguf_check
+
+        limit = ResponseLimitError("mock", "답변", 2048, 10, 8, partial="일부")
+        self.assertEqual(error_info(limit, "ask")["code"], 600)
+        self.assertFalse(getattr(limit, "continuation_failed", False))
+        self.assertEqual(error_info(InputContextError("AI 입력 컨텍스트 부족"), "ask")["code"], 601)
+        runtime = types.SimpleNamespace(cancel=threading.Event(), context=2048, stage="AI 채팅", chat_metrics={})
+        runtime.run = lambda *args, **kwargs: "다른 글"
+        with self.assertRaises(ResponseLimitError) as merged_error:
+            continue_reply(runtime, "mock", "system", '{"request":"코드"}', ResponseLimitError("mock", "답변", 2048, 10, 8, partial="원문 끝"), [])
+        self.assertTrue(merged_error.exception.continuation_failed)
+        self.assertEqual(error_info(merged_error.exception, "ask")["code"], 602)
+        self.assertEqual(append_part("원문 끝", "원문 끝\n다음", "원문 끝"), "원문 끝\n다음")
+        source = "def collect():\n    return 1\n"
+        pieces_text = "가나다\n\n라마바\n"
+        chunks = list(pieces(pieces_text, 30))
+        self.assertEqual("".join(part for _, part in chunks), pieces_text)
+        spans = list(ranges(source, 0, len(source), 40, editing=True))
+        self.assertEqual("".join(source[start:end] for start, end in spans), source)
+        edited = merge_reply(source, json.dumps({"message": "수정", "changes": [{"old": "    return 1\n", "new": "    return 2\n"}]}), "job.py", [source])
+        merged = source.replace(edited["spans"][0]["old"], edited["spans"][0]["new"])
+        compile(merged, "job.py", "exec")
+        wider = "def collect():\n    value = 1\n    return value\n"
+        overlap = json.dumps({"message": "", "changes": [
+            {"old": "    value = 1\n", "new": "    value = 2\n"},
+            {"old": "    value = 1\n    return value\n", "new": "    value = 3\n    return value\n"},
+        ]})
+        with self.assertRaises(ValueError) as mismatch:
+            merge_reply(wider, overlap, "job.py", [wider])
+        self.assertEqual(error_info(mismatch.exception, "file_edit")["code"], 604)
+        self.assertFalse(fits(1024, 1024 ** 3))
+        self.assertFalse(fits(None, 1))
+        self.assertEqual(error_info(ValueError("메모리 자원 보호로 모델 로드를 보류했습니다."), "engine")["code"], 605)
+        self.assertEqual(error_info(ConnectionError("llama-server 연결 실패"), "engine")["code"], 606)
+        with self.assertRaises(RuntimeError):
+            generate("질문", "def collect():\n    return 1\n", model="local", source="llama")
+        with self.assertRaises(RuntimeError):
+            run_real(None, True)
+        self.assertIsNone(syntax_error("def collect():\n    return 1\n"))
+        self.assertIsNotNone(syntax_error("def collect(\n"))
+        parsed = build_json('{"items":[{"name":"연필","price":"1000"}]}')
+        self.assertEqual(parsed["columns"], ["name", "price"])
+        html = build_html("<p class='name'>연필</p>")
+        self.assertEqual(html["rows"], [["연필"]])
+        job = build_job({
+            "role": "PY", "method": "GET", "params": ["startDt"],
+            "columns": parsed["columns"], "sample_rows": parsed["rows"],
+            "pandas": ["dedupe"], "json_code": parsed["code"], "question": "중복 제거",
+        })
+        compile(job["code"], "job.py", "exec")
+        self.assertTrue(preview_static(job["code"]))
+        self.assertNotIn("pandas_sum", job["code"])
+        valid = build_job({"role": "VALID", "steps": [{"call": "click_element", "by": "id", "identifier": "go"}]})
+        compile(valid["code"], "valid.py", "exec")
+        self.assertIn("from das_common import das_common", valid["code"])
+        self.assertEqual(recommend({"role": "PY", "question": "중복 제거"})["kind"], "similar")
+        page = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        workflow = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+        self.assertIn('id="localGgufNote"', page)
+        self.assertIn("local_gguf_check.py", page)
+        self.assertNotIn("local_gguf_check.py --run", workflow)
+        self.assertFalse(local_gguf_check.report()["gguf_started"])
+        with io.StringIO() as buffer, contextlib.redirect_stdout(buffer):
+            self.assertEqual(local_gguf_check.main([]), 0)
+            self.assertIn("GGUF를 시작하지 않았습니다.", buffer.getvalue())
+            self.assertIn('"gguf_started": false', buffer.getvalue())
+        with patch.dict(os.environ, {"CI": "true"}, clear=False), contextlib.redirect_stdout(io.StringIO()) as blocked_out:
+            self.assertTrue(local_gguf_check.blocked())
+            self.assertEqual(local_gguf_check.main(["--run", "--model", "missing.gguf"]), 2)
+            self.assertIn("GGUF를 실행하지 않습니다", blocked_out.getvalue())
+        calls = []
+        def refuse_model(*args, **kwargs):
+            calls.append(args)
+            raise AssertionError("model process")
+        with tempfile.TemporaryDirectory() as folder, patch("subprocess.Popen", refuse_model), patch("engine.phi.Phi.start", refuse_model), patch("engine.phi.Phi.run", refuse_model), patch("engine.phi.Phi._start_worker", refuse_model):
+            root = Path(folder) / "proj"
+            root.mkdir()
+            from server import Workspace
+            app = Workspace(root, Path(folder) / "state")
+            built = app.handle("nocode-build", {"role": "PY", "method": "GET", "json_code": parsed["code"], "columns": parsed["columns"], "sample_rows": parsed["rows"]})
+            self.assertIn("requests.request", built["code"])
+            self.assertEqual(calls, [])
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                body = json.dumps({"choices": [{"message": {"content": "준비 완료"}}], "usage": {"prompt_tokens": 7, "completion_tokens": 2}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def log_message(self, *_args):
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            measured = local_gguf_check.read_completion(f"http://127.0.0.1:{server.server_address[1]}", "test", "확인")
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(measured["text"], "준비 완료")
+        self.assertEqual(measured["prompt_tokens"], 7)
+        self.assertEqual(measured["completion_tokens"], 2)
+        self.assertNotIn("pandas_sum", json.dumps(measured))
+
+
 if __name__ == "__main__":
     unittest.main()

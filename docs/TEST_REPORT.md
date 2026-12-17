@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 108건 통과, 약 5.2초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 109건 통과, 약 6.0초.
 
 추가 확인:
 
@@ -101,6 +101,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 학습 본문의 `except requests.RequestException`만 생성 코드에 남고 `agency-only-marker`는 없다. 주소와 `password`가 있는 본문은 예외 처리를 만들지 않는다. `pandas_sum`은 없다.
 - 설명만, `어떻게`, `수정 방법` 질문은 `merge_request`가 있어도 수정안을 만들지 않는다. 추가 요청과 `코드 더 간단하게`는 수정안을 만든다. 선택 설명 질문은 채팅으로 가고 `merge_spans`가 없다. 실행이 없으면 `running`은 거짓이다. `pandas_sum`은 없다.
 - 병합 실패 화면은 `당시 원문 복사`, `받은 수정 코드`, `자동 적용 안 함`을 두고 `proposal`을 비운다. `pandas_sum`은 없다.
+- 600, 601, 602, 604, 605, 606과 입력 분할, 출력 병합, 코드 병합은 Mock으로 통과한다. 노코드 빌드는 모델을 시작하지 않는다. 가상 모델 응답의 토큰은 7과 2다. CI의 `--run`은 종료 코드 2다. `pandas_sum`은 없다.
 
 추가 확인:
 
