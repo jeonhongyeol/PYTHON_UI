@@ -1241,7 +1241,7 @@ function inferAnswerLanguage(source,language=""){
   if(/(?:^|\n)\s*(?:from\s+\w+\s+import|import\s+\w+|def\s+\w+\s*\(|class\s+\w+|[A-Za-z_]\w*\s*=|(?:return|for|if|try)\b)/.test(text))return "python";
   return "text";
 }
-function makeCodePanel(source,language="",closed=true){
+function makeCodePanel(source,language="",closed=true,checkStandalone=true){
   const panel=node("div","","chatCode");
   const header=node("div","","chatCodeHeader");
   language=inferAnswerLanguage(source,language);
@@ -1255,7 +1255,7 @@ function makeCodePanel(source,language="",closed=true){
   if(lang){try{renderSyntax(source,lang,pre);}catch{pre.textContent=source;}}
   panel.append(header,pre);
   if(!closed){panel.classList.add("incompleteCode");panel.append(node("div","미완성 답변 · 복사 및 적용 보류","codeDiagnostic error"));}
-  if(closed&&["Python","JSON"].includes(lang)&&source.length<=160000){
+  if(closed&&checkStandalone&&["Python","JSON"].includes(lang)&&source.length<=160000){
     const status=node("div","독립 코드 문법 검사 중…","codeDiagnostic");panel.append(status);
     api("syntax-check",{path:lang==="Python"?"reply.py":"reply.json",code:source}).then(result=>{
       const e=result.errors?.[0];
@@ -1480,6 +1480,17 @@ function drawThread(forceBottom=false){
       box.append(section);
     }
     if(msg.metrics?.unmatched_fragment){const fragment=node("details","");fragment.append(node("summary","연결되지 않은 추가 답변 · 수동 검토"),node("pre",msg.metrics.unmatched_fragment));box.append(fragment);}
+    if(msg.merge?.spans?.length){
+      const preview=node("details","","manualReview");
+      preview.open=true;
+      preview.append(node("summary","수정 코드 · 기존 서식 기준"),node("small","아래 코드는 Diff 및 편집기 병합에 사용하는 동일한 수정 내용입니다.","aiLabel"));
+      for(const [i,span] of msg.merge.spans.entries()){
+        preview.append(node("small","변경 "+(i+1),"aiLabel"));
+        if(span.new)preview.append(makeCodePanel(span.new,msg.merge.target?.split(".").pop()||"python",true,false));
+        else preview.append(node("p","해당 원문 삭제"));
+      }
+      box.append(preview);
+    }
     if(msg.diff) box.append(diffNode(msg.diff,msg.merge?{target:msg.merge.target,after:!!msg.applied,expected:msg.applied?msg.merge.merged:msg.merge.base}:{}));
     if(msg.merge){
       const controls=node("div","","mergeActions");
