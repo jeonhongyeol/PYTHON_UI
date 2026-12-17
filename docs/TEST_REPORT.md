@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 66건 통과, 약 2.8초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 67건 통과, 약 3.0초.
 
 추가 확인:
 
@@ -58,6 +58,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 날짜 변환에서 `20240229`는 `2024-02-29`, `20240131`은 `2024-01-31`, `2024-03-01`과 `2024/12/31`은 같은 날이다. `20230229`와 `20240231`은 빈 칸이다. 생성 `transform`도 `20230229`, `2024-02-31`, `20241301`을 빈 칸으로 두고 `01`은 `01`로 남긴다. `code`의 `01`은 그대로다. 코드에 `strptime`이 있고 `to_datetime`, `pandas_sum`, `.sum(`은 없다.
 - `20240231`이 하나인 HTML 표의 안내는 `1건은 빈 칸이 됩니다`와 `원본 파일은 덮어쓰지 않습니다`다. 유효한 날짜만 있으면 그 안내가 없다. 생성 `main`은 `crawled`에 CSV를 쓰고 `input.html` 바이트는 그대로다. 같은 경로로 `save_new_csv`를 호출하면 `원본 파일은 덮어쓰지 않습니다`로 거절하고 파일은 바뀌지 않는다. 코드에 `pandas_sum`과 `.sum(`은 없다.
 - 업무 기준일 `2024-02-29`의 예시 파일명은 `sample_20240229`다. 생성 코드는 `run_day = date.today()`, `base_day = date(2024, 2, 29)`, `day = base_day.strftime(DATE_FORMAT)`이고 실행하면 `file_nm`은 `sample_20240229`다. `run_day`와 `base_day`는 다르다. `20240229`를 `YYYY-MM-DD`로 쓰면 `file_nm`은 `2024-02-29_sample`이다. 기준일이 없으면 `date.today().strftime`만 있고 `base_day`는 없다. `2023-02-29`와 `20240231`은 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeBaseDay`는 추가 가공과 첫 체크 목록 밖에 있다.
+- 업무 기준일 `2024-03-01`과 어제 선택의 예시 파일명은 `sample_20240229`다. 생성 코드는 `day = (base_day - timedelta(days=1)).strftime(DATE_FORMAT)`이고 실행 `file_nm`은 `sample_20240229`다. `2024-01-01`의 어제는 `sample_20231231`이고 `2023-03-01`의 어제는 `sample_20230228`이다. 어제를 고르지 않으면 `timedelta`가 없고 `file_nm`은 `sample_20240301`이다. `day_shift`가 `2`면 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeDayShift`는 추가 가공과 첫 체크 목록 밖에 있다.
 
 추가 확인:
 

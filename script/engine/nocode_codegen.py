@@ -5,7 +5,7 @@ import io
 import json
 import re
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from inspect import getsource
 from pathlib import Path
 from textwrap import dedent
@@ -93,8 +93,15 @@ def file_stem(template, job):
     return template
 
 
-def example_name(template, job, base_day=None):
-    stamp = (base_day or date.today()).strftime("%Y%m%d")
+def file_day(base_day, shift):
+    origin = base_day or date.today()
+    if shift == -1:
+        return origin - timedelta(days=1)
+    return origin
+
+
+def example_name(template, job, base_day=None, shift=0):
+    stamp = file_day(base_day, shift).strftime("%Y%m%d")
     return template.format(job=job, day=stamp)
 
 
@@ -108,18 +115,24 @@ def filename_code(template):
     return "day"
 
 
-def header(date_format, job, template, base_day=None):
+def header(date_format, job, template, base_day=None, shift=0):
     lines = [
-        "from datetime import date\n\n",
+        "from datetime import date, timedelta\n\n" if shift == -1 else "from datetime import date\n\n",
         f"DATE_FORMAT = {date_format!r}\n",
         f"job = {job!r}\n",
     ]
-    if base_day is None:
+    if base_day is None and shift == 0:
         lines.append("day = date.today().strftime(DATE_FORMAT)\n")
+    elif base_day is None:
+        lines.append("run_day = date.today()\n")
+        lines.append("day = (run_day - timedelta(days=1)).strftime(DATE_FORMAT)\n")
     else:
         lines.append("run_day = date.today()\n")
         lines.append(f"base_day = date({base_day.year}, {base_day.month}, {base_day.day})\n")
-        lines.append("day = base_day.strftime(DATE_FORMAT)\n")
+        if shift == -1:
+            lines.append("day = (base_day - timedelta(days=1)).strftime(DATE_FORMAT)\n")
+        else:
+            lines.append("day = base_day.strftime(DATE_FORMAT)\n")
     lines.append(f"file_nm = {filename_code(template)}\n")
     return "".join(lines)
 
@@ -139,6 +152,14 @@ def clean_base_day(raw):
         raise ValueError("업무 기준일은 달력에 있는 YYYYMMDD입니다.")
     year, month, day_number = (int(part) for part in formatted.split("-"))
     return date(year, month, day_number)
+
+
+def clean_day_shift(raw):
+    if raw in (None, "", 0, "0", "base"):
+        return 0
+    if raw in (-1, "-1", "yesterday"):
+        return -1
+    raise ValueError("파일명 날짜는 기준일 또는 어제만 고릅니다.")
 
 
 PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip", "replace", "split"}
@@ -707,7 +728,7 @@ def valid_script(spec, steps):
         "from pathlib import Path\n"
         "from selenium.webdriver.common.by import By\n"
         "from das_common import das_common\n\n"
-        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"])
+        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"], spec["day_shift"])
         + "\ntarget_url = "
         + repr(spec["url"])
         + "\ndown_path = 'download'\n\n"
@@ -836,7 +857,7 @@ def py_script(spec, source_kind):
     source = (
         '"""PyNote PY 입수 코드. 인증값과 기관 고유값은 복사하지 않습니다. 실행 전에 주소와 빈 변수를 확인하세요."""\n'
         "from pathlib import Path\n\n"
-        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"])
+        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"], spec["day_shift"])
         + "\n"
         + request
         + extra
@@ -1211,6 +1232,7 @@ def normalize(body):
     job = body.get("job") or "sample"
     template = file_stem(body.get("filename") or "{job}_{day}", job)
     base_day = clean_base_day(body.get("base_day"))
+    day_shift = clean_day_shift(body.get("day_shift"))
     steps = clean_pandas(
         body.get("pandas") or [],
         body.get("rename") or [],
@@ -1236,6 +1258,7 @@ def normalize(body):
         "job": job,
         "filename": template,
         "base_day": base_day,
+        "day_shift": day_shift,
         "steps_pandas": steps,
         "columns": columns,
         "rows": rows,
@@ -1281,12 +1304,16 @@ def build(body, db_path=""):
     spec["planned"] = planned
     notes = [
         (
+            f"파일명의 날짜는 업무 기준일 {spec['base_day'].strftime('%Y%m%d')}의 어제 {file_day(spec['base_day'], -1).strftime('%Y%m%d')}입니다. 실행 시점의 오늘은 run_day입니다."
+            if spec["base_day"] and spec["day_shift"] == -1 else
             f"파일명의 날짜는 업무 기준일 {spec['base_day'].strftime('%Y%m%d')}입니다. 실행 시점의 오늘은 run_day입니다."
             if spec["base_day"] else
+            "파일명의 날짜는 실행일의 어제입니다. 실행 시점의 오늘은 run_day입니다."
+            if spec["day_shift"] == -1 else
             "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다."
         ),
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
-        f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'])}",
+        f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'], spec['day_shift'])}",
     ]
     lost = blanked_date_count(columns, spec["rows"], planned)
     if lost:
@@ -1337,7 +1364,7 @@ def build(body, db_path=""):
         "similar": similar(db_path, spec["role"], spec["question"]),
         "code": code,
         "csv": csv_value,
-        "filename": example_name(spec["filename"], spec["job"], spec["base_day"]),
+        "filename": example_name(spec["filename"], spec["job"], spec["base_day"], spec["day_shift"]),
     }
 
 
