@@ -38,6 +38,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - JSON `items` 201개의 미리보기는 200행이고 마지막은 `항목199, 199`다. `count`는 201이고 CSV는 머리글을 포함해 202줄이며 마지막은 `항목200`이다. 생성 `collect`는 201행이고 마지막은 `항목200, 200`이다. 안내에 `200행`과 `전체 행`이 있다. 한 행짜리 JSON에는 그 안내가 없다.
 - `{"items":[{"name":"연필","code":"01"}]}`의 생성 코드에는 `MAX_TEXT`와 `2MB`가 없다. 2.1MB `pad`를 붙인 같은 문서는 표본 파서가 `2MB` 오류로 거절하고, 생성 `collect`는 `연필, 01`만 읽는다. 안내에 `2MB`와 `전체 문서`가 있다.
 - JSON `=cmd`, `+1`, `@sum`, `-12a`의 미리보기와 생성 `collect`는 원문 그대로다. CSV 데이터 행은 `'=cmd,'+1`, `'@sum,-12`, `'-12a,1000`이다. 생성 코드에 `to_csv`는 없고 `def safe_cell`이 있다. 그 함수로 다시 쓴 CSV는 미리보기 CSV와 같고 `-12.5`는 그대로다. 안내에 `CSV에만`과 `바꾸지 않습니다`가 있고, `연필, 01`에는 그 안내가 없다.
+- 잘린 OpenAPI `GET /items` 코드에 `to_csv`는 없고 `def safe_cell`이 있다. 안내에 `수식 문자`와 `바꾸지 않습니다`가 있다. 생성 `collect`는 `=cmd, +1`, `@sum, -12`, `-12a, 1000`을 그대로 두고, `safe_cell`로 다시 쓴 CSV는 `'=cmd,'+1`, `'@sum,-12`, `'-12a,1000`이다. `-12.5`는 그대로다. `serviceKey`와 `user:pass`는 코드에 없다.
 
 추가 확인:
 

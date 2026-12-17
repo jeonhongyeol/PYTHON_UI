@@ -518,11 +518,12 @@ def render_openapi(method, url, params):
     keyword = "params" if method == "GET" else "json"
     source = (
         '"""PyNote OpenAPI 입수. 인증 파라미터와 서버 비밀값은 넣지 않습니다. 실행 전에 주소와 빈 변수를 확인하세요."""\n'
-        "from datetime import date\n\n"
+        "import csv\nimport re\nfrom datetime import date\nfrom pathlib import Path\n\n"
         f"METHOD = {method!r}\nURL = {url!r}\n"
         "day = date.today().strftime('%Y%m%d')\n"
         "PARAMS = {\n" + body + "}\n\n"
-        "def collect(text):\n"
+        + dedent(getsource(safe_cell))
+        + "\ndef collect(text):\n"
         "    import json\n"
         "    import pandas as pd\n"
         "    data = json.loads(text)\n"
@@ -536,12 +537,15 @@ def render_openapi(method, url, params):
         "    return pd.DataFrame()\n\n"
         "def main():\n"
         "    import requests\n"
-        "    from pathlib import Path\n"
         f"    response = requests.request(METHOD, URL, timeout=(3, 20), {keyword}=PARAMS)\n"
         "    response.raise_for_status()\n"
         "    frame = collect(response.text)\n"
         "    Path('crawled').mkdir(exist_ok=True)\n"
-        "    frame.to_csv(Path('crawled') / ('openapi_' + day + '.csv'), index=False, encoding='utf-8-sig')\n"
+        "    target = Path('crawled') / ('openapi_' + day + '.csv')\n"
+        "    with target.open('w', encoding='utf-8-sig', newline='') as out:\n"
+        "        writer = csv.writer(out, lineterminator='\\n')\n"
+        "        writer.writerow([safe_cell(value) for value in frame.columns])\n"
+        "        writer.writerows([safe_cell(value) for value in row] for row in frame.itertuples(index=False, name=None))\n"
         "    print(len(frame))\n\n"
         "if __name__ == '__main__':\n    main()\n"
     )
@@ -562,6 +566,7 @@ def build_openapi(document, selector, partial, notes, columns=None):
     url = operation_url(document, chosen["path"])
     notes = list(notes)
     notes.append("OpenAPI 명세에서 호출 형식만 읽었습니다. 인증 파라미터는 넣지 않습니다.")
+    notes.append("응답 CSV의 수식 문자는 저장할 때만 따옴표를 붙입니다. collect의 값은 바꾸지 않습니다.")
     if url.startswith("https://example.invalid"):
         notes.append("서버 주소가 없거나 공개 HTTPS가 아니어서 예시 주소를 넣었습니다.")
     if chosen["skipped"]:

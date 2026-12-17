@@ -481,6 +481,21 @@ class JsonTests(unittest.TestCase):
         self.assertEqual(frame["name"].tolist(), ["연필", "노트"])
         listed = namespace["collect"]('[{"name":"연필"}]')
         self.assertEqual(listed["name"].tolist(), ["연필"])
+        self.assertNotIn("to_csv", result["code"])
+        self.assertIn("def safe_cell", result["code"])
+        self.assertTrue(any("수식 문자" in note and "바꾸지 않습니다" in note for note in result["notes"]))
+        payload = json.dumps(
+            {"items": [{"name": "=cmd", "code": "+1"}, {"name": "@sum", "code": "-12"}, {"name": "-12a", "code": "1000"}]},
+            ensure_ascii=False,
+        )
+        quoted = namespace["collect"](payload)
+        self.assertEqual(quoted.values.tolist(), [["=cmd", "+1"], ["@sum", "-12"], ["-12a", "1000"]])
+        saved = io.StringIO(newline="")
+        writer = csv.writer(saved, lineterminator="\n")
+        writer.writerow([namespace["safe_cell"](value) for value in quoted.columns])
+        writer.writerows([namespace["safe_cell"](value) for value in row] for row in quoted.itertuples(index=False, name=None))
+        self.assertEqual(saved.getvalue().splitlines()[1:], ["'=cmd,'+1", "'@sum,-12", "'-12a,1000"])
+        self.assertEqual(namespace["safe_cell"]("-12.5"), "-12.5")
 
     def test_two_arrays_concat_without_secrets(self):
         text = '{"old":[{"name":"연필","price":1000}],"new":[{"name":"노트","qty":2,"api_key":"hidden"}]}'
