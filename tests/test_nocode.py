@@ -255,6 +255,24 @@ class JsonTests(unittest.TestCase):
         frame = execute(result["code"])["collect"](text)
         self.assertEqual(frame.values.tolist(), [["연필", "01"], ["노트", "1"]])
 
+    def test_index_path_reads_the_nested_list(self):
+        text = '{"payload":[[{"name":"연필","price":"1000"}],[{"name":"노트","price":"5000"}]]}'
+        result = build_json(text)
+        self.assertEqual(result["selector"], "payload[0]")
+        self.assertIn("payload[1]", result["candidates"])
+        self.assertIn("PATH = ['payload', 0]", result["code"])
+        self.assertEqual(result["rows"], [["연필", "1000"]])
+        self.assertTrue(any("배열 위치" in note for note in result["notes"]))
+        again = build_json(text, '["payload", 0]')
+        self.assertEqual(again["rows"], [["연필", "1000"]])
+        second = build_json(text, "payload[1]")
+        self.assertEqual(second["rows"], [["노트", "5000"]])
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"]])
+        with self.assertRaises(ValueError) as raised:
+            build_json(text, "payload[3]")
+        self.assertIn("배열 위치", str(raised.exception))
+
     def test_root_array_and_selected_columns(self):
         result = build_json('[{"id":"A","value":1},{"id":"B","value":2}]', columns=["id"])
         self.assertEqual(result["selector"], "$")

@@ -8,9 +8,9 @@
 
 |단계|상태|현재 소스|
 |---|---|---|
-|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 30건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
+|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 31건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
 |Phase 1 HTML|부분 검증|옵션 짧은 코드, 후보 종류·개수, 빈 표 건너뛰기는 검증 완료. value만 남기는 열 선택과 여러 줄 머리글도 검증 완료. 브라우저 클릭과 data-* 후보 설명은 남아 있다.|
-|Phase 2 JSON|부분 검증|점 있는 키, `json_normalize`, 빈 배열, 혼합 타입, 선행 0 문자열은 검증 완료. 배열 인덱스 경로는 남아 있다.|
+|Phase 2 JSON|부분 검증|점 있는 키, `json_normalize`, 빈 배열, 혼합 타입, 선행 0 문자열, 배열 인덱스 경로는 검증 완료. 브라우저에서 경로를 고르는 동작은 남아 있다.|
 |Phase 3 PY|부분 검증|학습된 requests 인자만 사용한다. 헤더·쿠키·주소 값은 복사하지 않는다. 이 환경에는 `/das` 학습 원본이 없다.|
 |Phase 4 VALID|부분 검증|`script/das_common.py` 계약과 대역 호출을 테스트했다. 실제 `/das/VALID/das_common.py` 우선 선택은 이 환경에 그 트리가 없어 미실행이다.|
 |Phase 5 pandas·날짜|부분 검증|숫자, 중복, 정렬, 빈 값, 날짜, 파일명을 테스트했다. 문자열 치환과 임의 groupby 집계는 기본 화면에 없다. 열 합계는 빼 두었다.|
@@ -28,7 +28,8 @@
 - 점이 없는 키의 중첩 객체는 `pd.json_normalize(list(records), sep=".", errors="ignore", max_level=None)`로 펼친다. `meta.size`가 null이면 빈 칸, `ok`가 true이면 `true`다. 중첩 `api_key`는 빠지고, 생성 `collect`도 같은 행을 낸다. 키 이름에 점이 있으면 이 호출 대신 키 목록으로 읽는다.
 - 빈 배열 `items`만 있으면 열 이름을 만들지 않고 거절한다. 옆에 `name`이 있으면 그 열만 남기고, `items`를 직접 고르면 거절한다.
 - 배열에 문자열, null, 객체가 섞이면 객체만 남긴다. `"01"`은 `01`로 남고 숫자 `1`은 `1`이다. 행 수는 확인된 객체만이며 생성 `collect`도 같다.
+- 목록 안의 목록은 `payload[0]`처럼 인덱스 경로로 읽는다. 생성 `PATH`는 `['payload', 0]`이고, `payload[1]`과 `["payload", 0]`로 다시 고를 수 있다. 범위를 벗어나면 거절한다.
 
 ## 다음
 
-Phase 2에서 남은 항목은 배열 위치를 가리키는 인덱스 경로다.
+Phase 1에서 남은 코드 항목은 `data-*` 속성을 후보 설명에 보여주는 일이다.

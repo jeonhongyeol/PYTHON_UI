@@ -140,8 +140,11 @@ def paths_of(document, prefix=None, depth=0):
             if isinstance(value, (dict, list)):
                 found.extend(paths_of(value, path, depth + 1))
     elif isinstance(document, list):
-        for item in document[:20]:
-            found.extend(paths_of(item, prefix, depth + 1))
+        for index, item in enumerate(document[:20]):
+            if isinstance(item, dict):
+                found.extend(paths_of(item, prefix, depth + 1))
+            elif isinstance(item, list):
+                found.extend(paths_of(item, prefix + [index], depth + 1))
     unique = []
     for path in found:
         if path not in unique:
@@ -177,8 +180,12 @@ def skipped_values(document, parts):
         if isinstance(document, list):
             return sum(not isinstance(item, dict) for item in document)
         return 0
+    part = parts[0]
+    if isinstance(part, int) and not isinstance(part, bool):
+        if isinstance(document, list) and 0 <= part < len(document):
+            return skipped_values(document[part], parts[1:])
+        return 0
     if isinstance(document, list):
-        part = parts[0]
         return sum(
             skipped_values(item[part], parts[1:])
             for item in document
@@ -198,7 +205,22 @@ def encode_key(key):
 def encode_path(parts):
     if not parts:
         return "$"
-    return ".".join(encode_key(part) for part in parts)
+    text = ""
+    for part in parts:
+        if isinstance(part, int) and not isinstance(part, bool):
+            text += f"[{part}]"
+        else:
+            piece = encode_key(part)
+            text = piece if not text else f"{text}.{piece}"
+    return text
+
+
+def valid_part(part):
+    if isinstance(part, bool):
+        return False
+    if isinstance(part, int):
+        return 0 <= part <= 20
+    return isinstance(part, str) and bool(part) and len(part) <= 80 and part.strip() == part
 
 
 def parts_of(path):
@@ -208,43 +230,56 @@ def parts_of(path):
         parts = path
     elif isinstance(path, str) and path.startswith("["):
         try:
-            parts = json.loads(path)
-        except json.JSONDecodeError as exc:
-            raise ValueError("JSON 경로를 확인하세요.") from exc
+            parsed = json.loads(path)
+        except json.JSONDecodeError:
+            parsed = None
+        parts = parsed if isinstance(parsed, list) else parse_path_text(path)
     elif isinstance(path, str) and len(path) <= 500:
-        parts = []
-        index = 0
-        while index < len(path):
-            if path[index] == '"':
-                try:
-                    key, end = json.JSONDecoder().raw_decode(path, index)
-                except json.JSONDecodeError as exc:
-                    raise ValueError("JSON 경로를 확인하세요.") from exc
-                if not isinstance(key, str):
-                    raise ValueError("JSON 경로를 확인하세요.")
-                parts.append(key)
-                index = end
-            else:
-                dot = path.find(".", index)
-                key = path[index:] if dot < 0 else path[index:dot]
-                parts.append(key)
-                index = len(path) if dot < 0 else dot
-            if index >= len(path):
-                break
-            if path[index] != ".":
+        parts = parse_path_text(path)
+    else:
+        raise ValueError("JSON 경로를 확인하세요.")
+    if not isinstance(parts, list) or len(parts) > 12 or any(not valid_part(part) for part in parts):
+        raise ValueError("JSON 경로를 확인하세요.")
+    return list(parts)
+
+
+def parse_path_text(path):
+    if len(path) > 500:
+        raise ValueError("JSON 경로를 확인하세요.")
+    parts = []
+    index = 0
+    while index < len(path):
+        if path[index] == "[":
+            end = path.find("]", index + 1)
+            number = path[index + 1:end] if end > index else ""
+            if not number.isdigit() or int(number) > 20:
                 raise ValueError("JSON 경로를 확인하세요.")
+            parts.append(int(number))
+            index = end + 1
+        elif path[index] == '"':
+            try:
+                key, end = json.JSONDecoder().raw_decode(path, index)
+            except json.JSONDecodeError as exc:
+                raise ValueError("JSON 경로를 확인하세요.") from exc
+            if not isinstance(key, str):
+                raise ValueError("JSON 경로를 확인하세요.")
+            parts.append(key)
+            index = end
+        else:
+            stop = index
+            while stop < len(path) and path[stop] not in ".[":
+                stop += 1
+            parts.append(path[index:stop])
+            index = stop
+        if index >= len(path):
+            break
+        if path[index] == ".":
             index += 1
             if index >= len(path):
                 raise ValueError("JSON 경로를 확인하세요.")
-    else:
-        raise ValueError("JSON 경로를 확인하세요.")
-    if (
-        not isinstance(parts, list)
-        or len(parts) > 12
-        or any(not isinstance(part, str) or not part or len(part) > 80 or part.strip() != part for part in parts)
-    ):
-        raise ValueError("JSON 경로를 확인하세요.")
-    return list(parts)
+        elif path[index] != "[":
+            raise ValueError("JSON 경로를 확인하세요.")
+    return parts
 
 
 def leaf_key(name):
@@ -288,6 +323,11 @@ def descend(document, parts, inherited=None):
                     rows.append(row)
             return rows
         raise ValueError("경로의 값이 목록이 아닙니다.")
+    part = parts[0]
+    if isinstance(part, int) and not isinstance(part, bool):
+        if not isinstance(document, list) or part < 0 or part >= len(document):
+            raise KeyError(part)
+        return descend(document[part], parts[1:], inherited)
     if isinstance(document, list):
         rows = []
         part = parts[0]
@@ -615,6 +655,10 @@ def render_code(path, columns, join="", on=""):
         '"""PyNote JSON 파싱. 잘린 표본 복구는 하지 않고 전체 JSON에 json.loads를 사용합니다."""\n'
         "import csv\nimport json\nimport re\nfrom pathlib import Path\n\n"
         f"PATH = {parts_of(path)!r}\nCOLUMNS = {columns!r}\n"
+        + dedent(getsource(valid_part))
+        + "\n"
+        + dedent(getsource(parse_path_text))
+        + "\n"
         + dedent(getsource(parts_of))
         + "\n"
         + dedent(getsource(dig))
@@ -684,6 +728,11 @@ def build(text, selector="", columns=None, join="", on=""):
         chosen = parts_of("" if selector == "$" else selector)
         target = document
         for part in chosen:
+            if isinstance(part, int) and not isinstance(part, bool):
+                if not isinstance(target, list) or part < 0 or part >= len(target):
+                    raise ValueError("배열 위치가 범위를 벗어났습니다.")
+                target = target[part]
+                continue
             if not isinstance(target, dict) or part not in target:
                 target = None
                 break
@@ -703,7 +752,9 @@ def build(text, selector="", columns=None, join="", on=""):
     parts = parts_of(path)
     if skipped_values(document, parts):
         notes.append("객체가 아닌 값은 빼 두었습니다. 행 수는 확인된 객체만입니다.")
-    if any("." in part for part in parts):
+    if any(isinstance(part, int) for part in parts):
+        notes.append("배열 위치를 경로에 넣었습니다. 다른 위치는 후보에서 고르세요.")
+    if any(isinstance(part, str) and "." in part for part in parts):
         notes.append("키 이름에 점이 있어 경로는 키 목록으로 저장합니다.")
     records = descend(document, parts)
     other, extra = extra_records(document, path, join)
