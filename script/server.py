@@ -126,6 +126,28 @@ class Workspace:
         return {"root": display, "path": str(relative or ""), "entries": entries,
                 "truncated": truncated, "next_offset": offset + len(entries) if truncated else None}
 
+    def open_folder(self, relative=""):
+        """Open an existing project directory in Windows Explorer, never a file."""
+        from app.project import linked, SKIP
+        if not isinstance(relative, str) or len(relative) > 4096 or "\x00" in relative:
+            raise ValueError("폴더 경로를 확인하세요.")
+        relative = relative.replace("\\", "/")
+        parts = relative.split("/") if relative else []
+        if any(not part or part.startswith(".") or ":" in part or part.casefold() in SKIP for part in parts):
+            raise ValueError("프로젝트 내부 폴더만 열 수 있습니다.")
+        root = self.root.resolve(strict=True)
+        folder = root
+        for part in parts:
+            folder = folder / part
+            if linked(folder) or not folder.is_dir():
+                raise ValueError("존재하는 일반 폴더만 열 수 있습니다.")
+        if not folder.is_dir() or not folder.resolve(strict=True).is_relative_to(root):
+            raise ValueError("프로젝트 내부 폴더만 열 수 있습니다.")
+        if os.name != "nt":
+            raise ValueError("Windows 탐색기 열기는 Windows에서만 지원합니다.")
+        os.startfile(str(folder.resolve(strict=True)), "open")
+        return {"opened": True}
+
     def view(self, name, *, full=False):
         from app.project import editor_preview
         return {"path": str(name or ""), **editor_preview(self.root.resolve(), name, search=full)}
@@ -478,6 +500,8 @@ class Workspace:
             return self.diagnose()
         if action == "browse":
             return self.browse(str(body.get("path") or ""), body.get("offset", 0))
+        if action == "open-folder":
+            return self.open_folder(body.get("path", ""))
         if action == "source-index-sync":
             with self.lock:
                 if self.busy:
