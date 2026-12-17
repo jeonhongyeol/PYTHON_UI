@@ -188,14 +188,19 @@ def monthly_lines(source, date_format):
     )
 
 
+def safe_name(text):
+    return text.replace("/", "-").replace("\\", "-")
+
+
 def names_line(template, items="days"):
+    piece = "item.replace('/', '-').replace('\\\\', '-')"
     if template == "{job}_{day}":
-        return f'file_names = [f"{{job}}_{{item}}" for item in {items}]\n'
+        return f'file_names = [f"{{job}}_{{{piece}}}" for item in {items}]\n'
     if template == "{day}_{job}":
-        return f'file_names = [f"{{item}}_{{job}}" for item in {items}]\n'
+        return f'file_names = [f"{{{piece}}}_{{job}}" for item in {items}]\n'
     if template == "{job}":
         return f"file_names = [job for item in {items}]\n"
-    return f"file_names = list({items})\n"
+    return f"file_names = [{piece} for item in {items}]\n"
 
 
 def monthly_span(origin):
@@ -255,11 +260,20 @@ def query_note(base_day, query_range):
 def example_name(template, job, base_day=None, shift=0, date_format="%Y%m%d"):
     if date_format not in DATE_FORMATS:
         raise ValueError("날짜 형식을 확인하세요.")
-    stamp = file_day(base_day, shift).strftime(date_format)
+    stamp = safe_name(file_day(base_day, shift).strftime(date_format))
     return template.format(job=job, day=stamp)
 
 
 def format_note(base_day, shift, date_format):
+    if date_format == "%Y/%m/%d":
+        shown = file_day(base_day, shift).strftime("%Y/%m/%d")
+        stored = safe_name(shown)
+        if base_day and base_day.month == 2 and base_day.day == 29:
+            return (
+                f"파일명의 슬래시는 빼서 {stored}로 저장합니다. 윤년 {shown}는 {stored}로 남습니다. "
+                "실행 시점의 오늘은 run_day입니다."
+            )
+        return f"파일명의 슬래시는 빼서 {stored}로 저장합니다. 실행 시점의 오늘은 run_day입니다."
     if date_format != "%Y%m":
         return ""
     stamp = file_day(base_day, shift).strftime("%Y%m")
@@ -274,13 +288,14 @@ def format_note(base_day, shift, date_format):
 
 
 def filename_code(template):
+    stamp = "day.replace('/', '-').replace('\\\\', '-')"
     if template == "{job}_{day}":
-        return 'f"{job}_{day}"'
+        return 'f"{job}_{' + stamp + '}"'
     if template == "{day}_{job}":
-        return 'f"{day}_{job}"'
+        return 'f"{' + stamp + '}_{job}"'
     if template == "{job}":
         return "job"
-    return "day"
+    return stamp
 
 
 def header(date_format, job, template, base_day=None, shift=0, query_range="", day_repeat=""):
@@ -1539,7 +1554,7 @@ def build(body, db_path=""):
         *([query_note(spec["base_day"], spec["query_range"])] if spec["query_range"] else []),
         *([daily_note(spec["base_day"], spec["day_repeat"])] if spec["day_repeat"] == "daily" else []),
         *([monthly_note(spec["base_day"], spec["day_repeat"])] if spec["day_repeat"] == "monthly" else []),
-        *([format_note(spec["base_day"], spec["day_shift"], spec["date_format"])] if spec["date_format"] == "%Y%m" else []),
+        *([format_note(spec["base_day"], spec["day_shift"], spec["date_format"])] if spec["date_format"] in ("%Y%m", "%Y/%m/%d") else []),
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
         f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'], spec['day_shift'], spec['date_format'])}",
     ]
