@@ -384,9 +384,12 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 
 /* Diagnostics are visual annotations only; never modify the source. */
 #codeHighlight .syntax-error,#thread .chatCode pre .syntax-error{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#ff626e;text-decoration-thickness:1.5px;text-underline-offset:2px}
+#codeHighlight .syntax-warn{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#e6b450;text-decoration-thickness:1.5px;text-underline-offset:2px}
 #linenos .errorLine{color:#ff737d;background:#49292e;border-radius:3px;font-weight:600}
+#linenos .warnLine{color:#e6b450;background:#3a3424;border-radius:3px;font-weight:600}
 #editorDiagnostic{max-width:60%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;padding:2px 5px;border:0;background:transparent;color:#a9c6ae;text-align:left}
 #editorDiagnostic.error{color:#ff8c95;background:#402529;cursor:pointer}
+#editorDiagnostic.warn{color:#e6b450;background:#3a3424;cursor:pointer}
 #editorDiagnostic:disabled{opacity:1}
 #thread .codeDiagnostic{font-size:11px;padding:6px 9px;color:#a9c6ae;background:#22272a;white-space:normal}
 #thread .codeDiagnostic.error{color:#ff9aa1;background:#3d2528}

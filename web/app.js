@@ -809,7 +809,8 @@ function renderSyntax(text,language,target,errors=[]){
     if(!value)return;
     if(kind||error){
       const span=document.createElement("span");
-      span.className=[kind?"syntax-"+kind:"",error?"syntax-error":""].filter(Boolean).join(" ");
+      const mark=error?(error.severity==="warning"?"syntax-warn":"syntax-error"):"";
+      span.className=[kind?"syntax-"+kind:"",mark].filter(Boolean).join(" ");
       span.textContent=value;
       if(error)span.title=error.message+" · "+error.detail;
       fragment.append(span);
@@ -866,32 +867,42 @@ function editorErrors(text){
 function paintGutter(text){
   const count=Math.max(1,text.split("\n").length);
   const errors=editorErrors(text);
-  const bad=new Set(errors.map(e=>e.line));
+  const bad=new Set(errors.filter(e=>e.severity!=="warning").map(e=>e.line));
+  const warned=new Set(errors.filter(e=>e.severity==="warning").map(e=>e.line));
   const changes=editorChanges(text);
-  if(!bad.size&&!changes.size){$("linenos").textContent=Array.from({length:count},(_,i)=>i+1).join("\n");return;}
+  if(!bad.size&&!warned.size&&!changes.size){$("linenos").textContent=Array.from({length:count},(_,i)=>i+1).join("\n");return;}
   const fragment=document.createDocumentFragment();
   let plain="";
   for(let i=1;i<=count;i++){
     if(i>1)plain+="\n";
     const change=changes.get(i)||(i===count&&changes.has(count+1)?"deleted":"");
-    if(bad.has(i)||change){
+    if(bad.has(i)||warned.has(i)||change){
       if(plain){fragment.append(document.createTextNode(plain));plain="";}
-      const span=node("span",String(i),[bad.has(i)?"errorLine":"",change?"changedLine change-"+change:""].filter(Boolean).join(" "));
-      span.title=[change==="added"?"추가된 행":change==="modified"?"수정된 행":change==="deleted"?"인접 삭제 위치":"",bad.has(i)?"오류 가능성":""].filter(Boolean).join(" · ");
+      const span=node("span",String(i),[bad.has(i)?"errorLine":"",warned.has(i)&&!bad.has(i)?"warnLine":"",change?"changedLine change-"+change:""].filter(Boolean).join(" "));
+      span.title=[change==="added"?"추가된 행":change==="modified"?"수정된 행":change==="deleted"?"인접 삭제 위치":"",bad.has(i)?"확정 오류":warned.has(i)?"경고":""].filter(Boolean).join(" · ");
       fragment.append(span);
     }else plain+=String(i);
   }
   if(plain)fragment.append(document.createTextNode(plain));
   $("linenos").replaceChildren(fragment);
 }
-function diagnosticStatus(label,error=null){
+function diagnosticSummary(items, supported){
+  const list=Array.isArray(items)?items:[];
+  const errors=list.filter(item=>item.severity!=="warning");
+  const warnings=list.filter(item=>item.severity==="warning");
+  if(errors.length)return {text:"확정 오류 "+errors.length+"개 · "+errors[0].line+"행 · "+errors[0].message, item:errors[0], confirmed:true};
+  if(warnings.length)return {text:"경고 "+warnings.length+"개 · "+warnings[0].line+"행 · "+warnings[0].message, item:warnings[0], confirmed:false};
+  return {text:supported?"검사 통과 · 실행 미검증":"", item:null, confirmed:false};
+}
+function diagnosticStatus(label,error=null,confirmed=false){
   const status=$("editorDiagnostic");
   status.hidden=!label;
   status.textContent=label;
-  status.classList.toggle("error",!!error);
+  status.classList.toggle("error",!!confirmed);
+  status.classList.toggle("warn",!!error&&!confirmed);
   status.disabled=!error;
   status.title=error?error.message+" · "+error.detail:"로컬 문법 검사 · 실행하지 않음";
-  $("codeview").setAttribute("aria-invalid",String(!!error));
+  $("codeview").setAttribute("aria-invalid",String(!!confirmed));
   const fix=editorDiagnostic?.path===openPath&&editorDiagnostic.text===editorText()?editorDiagnostic.fix:null;
   const button=$("fixImports");
   button.hidden=!fix||!fileEditable||fileClipped;
@@ -911,8 +922,8 @@ function scheduleSyntaxCheck(text){
     return;
   }
   if(editorDiagnostic?.path===openPath&&editorDiagnostic.text===text&&editorDiagnostic.baseline===baseline){
-    const e=editorDiagnostic.errors[0];
-    diagnosticStatus(e?e.line+"행 · "+e.message:editorDiagnostic.supported?"문법 오류 없음":"",e);
+    const summary=diagnosticSummary(editorDiagnostic.errors, editorDiagnostic.supported);
+    diagnosticStatus(summary.text, summary.item, summary.confirmed);
     return;
   }
   editorDiagnostic=null;
@@ -940,8 +951,8 @@ async function runSyntaxCheck(){
     renderProblems();
     paintGutter(job.text);
     paintEditor(job.text);
-    const e=errors[0];
-    diagnosticStatus(e?errors.length+"개 문제 · "+e.line+"행 · "+e.message:result.supported?"검사 통과 · 실행 미검증":"",e);
+    const summary=diagnosticSummary(errors, result.supported);
+    diagnosticStatus(summary.text, summary.item, summary.confirmed);
   }catch{
     if(job.serial===diagnosticSerial)diagnosticStatus("문법 검사 실패");
   }finally{
@@ -2071,7 +2082,11 @@ function jumpProblem(e){
   view.scrollTop=Math.max(0,(e.line-3)*height);
   syncCodeScroll();updateEditorPosition();
 }
-$("editorDiagnostic").onclick=()=>{showIdeConsole("problems");jumpProblem(editorErrors(editorText())[0]);};
+$("editorDiagnostic").onclick=()=>{
+  showIdeConsole("problems");
+  const items=editorErrors(editorText());
+  jumpProblem(items.find(item=>item.severity!=="warning")||items[0]);
+};
 let lastRun=null,runPoll=null,runStarting=false;
 function showIdeConsole(tab){
   $("ideConsole").hidden=false;
@@ -2089,8 +2104,8 @@ function renderProblems(){
   if(!current){panel.append(node("small","현재 파일 검사 대기 중"));return;}
   if(!current.errors.length){panel.append(node("small",current.supported?"정적 검사 통과 · 실제 실행 결과는 별도 확인":"이 파일 형식은 정적 검사 대상이 아닙니다."));return;}
   for(const e of current.errors){
-    const code=e.code|| (e.kind==="unresolved"?603:603);
-    const button=node("button",`오류코드 ${code} · ${e.line}행 ${e.column}열 · ${e.message}`,"ideProblem");
+    const label=e.severity==="warning"?"경고":"확정 오류";
+    const button=node("button",`${label} · ${e.line}행 ${e.column}열 · ${e.message}`,"ideProblem"+(e.severity==="warning"?" warn":""));
     button.type="button";button.title=e.detail||"";
     button.onclick=()=>{if(current.path===openPath&&current.text===editorText())jumpProblem(e);};
     panel.append(button);

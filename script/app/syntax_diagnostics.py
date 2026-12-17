@@ -63,6 +63,7 @@ def diagnostics(source, path, *, names=False):
         "start": len(source[:start].encode("utf-16-le")) // 2,
         "end": len(source[:end].encode("utf-16-le")) // 2,
         "message": message, "detail": raw[:240],
+        "severity": "error", "kind": "syntax",
     }]}
 
 
@@ -144,7 +145,7 @@ def name_diagnostics(source):
                 "start": start, "end": start + len(name.encode("utf-16-le")) // 2,
                 "message": f"{name} 이름 미정의 가능성",
                 "detail": statement or "정의 또는 import를 확인하세요.",
-                "kind": "unresolved", "name": name,
+                "severity": "warning", "kind": "unresolved", "name": name,
             })
     if not imports:
         return result

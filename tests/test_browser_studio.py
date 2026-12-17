@@ -355,7 +355,7 @@ class BrowserTests(unittest.TestCase):
             view.value=view.value.replace("print(1\n","print(1)\n");
             view.dispatchEvent(new Event("input"));
         """)
-        wait.until(lambda _: el("editorDiagnostic").text == "문법 오류 없음")
+        wait.until(lambda _: el("editorDiagnostic").text == "검사 통과 · 실행 미검증")
         self.assertFalse(browser.find_elements("css selector", "#codeHighlight .syntax-error"))
 
         browser.execute_script("""

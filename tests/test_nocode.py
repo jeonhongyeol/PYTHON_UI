@@ -2673,6 +2673,35 @@ class CodegenTests(unittest.TestCase):
         self.assertNotIn("비교 결과 없음", script)
         self.assertNotIn("생성 transform 결과", script)
 
+    def test_static_check_keeps_warnings_apart_from_errors(self):
+        from app.ide_runtime import import_diagnostics
+        from app.syntax_diagnostics import diagnostics
+
+        broken = diagnostics("print(1", "sample.py")
+        self.assertEqual(broken["errors"][0]["severity"], "error")
+        self.assertEqual(broken["errors"][0]["kind"], "syntax")
+        self.assertIn("괄호", broken["errors"][0]["message"])
+        names = diagnostics("print(unknown_value)\n", "sample.py", names=True)
+        self.assertEqual(names["errors"][0]["severity"], "warning")
+        self.assertEqual(names["errors"][0]["kind"], "unresolved")
+        self.assertEqual(diagnostics("print(1)\n", "sample.py")["errors"], [])
+        with tempfile.TemporaryDirectory() as folder:
+            optional = "try:\n    import missing_mod\nexcept ImportError:\n    missing_mod = None\n"
+            self.assertEqual(import_diagnostics(optional, folder, "sample.py"), [])
+            plain = import_diagnostics("import missing_mod\n", folder, "sample.py")
+            self.assertEqual(plain[0]["severity"], "warning")
+            self.assertEqual(plain[0]["kind"], "missing_import")
+            windows = import_diagnostics("import winreg\n", folder, "sample.py")
+            self.assertEqual(windows[0]["kind"], "platform")
+            self.assertEqual(windows[0]["severity"], "warning")
+            self.assertIn("Windows", windows[0]["message"])
+            self.assertNotIn("pandas_sum", json.dumps(plain + windows, ensure_ascii=False))
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("확정 오류", script)
+        self.assertIn('severity==="warning"', script)
+        self.assertIn("scheduleSyntaxCheck", script)
+        self.assertNotIn("경고 없음", script)
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html

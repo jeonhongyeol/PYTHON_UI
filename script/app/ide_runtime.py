@@ -18,6 +18,35 @@ from app.project import editor_file
 def interpreter():
     return str(Path(sys.executable).resolve())
 
+WINDOWS_MODULES = {"winreg", "msvcrt", "winsound", "nt", "_winapi"}
+UNIX_MODULES = {"fcntl", "pwd", "grp", "termios", "resource", "syslog"}
+
+
+def optional_import(tree, node):
+    """An import inside try/except ImportError is optional. Do not warn about it."""
+    parents = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+    current = node
+    while current in parents:
+        parent = parents[current]
+        if isinstance(parent, ast.Try) and current in parent.body:
+            for handler in parent.handlers:
+                caught = handler.type
+                if caught is None:
+                    return True
+                names = []
+                if isinstance(caught, ast.Name):
+                    names = [caught.id]
+                elif isinstance(caught, ast.Tuple):
+                    names = [item.id for item in caught.elts if isinstance(item, ast.Name)]
+                if any(name in {"ImportError", "ModuleNotFoundError", "Exception"} for name in names):
+                    return True
+        current = parent
+    return False
+
+
 def import_diagnostics(source, root, relative):
     tree = ast.parse(source)
     folder = (Path(root) / relative).parent
@@ -56,6 +85,8 @@ def import_diagnostics(source, root, relative):
             modules = [node.module]
         else:
             continue
+        if optional_import(tree, node):
+            continue
         for name in modules:
             if exists(name) is not False:
                 continue
@@ -63,9 +94,16 @@ def import_diagnostics(source, root, relative):
             prefix = line.encode("utf8")[:node.col_offset].decode("utf8")
             start = offsets[node.lineno-1] + len(prefix.encode("utf-16-le"))//2
             end = offsets[node.lineno-1] + len(line.rstrip("\r\n").encode("utf-16-le"))//2
+            top = name.split(".", 1)[0]
+            if top in WINDOWS_MODULES:
+                kind, message = "platform", "Windows 전용 모듈입니다. 이 환경에는 없을 수 있습니다."
+            elif top in UNIX_MODULES:
+                kind, message = "platform", "Linux 전용 모듈입니다. 이 환경에는 없을 수 있습니다."
+            else:
+                kind, message = "missing_import", f"{name} 모듈을 찾지 못했습니다."
             errors.append({"line":node.lineno,"column":len(prefix)+1,"start":start,"end":end,
-                           "kind":"missing_import","code":612,"message":f"{name} 모듈을 찾지 못했습니다.",
-                           "detail":"현재 PyNote Python 및 프로젝트 경로 기준 · 선택적 import일 수 있습니다."})
+                           "severity":"warning","kind":kind,"code":612,"message":message,
+                           "detail":"현재 PyNote Python 및 프로젝트 경로 기준입니다. 정적 분석이며 실행 결과는 확인하지 않습니다."})
             if len(errors)>=50:
                 return errors
     return errors
