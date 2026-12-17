@@ -312,6 +312,32 @@ class HtmlTests(unittest.TestCase):
             build_html('{"items":[{"name":"연필","price":"1000"}]}')
         self.assertIn("JSON 파싱", str(caught.exception))
 
+    def test_formula_text_stays_in_preview_and_is_quoted_only_in_csv(self):
+        html = (
+            "<table><tr><th>이름</th><th>값</th></tr>"
+            "<tr><td>=cmd</td><td>+1</td></tr>"
+            "<tr><td>@sum</td><td>-12</td></tr>"
+            "<tr><td>-12a</td><td>1000</td></tr>"
+            "</table>"
+        )
+        result = build_html(html)
+        self.assertEqual(result["rows"], [["=cmd", "+1"], ["@sum", "-12"], ["-12a", "1000"]])
+        self.assertEqual(result["csv"].splitlines()[1:], ["'=cmd,'+1", "'@sum,-12", "'-12a,1000"])
+        self.assertTrue(any("CSV에만" in note and "바꾸지 않습니다" in note for note in result["notes"]))
+        namespace = execute(result["code"])
+        frame = namespace["collect"](html)
+        self.assertEqual(frame.values.tolist(), [["=cmd", "+1"], ["@sum", "-12"], ["-12a", "1000"]])
+        self.assertEqual(namespace["safe_cell"]("=cmd"), "'=cmd")
+        self.assertEqual(namespace["safe_cell"](" -note"), "' -note")
+        self.assertEqual(namespace["safe_cell"]("-12.5"), "-12.5")
+        saved = io.StringIO(newline="")
+        writer = csv.writer(saved, lineterminator="\n")
+        writer.writerow([namespace["safe_cell"](value) for value in frame.columns])
+        writer.writerows([namespace["safe_cell"](value) for value in row] for row in frame.itertuples(index=False, name=None))
+        self.assertEqual(saved.getvalue(), result["csv"])
+        plain = build_html("<table><tr><th>이름</th><th>값</th></tr><tr><td>연필</td><td>1000</td></tr></table>")
+        self.assertFalse(any("CSV에만" in note for note in plain["notes"]))
+
     def test_column_choice_and_formula_csv(self):
         result = build_html("<table><tr><th>상품명</th><th>가격</th></tr><tr><td>=cmd</td><td>1000</td></tr></table>", columns=["가격"])
         self.assertEqual(result["columns"], ["가격"])

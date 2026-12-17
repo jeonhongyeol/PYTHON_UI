@@ -738,7 +738,7 @@ def option_code(selector, columns):
     row = ", ".join(cells[name] for name in chosen)
     return (
         '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
-        "import csv\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
+        "import csv\nimport re\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
         f"SELECTOR = {selector!r}\nCOLUMNS = {chosen!r}\n\n"
         + dedent(getsource(safe_cell))
         + "\ndef collect(html):\n"
@@ -765,7 +765,7 @@ def option_code(selector, columns):
 def table_html_code(selector, columns):
     source = (
         '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
-        "import csv\nfrom pathlib import Path\nimport pandas as pd\nfrom bs4 import BeautifulSoup\n\n"
+        "import csv\nimport re\nfrom pathlib import Path\nimport pandas as pd\nfrom bs4 import BeautifulSoup\n\n"
         f"SELECTOR = {selector!r}\nCOLUMNS = {columns!r}\n\n"
         + dedent(getsource(safe_cell))
         + "\n"
@@ -869,8 +869,10 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
             raise ValueError("표만 이어 붙일 수 있습니다.")
         source = (
             '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
-            "import csv\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
+            "import csv\nimport re\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
             f"SELECTOR = {selector!r}\nJOIN = {join!r}\nON = {on!r}\nCOLUMNS = {columns!r}\n\n"
+            + dedent(getsource(safe_cell))
+            + "\n"
             + dedent(getsource(read_soup))
             + "\n"
             + dedent(getsource(split_headers))
@@ -897,7 +899,10 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
             + "    try:\n        html = path.read_text(encoding='utf-8-sig')\n"
             + "    except UnicodeDecodeError:\n        html = path.read_text(encoding='cp949')\n"
             + "    df = collect(html)\n"
-            + "    df.to_csv('result.csv', index=False, encoding='utf-8-sig')\n"
+            + "    with open('result.csv', 'w', encoding='utf-8-sig', newline='') as out:\n"
+            + "        writer = csv.writer(out, lineterminator='\\n')\n"
+            + "        writer.writerow([safe_cell(value) for value in df.columns])\n"
+            + "        writer.writerows([safe_cell(value) for value in row] for row in df.itertuples(index=False, name=None))\n"
             + "    print(df)\n"
         )
     compile(source, "parse_html.py", "exec")
@@ -955,6 +960,11 @@ def build(html, selector="", mode="auto", fields=None, columns=None, join="", on
     if len(stream.getvalue().encode("utf-8")) > 4_000_000:
         raise ValueError("CSV 결과가 4MB를 초과합니다. 추출 범위를 좁혀 주세요.")
     result.update(code=source, csv=stream.getvalue(), count=len(result["rows"]), kind="html", join=other_selector, on=key)
+    quoted = any(safe_cell(value) != str(value) for value in result["columns"]) or any(
+        safe_cell(value) != str(value) for row in result["rows"] for value in row
+    )
+    if quoted:
+        result["notes"].append("수식으로 읽힐 수 있는 글자는 CSV에만 따옴표를 붙입니다. 미리보기와 생성 데이터의 값은 바꾸지 않습니다.")
     result["notes"].append("표본은 2MB까지입니다. 생성 코드는 그 제한 없이 전체 문서를 읽습니다.")
     if result["count"] > 200:
         result["notes"].append("미리보기는 200행까지입니다. CSV와 생성 코드는 전체 행을 유지합니다.")

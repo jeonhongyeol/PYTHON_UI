@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 42건 통과, 약 1.4초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 43건 통과, 약 1.4초.
 
 추가 확인:
 
@@ -33,6 +33,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `#outer` 칸 안의 `#inner` 표는 바깥 CSV에 없다. 바깥 행은 `연필, 1000`이고 안내에 `안쪽 표`가 있다. 생성 `collect`도 같다. `#inner`를 고르면 `빨강, 3`만 있고 `연필`은 없다.
 - 데이터 201행의 미리보기는 200행이고 마지막 미리보기 행은 `항목199`다. `count`는 201이고 CSV는 머리글을 포함해 202줄이며 마지막은 `항목200`이다. 생성 `collect`는 201행이고 마지막은 `항목200, 200`이다. 안내에 `200행`과 `전체 행`이 있다.
 - `rowspan` 표의 생성 코드에는 `MAX_HTML`, `2MB`, `def load_soup`가 없고 `def read_soup`가 있다. 2.1MB 주석을 붙인 같은 문서는 표본 파서가 `2MB` 오류로 거절하고, 생성 `collect`는 `A, 1`과 `A, 2`를 읽는다. 안내에 `2MB`와 `전체 문서`가 있다. 표 연결 코드와 `tr` 조각 코드에도 `MAX_HTML`이 없다.
+- `=cmd`, `+1`, `@sum`, `-12a`의 미리보기 행과 생성 `collect`는 원문 그대로다. CSV 데이터 행은 `'=cmd,'+1`, `'@sum,-12`, `'-12a,1000`이다. 생성 `safe_cell`은 ` -note`에 따옴표를 붙이고 `-12.5`는 그대로 둔다. 그 함수로 다시 쓴 CSV는 미리보기 CSV와 같다. 안내에 `CSV에만`과 `바꾸지 않습니다`가 있고, `연필, 1000` 표에는 그 안내가 없다.
 
 추가 확인:
 
