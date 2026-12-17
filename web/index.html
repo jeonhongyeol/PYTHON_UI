@@ -65,7 +65,7 @@
   <div id="splitTree" class="split" role="separator" aria-orientation="vertical" aria-label="디렉터리 너비" tabindex="0"></div>
   <div id="editorpane">
     <div id="tabs" aria-label="열린 파일"></div>
-    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button hidden type="button" id="openFull">전체 편집</button><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button></div>
+    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button hidden type="button" id="openFull">전체 편집</button><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button><button type="button" id="checkCode" title="전체 파일 정적 검사">검사</button><button type="button" id="runPython" title="저장된 Python 파일 실행">▶ 실행</button><button type="button" id="openRunConsole">콘솔</button></div>
     <div id="finder" hidden>
       <input id="findInput" maxlength="256" placeholder="현재 파일에서 찾기">
       <button type="button" id="findNext">다음</button>
@@ -93,6 +93,12 @@
       </div>
     </div>
     <div id="codewrap"><pre id="linenos" aria-hidden="true"></pre><div id="codeSurface"><div id="codePaint" aria-hidden="true" hidden><pre id="codeHighlight"></pre></div><textarea id="codeview" wrap="off" aria-label="프로젝트 코드 편집기" title="Ctrl+Space 제안 · Tab 입력 · Ctrl+/ 주석 전환" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="왼쪽 디렉터리에서 파일을 선택하세요."></textarea></div></div>
+    <div id="ideConsole" hidden>
+      <div id="ideConsoleTools"><button type="button" id="showProblems">문제 목록</button><button type="button" id="showRunOutput">실행 결과</button><span id="runState" role="status"></span><button type="button" id="stopPython" disabled>■ 중지</button><button type="button" id="askRunError">AI에게 오류 질문</button><button type="button" id="closeIdeConsole" aria-label="콘솔 닫기">×</button></div>
+      <small id="ideInterpreter"></small>
+      <div id="problemList"></div>
+      <pre id="runOutput" hidden></pre>
+    </div>
     <div id="editorStatus"><span id="editorLanguage">일반 텍스트</span><button id="editorDiagnostic" type="button" hidden aria-live="polite" title="문법 오류 위치로 이동"></button><button type="button" id="fixImports" hidden title="확인된 import 추가 · AI 호출 없음">import 추가</button><span id="editorPosition">1행 : 1열</span></div>
   </div>
   <div id="splitChat" class="split" role="separator" aria-orientation="vertical" aria-label="채팅 너비" tabindex="0"></div>
