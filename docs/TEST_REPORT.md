@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 59건 통과, 약 2.4초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 60건 통과, 약 2.5초.
 
 추가 확인:
 
@@ -51,6 +51,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 학습 추천에는 `common.click_element(by, identifier)`, `By.ID, 'searchBtn'`, `file_save(file_nm=file_nm, down_path=down_path)`, `timeout=10`이 있다. `locator`, `identifier, by`, `name=file_nm`은 없다. `webdriver.Chrome()`이 섞인 학습 코드는 추천 목록 전체에 없고, 맞는 클릭 한 줄만 남는다. 기본 예시는 `learned`가 아니다.
 - 학습 추천에는 `from das_common import das_common`과 `common.click_element(by, identifier)`, `common.file_save(file_nm=file_nm)`이 있다. `from selenium import webdriver`, `import selenium`, `from selenium.webdriver.common.by import By`, selenium과 das_common이 같이 있는 코드는 학습 추천에 없고 `from das_common import das_common` 클릭만 남는다. 추천 전체 코드에 `selenium`과 `webdriver.Chrome`은 없다.
 - 학습 추천에는 `das_common(target_url, down_path)`, `headless=True, removefile=False`, `target_url=target_url, down_path=down_path`, `with das_common(target_url, down_path)` 안의 클릭이 있다. `das_common(url, path)`, `das_common(target_url)`, `browser='chrome'`, `webdriver.Chrome()`은 학습 추천에 없고 맞는 생성자 한 줄만 남는다. 추천 전체 코드에 `webdriver.Chrome`과 `browser=`는 없다.
+- 학습 추천의 `calls`는 `click_element, file_save`, `file_save, click_element`, `das_common, click_element, file_save`이고 코드 문자열도 그 순서다. 클릭과 저장 사이에 `webdriver.Chrome()`이 있으면 그 학습 코드는 빠지고, 클릭 다음 저장만 한 번 남는다. 추천 코드에 `webdriver.Chrome`은 없다.
 
 추가 확인:
 

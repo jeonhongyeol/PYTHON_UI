@@ -1337,6 +1337,51 @@ class CodegenTests(unittest.TestCase):
         self.assertNotIn("webdriver.Chrome", "\n".join(item["code"] for item in kept + dropped))
         self.assertNotIn("browser=", "\n".join(item["code"] for item in kept + dropped))
 
+    def test_learned_valid_call_order_stays_in_source_order(self):
+        def recipes(path, rows):
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                for agencies, name, code in rows:
+                    db.execute(
+                        "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                        ("VALID", f"body:sample:{name}", agencies, 2, json.dumps(code), json.dumps([f"VALID/agency/{name}.py:1"])),
+                    )
+
+        forward = "common.click_element(by, identifier)\ncommon.file_save(file_nm=file_nm)"
+        backward = "common.file_save(file_nm=file_nm)\ncommon.click_element(by, identifier)"
+        opened = "das_common(target_url, down_path)\ncommon.click_element(by, identifier)\ncommon.file_save(file_nm=file_nm)"
+        between = "common.click_element(by, identifier)\nwebdriver.Chrome()\ncommon.file_save(file_nm=file_nm)"
+        with tempfile.TemporaryDirectory() as folder:
+            matched = Path(folder) / "matched.db"
+            recipes(matched, [
+                (8, "forward", forward),
+                (7, "backward", backward),
+                (6, "opened", opened),
+            ])
+            rejected = Path(folder) / "rejected.db"
+            recipes(rejected, [
+                (8, "forward", forward),
+                (7, "between", between),
+            ])
+            kept = similar(matched, "VALID", "")
+            dropped = similar(rejected, "VALID", "")
+        learned = [item for item in kept if item["learned"]]
+        self.assertEqual(
+            [item["calls"] for item in learned],
+            [
+                ["click_element", "file_save"],
+                ["file_save", "click_element"],
+                ["das_common", "click_element", "file_save"],
+            ],
+        )
+        self.assertEqual([item["code"] for item in learned], [forward, backward, opened])
+        for item in learned:
+            places = [item["code"].index(name if name != "das_common" else "das_common(") for name in item["calls"]]
+            self.assertEqual(places, sorted(places))
+            self.assertNotIn("webdriver.Chrome", item["code"])
+        self.assertEqual([item["code"] for item in dropped if item["learned"]], [forward])
+        self.assertNotIn("webdriver.Chrome", "\n".join(item["code"] for item in dropped))
+
     def test_learned_get_uses_project_call_shape_without_headers(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"

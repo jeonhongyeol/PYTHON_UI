@@ -760,6 +760,28 @@ def allowed_valid_import(node):
     return True
 
 
+def source_calls(tree):
+    """Call names in source order. The list is not sorted."""
+    found = []
+
+    def visit(node):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id == "das_common":
+                found.append("das_common")
+            elif (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id in {"common", "das_common"}
+            ):
+                found.append(func.attr)
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return found
+
+
 def accepted_valid_recipe(code):
     """Keep a learned VALID call only when its argument names match das_common."""
     if not code or contains_secret(code) or re.search(r"https?://", code) or "chromedriver" in code:
@@ -818,16 +840,19 @@ def learned_similar(db_path, role, question):
         code = item.get("direct") or ""
         if not code or contains_secret(code) or re.search(r"https?://", code):
             continue
+        calls = []
         if role == "VALID":
             code = accepted_valid_recipe(code)
             if not code:
                 continue
+            calls = source_calls(ast.parse(code))
         result.append({
             "label": item.get("label", item.get("key", "")),
             "code": code,
             "learned": True,
             "agencies": item.get("agencies", 0),
             "sources": item.get("sources", [])[:3],
+            "calls": calls,
         })
     return result
 
