@@ -1467,6 +1467,19 @@ function drawThread(forceBottom=false){
       part.append(node("summary",path),save,codeAnswerPanel(source,path.split(".").pop()));
       box.append(part);
     }
+    if(msg.manualCandidates?.length){
+      const section=node("div","","manualReview");
+      section.append(node("strong","수동 병합용 수정 코드 · 자동 적용 안 함"),node("small","원본 위치 또는 문법 검증을 통과하지 못했습니다. 아래 코드를 직접 확인한 뒤 복사하세요.","aiLabel"));
+      for(const [i,item] of msg.manualCandidates.entries()){
+        if(typeof item.new!=="string")continue;
+        const old=node("details","");old.append(node("summary",`변경 ${i+1} · AI가 제시한 기존 코드`),makeCodePanel(item.old||"",item.language||"python",true));
+        section.append(old);
+        if(item.new) section.append(makeCodePanel(item.new,item.language||"python",true));
+        else section.append(node("p","삭제 제안 · 기존 코드 위치를 직접 확인하세요."));
+      }
+      box.append(section);
+    }
+    if(msg.metrics?.unmatched_fragment){const fragment=node("details","");fragment.append(node("summary","연결되지 않은 추가 답변 · 수동 검토"),node("pre",msg.metrics.unmatched_fragment));box.append(fragment);}
     if(msg.diff) box.append(diffNode(msg.diff,msg.merge?{target:msg.merge.target,after:!!msg.applied,expected:msg.applied?msg.merge.merged:msg.merge.base}:{}));
     if(msg.merge){
       const controls=node("div","","mergeActions");
@@ -1922,7 +1935,10 @@ function applyMergeProposal(msg){
   const p=msg.merge;
   if(!p||msg.applied)return;
   if(openPath!==p.target||!fileEditable||fileClipped||editorText()!==p.base){
-    notice("병합 보류: 대상 파일을 열고 요청 당시 원문을 확인하거나 수정안을 다시 요청하세요.");
+    msg.manualCandidates=p.spans.map(item=>({old:item.old,new:item.new,language:"python"}));
+    msg.errorInfo={code:604,title:"수정안 병합 보류",action:"merge",hint:"생성된 수정 코드를 수동으로 확인할 수 있습니다."};
+    msg.errorMessage="요청 당시 원문과 현재 편집 코드가 다릅니다.";
+    msg.merge=null;msg.bubble=null;drawThread();
     return;
   }
   writeMergedBuffer(p.merged,p.spans[0].start);
@@ -2619,7 +2635,7 @@ $("composer").onsubmit=async e=>{
   const consoleText=$("pyLog").value;
   const selection=pinned?.selection||pendingSelection;
   const autoRows=!!autoRowPrefix&&question.startsWith(autoRowPrefix)&&autoRowPath===ctx.path&&selection?.path===ctx.path;
-  if(autoRows&&ctx.text.slice(selection.from,selection.to)!==selection.text)return notice("선택한 코드가 변경되었습니다. 다시 드래그해 주세요.");
+  if(autoRows&&ctx.text.slice(selection.from,selection.to)!==selection.text)return notice("오류코드 604 · 선택한 코드가 변경되었습니다. 다시 드래그해 주세요.");
   if(sampleText&&consoleText)return notice("화면 첨부와 실행 로그는 별도로 보내세요.");
   const pasted=!!consoleText || !sampleText && /Traceback \(most recent call last\)|File ".+", line \d+|^.*(?:Error|Exception):/m.test(question);
   if((pasted||sampleText&&/수정|변경|고쳐/.test(question))&&ctx.clipped)return notice("파일이 일부만 열려 있습니다. 전체 소스를 열어 주세요.");
@@ -2731,7 +2747,7 @@ $("composer").onsubmit=async e=>{
         if(payload.source_scope==="indexed"&&(!Number.isSafeInteger(request.selection?.from)||!Number.isSafeInteger(request.selection?.to)||request.selection.from<0||request.selection.to<=request.selection.from||request.selection.to>payload.code.length))throw Error("검색 구간 검증 실패");
         data.checkedMerge=checkedMerge(data,request);
       }
-      catch(error){data.error_info={code:604,title:"수정안 병합 보류",action:"merge",hint:"대상 코드와 원문 범위를 확인하고 다시 요청하세요."};data.error_message=error.message;data.text=(data.text||"")+"\n병합 보류";}
+      catch(error){data.manual_candidates=(data.merge_changes||[]).map(item=>({...item,language:"python"}));data.error_info={code:604,title:"수정안 병합 보류",action:"merge",hint:"대상 코드와 원문 범위를 확인하고 다시 요청하세요."};data.error_message=error.message;data.text=(data.text||"")+"\n병합 보류";}
     }
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
     updateQuickModel();
@@ -2747,7 +2763,7 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  const bot={role:"bot",errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
+  const bot={role:"bot",manualCandidates:data.manual_candidates||[],errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
   agentMessages.push(bot);
   drawThread();
   // Both partial and full edits always require explicit review and apply.
