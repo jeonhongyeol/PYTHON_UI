@@ -256,7 +256,7 @@ class Studio:
         )
         if chrome_request(question):
             system += instruction(question)
-        limit = {"fast": 1024, "normal": 1536, "detail": 3072}[style]
+        limit = None  # measured remaining output budget, with memory protection retained
         # History is optional; it cannot displace the explicit current source.
         optional_budget = self.phi.context * 2
         enriched = dict(payload)
@@ -440,10 +440,12 @@ class Studio:
 
         # Limit expensive prefill; fast mode never invokes the AI for summaries.
         fast = style == "fast"
-        budget = min(3200 if fast else 6000, self.phi.context)
+        budget = min(3200 if fast else 6000, max(640, self.phi.context - 768))
         from engine.file_merge import wants_edit
         code_request = wants_edit(question)
-        limit = (1024 if fast else 1536) if code_request else (384 if fast else 768)
+        # Let Phi measure the rendered prompt and allocate its actual remaining context.
+        # Fast mode limits optional input rather than prematurely cutting off a reply.
+        limit = None
         payload = {"request": question}
         if cost(payload) > budget - 180:
             raise ValueError("질문이 빠른 답변의 입력 범위를 넘었습니다. 일반/상세 답변을 선택하거나 요청을 나눠 주세요.")
@@ -482,6 +484,8 @@ class Studio:
         )
         if fast:
             system += " 요청한 부분만 답한다. 전체 요청이 없으면 변경 코드만 한 번 제시한다."
+        if code_request:
+            system += " 실행에 필요한 코드부터 언어명이 있는 코드 블록 하나로 완성한다. 설명은 코드 뒤에 짧게 작성한다."
         if chrome_request(question):
             system += instruction(question)
         try:
