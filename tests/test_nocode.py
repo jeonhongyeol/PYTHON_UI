@@ -84,6 +84,30 @@ class JsonTests(unittest.TestCase):
         frame = execute(result["code"])["collect"](full)
         self.assertEqual(frame.values.tolist(), [["연필", "1000"], ["노트", "5000"]])
 
+    def test_openapi_fragment_builds_a_request_without_secrets(self):
+        fragment = (
+            '{"openapi":"3.0.0","servers":[{"url":"https://user:pass@api.example.com/v1"}],'
+            '"paths":{"/items":{"get":{"parameters":[{"name":"startDt","in":"query"},'
+            '{"name":"serviceKey","in":"query"}]}},"/other":{"post":{"parameters":[{"name":"org","in":"query"}]}}'
+        )
+        result = build_json(fragment)
+        self.assertEqual(result["kind"], "openapi")
+        self.assertEqual(result["method"], "GET")
+        self.assertEqual(result["url"], "https://example.invalid/items")
+        self.assertEqual(result["params"], ["startDt"])
+        self.assertNotIn("serviceKey", result["code"])
+        self.assertNotIn("user:pass", result["code"])
+        self.assertIn("'startDt': day", result["code"])
+        post = build_json(fragment, "POST /other")
+        self.assertEqual(post["method"], "POST")
+        self.assertIn("json=PARAMS", post["code"])
+        self.assertIn("'org': ''", post["code"])
+        namespace = execute(result["code"])
+        frame = namespace["collect"]('{"body":[{"name":"연필","price":1000},{"name":"노트","price":5000}]}')
+        self.assertEqual(frame["name"].tolist(), ["연필", "노트"])
+        listed = namespace["collect"]('[{"name":"연필"}]')
+        self.assertEqual(listed["name"].tolist(), ["연필"])
+
     def test_root_array_and_selected_columns(self):
         result = build_json('[{"id":"A","value":1},{"id":"B","value":2}]', columns=["id"])
         self.assertEqual(result["selector"], "$")

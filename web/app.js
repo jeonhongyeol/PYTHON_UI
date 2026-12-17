@@ -3203,6 +3203,9 @@ function showNocode(result){
   else $("nocodeCode").textContent="";
   for(const id of ["nocodeCsv","nocodePy","nocodeCopy","nocodeUse"])$(id).disabled=!result.code;
   if(result.similar)showSimilar(result.similar);
+  if(result.method)$("nocodeMethod").value=result.method;
+  if(result.url)$("nocodeUrl").value=result.url;
+  if(Array.isArray(result.params))$("nocodeParams").value=result.params.join(", ");
 }
 function showSimilar(items){
   $("nocodeSimilar").replaceChildren(...items.map(item=>{

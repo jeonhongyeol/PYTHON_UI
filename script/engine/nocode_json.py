@@ -235,6 +235,149 @@ def cell(value):
     return text
 
 
+METHODS = ("get", "post", "put", "delete")
+AUTH_NAME = re.compile(r"service[_-]?key|auth|apikey|api[_-]?key|token|secret|password|passwd|cookie|authorization", re.I)
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,40}\Z")
+DATE_NAME = re.compile(r"start|end|begin|period|bgnde|endde|ymd|date|day|dt", re.I)
+
+
+def is_openapi(document):
+    paths = document.get("paths") if isinstance(document, dict) else None
+    if not isinstance(paths, dict):
+        return False
+    return any(isinstance(item, dict) and any(method in item for method in METHODS) for item in paths.values())
+
+
+def operation_url(document, path):
+    from app.safety import public_https
+
+    servers = document.get("servers")
+    if isinstance(servers, list):
+        for server in servers:
+            raw = server.get("url") if isinstance(server, dict) else ""
+            if not isinstance(raw, str):
+                continue
+            try:
+                base = public_https(raw.rstrip("/"))
+            except ValueError:
+                continue
+            return base + (path if path.startswith("/") else "/" + path)
+    return "https://example.invalid" + path
+
+
+def operations(document):
+    found = []
+    paths = document.get("paths") if isinstance(document, dict) else {}
+    for path, item in paths.items():
+        if not isinstance(path, str) or not path.startswith("/") or len(path) > 300 or not isinstance(item, dict):
+            continue
+        for method in METHODS:
+            spec = item.get(method)
+            if not isinstance(spec, dict):
+                continue
+            params, skipped = [], []
+            for row in spec.get("parameters") or []:
+                if not isinstance(row, dict):
+                    continue
+                name = row.get("name")
+                where = row.get("in")
+                if not isinstance(name, str) or not NAME.fullmatch(name):
+                    continue
+                if where in {"header", "cookie"} or SECRET_KEY.fullmatch(name) or AUTH_NAME.search(name):
+                    skipped.append(name)
+                    continue
+                if where in {"query", "path", None} and name not in params:
+                    params.append(name)
+            found.append({
+                "id": f"{method.upper()} {path}",
+                "method": method.upper(),
+                "path": path,
+                "params": params[:30],
+                "skipped": skipped[:10],
+            })
+            if len(found) >= 40:
+                return found
+    return found
+
+
+def render_openapi(method, url, params):
+    dates = [name for name in params if DATE_NAME.search(name)]
+    plain = [name for name in params if name not in dates]
+    body = "".join(f"    {name!r}: day,\n" for name in dates) + "".join(f"    {name!r}: '',\n" for name in plain)
+    keyword = "params" if method == "GET" else "json"
+    source = (
+        '"""PyNote OpenAPI 입수. 인증 파라미터와 서버 비밀값은 넣지 않습니다. 실행 전에 주소와 빈 변수를 확인하세요."""\n'
+        "from datetime import date\n\n"
+        f"METHOD = {method!r}\nURL = {url!r}\n"
+        "day = date.today().strftime('%Y%m%d')\n"
+        "PARAMS = {\n" + body + "}\n\n"
+        "def collect(text):\n"
+        "    import json\n"
+        "    import pandas as pd\n"
+        "    data = json.loads(text)\n"
+        "    if isinstance(data, dict):\n"
+        "        for value in data.values():\n"
+        "            if isinstance(value, list) and value and isinstance(value[0], dict):\n"
+        "                return pd.DataFrame(value)\n"
+        "        return pd.DataFrame([data])\n"
+        "    if isinstance(data, list):\n"
+        "        return pd.DataFrame([row for row in data if isinstance(row, dict)])\n"
+        "    return pd.DataFrame()\n\n"
+        "def main():\n"
+        "    import requests\n"
+        "    from pathlib import Path\n"
+        f"    response = requests.request(METHOD, URL, timeout=(3, 20), {keyword}=PARAMS)\n"
+        "    response.raise_for_status()\n"
+        "    frame = collect(response.text)\n"
+        "    Path('crawled').mkdir(exist_ok=True)\n"
+        "    frame.to_csv(Path('crawled') / ('openapi_' + day + '.csv'), index=False, encoding='utf-8-sig')\n"
+        "    print(len(frame))\n\n"
+        "if __name__ == '__main__':\n    main()\n"
+    )
+    compile(source, "openapi_job.py", "exec")
+    return source
+
+
+def build_openapi(document, selector, partial, notes, columns=None):
+    found = operations(document)
+    if not found:
+        raise ValueError("OpenAPI paths에서 GET, POST, PUT, DELETE 작업을 찾지 못했습니다.")
+    chosen = next((item for item in found if item["id"] == selector), found[0])
+    params = chosen["params"]
+    if columns is not None:
+        if not isinstance(columns, list) or not columns or any(name not in params for name in columns):
+            raise ValueError("요청 변수를 확인하세요. 인증 파라미터는 선택할 수 없습니다.")
+        params = columns
+    url = operation_url(document, chosen["path"])
+    notes = list(notes)
+    notes.append("OpenAPI 명세에서 호출 형식만 읽었습니다. 인증 파라미터는 넣지 않습니다.")
+    if url.startswith("https://example.invalid"):
+        notes.append("서버 주소가 없거나 공개 HTTPS가 아니어서 예시 주소를 넣었습니다.")
+    if chosen["skipped"]:
+        notes.append("제외한 인증 파라미터 · " + ", ".join(chosen["skipped"]))
+    if partial:
+        notes.append("잘린 명세도 보이는 작업만 사용합니다. 생성 코드는 전체 응답에 json.loads를 사용합니다.")
+    code = render_openapi(chosen["method"], url, params)
+    return {
+        "selector": chosen["id"],
+        "mode": "openapi",
+        "kind": "openapi",
+        "method": chosen["method"],
+        "url": url,
+        "params": params,
+        "columns": params,
+        "rows": [],
+        "count": 0,
+        "candidates": [item["id"] for item in found],
+        "suggestions": [{"name": name, "selector": "", "attribute": "text"} for name in chosen["params"]],
+        "fields": [{"name": name, "selector": "", "attribute": "text"} for name in params],
+        "notes": notes,
+        "partial": partial,
+        "code": code,
+        "csv": "",
+    }
+
+
 def choose_path(document, selector, found):
     if selector:
         parts_of(selector if selector != "$" else "")
@@ -284,6 +427,8 @@ def render_code(path, columns):
 
 def build(text, selector="", columns=None):
     document, partial, notes = parse_document(text)
+    if is_openapi(document):
+        return build_openapi(document, selector.strip() if isinstance(selector, str) else "", partial, notes, columns)
     found = paths_of(document)
     path = choose_path(document, selector.strip() if isinstance(selector, str) else "", found)
     records = walk(document, parts_of(path))
