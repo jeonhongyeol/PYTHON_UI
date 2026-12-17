@@ -2167,7 +2167,9 @@ async function pollRun(){
   catch(error){notice(error.message);}
 }
 $("runPython").onclick=async()=>{
-  if(runStarting||lastRun?.running)return;
+  if(runStarting)return;
+  if(lastRun?.running&&lastRun.path===openPath)return notice("이 파일은 이미 실행 중입니다.");
+  if(lastRun?.running)return notice("다른 실행 작업이 진행 중입니다.");
   if(!/\.py$/i.test(openPath)||!fileEditable||fileClipped)return notice("편집 가능한 Python 파일을 열어 주세요.");
   if(editorDirty)return notice("먼저 Ctrl+S로 저장한 뒤 실행하세요.");
   const path=openPath,revision=diskRevision;

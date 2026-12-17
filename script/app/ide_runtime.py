@@ -108,6 +108,22 @@ def import_diagnostics(source, root, relative):
                 return errors
     return errors
 
+
+def run_guard(runner, path, confirmed, ai_busy):
+    """Refuse a run that is unconfirmed, busy, or already executing the same file."""
+    if confirmed is not True:
+        raise ValueError("실행 확인이 필요합니다.")
+    if not isinstance(path, str) or not path.strip():
+        raise ValueError("실행할 파일을 확인하세요.")
+    if ai_busy:
+        raise ValueError("AI 작업이 진행 중입니다. 완료 후 실행하세요.")
+    if not runner.done:
+        if runner.path == path:
+            raise ValueError("이 파일은 이미 실행 중입니다.")
+        raise ValueError("다른 실행 작업이 진행 중입니다.")
+    return True
+
+
 class ScriptRunner:
     def __init__(self, root):
         self.root = root
@@ -126,8 +142,7 @@ class ScriptRunner:
     def start(self, path):
         import psutil
         with self.lock:
-            if not self.done:
-                raise ValueError("다른 실행 작업이 진행 중입니다.")
+            run_guard(self, path, True, False)
             file, _ = editor_file(self.root, path)
             if file.suffix.lower() != ".py":
                 raise ValueError("Python 파일만 실행할 수 있습니다.")

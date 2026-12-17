@@ -2730,6 +2730,32 @@ class CodegenTests(unittest.TestCase):
         self.assertIn('action == "project-syntax"', server)
         self.assertNotIn("pandas_sum", script[script.find("checkProject"):script.find("checkProject") + 900])
 
+    def test_same_file_run_does_not_start_twice(self):
+        from app.ide_runtime import ScriptRunner, run_guard
+
+        running = ScriptRunner(ROOT)
+        running.done = False
+        running.path = "job.py"
+        with self.assertRaisesRegex(ValueError, "이미 실행"):
+            run_guard(running, "job.py", True, False)
+        with self.assertRaisesRegex(ValueError, "다른 실행"):
+            run_guard(running, "other.py", True, False)
+        with self.assertRaisesRegex(ValueError, "AI 작업"):
+            run_guard(running, "fresh.py", True, True)
+        idle = ScriptRunner(ROOT)
+        self.assertTrue(run_guard(idle, "job.py", True, False))
+        with self.assertRaisesRegex(ValueError, "실행 확인"):
+            run_guard(idle, "job.py", False, False)
+        with self.assertRaisesRegex(ValueError, "실행할 파일"):
+            run_guard(idle, "", True, False)
+        self.assertTrue(idle.done)
+        self.assertIsNone(idle.process)
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        server = (ROOT / "script" / "server.py").read_text(encoding="utf-8")
+        self.assertIn("이 파일은 이미 실행 중입니다.", script)
+        self.assertIn("run_guard(self.runner, path, body.get(\"confirmed\"), False)", server)
+        self.assertNotIn("pandas_sum", script[script.find("runPython"):script.find("runPython") + 700])
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html

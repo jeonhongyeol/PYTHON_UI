@@ -567,6 +567,8 @@ class Workspace:
             error = syntax_error(data["code"])
             if error:
                 raise error
+            from app.ide_runtime import run_guard
+            run_guard(self.runner, path, body.get("confirmed"), False)
             phi = self.studio.phi
             if not phi.gate.acquire(False):
                 raise ValueError("AI 작업이 진행 중입니다. 완료 후 실행하세요.")
