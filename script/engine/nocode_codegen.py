@@ -149,6 +149,31 @@ def day_line(shift, source):
     return f"day = {source}.strftime(DATE_FORMAT)\n"
 
 
+def range_lines(source):
+    return (
+        f"start_day = date({source}.year, {source}.month, 1).strftime(DATE_FORMAT)\n"
+        f"end_day = date({source}.year, {source}.month, calendar.monthrange({source}.year, {source}.month)[1]).strftime(DATE_FORMAT)\n"
+    )
+
+
+def month_bounds(origin):
+    start = date(origin.year, origin.month, 1)
+    end = date(origin.year, origin.month, calendar.monthrange(origin.year, origin.month)[1])
+    return start, end
+
+
+def query_note(base_day, query_range):
+    if query_range != "month":
+        return ""
+    if base_day:
+        start, end = month_bounds(base_day)
+        return (
+            f"조회 기간은 업무 기준일 {base_day.strftime('%Y%m%d')}이 속한 달의 "
+            f"{start.strftime('%Y%m%d')}부터 {end.strftime('%Y%m%d')}까지입니다. 실행 시점의 오늘은 run_day입니다."
+        )
+    return "조회 기간은 실행일이 속한 달의 1일부터 말일까지입니다. 실행 시점의 오늘은 run_day입니다."
+
+
 def example_name(template, job, base_day=None, shift=0):
     stamp = file_day(base_day, shift).strftime("%Y%m%d")
     return template.format(job=job, day=stamp)
@@ -164,23 +189,35 @@ def filename_code(template):
     return "day"
 
 
-def header(date_format, job, template, base_day=None, shift=0):
+def header(date_format, job, template, base_day=None, shift=0, query_range=""):
+    needs_calendar = shift in ("this-month", "prev-year") or query_range == "month"
+    needs_timedelta = shift in (-1, "prev-month")
+    if needs_calendar and needs_timedelta:
+        imported = "import calendar\nfrom datetime import date, timedelta\n\n"
+    elif needs_calendar:
+        imported = "import calendar\nfrom datetime import date\n\n"
+    elif needs_timedelta:
+        imported = "from datetime import date, timedelta\n\n"
+    else:
+        imported = "from datetime import date\n\n"
     lines = [
-        "import calendar\nfrom datetime import date\n\n" if shift in ("this-month", "prev-year") else
-        "from datetime import date, timedelta\n\n" if shift in (-1, "prev-month") else
-        "from datetime import date\n\n",
+        imported,
         f"DATE_FORMAT = {date_format!r}\n",
         f"job = {job!r}\n",
     ]
-    if base_day is None and shift == 0:
+    if base_day is None and shift == 0 and query_range != "month":
         lines.append("day = date.today().strftime(DATE_FORMAT)\n")
     elif base_day is None:
         lines.append("run_day = date.today()\n")
         lines.append(day_line(shift, "run_day"))
+        if query_range == "month":
+            lines.append(range_lines("run_day"))
     else:
         lines.append("run_day = date.today()\n")
         lines.append(f"base_day = date({base_day.year}, {base_day.month}, {base_day.day})\n")
         lines.append(day_line(shift, "base_day"))
+        if query_range == "month":
+            lines.append(range_lines("base_day"))
     lines.append(f"file_nm = {filename_code(template)}\n")
     return "".join(lines)
 
@@ -214,6 +251,24 @@ def clean_day_shift(raw):
     if raw in ("prev-year", "last-year"):
         return "prev-year"
     raise ValueError("파일명 날짜는 기준일, 어제, 전월 말일, 당월 말일, 전년 같은 날만 고릅니다.")
+
+
+def clean_query_range(raw):
+    if raw in (None, "", "none", "off"):
+        return ""
+    if raw in ("month", "기준월"):
+        return "month"
+    raise ValueError("조회 기간은 사용 안 함 또는 기준월만 고릅니다.")
+
+
+def param_value(name, query_range):
+    if query_range != "month":
+        return "day"
+    if re.search(r"end", name, re.I):
+        return "end_day"
+    if re.search(r"start|begin|bgnde", name, re.I):
+        return "start_day"
+    return "day"
 
 
 PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip", "replace", "split"}
@@ -782,7 +837,7 @@ def valid_script(spec, steps):
         "from pathlib import Path\n"
         "from selenium.webdriver.common.by import By\n"
         "from das_common import das_common\n\n"
-        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"], spec["day_shift"])
+        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"], spec["day_shift"], spec["query_range"])
         + "\ntarget_url = "
         + repr(spec["url"])
         + "\ndown_path = 'download'\n\n"
@@ -866,7 +921,9 @@ def py_script(spec, source_kind):
     pandas = pandas_code(spec["planned"])
     fresh = any(name == "dates" for name, _detail in spec["planned"])
     saver = dedent(getsource(save_new_csv)) + "\n" if fresh else ""
-    params = "{\n" + "".join(f"    {name!r}: day,\n" for name in dates) + "".join(f"    {name!r}: '',\n" for name in plain) + "}\n"
+    params = "{\n" + "".join(
+        f"    {name!r}: {param_value(name, spec.get('query_range', ''))},\n" for name in dates
+    ) + "".join(f"    {name!r}: '',\n" for name in plain) + "}\n"
     request = "" if source_kind == "html" else f"METHOD = {spec['method']!r}\nURL = {spec['url']!r}\nPARAMS = {params}\n"
     if source_kind == "html":
         body = (
@@ -911,7 +968,7 @@ def py_script(spec, source_kind):
     source = (
         '"""PyNote PY 입수 코드. 인증값과 기관 고유값은 복사하지 않습니다. 실행 전에 주소와 빈 변수를 확인하세요."""\n'
         "from pathlib import Path\n\n"
-        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"], spec["day_shift"])
+        + header(spec["date_format"], spec["job"], spec["filename"], spec["base_day"], spec["day_shift"], spec["query_range"])
         + "\n"
         + request
         + extra
@@ -1287,6 +1344,7 @@ def normalize(body):
     template = file_stem(body.get("filename") or "{job}_{day}", job)
     base_day = clean_base_day(body.get("base_day"))
     day_shift = clean_day_shift(body.get("day_shift"))
+    query_range = clean_query_range(body.get("query_range"))
     steps = clean_pandas(
         body.get("pandas") or [],
         body.get("rename") or [],
@@ -1313,6 +1371,7 @@ def normalize(body):
         "filename": template,
         "base_day": base_day,
         "day_shift": day_shift,
+        "query_range": query_range,
         "steps_pandas": steps,
         "columns": columns,
         "rows": rows,
@@ -1358,6 +1417,7 @@ def build(body, db_path=""):
     spec["planned"] = planned
     notes = [
         file_note(spec["base_day"], spec["day_shift"]),
+        *([query_note(spec["base_day"], spec["query_range"])] if spec["query_range"] else []),
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
         f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'], spec['day_shift'])}",
     ]
@@ -1429,7 +1489,7 @@ def default_json(columns):
 
 
 OWNED_ASSIGN = {"DATE_FORMAT", "file_nm", "METHOD", "URL", "PARAMS", "target_url", "down_path"}
-HEADER_ASSIGN = OWNED_ASSIGN | {"job", "day", "run_day", "base_day"}
+HEADER_ASSIGN = OWNED_ASSIGN | {"job", "day", "run_day", "base_day", "start_day", "end_day"}
 JOB_FUNCS = {"main", "run"}
 
 
