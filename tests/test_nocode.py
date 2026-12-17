@@ -108,6 +108,16 @@ class JsonTests(unittest.TestCase):
         listed = namespace["collect"]('[{"name":"연필"}]')
         self.assertEqual(listed["name"].tolist(), ["연필"])
 
+    def test_nested_list_keeps_parent_values(self):
+        text = '[{"name":"연필","api_key":"hidden","tags":[{"code":"A"},{"code":"B"}]},{"name":"노트","tags":[{"code":"C"}]}]'
+        result = build_json(text, "tags")
+        self.assertEqual(result["columns"], ["code", "name"])
+        self.assertEqual(result["rows"], [["A", "연필"], ["B", "연필"], ["C", "노트"]])
+        self.assertNotIn("hidden", result["code"])
+        self.assertNotIn("api_key", result["csv"])
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(frame.values.tolist(), [["A", "연필"], ["B", "연필"], ["C", "노트"]])
+
     def test_root_array_and_selected_columns(self):
         result = build_json('[{"id":"A","value":1},{"id":"B","value":2}]', columns=["id"])
         self.assertEqual(result["selector"], "$")

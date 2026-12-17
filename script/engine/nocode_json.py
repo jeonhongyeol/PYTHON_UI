@@ -161,17 +161,51 @@ def parts_of(path):
     return parts
 
 
-def walk(document, parts):
-    current = document
-    for part in parts:
-        if not isinstance(current, dict) or part not in current:
-            raise KeyError(part)
-        current = current[part]
-    if isinstance(current, dict):
-        return [current]
-    if not isinstance(current, list):
+def scalars(row):
+    found = {}
+    if not isinstance(row, dict):
+        return found
+    for key, value in row.items():
+        if isinstance(key, str) and not SECRET_KEY.fullmatch(key) and not isinstance(value, (dict, list)):
+            found[key] = "" if value is None else value
+    return found
+
+
+def descend(document, parts, inherited=None):
+    """Follow a path. A list inside each record is expanded with that record's values."""
+    inherited = dict(inherited or {})
+    if not parts:
+        if isinstance(document, dict):
+            row = dict(document)
+            for key, value in inherited.items():
+                row.setdefault(key, value)
+            return [row]
+        if isinstance(document, list):
+            rows = []
+            for item in document:
+                if isinstance(item, dict):
+                    row = dict(item)
+                    for key, value in inherited.items():
+                        row.setdefault(key, value)
+                    rows.append(row)
+            return rows
         raise ValueError("경로의 값이 목록이 아닙니다.")
-    return current
+    if isinstance(document, list):
+        rows = []
+        part = parts[0]
+        for item in document:
+            if isinstance(item, dict) and part in item:
+                parent = dict(inherited)
+                parent.update(scalars(item))
+                rows.extend(descend(item[part], parts[1:], parent))
+        return rows
+    if not isinstance(document, dict) or parts[0] not in document:
+        raise KeyError(parts[0])
+    return descend(document[parts[0]], parts[1:], inherited)
+
+
+def walk(document, parts):
+    return descend(document, parts)
 
 
 def flatten(row, prefix=""):
@@ -397,17 +431,14 @@ def render_code(path, columns):
         + dedent(getsource(cell))
         + "\n"
         + dedent(getsource(project_rows))
+        + "\n"
+        + f"SECRET_KEY = {SECRET_KEY.pattern!r}\n"
+        + "SECRET_KEY = re.compile(SECRET_KEY, re.I)\n"
+        + dedent(getsource(scalars))
+        + "\n"
+        + dedent(getsource(descend))
         + "\n\ndef records_from(data):\n"
-        + "    current = data\n"
-        + "    for part in PATH:\n"
-        + "        if not isinstance(current, dict) or part not in current:\n"
-        + "            raise KeyError(part)\n"
-        + "        current = current[part]\n"
-        + "    if isinstance(current, dict):\n"
-        + "        current = [current]\n"
-        + "    if not isinstance(current, list):\n"
-        + "        raise ValueError('경로의 값이 목록이 아닙니다.')\n"
-        + "    return project_rows(current, COLUMNS)\n\n"
+        + "    return project_rows(descend(data, PATH), COLUMNS)\n\n"
         + "def collect(text):\n"
         + "    import pandas as pd\n"
         + "    rows = [[cell(value) for value in row] for row in records_from(json.loads(text))]\n"
@@ -431,7 +462,10 @@ def build(text, selector="", columns=None):
         return build_openapi(document, selector.strip() if isinstance(selector, str) else "", partial, notes, columns)
     found = paths_of(document)
     path = choose_path(document, selector.strip() if isinstance(selector, str) else "", found)
-    records = walk(document, parts_of(path))
+    parts = parts_of(path)
+    records = descend(document, parts)
+    if isinstance(document, list) and parts:
+        notes.append("중첩 목록은 같은 행의 상위 값과 함께 펼칩니다. 상위 인증 필드는 넣지 않습니다.")
     available = columns_of(records)
     if not available:
         raise ValueError("배열 안에서 객체 필드를 찾지 못했습니다.")
