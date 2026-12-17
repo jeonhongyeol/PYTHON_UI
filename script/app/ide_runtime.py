@@ -124,6 +124,19 @@ def run_guard(runner, path, confirmed, ai_busy):
     return True
 
 
+OUTPUT_LIMIT = 160000
+
+
+def append_output(current, piece, limit=OUTPUT_LIMIT):
+    """Keep the tail once the captured text is too long. An empty piece adds nothing."""
+    if not piece:
+        return current, False
+    combined = current + piece
+    if len(combined) > limit:
+        return combined[-limit:], True
+    return combined, False
+
+
 class ScriptRunner:
     def __init__(self, root):
         self.root = root
@@ -137,6 +150,7 @@ class ScriptRunner:
         self.started = 0
         self.done = True
         self.truncated = False
+        self.read_error = ""
         self.elapsed = 0
 
     def start(self, path):
@@ -155,7 +169,7 @@ class ScriptRunner:
             self.process, self.token, self.path = process, secrets.token_hex(12), path
             self.output, self.exit_code, self.reason = "", None, ""
             self.started, self.done = time.monotonic(), False
-            self.truncated, self.elapsed = False, 0
+            self.truncated, self.read_error, self.elapsed = False, "", 0
             threading.Thread(target=self._read, args=(process,), daemon=True).start()
             threading.Thread(target=self._watch, args=(process,), daemon=True).start()
             return self.status()
@@ -163,22 +177,39 @@ class ScriptRunner:
     def _read(self, process):
         import codecs
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        read_error = ""
         try:
             while True:
-                data = process.stdout.read1(4096)
+                try:
+                    data = process.stdout.read1(4096)
+                except OSError:
+                    read_error = "파이프 읽기에 실패했습니다."
+                    break
                 if not data:
                     break
+                text = decoder.decode(data)
                 with self.lock:
-                    combined = self.output + decoder.decode(data)
-                    self.truncated |= len(combined) > 160000
-                    self.output = combined[-160000:]
-            code = process.wait()
+                    kept, cut = append_output(self.output, text)
+                    self.output = kept
+                    self.truncated = self.truncated or cut
+            try:
+                code = process.wait()
+            except OSError:
+                code = None
+                if not read_error:
+                    read_error = "파이프 읽기에 실패했습니다."
             with self.lock:
-                self.output = (self.output + decoder.decode(b"", final=True))[-160000:]
+                kept, cut = append_output(self.output, decoder.decode(b"", final=True))
+                self.output = kept
+                self.truncated = self.truncated or cut
                 self.exit_code, self.done = code, True
+                self.read_error = read_error
                 self.elapsed = round(time.monotonic()-self.started,1)
         finally:
-            process.stdout.close()
+            try:
+                process.stdout.close()
+            except OSError:
+                pass
 
     def _watch(self, process):
         import psutil
@@ -210,7 +241,10 @@ class ScriptRunner:
 
     def status(self):
         with self.lock:
-            return {"run_id":self.token,"path":self.path,"output":self.output,
+            payload = {"run_id":self.token,"path":self.path,"output":self.output,
                     "running":not self.done,"exit_code":self.exit_code,"reason":self.reason,
                     "interpreter":interpreter(),"seconds":round(time.monotonic()-self.started,1) if not self.done else self.elapsed,
                     "truncated":self.truncated,"error_code":613 if self.done and self.exit_code not in (0,None) and not self.reason else None}
+            if self.read_error:
+                payload["read_error"] = self.read_error
+            return payload

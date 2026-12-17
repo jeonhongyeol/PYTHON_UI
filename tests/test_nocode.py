@@ -2756,6 +2756,33 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("run_guard(self.runner, path, body.get(\"confirmed\"), False)", server)
         self.assertNotIn("pandas_sum", script[script.find("runPython"):script.find("runPython") + 700])
 
+    def test_pipe_errors_stay_apart_from_truncated_output(self):
+        from app.ide_runtime import OUTPUT_LIMIT, ScriptRunner, append_output
+
+        kept, cut = append_output("abc", "")
+        self.assertEqual((kept, cut), ("abc", False))
+        kept, cut = append_output("a" * OUTPUT_LIMIT, "b")
+        self.assertEqual(len(kept), OUTPUT_LIMIT)
+        self.assertTrue(cut)
+        self.assertTrue(kept.endswith("b"))
+        runner = ScriptRunner(ROOT)
+        quiet = runner.status()
+        self.assertNotIn("read_error", quiet)
+        self.assertFalse(quiet["truncated"])
+        self.assertEqual(quiet["output"], "")
+        runner.output = "남음"
+        runner.read_error = "파이프 읽기에 실패했습니다."
+        runner.truncated = False
+        runner.done = True
+        failed = runner.status()
+        self.assertEqual(failed["output"], "남음")
+        self.assertEqual(failed["read_error"], "파이프 읽기에 실패했습니다.")
+        self.assertFalse(failed["truncated"])
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("data.read_error", script)
+        self.assertIn("출력이 잘렸습니다", script)
+        self.assertNotIn("pandas_sum", script[script.find("function renderRun"):script.find("function renderRun") + 700])
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html

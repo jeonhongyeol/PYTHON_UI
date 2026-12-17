@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 97건 통과, 약 6.5초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 98건 통과, 약 6.4초.
 
 추가 확인:
 
@@ -90,6 +90,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `print(1`의 검사는 `severity` `error`, `kind` `syntax`다. `unknown_value`와 `missing_mod`는 `warning`이다. `except ImportError` 안의 import 결과는 빈 목록이다. `winreg`는 `platform` 경고이고 메시지에 `Windows`가 있다. `web/app.js`에는 `확정 오류`가 있고 `경고 없음`은 없다. `pandas_sum`은 없다.
 - 프로젝트 검사의 오류 파일은 `bad.py` 하나다. `ok.py`의 `unknown_value`, `data.json`, `note.txt`는 확정 오류가 아니다. 정상 파일만 있는 폴더는 `files`가 빈 목록이고 `count`는 0이다. 화면에는 `checkProject`와 `project-syntax`가 있다. `pandas_sum`은 없다.
 - 실행 중인 `job.py`를 다시 실행하면 `이미 실행`이고 `process`는 `None`이다. 다른 파일은 `다른 실행`, AI 작업 중은 `AI 작업`, 확인이 없으면 `실행 확인`, 경로가 없으면 `실행할 파일`이다. 화면과 서버에 같은 거절이 있다. `pandas_sum`은 없다.
+- 빈 조각은 `abc`를 유지하고 잘림이 아니다. 한도를 넘기면 길이는 160000이고 끝은 `b`다. 파이프 오류의 출력은 `남음`이고 `truncated`는 거짓이다. 조용한 상태에는 `read_error`가 없다. 화면은 `data.read_error`와 `출력이 잘렸습니다`를 구분한다. `pandas_sum`은 없다.
 
 추가 확인:
 

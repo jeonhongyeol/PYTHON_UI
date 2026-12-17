@@ -2152,10 +2152,11 @@ $("checkCode").onclick=()=>{
 };
 function renderRun(data){
   lastRun=data;
-  $("runState").textContent=(data.path||"")+" · "+(data.running?"실행 중":data.reason||("종료 코드 "+(data.exit_code??"-")));
+  const extra=data.read_error?data.read_error:(data.truncated?"출력이 잘렸습니다":"");
+  $("runState").textContent=[data.path||"",data.running?"실행 중":data.reason||("종료 코드 "+(data.exit_code??"-")),extra].filter(Boolean).join(" · ");
   $("ideInterpreter").textContent="Python: "+data.interpreter;
   const output=$("runOutput"),follow=output.scrollHeight-output.clientHeight-output.scrollTop<40;
-  output.textContent=data.output||"출력 대기 중";
+  output.textContent=data.running?(data.output||"출력 대기 중"):(data.output||"");
   if(follow)output.scrollTop=output.scrollHeight;
   $("stopPython").disabled=!data.running;
   $("runPython").disabled=!!data.running;
