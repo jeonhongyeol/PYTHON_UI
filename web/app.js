@@ -2472,6 +2472,14 @@ $("composer").onsubmit=async e=>{
   let scope=mode==="ai"?$("sourceScope").value:"file";
   const canRead=!!ctx.path&&ctx.editable&&!ctx.clipped;
   const pythonFocus=/\.py$/i.test(ctx.path)&&canRead?ctx.path:"";
+  // Numeric row requests are explicit references, not ordinary chat.
+  const rowRequest=/(?:^|[^\w.])\d{1,7}\s*(?:(?:행|라인|줄)?\s*(?:~|–|—|-|부터)\s*\d{1,7}\s*)?(?:행|라인|줄)|(?:라인|행|줄|lines?\b)\s*\d{1,7}|^\s*\d{1,7}(?:\s*(?:~|–|—|-)\s*\d{1,7})?(?=\s*(?:$|수정|변경|고쳐|설명|분석|검토|추가|삭제|개선|:))/i.test(question);
+  if(mode==="ai"&&rowRequest&&!consoleText&&!sampleText&&!files.length){
+    if(!pythonFocus)return notice("행 번호로 질문할 Python 파일을 먼저 열어 주세요.");
+    // The typed row overrides stale selection or full-file mode.
+    scope="indexed";
+    pendingSelection=null;
+  }
   // Explicit references only. Merely opening an editor never attaches the file.
   if(mode==="ai"&&scope==="none"&&canRead&&!files.length&&
       /이\s*(코드|파일|함수)|현재\s*(코드|파일)|열린\s*(코드|파일)/.test(question)){
@@ -2488,10 +2496,10 @@ $("composer").onsubmit=async e=>{
   if(mode==="ai"&&scope==="indexed"&&!pythonFocus)return notice("빠른 코드 검색은 전체 Python 파일을 열어 주세요.");
   if(!question.trim()&&!files.length&&!consoleText&&!(mode==="ai"&&scope!=="none"))
     return notice("작성하거나 수정할 내용을 입력하세요.");
-  const chosen=mode==="ai"&&scope==="selection"?pendingSelection:selection;
+  const chosen=mode==="ai"&&scope==="indexed"?null:mode==="ai"&&scope==="selection"?pendingSelection:selection;
   const range=chosen?chosen.path+" "+chosen.start+"–"+chosen.end+"행 ":"";
   const cursorLine=ctx.text.slice(0,ctx.cursor).split("\n").length;
-  const scopeName=mode==="ai"&&scope==="indexed"?"["+ctx.path+" 빠른 검색 · 커서 "+cursorLine+"행] ":mode==="ai"&&scope==="file"?"["+ctx.path+" 전체] ":range;
+  const scopeName=mode==="ai"&&scope==="indexed"?"["+ctx.path+(rowRequest?" 지정 행 검색":" 빠른 검색 · 커서 "+cursorLine+"행")+"] ":mode==="ai"&&scope==="file"?"["+ctx.path+" 전체] ":range;
   const shown=(sampleName?"["+sampleName+"] ":"")+scopeName+(files.map(path=>"@"+path).join(" ")+" "+question).trim();
   const payload={...journalTags(),journal_id:journalId, chat_mode:mode, auto_roles:$("autoRoles").checked,draft:agentDraft,
     question:question.trim()||(scope==="selection"?"선택한 코드를 설명해 주세요.":"이 파일을 설명해 주세요."), mentions:files, focus:mode==="ai"?"":pythonFocus};
