@@ -3249,6 +3249,11 @@ function applyPattern(item){
   }
   let note="패턴을 조립 설정에 반영했습니다. 인증값과 기관 고유값은 넣지 않았습니다.";
   if(/json_normalize|record_path/.test(code))note="중첩 목록은 추출 위치에서 그 경로를 고르세요.";
+  const flat=(code.match(/json_normalize\(\s*frame\[['"]([^'"\n]{1,40})['"]\]/)||[])[1];
+  if(flat&&!/api[_-]?key|password|token|secret|cookie|bearer/i.test(flat)){
+    $("nocodeFlattenColumn").value=flat;
+    note="펼칠 JSON 열을 반영했습니다. 안의 목록은 추출 위치에서 고르세요.";
+  }
   if(/\bconcat\b/.test(code))note="이어 붙일 JSON 경로를 고르고, 맞출 열은 비우세요.";
   const on=(code.match(/\bon\s*=\s*['"]([A-Za-z_][A-Za-z0-9_]{0,40})['"]/)||[])[1];
   if(/\bmerge\b/.test(code)){
@@ -3280,7 +3285,9 @@ function nocodePandas(){
   const keep=keepColumn||keepText?{column:keepColumn,text:keepText}:undefined;
   const countColumn=$("nocodeCountColumn").value.trim();
   const count=countColumn?{column:countColumn}:undefined;
-  return {pandas, rename, keep, count};
+  const flattenColumn=$("nocodeFlattenColumn").value.trim();
+  const flatten=flattenColumn?{column:flattenColumn}:undefined;
+  return {pandas, rename, keep, count, flatten};
 }
 async function placeInEditor(code, merge){
   if(!code)return;

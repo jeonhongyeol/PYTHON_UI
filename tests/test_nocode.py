@@ -315,6 +315,46 @@ class CodegenTests(unittest.TestCase):
         self.assertTrue(any(item[0] == "file_save" and item[1].startswith("sample_") for item in calls))
         self.assertIn(("exit",), calls)
 
+    def test_flatten_json_object_column_and_drop_secrets(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "columns": ["name", "meta"],
+            "sample_rows": [
+                ["연필", '{"color":"빨강","size":"s","api_key":"hidden","tags":["a"]}'],
+                ["노트", '{"color":"파랑"}'],
+            ],
+            "flatten": {"column": "meta"},
+            "json_code": source,
+        })
+        self.assertEqual(job["columns"], ["name", "meta.color", "meta.size"])
+        self.assertEqual(job["rows"], [["연필", "빨강", "s"], ["노트", "파랑", ""]])
+        self.assertNotIn("hidden", job["csv"])
+        self.assertNotIn("api_key", job["code"])
+        import pandas as pd
+        frame = execute(job["code"])["transform"](pd.DataFrame({
+            "name": ["연필"],
+            "meta": ['{"color":"빨강","size":"s"}'],
+        }))
+        self.assertEqual(list(frame.columns), ["name", "meta.color", "meta.size"])
+        self.assertEqual(frame.values.tolist(), [["연필", "빨강", "s"]])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name", "meta"],
+                "sample_rows": [["연필", "빨강"]],
+                "flatten": {"column": "meta"},
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["meta", "meta.color"],
+                "sample_rows": [['{"color":"빨강"}', "old"]],
+                "flatten": "meta",
+                "json_code": source,
+            })
+
     def test_count_rows_by_column_and_reject_a_count_column(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         counted = build_job({
@@ -563,7 +603,7 @@ class PageTests(unittest.TestCase):
             "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeMergeOn", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
-            "nocodeFill", "nocodeDates", "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeRenameFrom", "nocodeRenameTo",
+            "nocodeFill", "nocodeDates", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
             self.assertIn(element_id, script)
@@ -588,6 +628,9 @@ class PageTests(unittest.TestCase):
         self.assertEqual(filtered[0]["label"], "행 조건")
         self.assertIn("str.contains('연필'", filtered[0]["code"])
         self.assertNotIn("api_key", filtered[0]["code"])
+        flat = builtin_similar("PY", "JSON 객체 펼치기")
+        self.assertTrue(any(item["label"] == "JSON 객체 펼치기" and "frame['meta']" in item["code"] for item in flat))
+        self.assertNotIn("api_key", flat[0]["code"])
         counted = builtin_similar("PY", "건수")
         self.assertEqual(counted[0]["label"], "건수 세기")
         self.assertIn("name='건수'", counted[0]["code"])

@@ -114,7 +114,7 @@ def header(date_format, job, template):
     )
 
 
-PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "keep", "count", "rename"}
+PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename"}
 DATE_VALUE = re.compile(r"\d{8}|\d{4}[-/]\d{2}[-/]\d{2}")
 
 
@@ -134,6 +134,69 @@ def numeric_columns(columns, rows):
         if values and sum(bool(re.fullmatch(r"-?\d+(?:\.\d+)?", str(value).strip())) for value in values) / len(values) >= 0.6:
             found.append(name)
     return found
+
+
+def object_keys(value):
+    import json
+    import re
+
+    secret = re.compile(r"api[_-]?key|password|token|secret|cookie|authorization|bearer", re.I)
+    if isinstance(value, dict):
+        obj = value
+    elif isinstance(value, str) and value.strip().startswith("{") and value.strip().endswith("}"):
+        try:
+            obj = json.loads(value)
+        except json.JSONDecodeError:
+            return {}
+        if not isinstance(obj, dict):
+            return {}
+    else:
+        return {}
+    found = {}
+    for key, item in obj.items():
+        if (
+            not isinstance(key, str)
+            or not key
+            or len(key) > 40
+            or any(char in key for char in "\n\r.\"'\\")
+            or secret.search(key)
+            or isinstance(item, (dict, list))
+        ):
+            continue
+        found[key] = "" if item is None else item
+    return found
+
+
+def flatten_names(column, values):
+    names = []
+    for value in values:
+        for key in object_keys(value):
+            name = f"{column}.{key}"
+            if name not in names:
+                if len(names) >= 20:
+                    break
+                names.append(name)
+        if len(names) >= 20:
+            break
+    if not names:
+        raise ValueError("펼칠 JSON 객체가 없습니다.")
+    return names
+
+
+def pandas_flatten(frame, column):
+    import pandas as pd
+
+    names = flatten_names(column, frame[column].tolist())
+    overlap = [name for name in names if name in frame.columns]
+    if overlap:
+        raise ValueError("펼친 열 이름이 이미 있습니다.")
+    parsed = []
+    for value in frame[column].tolist():
+        obj = object_keys(value)
+        parsed.append({f"{column}.{key}": item for key, item in obj.items() if f"{column}.{key}" in names})
+    extra = pd.DataFrame(parsed).reindex(columns=names).fillna("")
+    kept = frame.drop(columns=[column]).reset_index(drop=True)
+    return pd.concat([kept, extra.reset_index(drop=True)], axis=1)
 
 
 def pandas_count(frame, column):
@@ -174,7 +237,7 @@ def date_columns(columns, rows):
     return found
 
 
-def resolved_steps(columns, steps, numbers, dates):
+def resolved_steps(columns, steps, numbers, dates, rows=None):
     """Walk the user's order and keep column names aligned after a rename."""
     current = list(columns)
     live = {name: name for name in columns}
@@ -202,6 +265,18 @@ def resolved_steps(columns, steps, numbers, dates):
             if actual not in current:
                 raise ValueError("없는 열 이름입니다.")
             planned.append(("keep", (actual, text)))
+        elif name == "flatten":
+            actual = live.get(step[1], step[1])
+            if actual not in current or actual not in columns:
+                raise ValueError("없는 열 이름입니다.")
+            names = flatten_names(actual, [row[columns.index(actual)] for row in (rows or [])])
+            overlap = [item for item in names if item in current]
+            if overlap:
+                raise ValueError("펼친 열 이름이 이미 있습니다.")
+            planned.append(("flatten", actual))
+            current = [item for item in current if item != actual] + names
+            for item in names:
+                live[item] = item
         elif name == "count":
             actual = live.get(step[1], step[1])
             if actual not in current:
@@ -227,7 +302,7 @@ def resolved_steps(columns, steps, numbers, dates):
             planned.append(("rename", mapping))
             current = [mapping.get(column, column) for column in current]
         else:
-            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, 행 조건, 건수, 열 이름입니다.")
+            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름입니다.")
     return planned
 
 
@@ -250,6 +325,8 @@ def pandas_code(planned):
             lines.append(f"    frame = pandas_keep(frame, {column!r}, {text!r})")
         elif name == "count":
             lines.append(f"    frame = pandas_count(frame, {detail!r})")
+        elif name == "flatten":
+            lines.append(f"    frame = pandas_flatten(frame, {detail!r})")
         elif name == "dates":
             for column in detail:
                 lines.append(f"    frame[{column!r}] = pandas_dates(frame[{column!r}])")
@@ -267,6 +344,8 @@ def pandas_code(planned):
         helper += dedent(getsource(pandas_keep)) + "\n"
     if any(name == "count" for name, _detail in planned):
         helper += dedent(getsource(pandas_count)) + "\n"
+    if any(name == "flatten" for name, _detail in planned):
+        helper += dedent(getsource(object_keys)) + "\n" + dedent(getsource(flatten_names)) + "\n" + dedent(getsource(pandas_flatten)) + "\n"
     if any(name == "dates" for name, _detail in planned):
         helper += dedent(getsource(pandas_dates)) + "\n"
     return helper + "\n".join(lines) + "\n"
@@ -277,7 +356,7 @@ def apply_steps(columns, rows, steps):
 
     numbers = numeric_columns(columns, rows)
     dates = date_columns(columns, rows)
-    planned = resolved_steps(columns, steps, numbers, dates)
+    planned = resolved_steps(columns, steps, numbers, dates, rows)
     frame = pd.DataFrame(rows, columns=columns)
     for name, detail in planned:
         if name == "dedupe":
@@ -294,6 +373,8 @@ def apply_steps(columns, rows, steps):
             frame = pandas_keep(frame, column, text)
         elif name == "count":
             frame = pandas_count(frame, detail)
+        elif name == "flatten":
+            frame = pandas_flatten(frame, detail)
         elif name == "dates":
             for column in detail:
                 frame[column] = pandas_dates(frame[column])
@@ -577,6 +658,7 @@ def builtin_similar(role, question):
             hints.append(("표 병합", "left.merge(right, on='id', how='left')"))
         if re.search(r"json_normalize|정규화|펼치", text, re.I):
             hints.append(("JSON 펼치기", "pd.json_normalize(records, record_path='items')"))
+            hints.append(("JSON 객체 펼치기", "pd.json_normalize(frame['meta'])"))
         if re.search(r"contains|필터|포함|조건|거르", text, re.I):
             hints.append(("행 조건", "frame = frame[frame['name'].astype('string').str.contains('연필', regex=False)]"))
         if re.search(r"groupby|value_counts|건수|개수|집계", text, re.I):
@@ -652,13 +734,29 @@ def clean_count(raw):
     return column_name(column)
 
 
-def clean_pandas(raw, rename, keep=None, count=None):
+def clean_flatten(raw):
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        column = raw
+    elif isinstance(raw, dict):
+        column = raw.get("column") or ""
+    else:
+        raise ValueError("펼칠 JSON 열 이름을 확인하세요.")
+    if not str(column).strip():
+        return None
+    return column_name(column)
+
+
+def clean_pandas(raw, rename, keep=None, count=None, flatten=None):
     if not isinstance(raw, list) or any(step not in PANDAS for step in raw):
-        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, 행 조건, 건수, 열 이름입니다.")
+        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름입니다.")
     if any(step == "keep" for step in raw) and not keep:
         raise ValueError("남길 열 이름을 입력하세요.")
     if any(step == "count" for step in raw) and not count:
         raise ValueError("건수를 셀 열 이름을 입력하세요.")
+    if any(step == "flatten" for step in raw) and not flatten:
+        raise ValueError("펼칠 JSON 열 이름을 입력하세요.")
     if not isinstance(rename, list) or len(rename) > 20:
         raise ValueError("열 이름은 20개 이하로 바꾸세요.")
     pairs = []
@@ -672,18 +770,22 @@ def clean_pandas(raw, rename, keep=None, count=None):
             if not pairs:
                 raise ValueError("바꿀 열 이름을 입력하세요.")
             steps.append(("rename", pairs))
-        elif step in {"keep", "count"}:
+        elif step in {"keep", "count", "flatten"}:
             continue
         else:
             steps.append(step)
     if pairs and "rename" not in raw:
         steps.append(("rename", pairs))
     index = next((i for i, step in enumerate(steps) if isinstance(step, tuple) and step[0] == "rename"), len(steps))
-    if count:
-        steps.insert(index, ("count", count))
-        index += 1
+    extra = []
+    if flatten:
+        extra.append(("flatten", flatten))
     if keep:
-        steps.insert(index - (1 if count else 0), ("keep", keep))
+        extra.append(("keep", keep))
+    if count:
+        extra.append(("count", count))
+    for offset, step in enumerate(extra):
+        steps.insert(index + offset, step)
     return steps
 
 
@@ -704,7 +806,13 @@ def normalize(body):
         raise ValueError("날짜 형식을 확인하세요.")
     job = body.get("job") or "sample"
     template = file_stem(body.get("filename") or "{job}_{day}", job)
-    steps = clean_pandas(body.get("pandas") or [], body.get("rename") or [], clean_keep(body.get("keep")), clean_count(body.get("count")))
+    steps = clean_pandas(
+        body.get("pandas") or [],
+        body.get("rename") or [],
+        clean_keep(body.get("keep")),
+        clean_count(body.get("count")),
+        clean_flatten(body.get("flatten")),
+    )
     columns = body.get("columns") or []
     rows = body.get("sample_rows") or []
     if columns and (not isinstance(columns, list) or any(not isinstance(name, str) or not name.strip() for name in columns)):
@@ -759,7 +867,7 @@ def build(body, db_path=""):
     else:
         numbers = numeric_columns(columns, spec["rows"]) if columns else []
         dates = date_columns(columns, spec["rows"]) if columns else []
-        planned = resolved_steps(columns, spec["steps_pandas"], numbers, dates)
+        planned = resolved_steps(columns, spec["steps_pandas"], numbers, dates, spec["rows"])
     spec["planned"] = planned
     notes = [
         "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다.",
