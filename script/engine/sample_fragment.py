@@ -19,6 +19,8 @@ def sample_kind(text):
 
 def split_sample(question, attachment=""):
     if attachment:
+        if not isinstance(attachment, str):
+            return question, "", "", False
         kind, partial = sample_kind(attachment)
         return question, attachment, kind, partial
     lines = question.splitlines(keepends=True)
@@ -40,7 +42,32 @@ def split_sample(question, attachment=""):
         kind, partial = sample_kind(data)
         if kind:
             return prefix or f"{kind} 표본의 구조를 설명하고 파싱 방법을 알려주세요.", data, kind, partial
+    # Inline JSON following a natural-language request, not arbitrary Python.
+    match = re.search(r'(?:\{\s*(?:"|$)|\[\s*(?:\{|"|$))', question)
+    if match and re.search(r"json|파싱|추출|컬럼|키|구조", question[:match.start()], re.I):
+        prefix, data = question[:match.start()].strip(), question[match.start():].strip()
+        kind, partial = sample_kind(data)
+        if kind:
+            return prefix, data, kind, partial
     return question, "", "", False
+
+def observed_keys(text, limit=80):
+    """Only complete quoted key tokens, without guessing nesting or values."""
+    keys = []
+    decoder = json.JSONDecoder()
+    pos = 0
+    while pos < len(text) and len(keys) < limit:
+        if text[pos] != '"':
+            pos += 1
+            continue
+        try:
+            value, end = decoder.raw_decode(text, pos)
+        except (ValueError, RecursionError):
+            break
+        if isinstance(value, str) and re.match(r"\s*:", text[end:]) and value not in keys:
+            keys.append(value)
+        pos = end
+    return keys
 
 def guidance(kind, partial):
     if kind == "JSON" and partial:
