@@ -7,6 +7,7 @@ import ast
 import importlib.machinery
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -208,6 +209,42 @@ def stop_owned(process):
         pass
 
 
+TRACE_FRAME = re.compile(r'File "(?P<path>[^"]+)", line (?P<line>\d+)')
+
+
+def traceback_locations(text, root):
+    """Project file and line pairs from a real traceback. Other output has none."""
+    marker = "Traceback (most recent call last)"
+    if marker not in text:
+        return []
+    base = Path(root).resolve()
+    found = []
+    seen = set()
+    for match in TRACE_FRAME.finditer(text.rsplit(marker, 1)[1]):
+        line = int(match.group("line"))
+        if line < 1:
+            continue
+        relative = _project_file(base, match.group("path"))
+        if not relative or (relative, line) in seen:
+            continue
+        seen.add((relative, line))
+        found.append({"path": relative, "line": line})
+    return found
+
+
+def _project_file(root, path_text):
+    candidate = Path(path_text)
+    if not candidate.is_absolute():
+        candidate = root / path_text
+    try:
+        relative = candidate.resolve().relative_to(root)
+    except (OSError, ValueError):
+        return ""
+    if not (root / relative).is_file():
+        return ""
+    return relative.as_posix()
+
+
 def append_output(current, piece, limit=OUTPUT_LIMIT):
     """Keep the tail once the captured text is too long. An empty piece adds nothing."""
     if not piece:
@@ -325,4 +362,7 @@ class ScriptRunner:
                 payload["error_hint"] = hint
             if self.read_error:
                 payload["read_error"] = self.read_error
+            locations = traceback_locations(self.output, self.root)
+            if locations:
+                payload["locations"] = locations
             return payload

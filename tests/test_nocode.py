@@ -2849,6 +2849,38 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("종료 코드 ", view)
         self.assertNotIn("pandas_sum", view)
 
+    def test_traceback_click_uses_only_a_project_frame(self):
+        from app.ide_runtime import ScriptRunner, traceback_locations
+
+        self.assertEqual(traceback_locations("끝난 출력", ROOT), [])
+        self.assertEqual(traceback_locations("ValueError: 없음", ROOT), [])
+        outside = 'Traceback (most recent call last):\n  File "/usr/lib/python3/site.py", line 5, in <module>\nValueError: 없음\n'
+        self.assertEqual(traceback_locations(outside, ROOT), [])
+        bare = 'File "script/app/ide_runtime.py", line 12\n'
+        self.assertEqual(traceback_locations(bare, ROOT), [])
+        target = ROOT / "script" / "app" / "ide_runtime.py"
+        trace = f'Traceback (most recent call last):\n  File "{target}", line 12, in stop\nValueError: 없음\n'
+        found = traceback_locations(trace, ROOT)
+        self.assertEqual(found, [{"path": "script/app/ide_runtime.py", "line": 12}])
+        zero = trace.replace("line 12", "line 0")
+        self.assertEqual(traceback_locations(zero, ROOT), [])
+        runner = ScriptRunner(ROOT)
+        self.assertNotIn("locations", runner.status())
+        runner.token = "run"
+        runner.path = "job.py"
+        runner.done = True
+        runner.output = "끝난 출력"
+        self.assertNotIn("locations", runner.status())
+        runner.output = trace
+        self.assertEqual(runner.status()["locations"], found)
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        view = script[script.find("function renderRun"):script.find("async function openTrace") + 700]
+        self.assertIn("data.locations", view)
+        self.assertIn("async function openTrace", view)
+        self.assertIn('id="runLocations"', html)
+        self.assertNotIn("pandas_sum", view)
+
     def test_shutdown_stops_only_the_started_run(self):
         import os
         import signal

@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 101건 통과, 약 6.4초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 102건 통과, 약 6.3초.
 
 추가 확인:
 
@@ -94,6 +94,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 실행이 없으면 `active`는 거짓이고 `output`, `exit_code`, `path`가 없다. 실행 중인 `job.py`는 `running`이고 출력은 `남음`이다. 종료 코드 0도 `active`로 남는다. 화면에는 `restoreRun`이 있고 `active`가 아니면 반환한다. `pandas_sum`은 없다.
 - 실행이 없으면 `shutdown_runner` 뒤 `reason`은 빈 글자이고 `process`는 `None`이다. 끝난 프로세스는 대상이 아니다. 시작한 실행의 자식 pid는 사라지고 다른 `sleep` 프로세스는 `poll()`이 `None`이다. 서버는 `shutdown_runner(workspace.runner)`를 호출한다. `pandas_sum`은 없다.
 - 실행이 없으면 `error_code`가 없다. 종료 코드 0도 없다. 종료 코드 1은 `613`, 제목 `Python 실행 오류`, 안내 `Traceback과 종료 코드`다. 사용자 중지의 종료 코드 `-9`와 실행 중에는 `error_code`가 없다. 화면은 `data.error_code===613`과 `종료 코드 `를 함께 둔다. `pandas_sum`은 없다.
+- Traceback이 없는 출력, `ValueError`만 있는 출력, 프로젝트 밖 파일, `line 0`은 위치가 빈 목록이거나 `locations` 키가 없다. 프로젝트 파일 12행만 `script/app/ide_runtime.py`로 남는다. 화면에는 `runLocations`와 `openTrace`가 있다. `pandas_sum`은 없다.
 
 추가 확인:
 

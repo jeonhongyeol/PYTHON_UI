@@ -2092,6 +2092,7 @@ function showIdeConsole(tab){
   $("ideConsole").hidden=false;
   $("problemList").hidden=tab!=="problems";
   $("runOutput").hidden=tab!=="output";
+  $("runLocations").hidden=tab!=="output"||!$("runLocations").childElementCount;
   $("showProblems").setAttribute("aria-pressed",String(tab==="problems"));
   $("showRunOutput").setAttribute("aria-pressed",String(tab==="output"));
   renderProblems();
@@ -2162,10 +2163,30 @@ function renderRun(data){
   $("ideInterpreter").textContent="Python: "+data.interpreter;
   const output=$("runOutput"),follow=output.scrollHeight-output.clientHeight-output.scrollTop<40;
   output.textContent=data.running?(data.output||"출력 대기 중"):(data.output||"");
+  const places=$("runLocations");
+  places.replaceChildren();
+  for(const spot of Array.isArray(data.locations)?data.locations:[]){
+    if(!spot||typeof spot.path!=="string"||!Number.isInteger(spot.line)||spot.line<1)continue;
+    const button=node("button",spot.path+":"+spot.line,"runFrame");
+    button.type="button";
+    button.onclick=()=>openTrace(spot);
+    places.append(button);
+  }
+  places.hidden=!places.childElementCount||output.hidden;
   if(follow)output.scrollTop=output.scrollHeight;
   $("stopPython").disabled=!data.running;
   $("runPython").disabled=!!data.running;
   $("askRunError").disabled=!!data.running||!data.output;
+}
+async function openTrace(spot){
+  if(!spot||typeof spot.path!=="string"||!Number.isInteger(spot.line)||spot.line<1)return;
+  if(openPath!==spot.path&&!await openFile(spot.path))return;
+  if(openPath!==spot.path)return;
+  const lines=editorText().split("\n");
+  if(spot.line>lines.length)return notice("그 행이 파일에 없습니다.");
+  const start=lines.slice(0,spot.line-1).join("\n").length+(spot.line>1?1:0);
+  const end=start+lines[spot.line-1].length;
+  jumpProblem({line:spot.line,start,end});
 }
 async function pollRun(){
   clearTimeout(runPoll);
