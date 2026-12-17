@@ -172,7 +172,7 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
     status = f"전체 요청 범위 {completed}개 구간 · 원문 생략 없이 순차 처리"
     if editing:
         try:
-            patch = finalize_changes(source, path, "\n".join(reports), operations)
+            patch = finalize_changes(source, path, "\n".join(reports), operations, request=question)
         except ValueError as exc:
             raise failed(exc)
         if patch["changes"]:
