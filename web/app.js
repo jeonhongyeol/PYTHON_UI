@@ -3255,6 +3255,12 @@ function applyPattern(item){
     if(on)$("nocodeMergeOn").value=on;
     note=on?"맞출 열에 "+on+"을 넣었습니다. 실제 열 이름으로 바꿀 수 있습니다.":"맞출 열 이름과 이어 붙일 경로를 고르세요.";
   }
+  if(/groupby|value_counts/.test(code)){
+    const column=(code.match(/groupby\(\s*['"]([^'"\n]{1,40})['"]/)||[])[1];
+    const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
+    if(column&&!secret.test(column))$("nocodeCountColumn").value=column;
+    note="건수를 셀 열을 반영했습니다. 그 값마다 행 수가 건수 열로 나옵니다.";
+  }
   if(/str\.contains/.test(code)){
     const column=(code.match(/\[['"]([^'"\n]{1,40})['"]\]/)||[])[1];
     const text=(code.match(/str\.contains\(\s*['"]([^'"\n]{1,80})['"]/)||[])[1];
@@ -3272,7 +3278,9 @@ function nocodePandas(){
   if(renameFrom||renameTo){pandas.push("rename");rename.push({from:renameFrom,to:renameTo});}
   const keepColumn=$("nocodeKeepColumn").value.trim(), keepText=$("nocodeKeepText").value.trim();
   const keep=keepColumn||keepText?{column:keepColumn,text:keepText}:undefined;
-  return {pandas, rename, keep};
+  const countColumn=$("nocodeCountColumn").value.trim();
+  const count=countColumn?{column:countColumn}:undefined;
+  return {pandas, rename, keep, count};
 }
 async function placeInEditor(code, merge){
   if(!code)return;

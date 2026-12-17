@@ -114,7 +114,7 @@ def header(date_format, job, template):
     )
 
 
-PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "keep", "rename"}
+PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "keep", "count", "rename"}
 DATE_VALUE = re.compile(r"\d{8}|\d{4}[-/]\d{2}[-/]\d{2}")
 
 
@@ -134,6 +134,14 @@ def numeric_columns(columns, rows):
         if values and sum(bool(re.fullmatch(r"-?\d+(?:\.\d+)?", str(value).strip())) for value in values) / len(values) >= 0.6:
             found.append(name)
     return found
+
+
+def pandas_count(frame, column):
+    import pandas as pd
+
+    values = frame[column].map(lambda value: "" if pd.isna(value) else str(value))
+    counted = values.to_frame(name=column)
+    return counted.groupby(column, sort=False, dropna=False).size().reset_index(name="건수")
 
 
 def pandas_keep(frame, column, text):
@@ -194,6 +202,16 @@ def resolved_steps(columns, steps, numbers, dates):
             if actual not in current:
                 raise ValueError("없는 열 이름입니다.")
             planned.append(("keep", (actual, text)))
+        elif name == "count":
+            actual = live.get(step[1], step[1])
+            if actual not in current:
+                raise ValueError("없는 열 이름입니다.")
+            if "건수" in current:
+                raise ValueError("건수 열이 이미 있습니다.")
+            planned.append(("count", actual))
+            current = [actual, "건수"]
+            live[step[1]] = actual
+            live["건수"] = "건수"
         elif name == "rename":
             mapping = {}
             for src, dst in step[1]:
@@ -209,7 +227,7 @@ def resolved_steps(columns, steps, numbers, dates):
             planned.append(("rename", mapping))
             current = [mapping.get(column, column) for column in current]
         else:
-            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, 행 조건, 열 이름입니다.")
+            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, 행 조건, 건수, 열 이름입니다.")
     return planned
 
 
@@ -230,6 +248,8 @@ def pandas_code(planned):
         elif name == "keep":
             column, text = detail
             lines.append(f"    frame = pandas_keep(frame, {column!r}, {text!r})")
+        elif name == "count":
+            lines.append(f"    frame = pandas_count(frame, {detail!r})")
         elif name == "dates":
             for column in detail:
                 lines.append(f"    frame[{column!r}] = pandas_dates(frame[{column!r}])")
@@ -245,6 +265,8 @@ def pandas_code(planned):
         )
     if any(name == "keep" for name, _detail in planned):
         helper += dedent(getsource(pandas_keep)) + "\n"
+    if any(name == "count" for name, _detail in planned):
+        helper += dedent(getsource(pandas_count)) + "\n"
     if any(name == "dates" for name, _detail in planned):
         helper += dedent(getsource(pandas_dates)) + "\n"
     return helper + "\n".join(lines) + "\n"
@@ -270,6 +292,8 @@ def apply_steps(columns, rows, steps):
         elif name == "keep":
             column, text = detail
             frame = pandas_keep(frame, column, text)
+        elif name == "count":
+            frame = pandas_count(frame, detail)
         elif name == "dates":
             for column in detail:
                 frame[column] = pandas_dates(frame[column])
@@ -555,6 +579,8 @@ def builtin_similar(role, question):
             hints.append(("JSON 펼치기", "pd.json_normalize(records, record_path='items')"))
         if re.search(r"contains|필터|포함|조건|거르", text, re.I):
             hints.append(("행 조건", "frame = frame[frame['name'].astype('string').str.contains('연필', regex=False)]"))
+        if re.search(r"groupby|value_counts|건수|개수|집계", text, re.I):
+            hints.append(("건수 세기", "frame.groupby('name', sort=False).size().reset_index(name='건수')"))
         rows = hints + rows
     return [{"label": label, "code": code, "learned": False, "agencies": 0, "sources": []} for label, code in rows]
 
@@ -612,11 +638,27 @@ def clean_keep(raw):
     return column, text
 
 
-def clean_pandas(raw, rename, keep=None):
+def clean_count(raw):
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        column = raw
+    elif isinstance(raw, dict):
+        column = raw.get("column") or ""
+    else:
+        raise ValueError("건수를 셀 열 이름을 확인하세요.")
+    if not str(column).strip():
+        return None
+    return column_name(column)
+
+
+def clean_pandas(raw, rename, keep=None, count=None):
     if not isinstance(raw, list) or any(step not in PANDAS for step in raw):
-        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, 행 조건, 열 이름입니다.")
+        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, 행 조건, 건수, 열 이름입니다.")
     if any(step == "keep" for step in raw) and not keep:
         raise ValueError("남길 열 이름을 입력하세요.")
+    if any(step == "count" for step in raw) and not count:
+        raise ValueError("건수를 셀 열 이름을 입력하세요.")
     if not isinstance(rename, list) or len(rename) > 20:
         raise ValueError("열 이름은 20개 이하로 바꾸세요.")
     pairs = []
@@ -630,15 +672,18 @@ def clean_pandas(raw, rename, keep=None):
             if not pairs:
                 raise ValueError("바꿀 열 이름을 입력하세요.")
             steps.append(("rename", pairs))
-        elif step == "keep":
+        elif step in {"keep", "count"}:
             continue
         else:
             steps.append(step)
     if pairs and "rename" not in raw:
         steps.append(("rename", pairs))
+    index = next((i for i, step in enumerate(steps) if isinstance(step, tuple) and step[0] == "rename"), len(steps))
+    if count:
+        steps.insert(index, ("count", count))
+        index += 1
     if keep:
-        index = next((i for i, step in enumerate(steps) if isinstance(step, tuple) and step[0] == "rename"), len(steps))
-        steps.insert(index, ("keep", keep))
+        steps.insert(index - (1 if count else 0), ("keep", keep))
     return steps
 
 
@@ -659,7 +704,7 @@ def normalize(body):
         raise ValueError("날짜 형식을 확인하세요.")
     job = body.get("job") or "sample"
     template = file_stem(body.get("filename") or "{job}_{day}", job)
-    steps = clean_pandas(body.get("pandas") or [], body.get("rename") or [], clean_keep(body.get("keep")))
+    steps = clean_pandas(body.get("pandas") or [], body.get("rename") or [], clean_keep(body.get("keep")), clean_count(body.get("count")))
     columns = body.get("columns") or []
     rows = body.get("sample_rows") or []
     if columns and (not isinstance(columns, list) or any(not isinstance(name, str) or not name.strip() for name in columns)):

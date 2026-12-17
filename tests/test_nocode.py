@@ -315,6 +315,43 @@ class CodegenTests(unittest.TestCase):
         self.assertTrue(any(item[0] == "file_save" and item[1].startswith("sample_") for item in calls))
         self.assertIn(("exit",), calls)
 
+    def test_count_rows_by_column_and_reject_a_count_column(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        counted = build_job({
+            "role": "PY",
+            "columns": ["name", "price"],
+            "sample_rows": [["연필", "1000"], ["노트", "5000"], ["연필", "1200"], ["", "300"]],
+            "count": {"column": "name"},
+            "json_code": source,
+        })
+        self.assertEqual(counted["columns"], ["name", "건수"])
+        self.assertEqual(counted["rows"], [["연필", "2"], ["노트", "1"], ["", "1"]])
+        self.assertIn("pandas_count", counted["code"])
+        self.assertNotIn("api_key", counted["code"])
+        import pandas as pd
+        frame = execute(counted["code"])["transform"](pd.DataFrame({
+            "name": ["연필", None, "노트", "연필"],
+            "price": ["1", "2", "3", "4"],
+        }))
+        self.assertEqual(list(frame.columns), ["name", "건수"])
+        self.assertEqual(frame.values.tolist(), [["연필", 2], ["", 1], ["노트", 1]])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name", "건수"],
+                "sample_rows": [["연필", "1"]],
+                "count": {"column": "name"},
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "count": "api_key",
+                "json_code": source,
+            })
+
     def test_keep_rows_by_column_text_and_drop_blanks(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         kept = build_job({
@@ -526,7 +563,7 @@ class PageTests(unittest.TestCase):
             "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeMergeOn", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
-            "nocodeFill", "nocodeDates", "nocodeKeepColumn", "nocodeKeepText", "nocodeRenameFrom", "nocodeRenameTo",
+            "nocodeFill", "nocodeDates", "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
             self.assertIn(element_id, script)
@@ -551,6 +588,10 @@ class PageTests(unittest.TestCase):
         self.assertEqual(filtered[0]["label"], "행 조건")
         self.assertIn("str.contains('연필'", filtered[0]["code"])
         self.assertNotIn("api_key", filtered[0]["code"])
+        counted = builtin_similar("PY", "건수")
+        self.assertEqual(counted[0]["label"], "건수 세기")
+        self.assertIn("name='건수'", counted[0]["code"])
+        self.assertNotIn("api_key", counted[0]["code"])
 
 
 if __name__ == "__main__":
