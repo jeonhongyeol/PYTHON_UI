@@ -5,6 +5,7 @@ import io
 import re
 import sqlite3
 from datetime import date
+from inspect import getsource
 from pathlib import Path
 from textwrap import dedent
 
@@ -134,11 +135,23 @@ def numeric_columns(columns, rows):
     return found
 
 
+def pandas_dates(series):
+    import pandas as pd
+
+    text = series.astype("string").str.strip()
+    parsed = pd.to_datetime(text, errors="coerce")
+    formatted = parsed.dt.strftime("%Y-%m-%d")
+    return formatted.mask(parsed.isna(), "").astype("string").fillna("")
+
+
 def date_columns(columns, rows):
+    import pandas as pd
+
     found = []
     for index, name in enumerate(columns):
         values = [str(row[index]).strip() for row in rows if str(row[index]).strip()]
-        if values and sum(bool(DATE_VALUE.fullmatch(value)) for value in values) / len(values) >= 0.6:
+        parsed = [value for value in values if DATE_VALUE.fullmatch(value) and not pd.isna(pd.to_datetime(value, errors="coerce"))]
+        if values and len(parsed) / len(values) >= 0.6:
             found.append(name)
     return found
 
@@ -171,6 +184,8 @@ def resolved_steps(columns, steps, numbers, dates):
                 actual = live.get(src, src)
                 if actual not in current:
                     raise ValueError("없는 열 이름입니다.")
+                if dst in mapping.values() or (dst in current and dst != actual):
+                    raise ValueError("바꿀 열 이름이 이미 있습니다.")
                 mapping[actual] = dst
                 for key, value in list(live.items()):
                     if value == actual:
@@ -210,11 +225,7 @@ def pandas_code(planned):
             "    return pd.to_numeric(series, errors='coerce')\n\n"
         )
     if any(name == "dates" for name, _detail in planned):
-        helper += (
-            "def pandas_dates(series):\n"
-            "    import pandas as pd\n"
-            "    return pd.to_datetime(series, errors='coerce')\n\n"
-        )
+        helper += dedent(getsource(pandas_dates)) + "\n"
     return helper + "\n".join(lines) + "\n"
 
 
@@ -237,7 +248,7 @@ def apply_steps(columns, rows, steps):
             frame = frame.fillna("")
         elif name == "dates":
             for column in detail:
-                frame[column] = pd.to_datetime(frame[column], errors="coerce")
+                frame[column] = pandas_dates(frame[column])
         elif name == "rename":
             frame = frame.rename(columns=detail)
     return frame, planned
@@ -711,10 +722,18 @@ def merge_sources(base, generated):
     try:
         base_tree = ast.parse(base)
     except SyntaxError:
-        code = base.rstrip() + "\n\n" + generated.strip() + "\n"
+        quoted = "\n".join("# " + line.replace("\r", "") for line in base.splitlines())
+        code = (
+            "# 기존 코드는 문법 오류가 있어 주석으로 남겼습니다. 고친 뒤 주석을 지우세요.\n"
+            + quoted
+            + "\n\n"
+            + generated.strip()
+            + "\n"
+        )
+        compile(code, "merged.py", "exec")
         return {
             "code": code,
-            "notes": ["기존 Python을 해석하지 못해 파일 끝에 붙였습니다. 문법 오류를 고친 뒤 다시 넣으면 함수 단위로 합칩니다."],
+            "notes": ["기존 Python에 문법 오류가 있어 주석으로 남기고, 생성 코드는 실행할 수 있게 넣었습니다."],
             "replaced": [],
             "added": [],
         }

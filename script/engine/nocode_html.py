@@ -175,6 +175,13 @@ def candidates_for(soup):
         add_candidate(soup, found, "tr")
     if not found and soup.find("option"):
         add_candidate(soup, found, "option")
+    if not found:
+        counts = Counter(
+            tag.name for tag in soup.find_all(True)
+            if tag.name not in {"html", "body", "head", "script", "style"} and tag.get_text(strip=True)
+        )
+        for name, _count in counts.most_common(1):
+            add_candidate(soup, found, name)
     return found[:60]
 
 

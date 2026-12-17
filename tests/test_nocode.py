@@ -51,6 +51,9 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(rows["rows"], [["연필", "1000"], ["노트", "5000"]])
         options = build_html('<select id="category"><option value="all">전체<option value="pen">문구')
         self.assertEqual(options["rows"], [["all", "전체"], ["pen", "문구"]])
+        plain = build_html("<div>연필</div><div>노트")
+        self.assertEqual(plain["selector"], "div")
+        self.assertEqual(plain["rows"], [["연필"], ["노트"]])
         merged = build_html('<table id="t"><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>2</td></tr></table>')
         self.assertEqual(merged["rows"], [["A", "1"], ["A", "2"]])
         self.assertTrue(any("병합" in note for note in merged["notes"]))
@@ -87,6 +90,17 @@ class JsonTests(unittest.TestCase):
         self.assertEqual(result["rows"], [["A"], ["B"]])
         text = io.StringIO(result["csv"])
         self.assertEqual(list(csv.reader(text)), [["id"], ["A"], ["B"]])
+
+    def test_one_object_sample_also_reads_a_full_list(self):
+        result = build_json('{"name":"연필","price":1000,"api_key":"secret-value"}')
+        self.assertEqual(result["selector"], "$")
+        self.assertEqual(result["columns"], ["name", "price"])
+        self.assertEqual(result["rows"], [["연필", "1000"]])
+        self.assertNotIn("secret-value", result["code"])
+        collect = execute(result["code"])["collect"]
+        self.assertEqual(collect('{"name":"연필","price":1000}').values.tolist(), [["연필", "1000"]])
+        listed = collect('[{"name":"연필","price":1000},{"name":"노트","price":5000}]')
+        self.assertEqual(listed.values.tolist(), [["연필", "1000"], ["노트", "5000"]])
 
 
 class CodegenTests(unittest.TestCase):
@@ -165,6 +179,16 @@ class CodegenTests(unittest.TestCase):
         }))
         self.assertIn("amount", list(frame.columns))
         self.assertEqual(frame["name"].tolist()[1], "")
+        self.assertEqual(frame["day"].tolist(), ["2024-01-02", "2024-02-03"])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name", "price"],
+                "sample_rows": [["연필", "1000"]],
+                "pandas": ["rename"],
+                "rename": [{"from": "name", "to": "price"}],
+                "json_code": "def collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+            })
         base = '"""업무"""\n# 유지\nimport os\n\ndef collect(text):\n    return "old"\n\ndef helper():\n    return 1\n\ndef main():\n    return helper()\n'
         merged = merge_sources(base, job["code"])
         self.assertIn('"""업무"""', merged["code"])
@@ -186,9 +210,10 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("def helper()", again["code"])
         compile(again["code"], "merged.py", "exec")
         loose = merge_sources("def broken(:\n", job["code"])
-        self.assertIn("끝에", " ".join(loose["notes"]))
+        self.assertIn("주석으로 남기", " ".join(loose["notes"]))
+        self.assertIn("# def broken(", loose["code"])
         self.assertIn("def collect(", loose["code"])
-        self.assertTrue(loose["code"].startswith("def broken("))
+        compile(loose["code"], "merged.py", "exec")
 
     def test_learned_recipes_drop_secrets_and_keep_domains_apart(self):
         with tempfile.TemporaryDirectory() as folder:

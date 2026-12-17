@@ -145,6 +145,8 @@ def paths_of(document, prefix="", depth=0):
     for path in found:
         if path not in unique:
             unique.append(path)
+    if not unique and isinstance(document, dict) and flatten(document):
+        unique.append("")
     return unique[:60]
 
 
@@ -165,6 +167,8 @@ def walk(document, parts):
         if not isinstance(current, dict) or part not in current:
             raise KeyError(part)
         current = current[part]
+    if isinstance(current, dict):
+        return [current]
     if not isinstance(current, list):
         raise ValueError("경로의 값이 목록이 아닙니다.")
     return current
@@ -256,6 +260,8 @@ def render_code(path, columns):
         + "        if not isinstance(current, dict) or part not in current:\n"
         + "            raise KeyError(part)\n"
         + "        current = current[part]\n"
+        + "    if isinstance(current, dict):\n"
+        + "        current = [current]\n"
         + "    if not isinstance(current, list):\n"
         + "        raise ValueError('경로의 값이 목록이 아닙니다.')\n"
         + "    return project_rows(current, COLUMNS)\n\n"
