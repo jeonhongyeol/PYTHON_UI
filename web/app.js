@@ -2114,6 +2114,50 @@ async function revealPath(path){
   }
   return true;
 }
+// Explorer context menu: capture the clicked folder, not the currently open file.
+let folderMenu=null, folderMenuOrigin=null;
+function closeFolderMenu(restore=false){
+  if(!folderMenu)return;
+  folderMenu.remove();folderMenu=null;
+  if(restore&&folderMenuOrigin?.isConnected)folderMenuOrigin.focus({preventScroll:true});
+  folderMenuOrigin=null;
+}
+function showFolderMenu(event,path,origin){
+  event.preventDefault();event.stopPropagation();
+  closeFolderMenu();
+  folderMenuOrigin=origin;
+  const menu=node("div","","folderContextMenu");
+  menu.setAttribute("role","menu");
+  menu.setAttribute("aria-label","폴더 메뉴");
+  const open=node("button","Windows 탐색기에서 폴더 열기");
+  open.type="button";open.setAttribute("role","menuitem");
+  open.onclick=async()=>{
+    closeFolderMenu(true);
+    try{
+      await api("open-folder",{path});
+      notice("Windows 탐색기 열기 요청 완료");
+    }catch(error){notice(error.message);}
+  };
+  menu.append(open);document.body.append(menu);folderMenu=menu;
+  const rect=origin.getBoundingClientRect();
+  const keyboard=event.type==="keydown"||(!event.clientX&&!event.clientY);
+  const x=keyboard?rect.left: event.clientX;
+  const y=keyboard?rect.bottom: event.clientY;
+  menu.style.left=Math.max(4,Math.min(x,window.innerWidth-menu.offsetWidth-4))+"px";
+  menu.style.top=Math.max(4,Math.min(y,window.innerHeight-menu.offsetHeight-4))+"px";
+  open.focus({preventScroll:true});
+}
+function bindFolderMenu(button,path){
+  button.addEventListener("contextmenu",event=>showFolderMenu(event,path,button));
+  button.addEventListener("keydown",event=>{
+    if(event.key==="ContextMenu"||(event.shiftKey&&event.key==="F10"))showFolderMenu(event,path,button);
+  });
+}
+document.addEventListener("pointerdown",event=>{if(folderMenu&&!folderMenu.contains(event.target))closeFolderMenu();},true);
+document.addEventListener("keydown",event=>{if(folderMenu&&event.key==="Escape"){event.preventDefault();event.stopPropagation();closeFolderMenu(true);}},true);
+window.addEventListener("resize",()=>closeFolderMenu());
+$("tree").addEventListener("scroll",()=>closeFolderMenu());
+bindFolderMenu($("folderHome"),"");
 function placeNode(parent, item){
   const button=node("button", "", item.kind==="dir"?"folder":"file");
   button.title=item.path;
@@ -2132,6 +2176,7 @@ function placeNode(parent, item){
     });
     button.onclick=()=>openFile(item.path).catch(error=>notice(error.message));
   }else{
+    bindFolderMenu(button,item.path);
     const box=node("div");
     box.hidden=true;
     button.setAttribute("aria-expanded","false");
@@ -2187,6 +2232,7 @@ function appendDirectory(parent,data,path){
   }
 }
 async function loadTree(restore=false){
+  closeFolderMenu();
   const treeScroll=$("tree").scrollTop;
   const expanded=restore===true?[...expandedPaths]:[];
   const data=await api("browse",{path:""});
