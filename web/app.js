@@ -3232,6 +3232,10 @@ function showSimilar(items){
     return box;
   }));
 }
+function openNocodeExtra(){
+  $("nocodeAdvanced").open=true;
+  $("nocodePandasAdvanced").open=true;
+}
 function applyPattern(item){
   const code=item.code||"";
   if(/requests\.(?:request\(\s*'POST'|post\b)/.test(code))$("nocodeMethod").value="POST";
@@ -3240,8 +3244,8 @@ function applyPattern(item){
   if(/sort_values/.test(code)){
     $("nocodeSort").checked=true;
     const column=(code.match(/sort_values\(\s*(?:by=\[)?['"]([^'"\n]{1,40})['"]/)||[])[1];
-    if(column&&!/api[_-]?key|password|token|secret|cookie|bearer/i.test(column))$("nocodeSortColumn").value=column;
-    if(/ascending\s*=\s*False/.test(code))$("nocodeSortOrder").value="desc";
+    if(column&&!/api[_-]?key|password|token|secret|cookie|bearer/i.test(column)){$("nocodeSortColumn").value=column;openNocodeExtra();}
+    if(/ascending\s*=\s*False/.test(code)){$("nocodeSortOrder").value="desc";openNocodeExtra();}
   }
   if(/to_numeric/.test(code))$("nocodeNumeric").checked=true;
   if(/fillna/.test(code))$("nocodeFill").checked=true;
@@ -3257,13 +3261,14 @@ function applyPattern(item){
   const flat=(code.match(/json_normalize\(\s*frame\[['"]([^'"\n]{1,40})['"]\]/)||[])[1];
   if(flat&&!/api[_-]?key|password|token|secret|cookie|bearer/i.test(flat)){
     $("nocodeFlattenColumn").value=flat;
-    note="펼칠 JSON 열을 반영했습니다. 안의 목록은 추출 위치에서 고르세요.";
+    openNocodeExtra();
+    note="추가 가공에 펼칠 JSON 열을 넣었습니다. 안의 목록은 추출 위치에서 고르세요.";
   }
-  if(/\bconcat\b/.test(code))note="이어 붙일 JSON 경로를 고르고, 맞출 열은 비우세요.";
   const on=(code.match(/\bon\s*=\s*['"]([A-Za-z_][A-Za-z0-9_]{0,40})['"]/)||[])[1];
-  if(/\bmerge\b/.test(code)){
+  if(/\bmerge\b/.test(code)||/\bconcat\b/.test(code)){
     if(on)$("nocodeMergeOn").value=on;
-    note=on?"맞출 열에 "+on+"을 넣었습니다. 실제 열 이름으로 바꿀 수 있습니다.":"맞출 열 이름과 이어 붙일 경로를 고르세요.";
+    openNocodeExtra();
+    note=on?"맞출 열에 "+on+"을 넣었습니다. 고급 설정에서 이어 붙일 위치를 고르세요.":"고급 설정에서 이어 붙일 위치를 고르세요.";
   }
   if(/\.sum\(/.test(code)){
     const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
@@ -3271,13 +3276,15 @@ function applyPattern(item){
     const column=(code.match(/\[['"]([^'"\n]{1,40})['"]\]\.sum/)||[])[1];
     if(group&&!secret.test(group))$("nocodeSumGroup").value=group;
     if(column&&!secret.test(column))$("nocodeSumColumn").value=column;
-    note="합계 열을 반영했습니다. 기준 열을 비우면 전체를 한 줄로 더합니다.";
+    openNocodeExtra();
+    note="추가 가공에 합계를 넣었습니다. 기준 열을 비우면 전체를 한 줄로 더합니다.";
   }
   if((/groupby|value_counts/.test(code))&&!/\.sum\(/.test(code)){
     const column=(code.match(/groupby\(\s*['"]([^'"\n]{1,40})['"]/)||[])[1];
     const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
     if(column&&!secret.test(column))$("nocodeCountColumn").value=column;
-    note="건수를 셀 열을 반영했습니다. 그 값마다 행 수가 건수 열로 나옵니다.";
+    openNocodeExtra();
+    note="추가 가공에 건수 열을 넣었습니다.";
   }
   if(/str\.contains/.test(code)){
     const column=(code.match(/\[['"]([^'"\n]{1,40})['"]\]/)||[])[1];
@@ -3285,7 +3292,8 @@ function applyPattern(item){
     const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
     if(column&&!secret.test(column))$("nocodeKeepColumn").value=column;
     if(text&&!secret.test(text))$("nocodeKeepText").value=text;
-    note="남길 열을 반영했습니다. 포함할 글자를 비우면 그 열이 빈 행을 뺍니다.";
+    openNocodeExtra();
+    note="추가 가공에 남길 행을 넣었습니다. 포함할 글자를 비우면 그 열이 빈 행을 뺍니다.";
   }
   $("nocodeStatus").textContent=note;
 }

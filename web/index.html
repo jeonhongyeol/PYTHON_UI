@@ -91,10 +91,6 @@
       <div class="nocodeRow"><button id="nocodeFromEditor" type="button">현재 코드 가져오기</button><button id="nocodeAnalyze" type="button" class="solid">자동 분석</button></div>
       <label for="nocodeCandidates">2. 추출 위치 · ID / CLASS / CSS / JSON 경로</label>
       <select id="nocodeCandidates"><option value="">자동 분석 후 선택</option></select>
-      <label for="nocodeJoin">이어 붙일 위치</label>
-      <select id="nocodeJoin"><option value="">이어 붙이지 않음</option></select>
-      <label for="nocodeMergeOn">맞출 열 이름</label>
-      <input id="nocodeMergeOn" placeholder="비우면 행을 이어 붙입니다" spellcheck="false">
       <div id="nocodeColumns" class="nocodeChecks"></div>
       <div id="nocodeJob" hidden>
         <label>구분<select id="nocodeRole"><option value="PY">PY 입수</option><option value="VALID">VALID 검증</option></select></label>
@@ -113,41 +109,48 @@
         <div class="nocodeChecks">
           <label><input type="checkbox" id="nocodeNumeric" value="numeric">숫자 변환</label>
           <label><input type="checkbox" id="nocodeDedupe" value="dedupe">중복 제거</label>
-          <label><input type="checkbox" id="nocodeSort" value="sort">정렬</label>
+          <label><input type="checkbox" id="nocodeSort" value="sort">첫 열 정렬</label>
           <label><input type="checkbox" id="nocodeFill" value="fill">빈 값 채우기</label>
           <label><input type="checkbox" id="nocodeDates" value="dates">날짜 변환</label>
         </div>
-        <div class="nocodeChecks">
-          <span>정렬 열</span>
-          <input id="nocodeSortColumn" placeholder="열 이름 · 비우면 첫 열" aria-label="정렬 열 이름" spellcheck="false">
-          <select id="nocodeSortOrder" aria-label="정렬 방향"><option value="asc">오름차순</option><option value="desc">내림차순</option></select>
-        </div>
-        <div class="nocodeChecks">
-          <span>JSON 열 펼치기</span>
-          <input id="nocodeFlattenColumn" placeholder="객체가 들어 있는 열 · 비우면 펼치지 않음" aria-label="펼칠 JSON 열" spellcheck="false">
-        </div>
-        <div class="nocodeChecks">
-          <span>합계</span>
-          <input id="nocodeSumGroup" placeholder="기준 열 · 비우면 전체" aria-label="합계 기준 열" spellcheck="false">
-          <input id="nocodeSumColumn" placeholder="더할 열 · 비우면 합계 없음" aria-label="더할 열" spellcheck="false">
-        </div>
-        <div class="nocodeChecks">
-          <span>건수</span>
-          <input id="nocodeCountColumn" placeholder="셀 열 이름 · 비우면 세지 않음" aria-label="건수를 셀 열 이름" spellcheck="false">
-        </div>
-        <div class="nocodeChecks">
-          <span>남길 행</span>
-          <input id="nocodeKeepColumn" placeholder="열 이름" aria-label="남길 열 이름" spellcheck="false">
-          <input id="nocodeKeepText" placeholder="포함할 글자 · 비우면 빈 칸 제외" aria-label="포함할 글자" spellcheck="false">
-        </div>
-        <div class="nocodeField">
-          <input id="nocodeRenameFrom" placeholder="기존 열 이름" aria-label="기존 열 이름">
-          <input id="nocodeRenameTo" placeholder="바꿀 열 이름" aria-label="바꿀 열 이름">
-        </div>
+        <details id="nocodePandasAdvanced">
+          <summary>추가 가공 · 필요할 때만</summary>
+          <div class="nocodeChecks">
+            <span>정렬 열</span>
+            <input id="nocodeSortColumn" placeholder="열 이름 · 비우면 첫 열" aria-label="정렬 열 이름" spellcheck="false">
+            <select id="nocodeSortOrder" aria-label="정렬 방향"><option value="asc">오름차순</option><option value="desc">내림차순</option></select>
+          </div>
+          <div class="nocodeChecks">
+            <span>JSON 열 펼치기</span>
+            <input id="nocodeFlattenColumn" placeholder="객체가 들어 있는 열 · 비우면 펼치지 않음" aria-label="펼칠 JSON 열" spellcheck="false">
+          </div>
+          <div class="nocodeChecks">
+            <span>합계</span>
+            <input id="nocodeSumGroup" placeholder="기준 열 · 비우면 전체" aria-label="합계 기준 열" spellcheck="false">
+            <input id="nocodeSumColumn" placeholder="더할 열 · 비우면 합계 없음" aria-label="더할 열" spellcheck="false">
+          </div>
+          <div class="nocodeChecks">
+            <span>건수</span>
+            <input id="nocodeCountColumn" placeholder="셀 열 이름 · 비우면 세지 않음" aria-label="건수를 셀 열 이름" spellcheck="false">
+          </div>
+          <div class="nocodeChecks">
+            <span>남길 행</span>
+            <input id="nocodeKeepColumn" placeholder="열 이름" aria-label="남길 열 이름" spellcheck="false">
+            <input id="nocodeKeepText" placeholder="포함할 글자 · 비우면 빈 칸 제외" aria-label="포함할 글자" spellcheck="false">
+          </div>
+          <div class="nocodeField">
+            <input id="nocodeRenameFrom" placeholder="기존 열 이름" aria-label="기존 열 이름">
+            <input id="nocodeRenameTo" placeholder="바꿀 열 이름" aria-label="바꿀 열 이름">
+          </div>
+        </details>
         <div class="nocodeRow"><button type="button" id="nocodeRecommend">유사 코드 추천</button><button type="button" id="nocodeAssemble" class="solid">업무 코드 만들기</button></div>
         <div id="nocodeSimilar"></div>
       </div>
-      <details><summary>고급 설정 · CSS 선택자 및 컬럼</summary>
+      <details id="nocodeAdvanced"><summary>고급 설정 · 선택자, 표 연결, 컬럼</summary>
+        <label for="nocodeJoin">이어 붙일 위치</label>
+        <select id="nocodeJoin"><option value="">이어 붙이지 않음</option></select>
+        <label for="nocodeMergeOn">맞출 열 이름</label>
+        <input id="nocodeMergeOn" placeholder="비우면 행을 이어 붙입니다" spellcheck="false">
         <label>선택자 또는 JSON 경로<input id="nocodeSelector" placeholder="#id, .class, response.items"></label>
         <label>유형<select id="nocodeMode"><option value="auto">자동</option><option value="table">표</option><option value="option">옵션</option><option value="elements">요소별 컬럼</option><option value="rows">행</option></select></label>
         <div id="nocodeFields"></div><button type="button" id="nocodeAddField">컬럼 추가</button>

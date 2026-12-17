@@ -693,6 +693,12 @@ class PageTests(unittest.TestCase):
             self.assertIn(action, script)
             self.assertIn(f'action == "{action}"', (ROOT / "script" / "server.py").read_text(encoding="utf-8"))
         self.assertIn('result.kind==="html"||result.kind==="json"||result.kind==="openapi"', script)
+        advanced = html.split('id="nocodeAdvanced"', 1)[1].split("</details>", 1)[0]
+        self.assertIn('id="nocodeJoin"', advanced)
+        self.assertIn('id="nocodeMergeOn"', advanced)
+        extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
+        for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeSumColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom"):
+            self.assertIn(f'id="{extra_id}"', extra)
         self.assertIn("nocodeMergeOn", script)
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)
 
