@@ -2714,7 +2714,9 @@ class CodegenTests(unittest.TestCase):
             "sample_rows": [["01"], ["01"], ["NA"]],
             "pandas": ["dedupe"],
         })
-        self.assertTrue(job["checked"]["match"])
+        self.assertIsNone(job["checked"]["match"])
+        self.assertTrue(job["checked"]["syntax_valid"])
+        self.assertEqual(job["checked"]["status"], "static_checked")
         self.assertFalse(job["checked"]["executed"])
         self.assertEqual(job["checked"]["rows"], [["01"], ["NA"]])
         self.assertEqual(job["rows"], [["01"], ["NA"]])
@@ -2787,6 +2789,17 @@ class CodegenTests(unittest.TestCase):
             direct, direct_kind = contract_source(das_root)
             self.assertEqual(direct_kind, "valid")
             self.assertEqual(direct, module)
+            outside = root / "external"
+            outside.mkdir()
+            (outside / "das_common.py").write_text("class das_common: pass\n", encoding="utf-8")
+            linked = root / "linked_project"
+            linked.mkdir()
+            try:
+                (linked / "VALID").symlink_to(outside, target_is_directory=True)
+            except OSError:
+                pass
+            else:
+                self.assertEqual(contract_source(linked)[1], "script")
             link = root / "python"
             link.symlink_to(sys.executable)
             shown = interpreter_path(link)
@@ -2819,6 +2832,10 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("keep = 1\n", picked["code"])
         self.assertIn("value = 3\n", picked["code"])
         self.assertIn("-value = 2", picked["diff"])
+        unicode_base = "# 😀\nvalue = 2\n"
+        offset = len("# 😀\n".encode("utf-16-le")) // 2
+        utf16 = merge_sources(unicode_base, "value = 3\n", {"start": offset, "end": len(unicode_base.encode("utf-16-le")) // 2, "encoding": "utf16"})
+        self.assertEqual(utf16["code"], "# 😀\nvalue = 3\n")
         with self.assertRaisesRegex(ValueError, "Python 파일"):
             merge_sources("a = 1\n", "b = 2\n", None, "data.csv")
         script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
@@ -2908,7 +2925,9 @@ class CodegenTests(unittest.TestCase):
         self.assertTrue(should_prepare_patch("코드 더 간단하게", "auto", False))
         self.assertTrue(should_prepare_patch("코드 설명만 해주세요", "edit", True))
         script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
-        self.assertIn("어떻게|알려", script)
+        self.assertTrue(should_prepare_patch("오류 원인을 알려주고 수정해줘", "auto", True))
+        self.assertTrue(should_prepare_patch("이 코드를 어떻게 수정해야 하는지 수정해서 알려줘", "auto", True))
+        self.assertFalse(should_prepare_patch("수정하지 말고 원인을 알려줘", "auto", True))
         self.assertIn("should_prepare_patch", (ROOT / "script" / "server.py").read_text(encoding="utf-8"))
 
     def test_failed_merge_keeps_original_and_received_code(self):
@@ -3393,7 +3412,7 @@ class PageTests(unittest.TestCase):
         self.assertEqual(reusable_block("rows = data['items']"), "")
         script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         show = script.split("function showSimilar", 1)[1].split("function openNocodeExtra", 1)[0]
-        self.assertIn("placeInEditor(item.block,false)", show)
+        self.assertIn("placeInEditor(item.block,true)", show)
         self.assertNotIn("placeInEditor(item.code,false)", show)
         self.assertIn("검토 후 병합", script)
         self.assertIn("nocodeJobSerial", script)
