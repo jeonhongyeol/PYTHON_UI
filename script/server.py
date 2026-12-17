@@ -360,6 +360,21 @@ class Workspace:
         body = dict(body)
         body.pop("_past", None)
         body.pop("_skip_journal", None)
+        # A row-number request with a known file is a scoped editor request,
+        # even when the client left the reference mode on "question only".
+        if action == "ask" and body.get("chat_mode") == "ai" and not body.get("console"):
+            from engine.indexed_source import question_lines
+            requested = question_lines(body.get("question"))
+            focus = body.get("focus")
+            if requested and body.get("source_scope") in (None, "", "none", "indexed"):
+                if isinstance(focus, str) and focus.lower().endswith(".py") and code_reference(focus):
+                    body["source_scope"] = "indexed"
+                    body.setdefault("cursor_line", requested[0])
+                    if "code" not in body and "source_revision" not in body:
+                        current = self.view(focus, full=True)
+                        if current.get("clipped") or not current.get("editable"):
+                            raise ValueError("전체 Python 파일을 먼저 열어 주세요.")
+                        body["source_revision"] = current.get("revision")
         if (action == "ask" and body.get("source_scope") in (None, "", "none")
                 and body.get("code_intent") != "edit"
                 and not any(body.get(k) for k in ("focus","code","selection","editor_base","console",
@@ -585,7 +600,7 @@ class Workspace:
                 if not code.strip():
                     raise ValueError("검색할 Python 원문이 없습니다.")
                 indexed_bounds, indexed_refs, indexed_status = self.source_index.retrieve(
-                    focus, code, question, body.get("cursor_line"), self.studio.phi.context,
+                    focus, code, question, body.get("cursor_line") or 1, self.studio.phi.context,
                     persist=code == saved_source, load=self.indexed_dependency)
                 if code != saved_source:
                     indexed_status += " · 미저장 편집본 (메모리 색인)"
