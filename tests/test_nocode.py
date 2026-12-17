@@ -1336,6 +1336,98 @@ class CodegenTests(unittest.TestCase):
         self.assertEqual(frame["day"].tolist(), ["2024-02-29", "", "", "", "01", "", "2024-02-03"])
         self.assertEqual(frame["code"].tolist(), ["01", "02", "03", "04", "05", "06", "07"])
 
+    def test_monthly_names_include_leap_february(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "job": "sample",
+            "filename": "{job}_{day}",
+            "date_format": "%Y%m%d",
+            "base_day": "2024-01-15",
+            "day_repeat": "monthly",
+            "params": ["startDt", "endDt"],
+            "json_code": source,
+        })
+        self.assertEqual(job["filename"], "sample_20240115")
+        self.assertIn("next_index = base_day.year * 12 + base_day.month", job["code"])
+        self.assertIn("'startDt': start_day", job["code"])
+        self.assertIn("'endDt': end_day", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        self.assertTrue(any("202402" in note and "20240229" in note and "run_day" in note for note in job["notes"]))
+        namespace = execute(job["code"])
+        self.assertEqual(namespace["months"], ["202401", "202402"])
+        self.assertEqual(namespace["file_names"], ["sample_202401", "sample_202402"])
+        self.assertEqual(namespace["start_day"], "20240101")
+        self.assertEqual(namespace["end_day"], "20240229")
+        self.assertEqual(namespace["file_nm"], "sample_20240115")
+        self.assertIn("202402", namespace["months"])
+        self.assertNotEqual(namespace["run_day"], namespace["base_day"])
+        february = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2024-02-10",
+            "day_repeat": "월별",
+            "json_code": source,
+        })
+        february_ns = execute(february["code"])
+        self.assertEqual(february_ns["months"], ["202402", "202403"])
+        self.assertEqual(february_ns["end_day"], "20240331")
+        self.assertEqual(february_ns["file_names"][0], "sample_202402")
+        common = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2023-01-15",
+            "day_repeat": "monthly",
+            "json_code": source,
+        })
+        common_ns = execute(common["code"])
+        self.assertEqual(common_ns["months"], ["202301", "202302"])
+        self.assertEqual(common_ns["end_day"], "20230228")
+        self.assertNotIn("202402", common_ns["months"])
+        december = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2024-12-01",
+            "day_repeat": "monthly",
+            "json_code": source,
+        })
+        december_ns = execute(december["code"])
+        self.assertEqual(december_ns["months"], ["202412", "202501"])
+        self.assertEqual(december_ns["end_day"], "20250131")
+        year_end = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2023-12-31",
+            "day_repeat": "monthly",
+            "json_code": source,
+        })
+        self.assertEqual(execute(year_end["code"])["months"], ["202312", "202401"])
+        dashed = build_job({
+            "role": "PY",
+            "job": "sample",
+            "filename": "{day}_{job}",
+            "date_format": "%Y-%m-%d",
+            "base_day": "2024-01-15",
+            "day_repeat": "monthly",
+            "json_code": source,
+        })
+        dashed_ns = execute(dashed["code"])
+        self.assertEqual(dashed_ns["months"], ["2024-01", "2024-02"])
+        self.assertEqual(dashed_ns["file_names"], ["2024-01_sample", "2024-02_sample"])
+        self.assertEqual(dashed_ns["end_day"], "2024-02-29")
+        plain = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2024-01-15",
+            "json_code": source,
+        })
+        self.assertNotIn("months", plain["code"])
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        select = html.split('id="nocodeDayRepeat"', 1)[1].split("</select>", 1)[0]
+        self.assertIn("달마다", select)
+        self.assertNotIn("nocodeDayRepeat", html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0])
+
     def test_daily_names_cover_every_day_of_a_leap_february(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         job = build_job({

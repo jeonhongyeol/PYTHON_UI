@@ -172,14 +172,58 @@ def daily_lines(source):
     )
 
 
-def names_line(template):
+MONTH_FORMATS = {"%Y%m%d": "%Y%m", "%Y-%m-%d": "%Y-%m", "%Y%m": "%Y%m", "%Y/%m/%d": "%Y/%m"}
+
+
+def monthly_lines(source, date_format):
+    month_format = MONTH_FORMATS[date_format]
+    return (
+        f"MONTH_FORMAT = {month_format!r}\n"
+        f"period_start = date({source}.year, {source}.month, 1)\n"
+        f"next_index = {source}.year * 12 + {source}.month\n"
+        "period_end = date(next_index // 12, next_index % 12 + 1, calendar.monthrange(next_index // 12, next_index % 12 + 1)[1])\n"
+        "start_day = period_start.strftime(DATE_FORMAT)\n"
+        "end_day = period_end.strftime(DATE_FORMAT)\n"
+        "months = [period_start.strftime(MONTH_FORMAT), date(next_index // 12, next_index % 12 + 1, 1).strftime(MONTH_FORMAT)]\n"
+    )
+
+
+def names_line(template, items="days"):
     if template == "{job}_{day}":
-        return 'file_names = [f"{job}_{item}" for item in days]\n'
+        return f'file_names = [f"{{job}}_{{item}}" for item in {items}]\n'
     if template == "{day}_{job}":
-        return 'file_names = [f"{item}_{job}" for item in days]\n'
+        return f'file_names = [f"{{item}}_{{job}}" for item in {items}]\n'
     if template == "{job}":
-        return "file_names = [job for item in days]\n"
-    return "file_names = list(days)\n"
+        return f"file_names = [job for item in {items}]\n"
+    return f"file_names = list({items})\n"
+
+
+def monthly_span(origin):
+    start = date(origin.year, origin.month, 1)
+    next_index = origin.year * 12 + origin.month
+    end_year, end_month0 = divmod(next_index, 12)
+    end_month = end_month0 + 1
+    end = date(end_year, end_month, calendar.monthrange(end_year, end_month)[1])
+    return start, end
+
+
+def monthly_note(base_day, day_repeat):
+    if day_repeat != "monthly":
+        return ""
+    origin = base_day or date.today()
+    start, end = monthly_span(origin)
+    start_label = start.strftime("%Y%m")
+    end_label = date(end.year, end.month, 1).strftime("%Y%m")
+    leap = " 윤년 2월 202402가 포함됩니다." if start_label <= "202402" <= end_label else ""
+    if base_day:
+        return (
+            f"업무 기준월 {start_label}부터 다음 달 {end_label}까지 월별 파일명 2개를 만듭니다.{leap} "
+            f"조회 종료일은 {end.strftime('%Y%m%d')}입니다. 실행 시점의 오늘은 run_day입니다."
+        )
+    return (
+        f"실행월 {start_label}부터 다음 달 {end_label}까지 월별 파일명 2개를 만듭니다.{leap} "
+        "실행 시점의 오늘은 run_day입니다."
+    )
 
 
 def daily_note(base_day, day_repeat):
@@ -224,7 +268,7 @@ def filename_code(template):
 
 
 def header(date_format, job, template, base_day=None, shift=0, query_range="", day_repeat=""):
-    ranged = query_range == "month" or day_repeat == "daily"
+    ranged = query_range == "month" or day_repeat in ("daily", "monthly")
     needs_calendar = shift in ("this-month", "prev-year") or ranged
     needs_timedelta = shift in (-1, "prev-month") or day_repeat == "daily"
     if needs_calendar and needs_timedelta:
@@ -247,6 +291,8 @@ def header(date_format, job, template, base_day=None, shift=0, query_range="", d
         lines.append(day_line(shift, "run_day"))
         if day_repeat == "daily":
             lines.append(daily_lines("run_day"))
+        elif day_repeat == "monthly":
+            lines.append(monthly_lines("run_day", date_format))
         elif query_range == "month":
             lines.append(range_lines("run_day"))
     else:
@@ -255,11 +301,15 @@ def header(date_format, job, template, base_day=None, shift=0, query_range="", d
         lines.append(day_line(shift, "base_day"))
         if day_repeat == "daily":
             lines.append(daily_lines("base_day"))
+        elif day_repeat == "monthly":
+            lines.append(monthly_lines("base_day", date_format))
         elif query_range == "month":
             lines.append(range_lines("base_day"))
     lines.append(f"file_nm = {filename_code(template)}\n")
     if day_repeat == "daily":
-        lines.append(names_line(template))
+        lines.append(names_line(template, "days"))
+    elif day_repeat == "monthly":
+        lines.append(names_line(template, "months"))
     return "".join(lines)
 
 
@@ -307,11 +357,13 @@ def clean_day_repeat(raw):
         return ""
     if raw in ("daily", "하루씩"):
         return "daily"
-    raise ValueError("반복은 사용 안 함 또는 하루씩만 고릅니다.")
+    if raw in ("monthly", "월별"):
+        return "monthly"
+    raise ValueError("반복은 사용 안 함, 하루씩, 월별만 고릅니다.")
 
 
 def param_value(name, query_range, day_repeat=""):
-    if query_range != "month" and day_repeat != "daily":
+    if query_range != "month" and day_repeat not in ("daily", "monthly"):
         return "day"
     if re.search(r"end", name, re.I):
         return "end_day"
@@ -1469,7 +1521,8 @@ def build(body, db_path=""):
     notes = [
         file_note(spec["base_day"], spec["day_shift"]),
         *([query_note(spec["base_day"], spec["query_range"])] if spec["query_range"] else []),
-        *([daily_note(spec["base_day"], spec["day_repeat"])] if spec["day_repeat"] else []),
+        *([daily_note(spec["base_day"], spec["day_repeat"])] if spec["day_repeat"] == "daily" else []),
+        *([monthly_note(spec["base_day"], spec["day_repeat"])] if spec["day_repeat"] == "monthly" else []),
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
         f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'], spec['day_shift'])}",
     ]
@@ -1541,7 +1594,10 @@ def default_json(columns):
 
 
 OWNED_ASSIGN = {"DATE_FORMAT", "file_nm", "METHOD", "URL", "PARAMS", "target_url", "down_path"}
-HEADER_ASSIGN = OWNED_ASSIGN | {"job", "day", "run_day", "base_day", "start_day", "end_day", "period_start", "period_end", "days", "file_names"}
+HEADER_ASSIGN = OWNED_ASSIGN | {
+    "job", "day", "run_day", "base_day", "start_day", "end_day",
+    "period_start", "period_end", "days", "months", "file_names", "next_index", "MONTH_FORMAT",
+}
 JOB_FUNCS = {"main", "run"}
 
 
