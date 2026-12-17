@@ -657,7 +657,7 @@ def render_code(path, columns, join="", on=""):
             "    return rows\n\n"
         )
     source = (
-        '"""PyNote JSON 파싱. 잘린 표본 복구는 하지 않고 전체 JSON에 json.loads를 사용합니다."""\n'
+        '"""PyNote JSON 파싱. 잘린 표본 복구는 하지 않고 전체 JSON에 json.loads를 사용합니다. 경로는 표본에서 고른 값이며 전체 응답 경로는 이 표본 범위 밖입니다."""\n'
         "import csv\nimport json\nimport re\nfrom pathlib import Path\n\n"
         f"PATH = {parts_of(path)!r}\nCOLUMNS = {columns!r}\n"
         + dedent(getsource(valid_part))
@@ -812,6 +812,7 @@ def build(text, selector="", columns=None, join="", on=""):
         notes.append("수식으로 읽힐 수 있는 글자는 CSV에만 따옴표를 붙입니다. 미리보기와 생성 데이터의 값은 바꾸지 않습니다.")
     if len(rows) > 200:
         notes.append("미리보기는 200행까지입니다. CSV와 생성 코드는 전체 행을 유지합니다.")
+    notes.append("행 수는 이 표본의 완전한 레코드 수입니다. 전체 응답 건수와 전체 경로는 이 표본 범위 밖입니다.")
     suggestions = [{"name": name, "selector": "", "attribute": "text", "secret": bool(SECRET_KEY.fullmatch(leaf_key(name)))} for name in available]
     return {
         "selector": path,

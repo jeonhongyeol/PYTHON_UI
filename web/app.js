@@ -3213,7 +3213,8 @@ function showNocode(result){
   }
   $("nocodeResults").replaceChildren(table);
   const notes=(result.notes||[]).join(" · ");
-  $("nocodeStatus").textContent=["표본 "+(result.count??0)+"행",(result.columns||[]).length+"열",result.selector||result.mode||"",result.filename||"","AI 미사용",notes].filter(Boolean).join(" · ");
+  const countLabel=result.kind==="json"?"확인된 완전한 레코드 "+(result.count??0)+"행":"표본 "+(result.count??0)+"행";
+  $("nocodeStatus").textContent=[countLabel,(result.columns||[]).length+"열",result.selector||result.mode||"",result.filename||"","AI 미사용",notes].filter(Boolean).join(" · ");
   $("nocodeCodeBox").hidden=!result.code;
   if(result.code){if(!renderSyntax(result.code,"Python",$("nocodeCode")))$("nocodeCode").textContent=result.code;}
   else $("nocodeCode").textContent="";

@@ -443,6 +443,29 @@ class JsonTests(unittest.TestCase):
         short = build_json('{"items":[{"name":"연필","code":"01"}]}')
         self.assertFalse(any("200행" in note for note in short["notes"]))
 
+    def test_complete_records_do_not_claim_the_full_response(self):
+        text = '{"response":{"body":{"items":[{"name":"연필","price":"1000"},{"name":"노트","price":"5000"}]}}}'
+        result = build_json(text)
+        self.assertFalse(result["partial"])
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["selector"], "response.body.items")
+        joined = " ".join(result["notes"])
+        self.assertIn("완전한 레코드", joined)
+        self.assertIn("전체 응답 건수", joined)
+        self.assertIn("표본 범위 밖", joined)
+        self.assertNotIn("검증되었", joined)
+        self.assertIn("표본 범위 밖", result["code"])
+        self.assertNotIn("검증되었", result["code"])
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"], ["노트", "5000"]])
+        fragment = '{"response":{"body":{"items":[{"name":"연필","price":1000},{"name":"노'
+        partial = build_json(fragment)
+        self.assertTrue(partial["partial"])
+        partial_notes = " ".join(partial["notes"])
+        self.assertIn("완전한 레코드", partial_notes)
+        self.assertIn("표본 범위 밖", partial_notes)
+        self.assertNotIn("검증되었", partial_notes)
+
     def test_partial_sample_generates_code_for_the_complete_payload(self):
         fragment = '{"response":{"body":{"items":[{"name":"연필","price":1000,"api_key":"secret-value"},{"name":"노'
         repaired = repair_json(fragment)

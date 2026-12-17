@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 48건 통과, 약 1.6초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 49건 통과, 약 1.5초.
 
 추가 확인:
 
@@ -40,6 +40,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - JSON `=cmd`, `+1`, `@sum`, `-12a`의 미리보기와 생성 `collect`는 원문 그대로다. CSV 데이터 행은 `'=cmd,'+1`, `'@sum,-12`, `'-12a,1000`이다. 생성 코드에 `to_csv`는 없고 `def safe_cell`이 있다. 그 함수로 다시 쓴 CSV는 미리보기 CSV와 같고 `-12.5`는 그대로다. 안내에 `CSV에만`과 `바꾸지 않습니다`가 있고, `연필, 01`에는 그 안내가 없다.
 - 잘린 OpenAPI `GET /items` 코드에 `to_csv`는 없고 `def safe_cell`이 있다. 안내에 `수식 문자`와 `바꾸지 않습니다`가 있다. 생성 `collect`는 `=cmd, +1`, `@sum, -12`, `-12a, 1000`을 그대로 두고, `safe_cell`로 다시 쓴 CSV는 `'=cmd,'+1`, `'@sum,-12`, `'-12a,1000`이다. `-12.5`는 그대로다. `serviceKey`와 `user:pass`는 코드에 없다.
 - `columns=["price","name"]`이면 행은 `1000, 연필`, `5000, 노트`이고 CSV 머리글은 `price,name`이다. `code`는 CSV에 없고 생성 `COLUMNS`는 `['price', 'name']`이다. 생성 `collect`의 열 순서도 같다. 안내에 `요청한 순서`가 있다. `없는열`은 `컬럼` 오류, `api_key`는 `인증` 오류다. 자동 결과 CSV에는 `hidden`이 없다.
+- 완전한 `response.body.items` 두 행은 `partial`이 아니고 `count`는 2다. 안내와 생성 코드에 `표본 범위 밖`이 있고 `검증되었`는 없다. 생성 `collect`는 `연필, 1000`, `노트, 5000`이다. 잘린 표본도 `완전한 레코드`와 `표본 범위 밖`을 말한다.
 
 추가 확인:
 
