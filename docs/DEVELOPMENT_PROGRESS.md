@@ -8,9 +8,9 @@
 
 |단계|상태|현재 소스|
 |---|---|---|
-|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 27건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
+|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 28건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
 |Phase 1 HTML|부분 검증|옵션 짧은 코드, 후보 종류·개수, 빈 표 건너뛰기는 검증 완료. value만 남기는 열 선택과 여러 줄 머리글도 검증 완료. 브라우저 클릭과 data-* 후보 설명은 남아 있다.|
-|Phase 2 JSON|부분 검증|정상·부분 표본, 경로, 중첩 목록, CSV를 테스트했다. 키 이름에 점이 있으면 경로를 키 목록으로 저장하는 항목은 검증 완료. `pandas.json_normalize` 학습 패턴 연결은 남아 있다.|
+|Phase 2 JSON|부분 검증|점 있는 키의 경로 목록은 검증 완료. 점이 없는 키의 중첩 객체는 `pandas.json_normalize(sep='.', errors='ignore', max_level=None)`로 검증 완료. 빈 배열과 혼합 타입 표본은 남아 있다.|
 |Phase 3 PY|부분 검증|학습된 requests 인자만 사용한다. 헤더·쿠키·주소 값은 복사하지 않는다. 이 환경에는 `/das` 학습 원본이 없다.|
 |Phase 4 VALID|부분 검증|`script/das_common.py` 계약과 대역 호출을 테스트했다. 실제 `/das/VALID/das_common.py` 우선 선택은 이 환경에 그 트리가 없어 미실행이다.|
 |Phase 5 pandas·날짜|부분 검증|숫자, 중복, 정렬, 빈 값, 날짜, 파일명을 테스트했다. 문자열 치환과 임의 groupby 집계는 기본 화면에 없다. 열 합계는 빼 두었다.|
@@ -25,7 +25,8 @@
 - 옵션 코드는 `value`만 고르면 그 열만 CSV와 `collect`에 남는다.
 - 머리글이 여러 줄이면 마지막 머리글을 열 이름으로 쓰고, 데이터 사이의 머리글 행은 빼며 그 사실을 알린다. 생성 `collect`도 같은 행을 낸다.
 - 키 `item.name`은 `response.body.items`처럼 쪼개지지 않는다. 화면 경로는 `response."item.name"`이고, 생성 코드의 `PATH`는 `['response', 'item.name']`이다. `["response", "item.name"]`으로 다시 골라도 같은 행이 나온다. 중첩 `meta.color`는 그대로 열로 남고, `api_key`는 빠진다.
+- 점이 없는 키의 중첩 객체는 `pd.json_normalize(list(records), sep=".", errors="ignore", max_level=None)`로 펼친다. `meta.size`가 null이면 빈 칸, `ok`가 true이면 `true`다. 중첩 `api_key`는 빠지고, 생성 `collect`도 같은 행을 낸다. 키 이름에 점이 있으면 이 호출 대신 키 목록으로 읽는다.
 
 ## 다음
 
-Phase 2에서 남은 항목은 학습된 `pandas.json_normalize` 패턴을 JSON 노코드 코드에 연결하는 일이다.
+Phase 2에서 남은 항목은 빈 배열과 혼합 타입 표본이다.

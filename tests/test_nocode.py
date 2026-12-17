@@ -218,6 +218,17 @@ class JsonTests(unittest.TestCase):
         frame = execute(result["code"])["collect"](text)
         self.assertEqual(frame.values.tolist(), [["A", "서울", "red"]])
 
+    def test_json_normalize_flattens_plain_nested_objects(self):
+        text = '{"items":[{"name":"연필","meta":{"color":"red","size":null,"api_key":"hidden"},"ok":true}]}'
+        result = build_json(text)
+        self.assertEqual(result["columns"], ["name", "meta.color", "meta.size", "ok"])
+        self.assertEqual(result["rows"], [["연필", "red", "", "true"]])
+        self.assertNotIn("hidden", result["csv"])
+        self.assertIn('pd.json_normalize(list(records), sep=".", errors="ignore", max_level=None)', result["code"])
+        self.assertTrue(any("json_normalize" in note for note in result["notes"]))
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(frame.values.tolist(), [["연필", "red", "", "true"]])
+
     def test_root_array_and_selected_columns(self):
         result = build_json('[{"id":"A","value":1},{"id":"B","value":2}]', columns=["id"])
         self.assertEqual(result["selector"], "$")

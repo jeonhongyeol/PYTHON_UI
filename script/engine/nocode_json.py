@@ -315,6 +315,35 @@ def project_rows(records, columns):
     return rows
 
 
+def dotted_records(records):
+    def walk(value, depth=0):
+        if depth > 8:
+            return False
+        if isinstance(value, dict):
+            return any((isinstance(key, str) and "." in key) or walk(item, depth + 1) for key, item in value.items())
+        if isinstance(value, list):
+            return any(walk(item, depth + 1) for item in value[:20])
+        return False
+
+    return any(walk(row) for row in records)
+
+
+def normalize_rows(records, columns):
+    """Flatten plain keys with the learned pandas.json_normalize options."""
+    if dotted_records(records):
+        raw = project_rows(records, columns)
+    else:
+        import pandas as pd
+
+        frame = pd.json_normalize(list(records), sep=".", errors="ignore", max_level=None)
+        for name in columns:
+            if name not in frame.columns:
+                frame[name] = ""
+        chosen = frame.loc[:, list(columns)].astype(object)
+        raw = chosen.where(chosen.notna(), "").values.tolist()
+    return [[cell(value) for value in row] for row in raw]
+
+
 def columns_of(records):
     columns = []
     for item in records:
@@ -534,14 +563,14 @@ def render_code(path, columns, join="", on=""):
             + "\n"
             + dedent(getsource(merge_rows))
             + "\ndef records_from(data):\n"
-            + "    return project_rows(merge_rows(descend(data, PATH), descend(data, JOIN), ON), COLUMNS)\n\n"
+            + "    return normalize_rows(merge_rows(descend(data, PATH), descend(data, JOIN), ON), COLUMNS)\n\n"
         )
     elif join:
         joined = (
             f"JOIN = {parts_of(join)!r}\n\n"
             "def joined_rows(data):\n"
-            "    rows = project_rows(descend(data, PATH), COLUMNS)\n"
-            "    rows.extend(project_rows(descend(data, JOIN), COLUMNS))\n"
+            "    rows = normalize_rows(descend(data, PATH), COLUMNS)\n"
+            "    rows.extend(normalize_rows(descend(data, JOIN), COLUMNS))\n"
             "    return rows\n\n"
         )
     source = (
@@ -562,7 +591,11 @@ def render_code(path, columns, join="", on=""):
         + "\n"
         + dedent(getsource(descend))
         + "\n"
-        + (joined or "\ndef records_from(data):\n    return project_rows(descend(data, PATH), COLUMNS)\n\n")
+        + dedent(getsource(dotted_records))
+        + "\n"
+        + dedent(getsource(normalize_rows))
+        + "\n"
+        + (joined or "\ndef records_from(data):\n    return normalize_rows(descend(data, PATH), COLUMNS)\n\n")
         + ("def records_from(data):\n    return joined_rows(data)\n\n" if join and not on else "")
         + "def collect(text):\n"
         + "    import pandas as pd\n"
@@ -618,6 +651,8 @@ def build(text, selector="", columns=None, join="", on=""):
         notes.append(f"{key} 값이 같은 행을 맞춥니다. 오른쪽에 없는 왼쪽 행은 빈 칸으로 남고, 중복 값은 거절합니다.")
     if isinstance(document, list) and parts:
         notes.append("중첩 목록은 같은 행의 상위 값과 함께 펼칩니다. 상위 인증 필드는 넣지 않습니다.")
+    if not dotted_records(records) and not dotted_records(extra):
+        notes.append("중첩 객체는 pandas.json_normalize(sep='.', errors='ignore', max_level=None)로 펼칩니다.")
     available = columns_of(records)
     for name in columns_of(extra):
         if name not in available:
@@ -632,10 +667,10 @@ def build(text, selector="", columns=None, join="", on=""):
         notes.append(f"{path or '$'} {len(records)}행과 {other} {len(extra)}행을 이어 붙입니다. 한쪽에만 있는 값은 빈 칸입니다.")
     if len(set(columns)) != len(columns):
         raise ValueError("컬럼명이 중복됩니다.")
-    raw_rows = project_rows(records, columns) + project_rows(extra, columns)
+    raw_rows = normalize_rows(records, columns) + normalize_rows(extra, columns)
     if len(raw_rows) * len(columns) > MAX_CELLS:
         raise ValueError("표본 추출 결과가 너무 큽니다. 배열 경로를 좁혀 주세요.")
-    rows = [[cell(value) for value in row] for row in raw_rows]
+    rows = raw_rows
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, lineterminator="\n")
     writer.writerow([safe_cell(value) for value in columns])
