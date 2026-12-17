@@ -72,6 +72,23 @@ def _unique_options(items):
 
 
 def option_result(markup, task):
+    # A pasted select fragment need not contain its closing tag. Infer the
+    # selector from the opening tag, never from the number of sample options.
+    from bs4 import BeautifulSoup
+    from soupsieve import escape
+    soup = BeautifulSoup(markup, "html.parser")
+    selects = soup.find_all("select")
+    selector = "option"
+    scoped = len(selects) == 1
+    if scoped:
+        target = selects[0]
+        if target.get("id"):
+            selector = "#" + escape(target["id"]) + " option"
+        elif target.get("name"):
+            selector = "select[name=" + json.dumps(target["name"], ensure_ascii=False) + "] option"
+        elif target.get("class"):
+            selector = "select" + "".join("." + escape(c) for c in target["class"]) + " option"
+    # Use the tolerant option parser for the preview, including omitted end tags.
     items = _options(markup)
     helpers = (Options, _options)
     objects = bool(re.search("json|딕셔너리|객체", task, re.IGNORECASE))
@@ -88,10 +105,23 @@ def option_result(markup, task):
         field = "text" if labels else "value"
         result = [x[field] for x in items]
         expression = f"[x[{field!r}] for x in items]"
+    files = python_file("items = _options(html)\nreturn " + expression,
+                        helpers=helpers, options=True, as_list=not objects)
+    if scoped and selector != "option":
+        # Use the selected element on the full response, not every select on
+        # the page. The parser still handles unclosed option/select fragments.
+        source = files["extract_html.py"]
+        source = source.replace("def extract(html):\n    items = _options(html)",
+            "def extract(html):\n    from bs4 import BeautifulSoup\n"
+            "    soup = BeautifulSoup(html, 'html.parser')\n"
+            f"    nodes = soup.select({selector!r})\n"
+            "    if not nodes:\n        return []\n"
+            "    items = _options(''.join(str(node) for node in nodes))")
+        compile(source, "extract_html.py", "exec")
+        files["extract_html.py"] = source
     return {
-        "files": python_file("items = _options(html)\nreturn " + expression,
-                             helpers=helpers, options=True, as_list=not objects),
-        "text": f"option {len(items)}개 · 원본 순서 유지",
+        "files": files,
+        "text": f"제공된 HTML 표본의 option {len(items)}개 · 원본 순서 유지 · 전체 응답의 옵션 수는 제한하지 않습니다. 선택자: {selector}",
         "example": json.dumps(result, ensure_ascii=False, indent=2)
         if objects
         else repr(result),
