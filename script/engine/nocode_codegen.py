@@ -419,6 +419,17 @@ def csv_text(frame):
     return stream.getvalue()
 
 
+FILLED_ARGS = {"file_nm"}
+
+
+def hold_generation(call, names):
+    listed = ", ".join(names)
+    return ValueError(
+        f"{call}의 필수 인자 {listed}가 없습니다. "
+        "필요한 값만 입력하세요. 생성은 보류하며 webdriver.Chrome 호출은 만들지 않습니다."
+    )
+
+
 def clean_steps(raw):
     if not raw:
         raw = [
@@ -436,18 +447,41 @@ def clean_steps(raw):
         call = item["call"]
         spec = rows[call]
         step = {"call": call}
-        if "by" in spec["required"]:
-            if item.get("by") not in BY:
-                raise ValueError("요소 위치는 ID, CLASS, CSS, NAME, XPATH 중 하나여야 합니다.")
-            identifier = item.get("identifier", "")
-            if not isinstance(identifier, str) or not identifier.strip() or len(identifier) > 300 or "\n" in identifier:
-                raise ValueError("요소 식별자를 입력하세요.")
-            step.update(by=item["by"], identifier=identifier.strip())
-        if "value" in spec["required"] or "text" in spec["required"]:
-            value = item.get("value", "")
-            if not isinstance(value, str) or not value.strip() or len(value) > 200 or contains_secret(value):
-                raise ValueError("입력값은 인증정보 없이 200자 이내로 입력하세요.")
-            step["value"] = value
+        missing = []
+        for name in spec["required"]:
+            if name in FILLED_ARGS:
+                continue
+            if name == "by":
+                raw_by = item.get("by")
+                if raw_by in (None, ""):
+                    missing.append("by")
+                elif raw_by not in BY:
+                    raise ValueError("요소 위치는 ID, CLASS, CSS, NAME, XPATH 중 하나여야 합니다.")
+                else:
+                    step["by"] = raw_by
+            elif name == "identifier":
+                identifier = item.get("identifier", "")
+                if not isinstance(identifier, str) or not identifier.strip():
+                    missing.append("identifier")
+                elif len(identifier) > 300 or "\n" in identifier:
+                    raise ValueError("요소 식별자를 입력하세요.")
+                else:
+                    step["identifier"] = identifier.strip()
+            elif name in {"value", "text"}:
+                value = item.get("value", item.get("text", ""))
+                if not isinstance(value, str) or not value.strip():
+                    missing.append(name)
+                elif len(value) > 200 or contains_secret(value):
+                    raise ValueError("입력값은 인증정보 없이 200자 이내로 입력하세요.")
+                else:
+                    step["value"] = value
+            else:
+                raise ValueError(
+                    f"{call}의 필수 인자 {name}는 입력으로 받을 수 없습니다. "
+                    "생성은 보류하며 webdriver.Chrome 호출은 만들지 않습니다."
+                )
+        if missing:
+            raise hold_generation(call, missing)
         steps.append(step)
     return steps
 
@@ -469,9 +503,21 @@ def step_line(step):
     raise ValueError("지원하지 않는 das_common 호출입니다.")
 
 
+def direct_chrome(node):
+    func = node.func
+    if not isinstance(func, ast.Attribute) or func.attr != "Chrome":
+        return False
+    owner = func.value
+    if isinstance(owner, ast.Name) and owner.id == "webdriver":
+        return True
+    return isinstance(owner, ast.Attribute) and owner.attr == "webdriver"
+
+
 def audit(source, role):
     """Reject generated calls that do not match das_common.py."""
     tree = ast.parse(source)
+    if role == "VALID" and any(isinstance(node, ast.Call) and direct_chrome(node) for node in ast.walk(tree)):
+        raise ValueError("webdriver.Chrome 호출은 만들지 않습니다. 생성은 보류합니다.")
     if role == "VALID" and any(isinstance(node, ast.Import) and any(alias.name == "requests" for alias in node.names) for node in ast.walk(tree)):
         raise ValueError("VALID 코드에는 requests 입수를 섞지 않습니다.")
     if role == "PY" and any(
@@ -918,6 +964,7 @@ def build(body, db_path=""):
         code = valid_script(spec, clean_steps(spec["valid_steps"]))
         notes.append("VALID 코드는 das_common 정의만 사용하며 PY 입수 코드와 분리되어 있습니다.")
         notes.append("단계 오류가 나도 with 블록이 공통 객체를 종료합니다.")
+        notes.append("필수 인자가 있는 das_common 호출만 코드로 만듭니다. webdriver.Chrome 호출은 만들지 않습니다.")
         from engine.common_contract import contract_source
 
         _path, origin = contract_source(Path("/das"))

@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, build as build_job, merge_sources, similar
+from engine.nocode_codegen import assert_contract, audit, build as build_job, merge_sources, similar
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -911,6 +911,50 @@ class CodegenTests(unittest.TestCase):
                     sys.modules[name] = module
         self.assertEqual([item[0] for item in calls], ["init", "enter", "click_element", "exit"])
         self.assertEqual(calls[2][1:], ("id", "searchBtn"))
+
+    def test_missing_required_argument_holds_without_chrome(self):
+        with self.assertRaises(ValueError) as missing_by:
+            build_job({
+                "role": "VALID",
+                "steps": [{"call": "click_element", "identifier": "searchBtn"}],
+                "job": "sample",
+            })
+        self.assertIn("click_element의 필수 인자 by가 없습니다", str(missing_by.exception))
+        self.assertIn("webdriver.Chrome 호출은 만들지 않습니다", str(missing_by.exception))
+        self.assertNotIn("webdriver.Chrome(", str(missing_by.exception))
+        with self.assertRaises(ValueError) as missing_id:
+            build_job({"role": "VALID", "steps": [{"call": "click_element", "by": "id"}], "job": "sample"})
+        self.assertIn("identifier", str(missing_id.exception))
+        self.assertNotIn("필수 인자 by", str(missing_id.exception))
+        with self.assertRaises(ValueError) as missing_value:
+            build_job({
+                "role": "VALID",
+                "steps": [{"call": "set_input_value", "by": "id", "identifier": "query"}],
+                "job": "sample",
+            })
+        self.assertIn("value", str(missing_value.exception))
+        with self.assertRaises(ValueError) as missing_text:
+            build_job({
+                "role": "VALID",
+                "steps": [{"call": "select_dropdown_by_text", "by": "name", "identifier": "kind"}],
+                "job": "sample",
+            })
+        self.assertIn("text", str(missing_text.exception))
+        with self.assertRaises(ValueError) as bad_by:
+            build_job({
+                "role": "VALID",
+                "steps": [{"call": "click_element", "by": "tag", "identifier": "button"}],
+                "job": "sample",
+            })
+        self.assertIn("요소 위치", str(bad_by.exception))
+        self.assertNotIn("webdriver.Chrome(", str(bad_by.exception))
+        with self.assertRaises(ValueError) as chrome:
+            audit("from selenium import webdriver\nwebdriver.Chrome()\n", "VALID")
+        self.assertIn("webdriver.Chrome 호출은 만들지 않습니다", str(chrome.exception))
+        job = build_job({"role": "VALID", "steps": [{"call": "file_save"}], "job": "sample"})
+        self.assertIn("common.file_save(file_nm=file_nm, down_path=down_path)", job["code"])
+        self.assertNotIn("webdriver.Chrome(", job["code"])
+        self.assertTrue(any("webdriver.Chrome 호출은 만들지 않습니다" in note for note in job["notes"]))
 
     def test_missing_valid_module_uses_the_script_copy(self):
         from engine.common_contract import CommonContract, contract_source
