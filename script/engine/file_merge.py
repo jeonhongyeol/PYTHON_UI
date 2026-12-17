@@ -138,7 +138,8 @@ def collect_changes(source, reply, references, *, selection=None, chunk=None):
         if selection is None and ((start and source[start-1] != "\n") or (end < len(source) and source[end-1] != "\n" and source[end] != "\n")):
             raise ValueError("수정안은 원문 행 단위로 정확히 일치해야 합니다.")
         if end < len(source) and old.endswith("\n") and new and not new.endswith("\n"):
-            raise ValueError("다음 원문 행과의 줄바꿈 경계를 유지해야 합니다.")
+            # The exact old anchor includes the separator; preserve it locally.
+            new += "\n"
         operations.append((start, end, old, new))
     return message, operations
 
@@ -202,3 +203,33 @@ def merge_reply(source, reply, path, references, *, selection=None):
     """Return verified, non-overlapping text edits; no filesystem writes."""
     message, operations = collect_changes(source, reply, references, selection=selection)
     return finalize_changes(source, path, message, operations)
+
+
+def review_candidates(reply, path, limit=20):
+    """Recover complete old/new strings only. Never authorize applying them."""
+    clean = re.sub(r"^\s*\x60\x60\x60(?:json)?[ \t]*\r?\n|\r?\n\x60\x60\x60\s*$", "", reply.strip(), flags=re.I)
+    decoder = json.JSONDecoder()
+    candidates = []
+    try:
+        obj = json.loads(clean)
+        items = obj.get("changes", []) if isinstance(obj, dict) else []
+    except (ValueError, RecursionError):
+        items = []
+        # A truncated outer array can still contain complete change objects.
+        for match in re.finditer(r'\{\s*"old"\s*:', clean):
+            try:
+                item, _ = decoder.raw_decode(clean, match.start())
+            except (ValueError, RecursionError):
+                continue
+            items.append(item)
+            if len(items) >= limit:
+                break
+    if not isinstance(items, list):
+        return []
+    for item in items[:limit]:
+        if not isinstance(item, dict):
+            continue
+        old, new = item.get("old"), item.get("new")
+        if isinstance(old, str) and isinstance(new, str) and old != new and "\x00" not in new and len(old)+len(new)<=160000:
+            candidates.append({"old": old, "new": new, "language": "python" if path.lower().endswith(".py") else PurePosixPath(path).suffix.lstrip(".")})
+    return candidates
