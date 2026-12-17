@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 54건 통과, 약 1.8초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 55건 통과, 약 1.9초.
 
 추가 확인:
 
@@ -46,6 +46,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `file_save`만 있는 VALID 코드에 `common.file_save(file_nm=file_nm, down_path=down_path)`와 `down_path = 'download'`가 있다. `webdriver.Chrome`과 `chromedriver`는 없다. 안내에 `file_save`와 `webdriver.Chrome`이 있다. 대역 실행의 저장 인자는 `sample_`로 시작하는 이름과 `download`다. `webdriver.Chrome`이 예외를 내는 대역을 넣어도 그 예외는 나지 않는다.
 - `contract_source(Path("/das"))`는 `script`이고 경로는 `script/das_common.py`로 끝난다. VALID 업무 안내에는 `VALID/das_common.py는 없습니다`와 `script/das_common.py`가 있고 `VALID/das_common.py 정의를 사용`은 없다. 같은 문구가 계약 제안에도 있다. 임시 `VALID/das_common.py`가 있으면 출처는 `valid`이고 제안은 `VALID/das_common.py 실제 정의`이며 `script/das_common.py`는 없다.
 - 버튼 표본의 후보는 `id/searchBtn`, `class/btn_search`, `name/query`, `css/button#searchBtn`, `css/button.btn_search`, `xpath=//button[@id='searchBtn']`이다. 후보 목록에 `button.btn_search`가 있고 행에 `조회`가 있다. HTML 생성 코드에 `webdriver`와 `Chrome`은 없다. 안내에 `Chrome은 열지 않습니다`가 있다. `api_key` 이름은 후보에 없다. VALID 클릭 코드는 `common.click_element(By.ID, 'searchBtn')`이고 `webdriver.Chrome`은 없다.
+- `searchBtn` 클릭이 `단계 오류`를 내면 `main`은 `RuntimeError`를 다시 낸다. 대역 호출 순서는 `init`, `enter`, `click_element`, `exit`다. 클릭 인자는 `id`, `searchBtn`이다. 코드와 안내에 `공통 객체를 종료`가 있고 `webdriver.Chrome`은 없다. `Chrome` 생성자가 예외를 내는 대역을 넣어도 그 예외는 나지 않는다.
 
 추가 확인:
 

@@ -527,6 +527,7 @@ def valid_script(spec, steps):
         + "\ndef run(common):\n"
         + "".join(f"    {line}\n" for line in lines)
         + "\ndef main():\n"
+        + "    # 단계 오류가 나도 with 블록이 공통 객체를 종료합니다.\n"
         + "    with das_common(target_url, down_path, headless=True, removefile=False) as common:\n"
         + "        run(common)\n"
         + (
@@ -916,6 +917,7 @@ def build(body, db_path=""):
     if spec["role"] == "VALID":
         code = valid_script(spec, clean_steps(spec["valid_steps"]))
         notes.append("VALID 코드는 das_common 정의만 사용하며 PY 입수 코드와 분리되어 있습니다.")
+        notes.append("단계 오류가 나도 with 블록이 공통 객체를 종료합니다.")
         from engine.common_contract import contract_source
 
         _path, origin = contract_source(Path("/das"))

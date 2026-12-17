@@ -849,6 +849,69 @@ class CodegenTests(unittest.TestCase):
         self.assertEqual(saved[0][2], "download")
         self.assertNotIn("chrome", [item[0] for item in calls])
 
+    def test_valid_context_closes_when_a_step_fails(self):
+        job = build_job({
+            "role": "VALID",
+            "steps": [{"call": "click_element", "by": "id", "identifier": "searchBtn"}],
+            "job": "sample",
+        })
+        code = job["code"]
+        self.assertIn("with das_common(target_url, down_path, headless=True, removefile=False) as common:", code)
+        self.assertIn("단계 오류가 나도 with 블록이 공통 객체를 종료합니다.", code)
+        self.assertNotIn("webdriver.Chrome", code)
+        self.assertTrue(any("공통 객체를 종료" in note for note in job["notes"]))
+        by_mod = types.ModuleType("selenium.webdriver.common.by")
+
+        class By:
+            ID = "id"
+
+        by_mod.By = By
+        das = types.ModuleType("das_common")
+        calls = []
+
+        class das_common:
+            def __init__(self, target_url, down_path, headless=True, removefile=False):
+                calls.append(("init", target_url, down_path, headless))
+
+            def __enter__(self):
+                calls.append(("enter",))
+                return self
+
+            def __exit__(self, *_exc):
+                calls.append(("exit",))
+                return False
+
+            def click_element(self, by, identifier):
+                calls.append(("click_element", by, identifier))
+                raise RuntimeError("단계 오류")
+
+        das.das_common = das_common
+        webdriver = types.ModuleType("selenium.webdriver")
+
+        def Chrome(*_args, **_kwargs):
+            raise AssertionError("chrome")
+
+        webdriver.Chrome = Chrome
+        names = ["selenium", "selenium.webdriver", "selenium.webdriver.common", "selenium.webdriver.common.by", "das_common"]
+        previous = {name: sys.modules.get(name) for name in names}
+        sys.modules["selenium"] = types.ModuleType("selenium")
+        sys.modules["selenium.webdriver"] = webdriver
+        sys.modules["selenium.webdriver.common"] = types.ModuleType("selenium.webdriver.common")
+        sys.modules["selenium.webdriver.common.by"] = by_mod
+        sys.modules["das_common"] = das
+        try:
+            with self.assertRaises(RuntimeError) as raised:
+                execute(code)["main"]()
+            self.assertIn("단계 오류", str(raised.exception))
+        finally:
+            for name, module in previous.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+        self.assertEqual([item[0] for item in calls], ["init", "enter", "click_element", "exit"])
+        self.assertEqual(calls[2][1:], ("id", "searchBtn"))
+
     def test_missing_valid_module_uses_the_script_copy(self):
         from engine.common_contract import CommonContract, contract_source
 
