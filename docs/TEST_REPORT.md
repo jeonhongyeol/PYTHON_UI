@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 75건 통과, 약 3.8초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 76건 통과, 약 3.8초.
 
 추가 확인:
 
@@ -67,6 +67,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 업무 기준일 `2024-01-15`와 달마다 반복의 파일명은 `sample_202401`, `sample_202402`다. 생성 코드는 `next_index = base_day.year * 12 + base_day.month`이고 실행 `end_day`는 `20240229`다. 대표 `file_nm`은 `sample_20240115`다. `startDt`는 `start_day`, `endDt`는 `end_day`다. `2024-02-10`은 `202402`, `202403`이고 종료일은 `20240331`이다. `2023-01-15`는 `202301`, `202302`이고 종료일은 `20230228`이며 `202402`는 없다. `2024-12-01`은 `202412`, `202501`이고, `2023-12-31`은 `202312`, `202401`이다. `YYYY-MM-DD`와 `{날짜}_{작업}`이면 `2024-01_sample`, `2024-02_sample`이고 종료일은 `2024-02-29`다. 반복을 끄면 `months`는 없다. 코드에 `pandas_sum`과 `.sum(`은 없다. 화면 글자 `달마다`는 추가 가공 밖에 있고, 자동 코드 창의 `월별 수집` 문구와 겹치지 않는다.
 - 날짜 형식 `%Y%m`과 업무 기준일 `2024-02-29`의 예시 파일명은 `sample_202402`다. 생성 코드는 `DATE_FORMAT = '%Y%m'`과 `day = base_day.strftime(DATE_FORMAT)`이고 실행 `file_nm`은 `sample_202402`다. `day`는 `20240229`가 아니다. 안내에 `20240229는 202402`가 있다. `2024-03-01`의 어제도 `sample_202402`다. `2023-02-28`은 `sample_202302`이고, `2024-01-01`은 `202401_sample`, `2024-12-31`은 `sample_202412`다. `YYYYMM` 문자열 형식은 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `YYYYMM` 선택은 추가 가공 밖에 있다.
 - 날짜 형식 `%Y/%m/%d`와 업무 기준일 `2024-02-29`의 예시 파일명은 `sample_2024-02-29`다. 생성 코드는 `DATE_FORMAT = '%Y/%m/%d'`과 `day.replace('/', '-')`이고 실행 `day`는 `2024/02/29`, `file_nm`은 `sample_2024-02-29`다. 파일명에 `/`는 없다. 안내에 `2024/02/29는 2024-02-29`가 있다. `2024-03-01`의 어제도 `day`는 `2024/02/29`이고 파일명은 `sample_2024-02-29`다. `2023-02-28`은 `sample_2023-02-28`이고, `2024-01-01`은 `2024-01-01_sample`, `2024-12-31`은 `sample_2024-12-31`이다. 코드에 `pandas_sum`과 `.sum(`은 없다. `YYYY/MM/DD` 선택은 추가 가공 밖에 있다.
+- `VALID/agency/c.py:8`과 `branch/sample.py:21`만 참고 근거가 된다. 기관은 `agency`와 `branch`다. `notes/only.py`, `:12`, `token/a.py:3`, `../secret/a.py:4`, `/tmp/a.py:4`, `C:/agency/a.py:4`는 근거가 없다. 학습 `requests.get`의 `evidence`는 `VALID/agency/c.py` 8행뿐이다. 공통 레시피의 `evidence`는 빈 목록이고 항목에 `file` 키는 없다. 화면은 `evidence`가 있을 때만 `참고`를 붙인다. `참고 파일 없음`과 `unknown.py`는 없다. 코드에 `pandas_sum`은 없다.
 
 추가 확인:
 

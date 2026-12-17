@@ -3232,6 +3232,11 @@ function showNocode(result){
     if(typeof result.on==="string")$("nocodeMergeOn").value=result.on;
   }
 }
+function similarEvidence(item){
+  const rows=(item.evidence||[]).filter(row=>row&&typeof row.file==="string"&&row.file&&Number.isInteger(row.line)&&row.line>0);
+  if(!rows.length)return "";
+  return rows.map(row=>row.agency?row.agency+" · "+row.file+":"+row.line:row.file+":"+row.line).join(" · ");
+}
 function showSimilar(items){
   $("nocodeSimilar").replaceChildren(...items.map(item=>{
     const box=document.createElement("details");
@@ -3244,6 +3249,8 @@ function showSimilar(items){
     insert.type="button";
     insert.onclick=()=>placeInEditor(item.code,false);
     box.append(title,pre,use,insert);
+    const evidence=similarEvidence(item);
+    if(evidence)box.append(node("small","참고 · "+evidence));
     return box;
   }));
 }

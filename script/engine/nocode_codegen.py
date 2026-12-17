@@ -1115,6 +1115,47 @@ def py_script(spec, source_kind):
     return source
 
 
+def source_evidence(sources):
+    """File and line only when a stored source already has both. Do not invent either."""
+    rows = []
+    seen = set()
+    try:
+        from app.common_patterns import scope
+    except (ImportError, OSError):
+        scope = None
+    for raw in list(sources or [])[:3]:
+        if not isinstance(raw, str):
+            continue
+        text = raw.strip().replace("\\", "/")
+        if not text or contains_secret(text) or re.search(r"https?://", text):
+            continue
+        path, sep, line_text = text.rpartition(":")
+        if (
+            not sep
+            or not path
+            or not line_text.isdigit()
+            or (len(line_text) > 1 and line_text.startswith("0"))
+        ):
+            continue
+        line = int(line_text)
+        if line < 1 or path.startswith("/") or re.match(r"^[A-Za-z]:/", path) or ".." in Path(path).parts:
+            continue
+        agency = ""
+        if scope is not None:
+            _, agency = scope(path)
+        if agency and contains_secret(agency):
+            continue
+        key = (path, line, agency)
+        if key in seen:
+            continue
+        seen.add(key)
+        row = {"file": path, "line": line}
+        if agency:
+            row["agency"] = agency
+        rows.append(row)
+    return rows
+
+
 def builtin_similar(role, question):
     text = question or ""
     if role == "VALID":
@@ -1148,7 +1189,10 @@ def builtin_similar(role, question):
         if re.search(r"groupby|value_counts|건수|개수|집계", text, re.I):
             hints.append(("건수 세기", "frame.groupby('name', sort=False).size().reset_index(name='건수')"))
         rows = hints + rows
-    return [{"label": label, "code": code, "learned": False, "agencies": 0, "sources": []} for label, code in rows]
+    return [
+        {"label": label, "code": code, "learned": False, "agencies": 0, "sources": [], "evidence": []}
+        for label, code in rows
+    ]
 
 
 def call_matches_contract(node, spec):
@@ -1268,12 +1312,14 @@ def learned_similar(db_path, role, question):
             if not code:
                 continue
             calls = source_calls(ast.parse(code))
+        sources = item.get("sources", [])[:3]
         result.append({
             "label": item.get("label", item.get("key", "")),
             "code": code,
             "learned": True,
             "agencies": item.get("agencies", 0),
-            "sources": item.get("sources", [])[:3],
+            "sources": sources,
+            "evidence": source_evidence(sources),
             "calls": calls,
         })
     return result

@@ -2647,6 +2647,48 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("월별", dialog)
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)
 
+    def test_similar_evidence_keeps_file_and_line_only_when_stored(self):
+        from engine.nocode_codegen import builtin_similar, source_evidence
+
+        plain = builtin_similar("PY", "get")
+        self.assertTrue(plain)
+        self.assertTrue(all(item["evidence"] == [] for item in plain))
+        self.assertTrue(all("file" not in item for item in plain))
+        self.assertNotIn("pandas_sum", "\n".join(item["code"] for item in plain))
+        self.assertEqual(source_evidence(["agency/a.py", "notes/only.py:", ":12", "token/a.py:3"]), [])
+        self.assertEqual(source_evidence(["../secret/a.py:4", "/tmp/a.py:4", "C:/agency/a.py:4"]), [])
+        self.assertEqual(
+            source_evidence(["VALID/agency/c.py:8", "VALID/agency/c.py:8", "branch/sample.py:21"]),
+            [
+                {"file": "VALID/agency/c.py", "line": 8, "agency": "agency"},
+                {"file": "branch/sample.py", "line": 21, "agency": "branch"},
+            ],
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "project.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "requests.get", 3, 4, "[]", json.dumps(["VALID/agency/c.py:8", "notes/only.py"])),
+                )
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "body:sample:hidden", 2, 2, json.dumps("password = secret"), json.dumps(["token/a.py:3"])),
+                )
+            items = similar(path, "PY", "get 입수")
+        learned = [item for item in items if item["learned"]]
+        self.assertEqual(learned[0]["evidence"], [{"file": "VALID/agency/c.py", "line": 8, "agency": "agency"}])
+        self.assertNotIn("only.py", json.dumps(learned[0]["evidence"]))
+        self.assertNotIn("password", "\n".join(item["code"] for item in items))
+        self.assertNotIn("token/a.py", json.dumps([item["evidence"] for item in items]))
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        show = script.split("function showSimilar", 1)[1].split("function openNocodeExtra", 1)[0]
+        self.assertIn("similarEvidence(item)", show)
+        self.assertIn("참고 · ", show)
+        self.assertNotIn("참고 파일 없음", show)
+        self.assertNotIn("unknown.py", show)
+
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar
 
