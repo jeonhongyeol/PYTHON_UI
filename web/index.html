@@ -65,7 +65,7 @@
   <div id="splitTree" class="split" role="separator" aria-orientation="vertical" aria-label="디렉터리 너비" tabindex="0"></div>
   <div id="editorpane">
     <div id="tabs" aria-label="열린 파일"></div>
-    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button hidden type="button" id="openFull">전체 편집</button><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button><button type="button" id="checkCode" title="전체 파일 정적 검사">검사</button><button type="button" id="runPython" title="저장된 Python 파일 실행">▶ 실행</button><button type="button" id="openRunConsole">콘솔</button></div>
+    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button hidden type="button" id="openFull">전체 편집</button><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button><button type="button" id="checkCode" title="전체 파일 정적 검사">검사</button><button type="button" id="runPython" title="저장된 Python 파일 실행">▶ 실행</button><button type="button" id="openRunConsole">콘솔</button><button type="button" id="nocodeOpen">자동 파싱</button></div>
     <div id="finder" hidden>
       <input id="findInput" maxlength="256" placeholder="현재 파일에서 찾기">
       <button type="button" id="findNext">다음</button>
@@ -82,6 +82,24 @@
       <button type="button" id="commentClose">닫기</button>
       <input id="commentFilter" placeholder="주석 검색 · TODO, FIXME" aria-label="주석 검색">
       <div id="commentList"></div>
+    </dialog>
+    <dialog id="nocodeDialog">
+      <div class="nocodeHead"><strong>HTML 자동 파싱</strong><small>AI 미사용</small><button type="button" id="nocodeClose">닫기</button></div>
+      <label for="nocodeHtml">1. HTML / Element 붙여넣기</label>
+      <textarea id="nocodeHtml" rows="7" spellcheck="false" placeholder="개발자 도구에서 복사한 HTML을 붙여넣으세요. 일부만 있어도 됩니다."></textarea>
+      <div class="nocodeRow"><button id="nocodeFromEditor" type="button">현재 코드 가져오기</button><button id="nocodeAnalyze" type="button" class="solid">자동 분석</button></div>
+      <label for="nocodeCandidates">2. 추출할 요소 선택</label>
+      <select id="nocodeCandidates"><option value="">자동 분석 후 선택</option></select>
+      <details><summary>고급 설정 · CSS 선택자 및 컬럼</summary>
+        <label>선택자<input id="nocodeSelector" placeholder="#tableId 또는 .class"></label>
+        <label>유형<select id="nocodeMode"><option value="auto">자동</option><option value="table">표</option><option value="option">옵션</option><option value="elements">요소별 컬럼</option></select></label>
+        <div id="nocodeFields"></div><button type="button" id="nocodeAddField">컬럼 추가</button>
+      </details>
+      <button type="button" id="nocodePreview" class="solid">3. 결과 확인</button>
+      <p id="nocodeStatus" role="status"></p>
+      <div id="nocodeResults"></div>
+      <div class="nocodeRow"><button type="button" id="nocodeCsv" disabled>CSV 다운로드</button><button type="button" id="nocodePy" disabled>Python 다운로드</button><button type="button" id="nocodeCopy" disabled>코드 복사</button></div>
+      <details id="nocodeCodeBox" hidden><summary>생성된 Python 코드</summary><pre id="nocodeCode"></pre></details>
     </dialog>
     <div id="editorHints" hidden></div>
     <div id="welcome" hidden>
