@@ -315,6 +315,49 @@ class CodegenTests(unittest.TestCase):
         self.assertTrue(any(item[0] == "file_save" and item[1].startswith("sample_") for item in calls))
         self.assertIn(("exit",), calls)
 
+    def test_keep_rows_by_column_text_and_drop_blanks(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        kept = build_job({
+            "role": "PY",
+            "columns": ["name", "price"],
+            "sample_rows": [["연필", "1000"], ["노트", "5000"], ["", "3000"]],
+            "keep": {"column": "name", "text": "연"},
+            "json_code": source,
+        })
+        self.assertEqual(kept["rows"], [["연필", "1000"]])
+        self.assertIn("pandas_keep", kept["code"])
+        self.assertNotIn("api_key", kept["code"])
+        import pandas as pd
+        frame = execute(kept["code"])["transform"](pd.DataFrame({
+            "name": ["연필", "노트", None],
+            "price": ["1000", "5000", "3000"],
+        }))
+        self.assertEqual(frame["name"].tolist(), ["연필"])
+        blank = build_job({
+            "role": "PY",
+            "columns": ["name", "price"],
+            "sample_rows": [["연필", "1000"], ["", "3000"]],
+            "keep": {"column": "name", "text": ""},
+            "json_code": source,
+        })
+        self.assertEqual(blank["rows"], [["연필", "1000"]])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "keep": {"column": "missing", "text": "연"},
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "keep": {"column": "name", "text": "password"},
+                "json_code": source,
+            })
+
     def test_extra_pandas_steps_and_editor_merge_keep_user_code(self):
         parsed = build_json(
             '{"items":[{"name":"노트","day":"20240203","price":"5000"},{"name":"연필","day":"20240102","price":"1000"}]}'
@@ -483,7 +526,7 @@ class PageTests(unittest.TestCase):
             "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeMergeOn", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
-            "nocodeFill", "nocodeDates", "nocodeRenameFrom", "nocodeRenameTo",
+            "nocodeFill", "nocodeDates", "nocodeKeepColumn", "nocodeKeepText", "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
             self.assertIn(element_id, script)
@@ -504,6 +547,10 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("api_key", items[0]["code"])
         stacked = builtin_similar("PY", "이어붙이기")
         self.assertIn("concat", stacked[0]["code"])
+        filtered = builtin_similar("PY", "행 조건")
+        self.assertEqual(filtered[0]["label"], "행 조건")
+        self.assertIn("str.contains('연필'", filtered[0]["code"])
+        self.assertNotIn("api_key", filtered[0]["code"])
 
 
 if __name__ == "__main__":
