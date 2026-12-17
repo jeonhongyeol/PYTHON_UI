@@ -392,10 +392,21 @@ class Studio:
             # A truncated or invalid patch must never become an applied edit.
             # Fast edits use the actual remaining context on the first call.
             # A low artificial cap would cause an expensive full regeneration.
-            limit = {"fast": None, "normal": 1536, "detail": 3072}[style]
+            limit = None
             used_context = bool(surrounding)
             chunk_count = 0
             status = None
+            reply = ""
+            def manual_review(exc, candidates=None):
+                from engine.file_merge import review_candidates
+                from engine.error_codes import error_info
+                candidates = candidates if candidates is not None else review_candidates(reply or getattr(exc, "partial", ""), path)
+                return {"text": "자동 병합을 보류했습니다. 생성된 수정 코드를 확인하여 수동으로 적용할 수 있습니다." if candidates else "자동 병합을 보류했습니다. 확인 가능한 완성 수정 코드가 없습니다.",
+                        "local": True, "answer_mode": "ai", "model": primary, "target": path,
+                        "review_only": True, "manual_candidates": candidates,
+                        "error_info": error_info(exc, "file_edit"), "error_message": str(exc)[:300],
+                        "metrics": dict(self.phi.chat_metrics), "trace": team.trace,
+                        "merge_changes": [], "merge_spans": []}
             try:
                 if oversized:
                     raise InputContextError("원문 분할 필요")
@@ -419,11 +430,22 @@ class Studio:
                     else:
                         raise
                 patch = merge_reply(source, reply, path, parts, selection=selection)
-            except (InputContextError, ResponseLimitError):
-                patch, chunk_count, status = chunked(
-                    team, primary, question, source, path, style, path=path, selection=selection,
-                    system=system, optional={k: v for k, v in payload.items() if k in {"sample", "references", "conversation"}},
-                )
+            except (InputContextError, ResponseLimitError) as first_error:
+                from engine.file_merge import review_candidates
+                try:
+                    patch, chunk_count, status = chunked(
+                        team, primary, question, source, path, style, path=path, selection=selection,
+                        system=system, optional={k: v for k, v in payload.items() if k in {"sample", "references", "conversation"}},
+                    )
+                except ValueError as exc:
+                    if self.phi.cancel.is_set():
+                        raise
+                    candidates = getattr(exc, "manual_candidates", []) or review_candidates(getattr(first_error, "partial", ""), path)
+                    return manual_review(exc, candidates)
+            except ValueError as exc:
+                if self.phi.cancel.is_set() or not reply:
+                    raise
+                return manual_review(exc)
             text = patch["message"] or "변경할 부분을 찾지 못했습니다."
             if patch.get("warnings"):
                 text += "\n\n검토 필요: " + " / ".join(patch["warnings"])
