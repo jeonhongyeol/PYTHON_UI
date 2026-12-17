@@ -1297,6 +1297,46 @@ class CodegenTests(unittest.TestCase):
         self.assertNotIn("selenium", "\n".join(item["code"] for item in kept + dropped))
         self.assertNotIn("webdriver.Chrome", "\n".join(item["code"] for item in kept + dropped))
 
+    def test_learned_valid_constructor_must_match_das_common(self):
+        def recipes(path, rows):
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                for agencies, name, code in rows:
+                    db.execute(
+                        "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                        ("VALID", f"body:sample:{name}", agencies, 2, json.dumps(code), json.dumps([f"VALID/agency/{name}.py:1"])),
+                    )
+
+        plain = "das_common(target_url, down_path)"
+        headed = "das_common(target_url, down_path, headless=True, removefile=False)"
+        block = "with das_common(target_url, down_path) as common:\n    common.click_element(by, identifier)"
+        with tempfile.TemporaryDirectory() as folder:
+            matched = Path(folder) / "matched.db"
+            recipes(matched, [
+                (8, "plain", plain),
+                (7, "headed", headed),
+                (6, "block", block),
+                (5, "keywords", "das_common(target_url=target_url, down_path=down_path)"),
+            ])
+            rejected = Path(folder) / "rejected.db"
+            recipes(rejected, [
+                (8, "plain", plain),
+                (7, "names", "das_common(url, path)"),
+                (6, "short", "das_common(target_url)"),
+                (5, "extra", "das_common(target_url, down_path, browser='chrome')"),
+                (4, "chrome", "das_common(target_url, down_path)\nwebdriver.Chrome()"),
+            ])
+            kept = similar(matched, "VALID", "")
+            dropped = similar(rejected, "VALID", "")
+        learned = "\n".join(item["code"] for item in kept if item["learned"])
+        self.assertIn(plain, learned)
+        self.assertIn(headed, learned)
+        self.assertIn(block, learned)
+        self.assertIn("das_common(target_url=target_url, down_path=down_path)", learned)
+        self.assertEqual("\n".join(item["code"] for item in dropped if item["learned"]), plain)
+        self.assertNotIn("webdriver.Chrome", "\n".join(item["code"] for item in kept + dropped))
+        self.assertNotIn("browser=", "\n".join(item["code"] for item in kept + dropped))
+
     def test_learned_get_uses_project_call_shape_without_headers(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"

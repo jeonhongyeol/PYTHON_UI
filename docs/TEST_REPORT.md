@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 58건 통과, 약 2.2초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 59건 통과, 약 2.4초.
 
 추가 확인:
 
@@ -50,6 +50,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `click_element`에 `by`가 없으면 `click_element의 필수 인자 by가 없습니다`와 `webdriver.Chrome 호출은 만들지 않습니다`가 있는 `ValueError`다. 오류 문구에 `webdriver.Chrome(`은 없다. `by`만 있으면 `identifier`가 빠졌다고 하고 `필수 인자 by`는 없다. `set_input_value`의 빈 입력은 `value`, `select_dropdown_by_text`의 빈 선택은 `text`다. `by=tag`는 `요소 위치` 오류다. `webdriver.Chrome()` 소스는 같은 보류 문구로 거절된다. `file_save` 코드는 `common.file_save(file_nm=file_nm, down_path=down_path)`이고 `webdriver.Chrome(`은 없다.
 - 학습 추천에는 `common.click_element(by, identifier)`, `By.ID, 'searchBtn'`, `file_save(file_nm=file_nm, down_path=down_path)`, `timeout=10`이 있다. `locator`, `identifier, by`, `name=file_nm`은 없다. `webdriver.Chrome()`이 섞인 학습 코드는 추천 목록 전체에 없고, 맞는 클릭 한 줄만 남는다. 기본 예시는 `learned`가 아니다.
 - 학습 추천에는 `from das_common import das_common`과 `common.click_element(by, identifier)`, `common.file_save(file_nm=file_nm)`이 있다. `from selenium import webdriver`, `import selenium`, `from selenium.webdriver.common.by import By`, selenium과 das_common이 같이 있는 코드는 학습 추천에 없고 `from das_common import das_common` 클릭만 남는다. 추천 전체 코드에 `selenium`과 `webdriver.Chrome`은 없다.
+- 학습 추천에는 `das_common(target_url, down_path)`, `headless=True, removefile=False`, `target_url=target_url, down_path=down_path`, `with das_common(target_url, down_path)` 안의 클릭이 있다. `das_common(url, path)`, `das_common(target_url)`, `browser='chrome'`, `webdriver.Chrome()`은 학습 추천에 없고 맞는 생성자 한 줄만 남는다. 추천 전체 코드에 `webdriver.Chrome`과 `browser=`는 없다.
 
 추가 확인:
 

@@ -775,6 +775,11 @@ def accepted_valid_recipe(code):
     rows = methods()
     saw = False
     for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "das_common":
+            if not call_matches_contract(node, rows["__init__"]):
+                return ""
+            saw = True
+            continue
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         owner = node.func.value
