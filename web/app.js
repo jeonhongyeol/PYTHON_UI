@@ -3270,16 +3270,7 @@ function applyPattern(item){
     openNocodeExtra();
     note=on?"맞출 열에 "+on+"을 넣었습니다. 고급 설정에서 이어 붙일 위치를 고르세요.":"고급 설정에서 이어 붙일 위치를 고르세요.";
   }
-  if(/\.sum\(/.test(code)){
-    const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
-    const group=(code.match(/groupby\(\s*['"]([^'"\n]{1,40})['"]/)||[])[1];
-    const column=(code.match(/\[['"]([^'"\n]{1,40})['"]\]\.sum/)||[])[1];
-    if(group&&!secret.test(group))$("nocodeSumGroup").value=group;
-    if(column&&!secret.test(column))$("nocodeSumColumn").value=column;
-    openNocodeExtra();
-    note="추가 가공에 합계를 넣었습니다. 기준 열을 비우면 전체를 한 줄로 더합니다.";
-  }
-  if((/groupby|value_counts/.test(code))&&!/\.sum\(/.test(code)){
+  if(/groupby|value_counts/.test(code)){
     const column=(code.match(/groupby\(\s*['"]([^'"\n]{1,40})['"]/)||[])[1];
     const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
     if(column&&!secret.test(column))$("nocodeCountColumn").value=column;
@@ -3312,9 +3303,7 @@ function nocodePandas(){
   const descending=$("nocodeSortOrder").value==="desc";
   if((sortColumn||descending)&&!pandas.includes("sort"))pandas.push("sort");
   const sort=pandas.includes("sort")?{column:sortColumn,descending}:undefined;
-  const sumGroup=$("nocodeSumGroup").value.trim(), sumColumn=$("nocodeSumColumn").value.trim();
-  const sum=sumGroup||sumColumn?{group:sumGroup,column:sumColumn}:undefined;
-  return {pandas, rename, keep, count, flatten, sort, sum};
+  return {pandas, rename, keep, count, flatten, sort};
 }
 async function placeInEditor(code, merge){
   if(!code)return;

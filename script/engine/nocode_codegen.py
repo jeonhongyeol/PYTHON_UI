@@ -114,7 +114,7 @@ def header(date_format, job, template):
     )
 
 
-PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "sum", "count", "rename"}
+PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename"}
 DATE_VALUE = re.compile(r"\d{8}|\d{4}[-/]\d{2}[-/]\d{2}")
 
 
@@ -197,21 +197,6 @@ def pandas_flatten(frame, column):
     extra = pd.DataFrame(parsed).reindex(columns=names).fillna("")
     kept = frame.drop(columns=[column]).reset_index(drop=True)
     return pd.concat([kept, extra.reset_index(drop=True)], axis=1)
-
-
-def pandas_sum(frame, group, column):
-    import pandas as pd
-
-    values = pd.to_numeric(frame[column], errors="coerce")
-    if group:
-        keys = frame[group].map(lambda value: "" if pd.isna(value) else str(value))
-        grouped = pd.DataFrame({group: keys, column: values})
-        summed = grouped.groupby(group, sort=False, dropna=False)[column].sum(min_count=0).reset_index()
-        return summed.rename(columns={column: "합계"})
-    total = values.sum(min_count=0)
-    if pd.isna(total):
-        total = 0
-    return pd.DataFrame({"합계": [total]})
 
 
 def pandas_count(frame, column):
@@ -306,19 +291,6 @@ def resolved_steps(columns, steps, numbers, dates, rows=None):
             current = [actual, "건수"]
             live[step[1]] = actual
             live["건수"] = "건수"
-        elif name == "sum":
-            group, column = step[1]
-            actual_group = live.get(group, group) if group else ""
-            actual_column = live.get(column, column)
-            if actual_column not in current or (actual_group and actual_group not in current):
-                raise ValueError("없는 열 이름입니다.")
-            if actual_group == actual_column:
-                raise ValueError("기준 열과 더할 열은 달라야 합니다.")
-            if "합계" in current or actual_group == "합계":
-                raise ValueError("합계 열이 이미 있습니다.")
-            planned.append(("sum", (actual_group, actual_column)))
-            current = [actual_group, "합계"] if actual_group else ["합계"]
-            live["합계"] = "합계"
         elif name == "rename":
             mapping = {}
             for src, dst in step[1]:
@@ -334,7 +306,7 @@ def resolved_steps(columns, steps, numbers, dates, rows=None):
             planned.append(("rename", mapping))
             current = [mapping.get(column, column) for column in current]
         else:
-            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 합계, 열 이름입니다.")
+            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름입니다.")
     return planned
 
 
@@ -360,9 +332,6 @@ def pandas_code(planned):
             lines.append(f"    frame = pandas_keep(frame, {column!r}, {text!r})")
         elif name == "count":
             lines.append(f"    frame = pandas_count(frame, {detail!r})")
-        elif name == "sum":
-            group, column = detail
-            lines.append(f"    frame = pandas_sum(frame, {group!r}, {column!r})")
         elif name == "flatten":
             lines.append(f"    frame = pandas_flatten(frame, {detail!r})")
         elif name == "dates":
@@ -382,8 +351,6 @@ def pandas_code(planned):
         helper += dedent(getsource(pandas_keep)) + "\n"
     if any(name == "count" for name, _detail in planned):
         helper += dedent(getsource(pandas_count)) + "\n"
-    if any(name == "sum" for name, _detail in planned):
-        helper += dedent(getsource(pandas_sum)) + "\n"
     if any(name == "flatten" for name, _detail in planned):
         helper += dedent(getsource(object_keys)) + "\n" + dedent(getsource(flatten_names)) + "\n" + dedent(getsource(pandas_flatten)) + "\n"
     if any(name == "dates" for name, _detail in planned):
@@ -414,9 +381,6 @@ def apply_steps(columns, rows, steps):
             frame = pandas_keep(frame, column, text)
         elif name == "count":
             frame = pandas_count(frame, detail)
-        elif name == "sum":
-            group, column = detail
-            frame = pandas_sum(frame, group, column)
         elif name == "flatten":
             frame = pandas_flatten(frame, detail)
         elif name == "dates":
@@ -707,8 +671,6 @@ def builtin_similar(role, question):
             hints.append(("행 조건", "frame = frame[frame['name'].astype('string').str.contains('연필', regex=False)]"))
         if re.search(r"sort|정렬", text, re.I):
             hints.append(("열 정렬", "frame.sort_values(by=['price'], ascending=False, kind='mergesort')"))
-        if re.search(r"합계|\.sum\(", text, re.I):
-            hints.append(("열 합계", "frame.groupby('name', sort=False)['price'].sum().reset_index(name='합계')"))
         if re.search(r"groupby|value_counts|건수|개수|집계", text, re.I):
             hints.append(("건수 세기", "frame.groupby('name', sort=False).size().reset_index(name='건수')"))
         rows = hints + rows
@@ -815,35 +777,15 @@ def clean_sort(raw):
     return column, descending
 
 
-def clean_sum(raw):
-    if not raw:
-        return None
-    if not isinstance(raw, dict):
-        raise ValueError("합계 열을 확인하세요.")
-    column = raw.get("column") or ""
-    group = raw.get("group") or ""
-    if not str(column).strip() and not str(group).strip():
-        return None
-    if not str(column).strip():
-        raise ValueError("더할 열 이름을 입력하세요.")
-    column = column_name(column)
-    group = column_name(group) if str(group).strip() else ""
-    return group, column
-
-
-def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, total=None):
+def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None):
     if not isinstance(raw, list) or any(step not in PANDAS for step in raw):
-        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 합계, 열 이름입니다.")
+        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름입니다.")
     if any(step == "keep" for step in raw) and not keep:
         raise ValueError("남길 열 이름을 입력하세요.")
     if any(step == "count" for step in raw) and not count:
         raise ValueError("건수를 셀 열 이름을 입력하세요.")
     if any(step == "flatten" for step in raw) and not flatten:
         raise ValueError("펼칠 JSON 열 이름을 입력하세요.")
-    if any(step == "sum" for step in raw) and not total:
-        raise ValueError("더할 열 이름을 입력하세요.")
-    if count and total:
-        raise ValueError("건수와 합계는 함께 쓸 수 없습니다.")
     if not isinstance(rename, list) or len(rename) > 20:
         raise ValueError("열 이름은 20개 이하로 바꾸세요.")
     pairs = []
@@ -859,7 +801,7 @@ def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, to
             steps.append(("rename", pairs))
         elif step == "sort":
             steps.append(("sort", sort if sort else ("", False)))
-        elif step in {"keep", "count", "flatten", "sum"}:
+        elif step in {"keep", "count", "flatten"}:
             continue
         else:
             steps.append(step)
@@ -873,8 +815,6 @@ def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, to
         extra.append(("flatten", flatten))
     if keep:
         extra.append(("keep", keep))
-    if total:
-        extra.append(("sum", total))
     if count:
         extra.append(("count", count))
     for offset, step in enumerate(extra):
@@ -906,7 +846,6 @@ def normalize(body):
         clean_count(body.get("count")),
         clean_flatten(body.get("flatten")),
         clean_sort(body.get("sort")),
-        clean_sum(body.get("sum")),
     )
     columns = body.get("columns") or []
     rows = body.get("sample_rows") or []
