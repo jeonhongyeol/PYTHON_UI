@@ -3265,7 +3265,15 @@ function applyPattern(item){
     if(on)$("nocodeMergeOn").value=on;
     note=on?"맞출 열에 "+on+"을 넣었습니다. 실제 열 이름으로 바꿀 수 있습니다.":"맞출 열 이름과 이어 붙일 경로를 고르세요.";
   }
-  if(/groupby|value_counts/.test(code)){
+  if(/\.sum\(/.test(code)){
+    const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
+    const group=(code.match(/groupby\(\s*['"]([^'"\n]{1,40})['"]/)||[])[1];
+    const column=(code.match(/\[['"]([^'"\n]{1,40})['"]\]\.sum/)||[])[1];
+    if(group&&!secret.test(group))$("nocodeSumGroup").value=group;
+    if(column&&!secret.test(column))$("nocodeSumColumn").value=column;
+    note="합계 열을 반영했습니다. 기준 열을 비우면 전체를 한 줄로 더합니다.";
+  }
+  if((/groupby|value_counts/.test(code))&&!/\.sum\(/.test(code)){
     const column=(code.match(/groupby\(\s*['"]([^'"\n]{1,40})['"]/)||[])[1];
     const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
     if(column&&!secret.test(column))$("nocodeCountColumn").value=column;
@@ -3296,7 +3304,9 @@ function nocodePandas(){
   const descending=$("nocodeSortOrder").value==="desc";
   if((sortColumn||descending)&&!pandas.includes("sort"))pandas.push("sort");
   const sort=pandas.includes("sort")?{column:sortColumn,descending}:undefined;
-  return {pandas, rename, keep, count, flatten, sort};
+  const sumGroup=$("nocodeSumGroup").value.trim(), sumColumn=$("nocodeSumColumn").value.trim();
+  const sum=sumGroup||sumColumn?{group:sumGroup,column:sumColumn}:undefined;
+  return {pandas, rename, keep, count, flatten, sort, sum};
 }
 async function placeInEditor(code, merge){
   if(!code)return;

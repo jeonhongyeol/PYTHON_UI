@@ -315,6 +315,52 @@ class CodegenTests(unittest.TestCase):
         self.assertTrue(any(item[0] == "file_save" and item[1].startswith("sample_") for item in calls))
         self.assertIn(("exit",), calls)
 
+    def test_sum_a_column_by_group_or_as_one_total(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "columns": ["name", "price"],
+            "sample_rows": [["연필", "1000"], ["연필", "200"], ["노트", "5000"], ["", "300"], ["노트", "abc"]],
+            "sum": {"group": "name", "column": "price"},
+            "json_code": source,
+        })
+        self.assertEqual(job["columns"], ["name", "합계"])
+        self.assertEqual(job["rows"], [["연필", "1200"], ["노트", "5000"], ["", "300"]])
+        self.assertIn("pandas_sum", job["code"])
+        self.assertNotIn("api_key", job["code"])
+        import pandas as pd
+        frame = execute(job["code"])["transform"](pd.DataFrame({
+            "name": ["연필", "연필", "노트"],
+            "price": ["1000", "200", "5000"],
+        }))
+        self.assertEqual(frame.values.tolist(), [["연필", 1200], ["노트", 5000]])
+        total = build_job({
+            "role": "PY",
+            "columns": ["name", "price"],
+            "sample_rows": [["연필", "1000"], ["노트", "5000"]],
+            "sum": {"column": "price"},
+            "json_code": source,
+        })
+        self.assertEqual(total["columns"], ["합계"])
+        self.assertEqual(total["rows"], [["6000"]])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name", "price"],
+                "sample_rows": [["연필", "1000"]],
+                "count": {"column": "name"},
+                "sum": {"group": "name", "column": "price"},
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name", "합계"],
+                "sample_rows": [["연필", "1"]],
+                "sum": {"group": "name", "column": "합계"},
+                "json_code": source,
+            })
+
     def test_sort_by_a_chosen_column_and_direction(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         job = build_job({
@@ -637,7 +683,9 @@ class PageTests(unittest.TestCase):
             "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeMergeOn", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
-            "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeRenameFrom", "nocodeRenameTo",
+            "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn",
+            "nocodeSumGroup", "nocodeSumColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText",
+            "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
             self.assertIn(element_id, script)
@@ -665,6 +713,8 @@ class PageTests(unittest.TestCase):
         flat = builtin_similar("PY", "JSON 객체 펼치기")
         self.assertTrue(any(item["label"] == "JSON 객체 펼치기" and "frame['meta']" in item["code"] for item in flat))
         self.assertNotIn("api_key", flat[0]["code"])
+        summed = builtin_similar("PY", "합계")
+        self.assertTrue(any(item["label"] == "열 합계" and "name='합계'" in item["code"] for item in summed))
         ordered = builtin_similar("PY", "정렬")
         self.assertTrue(any("ascending=False" in item["code"] and "price" in item["code"] for item in ordered))
         counted = builtin_similar("PY", "건수")
