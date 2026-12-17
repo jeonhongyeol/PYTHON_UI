@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 93건 통과, 약 6.1초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 94건 통과, 약 6.2초.
 
 추가 확인:
 
@@ -86,6 +86,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 미리보기 200행과 `data_rows` 201행의 건수는 `가` 200, `나` 1, `count` 2다.
 - `{"items":[{"code":"01"},{"code":12`의 미리보기와 `data_rows`는 `01`만 있고 `숫자` 안내가 있다.
 - requests HTML 코드는 `requests.get(`, `response.text`, `raise_for_status()`가 있고 `input.html`은 없다. `html_fetch`가 `browser`이면 `저장된 파일 또는 requests`로 거절한다. `pandas_sum`은 없다.
+- `01`이 두 번이고 `NA`가 있는 중복 제거의 `checked.rows`는 `01`, `NA`이고 `match`는 참이다. 행이 없는 PY와 클릭 VALID에는 `checked`가 없다. 예외가 나는 `transform`과 `pandas_sum`의 비교 결과는 `None`이다. `web/app.js`에는 `비교 결과 없음`과 `생성 transform 결과`가 없다.
 
 추가 확인:
 

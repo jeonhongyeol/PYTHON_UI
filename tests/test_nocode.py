@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, final_compile, foreign_role, merge_sources, similar, unbound_names
+from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, final_compile, foreign_role, merge_sources, preview_compare, similar, unbound_names
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -2647,6 +2647,31 @@ class CodegenTests(unittest.TestCase):
         self.assertTrue(any("실제 사이트는 열지 않고" in note for note in job["notes"]))
         with self.assertRaisesRegex(ValueError, "저장된 파일 또는 requests"):
             build_job({"html_fetch": "browser"})
+
+    def test_mock_transform_matches_the_preview(self):
+        job = build_job({
+            "role": "PY",
+            "columns": ["code"],
+            "sample_rows": [["01"], ["01"], ["NA"]],
+            "pandas": ["dedupe"],
+        })
+        self.assertTrue(job["checked"]["match"])
+        self.assertEqual(job["checked"]["rows"], [["01"], ["NA"]])
+        self.assertEqual(job["rows"], [["01"], ["NA"]])
+        self.assertTrue(any("같습니다" in note for note in job["notes"]))
+        self.assertNotIn("pandas_sum", job["code"])
+        empty = build_job({"role": "PY"})
+        self.assertNotIn("checked", empty)
+        self.assertFalse(any("미리보기" in note and "같습니다" in note for note in empty["notes"]))
+        valid = build_job({"role": "VALID", "steps": [{"call": "click_element", "by": "id", "identifier": "go"}]})
+        self.assertNotIn("checked", valid)
+        self.assertFalse(any("미리보기가 같습니다" in note or "미리보기가 다릅니다" in note for note in valid["notes"]))
+        self.assertIsNone(preview_compare("def transform(frame):\n    raise RuntimeError('x')\n", ["code"], [["01"]]))
+        self.assertIsNone(preview_compare("def transform(frame):\n    return pandas_sum(frame)\n", ["code"], [["01"]]))
+        self.assertEqual(preview_compare("def transform(frame):\n    frame = frame.copy()\n    frame['code'] = '다름'\n    return frame\n", ["code"], [["01"]]), [["다름"]])
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertNotIn("비교 결과 없음", script)
+        self.assertNotIn("생성 transform 결과", script)
 
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen

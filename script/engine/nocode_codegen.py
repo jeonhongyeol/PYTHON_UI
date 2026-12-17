@@ -2441,6 +2441,27 @@ def excerpt(code):
     return "\n".join(kept).strip() + "\n"
 
 
+def preview_compare(code, columns, source_rows):
+    """Run the assembled transform. Return rows only when that call finishes."""
+    if not columns or not source_rows or "def transform(" not in code or "pandas_sum" in code:
+        return None
+    namespace = {"__name__": "preview"}
+    try:
+        exec(code, namespace)
+        transform = namespace.get("transform")
+        if not callable(transform):
+            return None
+        import pandas as pd
+
+        frame = pd.DataFrame(source_rows, columns=list(columns))
+        result = transform(frame)
+        if not hasattr(result, "itertuples"):
+            return None
+        return [[plain(value) for value in row] for row in result.itertuples(index=False, name=None)]
+    except Exception:
+        return None
+
+
 def build(body, db_path="", root=None):
     token = CONTRACT_ROOT.set(Path(root) if root else None)
     try:
@@ -2512,7 +2533,13 @@ def _assemble(body, db_path=""):
         csv_value = csv_text(frame)
     if len(rows) > 200:
         notes.append("미리보기는 200행입니다. 가공과 CSV는 전달된 전체 표본을 사용합니다.")
-    return {
+    checked = None
+    if frame is not None:
+        got = preview_compare(code, columns, spec["rows"])
+        if got is not None:
+            checked = {"match": got == rows, "count": len(got), "rows": got[:200]}
+            notes.append("생성 transform 결과와 미리보기가 같습니다." if got == rows else "생성 transform 결과와 미리보기가 다릅니다.")
+    payload = {
         "kind": "job",
         "mode": spec["role"],
         "selector": "",
@@ -2527,6 +2554,9 @@ def _assemble(body, db_path=""):
         "csv": csv_value,
         "filename": example_name(spec["filename"], spec["job"], spec["base_day"], spec["day_shift"], spec["date_format"]),
     }
+    if checked is not None:
+        payload["checked"] = checked
+    return payload
 
 
 def default_json(columns):
