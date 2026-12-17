@@ -8,10 +8,10 @@
 
 |단계|상태|현재 소스|
 |---|---|---|
-|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 50건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
+|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 51건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
 |Phase 1 HTML|부분 검증|옵션 짧은 코드, 후보 종류·개수, 빈 표 건너뛰기, value만 선택, 여러 줄 머리글, `data-*` 후보 설명, 단순 표의 `pandas.read_html`, 후보의 `name`과 예상 행 수, 복수 select의 id/name, 헤더 없는 표의 `column_1` 안내, 링크 href와 이미지 src, 빈 셀 안내, thead/tbody 구분, 중첩 표 분리, 미리보기 200행, 표본 2MB와 생성 코드의 구분, CSV 수식 문자의 값 유지, 하위 CSS 지정 열은 검증 완료. 브라우저 클릭은 남아 있다.|
 |Phase 2 JSON|부분 검증|점 있는 키, `json_normalize`, 빈 배열, 혼합 타입, 선행 0 문자열, 배열 인덱스 경로, 미리보기 200행, 표본 2MB와 생성 코드의 구분, 생성 CSV와 OpenAPI 응답 CSV의 수식 문자, 사용자가 고른 열 순서, 완전한 레코드의 건수·경로 범위 안내는 검증 완료. 브라우저에서 경로를 고르는 동작은 남아 있다.|
-|Phase 3 PY|부분 검증|학습된 requests 인자만 사용한다. 헤더·쿠키·주소 값은 복사하지 않는다. JSON 입수는 모의 응답의 상태와 JSON만 읽는다. 조회 기간 반복은 월별 수집 설정에 있다. 이 환경에는 `/das` 학습 원본이 없다.|
+|Phase 3 PY|부분 검증|학습된 requests 인자만 사용한다. 헤더·쿠키·주소 값은 복사하지 않는다. JSON 입수는 모의 응답의 상태와 JSON만 읽는다. HTML 입수는 저장된 `input.html`만 읽는다. 조회 기간 반복은 월별 수집 설정에 있다. 이 환경에는 `/das` 학습 원본이 없다.|
 |Phase 4 VALID|부분 검증|`script/das_common.py` 계약과 대역 호출을 테스트했다. 실제 `/das/VALID/das_common.py` 우선 선택은 이 환경에 그 트리가 없어 미실행이다.|
 |Phase 5 pandas·날짜|부분 검증|숫자, 중복, 정렬, 빈 값, 날짜, 파일명을 테스트했다. 문자열 치환과 임의 groupby 집계는 기본 화면에 없다. 열 합계는 빼 두었다.|
 |Phase 6 유사 추천|부분 검증|역할별 추천과 고유값 제외를 테스트했다. 기관 파일·라인 근거 표시는 학습 DB가 있을 때로 제한된다.|
@@ -49,7 +49,8 @@
 - `price`, `name` 순으로 고르면 미리보기와 생성 `collect`는 `1000, 연필`과 `5000, 노트`다. CSV 머리글은 `price,name`이고 `code`는 없다. 생성 `COLUMNS`는 `['price', 'name']`이다. 안내에 `요청한 순서`가 있다. 없는 열과 `api_key`는 거절하고, 자동 결과 CSV에는 `hidden`이 없다. 화면 열 목록은 결과 순서를 유지하고 `위로`로 바꿀 수 있다.
 - 완전한 `response.body.items` 두 행의 안내는 `완전한 레코드`와 `표본 범위 밖`을 말하고 `검증되었`는 없다. 생성 코드도 같다. `collect`는 `연필, 1000`과 `노트, 5000`이다. 잘린 표본도 같은 범위 안내를 남긴다. JSON 상태 문구는 `확인된 완전한 레코드`로 시작한다.
 - JSON 입수 코드는 `response.raise_for_status()` 뒤에 `response.json()`만 읽고 `response.text`는 없다. 모의 200 응답의 CSV에는 `연필`과 `1000`이 있고, 500 응답은 `상태` 오류이며 JSON을 읽지 않는다. 헤더는 없다. HTML 입수 코드에는 `response.json`과 월 반복이 없다. `monthFrom`과 `monthTo`는 `월별 수집` 설정 안에 있고 자동 코드 창에는 없다.
+- HTML 입수 코드는 `Path('input.html')`만 읽고 `import requests`와 `https://`가 없다. 안내에 `input.html`과 `네트워크 요청은 만들지 않습니다`가 있다. 저장 파일의 CSV에는 `연필, 1000`과 `노트, 5000`이 있다. 파일이 없으면 `FileNotFoundError`다. `requests`를 호출하는 대역을 넣어도 네트워크 호출은 없다.
 
 ## 다음
 
-Phase 3에서 다음 코드 항목은 HTML 입수 코드가 저장된 표본 파일만 읽고 네트워크를 열지 않는지 확인하는 일이다.
+Phase 3에서 다음 코드 항목은 파일 저장 코드가 `file_save`와 저장 경로만 쓰고 실제 Chrome을 열지 않는지 확인하는 일이다.

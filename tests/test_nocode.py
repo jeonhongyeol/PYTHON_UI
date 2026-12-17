@@ -1158,6 +1158,58 @@ class CodegenTests(unittest.TestCase):
             else:
                 sys.modules["requests"] = previous
 
+    def test_html_acquisition_reads_a_saved_file_without_network(self):
+        page = "<table><tr><th>상품명</th><th>가격</th></tr><tr><td>연필</td><td>1000</td></tr><tr><td>노트</td><td>5000</td></tr></table>"
+        parsed = build_html(page)
+        job = build_job({
+            "role": "PY",
+            "source": "html",
+            "html_code": parsed["code"],
+            "columns": parsed["columns"],
+            "sample_rows": [["연필", "1000"]],
+            "job": "sample",
+        })
+        code = job["code"]
+        self.assertIn("Path('input.html')", code)
+        self.assertIn("네트워크 요청은 만들지 않습니다", code)
+        self.assertNotIn("import requests", code)
+        self.assertNotIn("requests.", code)
+        self.assertNotIn("http://", code)
+        self.assertNotIn("https://", code)
+        self.assertTrue(any("input.html" in note and "네트워크 요청은 만들지 않습니다" in note for note in job["notes"]))
+
+        class Requests:
+            def request(self, *args, **kwargs):
+                raise AssertionError("network")
+
+            def get(self, *args, **kwargs):
+                raise AssertionError("network")
+
+        previous = sys.modules.get("requests")
+        sys.modules["requests"] = Requests()
+        origin = Path.cwd()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                os.chdir(folder)
+                Path("input.html").write_text(page, encoding="utf-8")
+                execute(code)["main"]()
+                saved = list(Path(folder, "crawled").glob("*.csv"))
+                self.assertEqual(len(saved), 1)
+                stored = saved[0].read_text(encoding="utf-8-sig")
+                self.assertIn("연필", stored)
+                self.assertIn("1000", stored)
+                self.assertIn("노트", stored)
+                self.assertIn("5000", stored)
+                Path("input.html").unlink()
+                with self.assertRaises(FileNotFoundError):
+                    execute(code)["main"]()
+        finally:
+            os.chdir(origin)
+            if previous is None:
+                sys.modules.pop("requests", None)
+            else:
+                sys.modules["requests"] = previous
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html

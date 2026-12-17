@@ -597,6 +597,7 @@ def py_script(spec, source_kind):
     if source_kind == "html":
         body = (
             "def main():\n"
+            "    # 저장된 표본 파일만 읽습니다. 네트워크 요청은 만들지 않습니다.\n"
             "    path = Path('input.html')\n"
             "    try:\n        html = path.read_text(encoding='utf-8-sig')\n"
             "    except UnicodeDecodeError:\n        html = path.read_text(encoding='cp949')\n"
@@ -916,6 +917,7 @@ def build(body, db_path=""):
         if spec["source"] == "html":
             spec["html_code"] = excerpt(spec["html_code"])
             notes.append("HTML 파싱 코드를 입수 흐름에 연결했습니다.")
+            notes.append("HTML 입수는 저장된 input.html만 읽습니다. 네트워크 요청은 만들지 않습니다.")
         else:
             spec["json_code"] = excerpt(spec["json_code"]) if spec["json_code"] else default_json(columns)
             notes.append("요청 값이 비어 있는 변수는 실행 전에 입력하세요.")
