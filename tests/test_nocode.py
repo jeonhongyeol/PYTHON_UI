@@ -315,6 +315,40 @@ class CodegenTests(unittest.TestCase):
         self.assertTrue(any(item[0] == "file_save" and item[1].startswith("sample_") for item in calls))
         self.assertIn(("exit",), calls)
 
+    def test_sort_by_a_chosen_column_and_direction(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "columns": ["name", "price"],
+            "sample_rows": [["연필", "1000"], ["노트", "5000"], ["지우개", "300"]],
+            "pandas": ["numeric", "sort"],
+            "sort": {"column": "price", "descending": True},
+            "json_code": source,
+        })
+        self.assertEqual([row[0] for row in job["rows"]], ["노트", "연필", "지우개"])
+        self.assertIn("by=['price'], ascending=False", job["code"])
+        import pandas as pd
+        frame = execute(job["code"])["transform"](pd.DataFrame({"name": ["연필", "노트"], "price": ["1000", "5000"]}))
+        self.assertEqual(frame["name"].tolist(), ["노트", "연필"])
+        upward = build_job({
+            "role": "PY",
+            "columns": ["name", "price"],
+            "sample_rows": [["연필", "1000"], ["지우개", "300"]],
+            "pandas": ["numeric", "sort"],
+            "sort": {"column": "price", "descending": False},
+            "json_code": source,
+        })
+        self.assertEqual([row[0] for row in upward["rows"]], ["지우개", "연필"])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "pandas": ["sort"],
+                "sort": {"column": "missing", "descending": False},
+                "json_code": source,
+            })
+
     def test_flatten_json_object_column_and_drop_secrets(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         job = build_job({
@@ -603,7 +637,7 @@ class PageTests(unittest.TestCase):
             "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeMergeOn", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
-            "nocodeFill", "nocodeDates", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeRenameFrom", "nocodeRenameTo",
+            "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
             self.assertIn(element_id, script)
@@ -631,6 +665,8 @@ class PageTests(unittest.TestCase):
         flat = builtin_similar("PY", "JSON 객체 펼치기")
         self.assertTrue(any(item["label"] == "JSON 객체 펼치기" and "frame['meta']" in item["code"] for item in flat))
         self.assertNotIn("api_key", flat[0]["code"])
+        ordered = builtin_similar("PY", "정렬")
+        self.assertTrue(any("ascending=False" in item["code"] and "price" in item["code"] for item in ordered))
         counted = builtin_similar("PY", "건수")
         self.assertEqual(counted[0]["label"], "건수 세기")
         self.assertIn("name='건수'", counted[0]["code"])

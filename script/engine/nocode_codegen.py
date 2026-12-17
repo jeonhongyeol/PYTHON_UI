@@ -252,9 +252,13 @@ def resolved_steps(columns, steps, numbers, dates, rows=None):
                 raise ValueError("날짜로 변환할 값이 보이는 컬럼이 없습니다.")
             planned.append(("dates", chosen))
         elif name == "sort":
-            if not current:
+            column, descending = step[1] if isinstance(step, tuple) else ("", False)
+            actual = current[0] if not column else live.get(column, column)
+            if not current or not actual:
                 raise ValueError("정렬할 컬럼을 선택하세요.")
-            planned.append(("sort", current[0]))
+            if actual not in current:
+                raise ValueError("없는 열 이름입니다.")
+            planned.append(("sort", (actual, bool(descending))))
         elif name == "dedupe":
             planned.append(("dedupe", None))
         elif name == "fill":
@@ -314,7 +318,10 @@ def pandas_code(planned):
         if name == "dedupe":
             lines.append("    frame = frame.drop_duplicates()")
         elif name == "sort":
-            lines.append(f"    frame = frame.sort_values(by=[{detail!r}], kind='mergesort')")
+            column, descending = detail if isinstance(detail, tuple) else (detail, False)
+            lines.append(
+                f"    frame = frame.sort_values(by=[{column!r}], ascending={not descending}, kind='mergesort')"
+            )
         elif name == "numeric":
             for column in detail:
                 lines.append(f"    frame[{column!r}] = pandas_numeric(frame[{column!r}])")
@@ -362,7 +369,8 @@ def apply_steps(columns, rows, steps):
         if name == "dedupe":
             frame = frame.drop_duplicates()
         elif name == "sort":
-            frame = frame.sort_values(by=[detail], kind="mergesort")
+            column, descending = detail if isinstance(detail, tuple) else (detail, False)
+            frame = frame.sort_values(by=[column], ascending=not descending, kind="mergesort")
         elif name == "numeric":
             for column in detail:
                 frame[column] = pd.to_numeric(frame[column], errors="coerce")
@@ -661,6 +669,8 @@ def builtin_similar(role, question):
             hints.append(("JSON 객체 펼치기", "pd.json_normalize(frame['meta'])"))
         if re.search(r"contains|필터|포함|조건|거르", text, re.I):
             hints.append(("행 조건", "frame = frame[frame['name'].astype('string').str.contains('연필', regex=False)]"))
+        if re.search(r"sort|정렬", text, re.I):
+            hints.append(("열 정렬", "frame.sort_values(by=['price'], ascending=False, kind='mergesort')"))
         if re.search(r"groupby|value_counts|건수|개수|집계", text, re.I):
             hints.append(("건수 세기", "frame.groupby('name', sort=False).size().reset_index(name='건수')"))
         rows = hints + rows
@@ -748,7 +758,26 @@ def clean_flatten(raw):
     return column_name(column)
 
 
-def clean_pandas(raw, rename, keep=None, count=None, flatten=None):
+def clean_sort(raw):
+    if not raw:
+        return None
+    if isinstance(raw, str):
+        column, descending = raw, False
+    elif isinstance(raw, dict):
+        column = raw.get("column") or ""
+        descending = raw.get("descending", False)
+        if descending not in {True, False}:
+            raise ValueError("정렬 방향을 확인하세요.")
+    else:
+        raise ValueError("정렬 열을 확인하세요.")
+    if str(column).strip():
+        column = column_name(column)
+    else:
+        column = ""
+    return column, descending
+
+
+def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None):
     if not isinstance(raw, list) or any(step not in PANDAS for step in raw):
         raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름입니다.")
     if any(step == "keep" for step in raw) and not keep:
@@ -770,10 +799,14 @@ def clean_pandas(raw, rename, keep=None, count=None, flatten=None):
             if not pairs:
                 raise ValueError("바꿀 열 이름을 입력하세요.")
             steps.append(("rename", pairs))
+        elif step == "sort":
+            steps.append(("sort", sort if sort else ("", False)))
         elif step in {"keep", "count", "flatten"}:
             continue
         else:
             steps.append(step)
+    if sort and "sort" not in raw:
+        steps.append(("sort", sort))
     if pairs and "rename" not in raw:
         steps.append(("rename", pairs))
     index = next((i for i, step in enumerate(steps) if isinstance(step, tuple) and step[0] == "rename"), len(steps))
@@ -812,6 +845,7 @@ def normalize(body):
         clean_keep(body.get("keep")),
         clean_count(body.get("count")),
         clean_flatten(body.get("flatten")),
+        clean_sort(body.get("sort")),
     )
     columns = body.get("columns") or []
     rows = body.get("sample_rows") or []

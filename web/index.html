@@ -113,9 +113,14 @@
         <div class="nocodeChecks">
           <label><input type="checkbox" id="nocodeNumeric" value="numeric">숫자 변환</label>
           <label><input type="checkbox" id="nocodeDedupe" value="dedupe">중복 제거</label>
-          <label><input type="checkbox" id="nocodeSort" value="sort">첫 컬럼 정렬</label>
+          <label><input type="checkbox" id="nocodeSort" value="sort">정렬</label>
           <label><input type="checkbox" id="nocodeFill" value="fill">빈 값 채우기</label>
           <label><input type="checkbox" id="nocodeDates" value="dates">날짜 변환</label>
+        </div>
+        <div class="nocodeChecks">
+          <span>정렬 열</span>
+          <input id="nocodeSortColumn" placeholder="열 이름 · 비우면 첫 열" aria-label="정렬 열 이름" spellcheck="false">
+          <select id="nocodeSortOrder" aria-label="정렬 방향"><option value="asc">오름차순</option><option value="desc">내림차순</option></select>
         </div>
         <div class="nocodeChecks">
           <span>JSON 열 펼치기</span>

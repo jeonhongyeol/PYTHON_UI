@@ -3237,7 +3237,12 @@ function applyPattern(item){
   if(/requests\.(?:request\(\s*'POST'|post\b)/.test(code))$("nocodeMethod").value="POST";
   if(/requests\.(?:request\(\s*'GET'|get\b)/.test(code))$("nocodeMethod").value="GET";
   if(/drop_duplicates/.test(code))$("nocodeDedupe").checked=true;
-  if(/sort_values/.test(code))$("nocodeSort").checked=true;
+  if(/sort_values/.test(code)){
+    $("nocodeSort").checked=true;
+    const column=(code.match(/sort_values\(\s*(?:by=\[)?['"]([^'"\n]{1,40})['"]/)||[])[1];
+    if(column&&!/api[_-]?key|password|token|secret|cookie|bearer/i.test(column))$("nocodeSortColumn").value=column;
+    if(/ascending\s*=\s*False/.test(code))$("nocodeSortOrder").value="desc";
+  }
   if(/to_numeric/.test(code))$("nocodeNumeric").checked=true;
   if(/fillna/.test(code))$("nocodeFill").checked=true;
   if(/to_datetime/.test(code))$("nocodeDates").checked=true;
@@ -3287,7 +3292,11 @@ function nocodePandas(){
   const count=countColumn?{column:countColumn}:undefined;
   const flattenColumn=$("nocodeFlattenColumn").value.trim();
   const flatten=flattenColumn?{column:flattenColumn}:undefined;
-  return {pandas, rename, keep, count, flatten};
+  const sortColumn=$("nocodeSortColumn").value.trim();
+  const descending=$("nocodeSortOrder").value==="desc";
+  if((sortColumn||descending)&&!pandas.includes("sort"))pandas.push("sort");
+  const sort=pandas.includes("sort")?{column:sortColumn,descending}:undefined;
+  return {pandas, rename, keep, count, flatten, sort};
 }
 async function placeInEditor(code, merge){
   if(!code)return;
