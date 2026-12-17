@@ -256,22 +256,33 @@ def pandas_keep(frame, column, text):
     return frame.loc[values.str.strip() != ""].copy()
 
 
+def calendar_day(value):
+    """YYYYMMDD 또는 YYYY-MM-DD만 달력 날짜로 바꾼다. 없는 날은 빈 칸이다."""
+    import re
+    from datetime import datetime
+
+    text = "" if value is None else str(value).strip()
+    if not re.fullmatch(r"\d{8}|\d{4}[-/]\d{2}[-/]\d{2}", text):
+        return text
+    digits = text.replace("-", "").replace("/", "")
+    try:
+        parsed = datetime.strptime(digits, "%Y%m%d")
+    except ValueError:
+        return ""
+    return parsed.strftime("%Y-%m-%d")
+
+
 def pandas_dates(series):
     import pandas as pd
 
-    text = series.astype("string").str.strip()
-    parsed = pd.to_datetime(text, errors="coerce")
-    formatted = parsed.dt.strftime("%Y-%m-%d")
-    return formatted.mask(parsed.isna(), "").astype("string").fillna("")
+    return series.map(lambda value: "" if pd.isna(value) else calendar_day(value))
 
 
 def date_columns(columns, rows):
-    import pandas as pd
-
     found = []
     for index, name in enumerate(columns):
         values = [str(row[index]).strip() for row in rows if str(row[index]).strip()]
-        parsed = [value for value in values if DATE_VALUE.fullmatch(value) and not pd.isna(pd.to_datetime(value, errors="coerce"))]
+        parsed = [value for value in values if DATE_VALUE.fullmatch(value) and calendar_day(value)]
         if values and len(parsed) / len(values) >= 0.6:
             found.append(name)
     return found
@@ -431,7 +442,7 @@ def pandas_code(planned):
     if any(name == "flatten" for name, _detail in planned):
         helper += dedent(getsource(object_keys)) + "\n" + dedent(getsource(flatten_names)) + "\n" + dedent(getsource(pandas_flatten)) + "\n"
     if any(name == "dates" for name, _detail in planned):
-        helper += dedent(getsource(pandas_dates)) + "\n"
+        helper += dedent(getsource(calendar_day)) + "\n" + dedent(getsource(pandas_dates)) + "\n"
     return helper + "\n".join(lines) + "\n"
 
 

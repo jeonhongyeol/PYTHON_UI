@@ -1300,6 +1300,42 @@ class CodegenTests(unittest.TestCase):
                 "json_code": source,
             })
 
+    def test_invalid_calendar_dates_stay_blank_without_a_sum(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "columns": ["day", "code"],
+            "sample_rows": [
+                ["20240229", "01"],
+                ["20240131", "02"],
+                ["2024-03-01", "03"],
+                ["2024/12/31", "04"],
+                ["20230229", "05"],
+                ["20240231", "06"],
+            ],
+            "pandas": ["dates"],
+            "json_code": source,
+        })
+        self.assertEqual(job["rows"], [
+            ["2024-02-29", "01"],
+            ["2024-01-31", "02"],
+            ["2024-03-01", "03"],
+            ["2024-12-31", "04"],
+            ["", "05"],
+            ["", "06"],
+        ])
+        self.assertIn("strptime", job["code"])
+        self.assertNotIn("to_datetime", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        import pandas as pd
+        frame = execute(job["code"])["transform"](pd.DataFrame({
+            "day": ["20240229", "20230229", "2024-02-31", "20241301", "01", None, "2024/02/03"],
+            "code": ["01", "02", "03", "04", "05", "06", "07"],
+        }))
+        self.assertEqual(frame["day"].tolist(), ["2024-02-29", "", "", "", "01", "", "2024-02-03"])
+        self.assertEqual(frame["code"].tolist(), ["01", "02", "03", "04", "05", "06", "07"])
+
     def test_extra_pandas_steps_and_editor_merge_keep_user_code(self):
         parsed = build_json(
             '{"items":[{"name":"노트","day":"20240203","price":"5000"},{"name":"연필","day":"20240102","price":"1000"}]}'

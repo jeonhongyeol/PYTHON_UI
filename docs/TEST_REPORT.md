@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 63건 통과, 약 2.7초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 64건 통과, 약 2.7초.
 
 추가 확인:
 
@@ -55,6 +55,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `name`만 앞뒤 공백을 지우면 행은 `연필,  01 `과 `연 필, 02`다. 생성 코드는 `pandas_strip(frame, 'name')`이고 `transform`도 `연필`, `연 필`, 빈 칸이다. `code`의 ` 01 `은 그대로다. 없는 열과 `api_key`는 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeStripColumn`은 `nocodePandasAdvanced` 안에 있고 첫 체크 목록에는 없다.
 - `name`에서 `시`를 빈 글자로 바꾸면 행은 `연필, 01`과 `서울, 02`다. 생성 코드는 `pandas_replace(frame, 'name', '시', '')`이고 `transform`의 `a.b`는 그대로다. `code`의 `01`도 그대로다. `.`을 `-`로 바꾸면 `a-b`다. 없는 열, `password`, 빈 찾을 글자는 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeReplaceColumn`은 추가 가공 안에 있고 첫 체크 목록에는 없다.
 - `name`을 `-`로 나누면 열은 `name`, `name_2`, `code`이고 행은 `연필, 문구, 01`, `01, 빈 칸, 02`, `a, b-c, 03`이다. 생성 코드는 `pandas_split(frame, 'name', '-')`이고 `transform`의 `a.b`는 한 칸에 남는다. `.`으로 나누면 `a, b`다. 이미 `name_2`가 있으면 거절하고, 기준 `--`도 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeSplitColumn`은 추가 가공 안에 있고 첫 체크 목록에는 없다.
+- 날짜 변환에서 `20240229`는 `2024-02-29`, `20240131`은 `2024-01-31`, `2024-03-01`과 `2024/12/31`은 같은 날이다. `20230229`와 `20240231`은 빈 칸이다. 생성 `transform`도 `20230229`, `2024-02-31`, `20241301`을 빈 칸으로 두고 `01`은 `01`로 남긴다. `code`의 `01`은 그대로다. 코드에 `strptime`이 있고 `to_datetime`, `pandas_sum`, `.sum(`은 없다.
 
 추가 확인:
 
