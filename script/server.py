@@ -25,7 +25,7 @@ from app.local_model import LocalModel
 from app.minimal_edit import restore_endings
 from engine.team import eligible
 from app.source_parse import configure_source_warnings
-from engine.web_tasks import convert_options, page_parts, route as web_task
+from engine.web_tasks import parse_html, page_parts, route as web_task
 from engine.journal import FOLLOW, Journal
 from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
@@ -402,12 +402,25 @@ class Workspace:
                     body.setdefault("agency", hits[0]["agency"])
                     body.setdefault("folder", hits[0]["folder"])
         try:
-            if body.get("manual_model") and action in {"ask","engine-edit"}:
+            result = None
+            # A one-shot model choice must not require installed weights for local extraction.
+            if (action == "ask" and body.get("manual_model") and not body.get("console")
+                    and body.get("source_scope") in (None, "", "none")
+                    and not body.get("mentions") and not body.get("merge_request")
+                    and body.get("code_intent") != "edit"):
+                sample = body.get("sample", "")
+                question = str(body.get("question") or "")
+                if isinstance(sample, str) and "\x00" not in sample and "\x00" not in question:
+                    result = parse_html(*page_parts(question, sample))
+                    if result:
+                        from engine.journal import safe
+                        body["_skip_journal"] = not safe(sample) or not safe(question)
+            if result is None and body.get("manual_model") and action in {"ask","engine-edit"}:
                 row=self.studio.models.gemma(body["manual_model"])
                 body["auto_roles"]=True
                 with self.studio.phi.manual(row):
                     result=self._handle(action,body)
-            else:
+            elif result is None:
                 result = self._handle(action, body)
         except (SyntaxError, ValueError, OSError) as exc:
             try:
@@ -661,9 +674,9 @@ class Workspace:
                 if scope in ("selection", "file") and not sample and focus.lower().endswith((".html", ".htm", ".txt")):
                     markup = code
                 if markup or (not code and "<" in question):
-                    options = convert_options(*page_parts(question, markup))
-                    if options:
-                        return options
+                    parsed = parse_html(*page_parts(question, markup))
+                    if parsed:
+                        return parsed
             if body.get("auto_related", True) is True:
                 project_context = self.project_knowledge.context(question, focus, min(1600, self.studio.phi.context // 2), include_guide=False)
                 if project_context and safe(project_context):

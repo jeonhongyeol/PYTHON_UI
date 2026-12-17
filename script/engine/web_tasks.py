@@ -9,14 +9,13 @@ from app import sql_coach
 from app.chrome_policy import chrome_request
 from app.minimal_edit import restore_endings
 
+from engine.html_extract import REQUEST, extract
 from engine.knowledge import check
 from engine.long_input import patch_source
 from engine.team import CODE, DESIGN, LIGHT, Team
 
 URL = re.compile(r"""https?://[^\s<>"']+""", re.IGNORECASE)
 TAG = re.compile(r"<(?:!doctype|[a-z][\w:-]*)(?=[\s/>])", re.IGNORECASE)
-OPTION = re.compile(r"<option\b", re.IGNORECASE)
-OUTPUT = re.compile(r"json|리스트|목록|배열|\blist\b|딕셔너리", re.IGNORECASE)
 
 
 class Options(HTMLParser):
@@ -84,16 +83,11 @@ def option_result(markup, task):
     }
 
 
-def convert_options(task, page):
-    if not page or not OPTION.search(page):
+def parse_html(task, page):
+    first = TAG.search(page)
+    if not first:
         return None
-    task = URL.sub("", task)
-    if not OUTPUT.search(task) or re.search(
-        r"크롤|수집|파싱\s*코드|코드\s*작성|파이썬\s*코드|python\s*code|스크립트|셀리늄|셀레니움|selenium|수정|변경",
-        task, re.IGNORECASE,
-    ):
-        return None
-    return option_result(page, task)
+    return extract(URL.sub("", task).strip(), page[first.start():], option_result)
 
 
 def page_parts(question, attachment):
@@ -102,15 +96,18 @@ def page_parts(question, attachment):
     first = TAG.search(question)
     if not first:
         return question, ""
-    # A pasted fragment can end in option text without a closing tag.
+    # Keep the last text node when a pasted fragment has no closing tag.
     prefix = question[:first.start()].strip()
-    if OPTION.search(question, first.start()):
-        fragment = question[first.start():].rstrip()
-        if OUTPUT.search(prefix):
-            return prefix, fragment.removesuffix("```")
-        markup, newline, instruction = fragment.rpartition("\n")
-        if newline and ">" not in instruction and OUTPUT.search(instruction):
-            return (prefix + " " + instruction).strip(), markup.rstrip().removesuffix("```")
+    fragment = question[first.start():].rstrip()
+    if REQUEST.search(URL.sub("", prefix)):
+        return prefix, fragment.removesuffix("```")
+    markup, newline, instruction = fragment.rpartition("\n")
+    if newline and "<" not in instruction and REQUEST.search(instruction):
+        return (prefix + " " + instruction).strip(), markup.rstrip().removesuffix("```")
+    if not prefix and ">" in fragment and not fragment.endswith(">"):
+        tail = fragment.rsplit(">", 1)[-1].strip()
+        if not REQUEST.search(tail) and not re.search("코드|작성|변경|수정|설명|만들|교체", tail):
+            return "", fragment
     last = question.rfind(">") + 1
     if last <= first.start():
         return question, ""
@@ -274,9 +271,9 @@ def route(studio, body):
         and TAG.match(prior.lstrip())
     ):
         page = prior
-    options = convert_options(task, page)
-    if options:
-        return options
+    parsed = parse_html(task, page)
+    if parsed:
+        return parsed
     if (
         not page
         and len(q) < 4096

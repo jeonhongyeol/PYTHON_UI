@@ -129,10 +129,18 @@
       <textarea id="pyLog" rows="6" spellcheck="false" placeholder="인증정보를 지운 Traceback 또는 실제 출력"></textarea>
       <small>채팅에 기대한 결과나 수정 요청을 입력하세요. 코드 선택 후 Ctrl+L로 범위를 지정할 수 있습니다.</small>
       </details>
-      <details id="samples"><summary>URL · TXT / HTML 첨부</summary>
+      <details id="samples"><summary>URL · TXT / HTML 첨부 · 로컬 파싱</summary>
         <input type="url" id="sampleUrl" placeholder="https://example.org/page" aria-label="화면 URL">
         <input type="file" id="sampleFile" accept=".txt,.html,.htm,.sql">
         <button type="button" id="sampleClear">첨부 해제</button>
+        <small>HTML은 AI 없이 파싱할 수 있습니다. 예시 질문을 선택하거나 첨부 후 빈 질문으로 전송하세요.</small>
+        <div class="row" id="htmlExamples">
+          <button type="button" data-query="표를 JSON으로 추출해줘">표 JSON</button>
+          <button type="button" data-query="href 리스트로 추출해줘">링크 주소</button>
+          <button type="button" data-query="이미지를 JSON으로 추출해줘">이미지</button>
+          <button type="button" data-query="텍스트만 추출해줘">텍스트</button>
+          <button type="button" data-query="option을 JSON으로 추출해줘">옵션</button>
+        </div>
         <small>인증정보는 제거하세요. URL에 자동 접속하지 않습니다.</small>
       </details>
       <div class="modelChoice"><select id="manualModel" aria-label="다음 질문 모델">

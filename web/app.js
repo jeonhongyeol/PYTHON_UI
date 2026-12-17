@@ -2343,6 +2343,15 @@ async function readSampleFile(file){
 }
 $("sampleFile").onchange=()=>readSampleFile($("sampleFile").files[0]);
 $("sampleClear").onclick=clearSample;
+$("htmlExamples").onclick=event=>{
+  const query=event.target.closest("button")?.dataset.query;
+  if(!query)return;
+  const input=$("prompt");
+  if(input.value.trim()&&!input.value.trimStart().startsWith("<")&&!Array.from($("htmlExamples").querySelectorAll("button")).some(b=>b.dataset.query===input.value))
+    return notice("작성 중인 질문을 유지했습니다. 질문을 비운 후 예시를 선택하세요.");
+  input.value=input.value.trimStart().startsWith("<")?query+"\n"+input.value:query;
+  input.focus();
+};
 $("speedTest").onclick=async()=>{
   const id=$("manualModel").value;
   if(!id)return notice("등록한 Gemma 4를 먼저 선택하세요.");
@@ -2435,7 +2444,8 @@ $("composer").onsubmit=async e=>{
   const sampleId=sampleVersion;
   const history=recentConversation();
   const mode=$("chatMode").value;
-  const question=$("prompt").value;
+  const typedQuestion=$("prompt").value;
+  const question=!typedQuestion.trim()&&!$("pyLog").value&&/<[a-z][\w:-]*(?:\s|\/?>)/i.test(sampleText)?"HTML 파싱해줘":typedQuestion;
   const url=$("sampleUrl").value.trim();
   const consoleText=$("pyLog").value;
   const selection=pinned?.selection||pendingSelection;

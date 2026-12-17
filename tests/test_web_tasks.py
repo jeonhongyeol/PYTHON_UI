@@ -51,6 +51,17 @@ class ChatTasks(unittest.TestCase):
             {"value": r"\w", "text": "부산"},
         ]
         with patch.object(self.app.studio, "chat", side_effect=AssertionError):
+            self.assertEqual(
+                json.loads(
+                    self.ask(
+                        "JSON으로 만들어줘",
+                        sample=fragment,
+                        manual_model="gemma4-12b",
+                        chat_mode="ai",
+                    )["example"]
+                ),
+                expected,
+            )
             for q, context in [
                 ("JSON으로 만들어줘\n" + fragment, {}),
                 ("JSON으로 만들어줘", {"sample": fragment}),
@@ -70,6 +81,55 @@ class ChatTasks(unittest.TestCase):
                 "JSON으로 만드는 파이썬 코드 작성", chat_mode="ai", sample=fragment
             )
             chat.assert_called_once()
+
+    def test_html_without_model(self):
+        page = """<script>alert(1)</script><style>secret</style>
+        <a href="/x?a=1&amp;b=2">서울</a><a href="/x?a=1&amp;b=2">부산</a>
+        <img src="local.png" alt="사진"><input type="hidden" value="secret">
+        <input type="password" value="secret"><input name="year" value="2026">
+        <select><option value="1">하나</option></select>
+        <table><tr><th>기관</th><th>수</th></tr><tr><td>서울</td><td>01</td></tr></table>"""
+        with (
+            patch.object(self.app.studio, "chat", side_effect=AssertionError),
+            patch.object(self.phi, "run", side_effect=AssertionError),
+        ):
+            for mode in ("tools", "ai"):
+
+                def parse(q, mode=mode):
+                    result = self.ask(q, sample=page, chat_mode=mode)
+                    return (
+                        json.loads(result["example"])
+                        if result["language"] == "json"
+                        else ast.literal_eval(result["example"])
+                    )
+
+                self.assertEqual(
+                    parse("표를 JSON으로 추출해줘"), [["기관", "수"], ["서울", "01"]]
+                )
+                self.assertEqual(parse("href 리스트로 추출해줘"), ["/x?a=1&b=2"] * 2)
+                self.assertEqual(
+                    parse("이미지를 JSON으로 추출해줘"),
+                    [{"src": "local.png", "alt": "사진"}],
+                )
+                self.assertEqual(parse("value 리스트로 추출해줘"), ["1"])
+                self.assertNotIn("secret", str(parse("텍스트만 추출해줘")))
+                self.assertEqual(parse("CSS: input\n속성: value\n리스트"), ["2026"])
+                self.assertEqual(parse("CSS: table > tr td\n텍스트만"), ["서울", "01"])
+                self.assertEqual(parse("CSS: .missing"), [])
+                with self.assertRaisesRegex(ValueError, "CSS"):
+                    parse("CSS: a[")
+                result = self.ask(
+                    "<tr><td>A</td><td>B</td></tr>\n파싱해줘", chat_mode=mode
+                )
+                self.assertEqual(json.loads(result["example"]), [["A", "B"]])
+                result = self.ask("<div>서울 &amp; 부산", chat_mode=mode)
+                self.assertEqual(json.loads(result["example"]), ["서울 & 부산"])
+                result = self.ask(
+                    "CSS: .item\n속성: data-id\nJSON으로",
+                    sample='<p class="item" data-id="01">A</p>',
+                    chat_mode=mode,
+                )
+                self.assertEqual(json.loads(result["example"]), ["01"])
 
     def test_html(self):
         self.assertIn("<html", self.ask("HTML 기본 페이지 작성해줘")["example"])
