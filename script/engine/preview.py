@@ -435,6 +435,8 @@ def monthly_chat(question):
         source_only=True,
     )
     plan = result["plan"]
+    if result.get("partial_sample"):
+        return {"text": result["stats"]["안내"], "example": result["code"], "language": "python", "local": True}
     if not plan["monthly"]:
         return None
     summary = json.dumps(plan, ensure_ascii=False)
