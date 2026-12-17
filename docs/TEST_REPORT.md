@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 31건 통과, 약 1.2초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 32건 통과, 약 1.2초.
 
 추가 확인:
 
@@ -22,6 +22,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `{"items":[]}`는 `빈 배열`이 들어 있는 `ValueError`다. `{"items":[],"name":"연필"}`는 `name`만 남고, 경로는 `$`이며 `items`를 직접 고르면 거절한다. 생성 `collect`도 `연필`만 낸다.
 - `[{"name":"연필","code":"01"},"문자",{"name":"노트","code":1},null]`은 `연필, 01`과 `노트, 1`만 남긴다. 행 수는 2이고 생성 `collect`도 같다.
 - `{"payload":[[{"name":"연필","price":"1000"}],[{"name":"노트","price":"5000"}]]}`의 경로는 `payload[0]`이고 행은 `연필, 1000`이다. 생성 `PATH`는 `['payload', 0]`이며 생성 `collect`도 같다. `payload[1]`은 `노트, 5000`이고 `payload[3]`은 거절한다.
+- `<div data-code="01">연필</div><div data-code="02">노트</div>`의 후보는 `div[data-code]`이고 `candidate_info`의 `attr`은 `data-code=01`이다. 행은 `연필`, `노트`다. `data-token="hidden"`은 후보 설명과 CSV에 없다. 화면 후보 문구는 `info.attr`을 붙인다.
 
 추가 확인:
 

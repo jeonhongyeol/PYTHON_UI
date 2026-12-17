@@ -81,6 +81,17 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(info["#category"]["kind"], "select")
         self.assertGreaterEqual(info["#category"]["count"], 1)
 
+    def test_data_attribute_is_described_and_selectable(self):
+        html = '<div data-code="01">연필</div><div data-code="02">노트</div><div data-token="hidden">숨김</div>'
+        result = build_html(html)
+        self.assertIn("div[data-code]", result["candidates"])
+        info = {item["selector"]: item for item in result["candidate_info"]}
+        self.assertEqual(info["div[data-code]"]["attr"], "data-code=01")
+        self.assertEqual(info["div[data-code]"]["count"], 2)
+        self.assertNotIn("data-token", str(result["candidate_info"]))
+        self.assertNotIn("hidden", result["csv"])
+        self.assertEqual(result["rows"], [["연필"], ["노트"]])
+
     def test_empty_table_falls_through_to_the_next_candidate(self):
         html = '<table id="empty"></table><select id="region"><option value="01">서울</option></select>'
         result = build_html(html)
@@ -764,6 +775,7 @@ class PageTests(unittest.TestCase):
         self.assertIn("nocodeMergeOn", script)
         self.assertIn("function nocodeCsvName()", script)
         self.assertIn("candidate_info", script)
+        self.assertIn("info.attr", script)
         self.assertIn("HTML 표 → CSV", html)
         self.assertIn("입수·검증 코드", html)
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)

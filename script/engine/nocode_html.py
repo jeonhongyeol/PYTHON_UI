@@ -13,6 +13,8 @@ MAX_HTML = 2_000_000
 MAX_CELLS = 200_000
 ATTR = re.compile(r"^(?:text|[A-Za-z_:][\w:.-]{0,40})$")
 NAME = re.compile(r"[^\W\d]\w{0,40}\Z")
+DATA_NAME = re.compile(r"data-[a-z0-9_-]{1,40}\Z", re.I)
+DATA_SECRET = re.compile(r"token|key|password|secret|cookie|auth", re.I)
 
 
 def load_soup(html):
@@ -164,6 +166,18 @@ def css_path(tag):
     return " > ".join(reversed(parts))
 
 
+def safe_data(tag):
+    found = []
+    for key, value in tag.attrs.items():
+        if not isinstance(key, str) or not DATA_NAME.fullmatch(key) or DATA_SECRET.search(key):
+            continue
+        text = value if isinstance(value, str) else " ".join(str(item) for item in value) if isinstance(value, list) else ""
+        if not isinstance(text, str) or len(text) > 40 or re.search(r"[\"'<>\n]", text):
+            text = ""
+        found.append((key, text))
+    return found
+
+
 def add_candidate(soup, found, css):
     if not css or css in found or len(css) > 500:
         return
@@ -189,6 +203,15 @@ def candidates_for(soup):
     for css, count in counts.most_common(40):
         if count >= 2:
             add_candidate(soup, found, css)
+    data_counts = Counter()
+    for tag in soup.find_all(True):
+        if tag.name in {"html", "body", "head", "script", "style"}:
+            continue
+        for key, _text in safe_data(tag):
+            data_counts[(tag.name, key)] += 1
+    for (name, key), count in data_counts.most_common(20):
+        if count >= 2:
+            add_candidate(soup, found, f"{name}[{key}]")
     for tag in soup.find_all(True):
         if tag.get("id"):
             add_candidate(soup, found, "#" + escape(str(tag["id"])))
@@ -365,7 +388,9 @@ def describe_candidates(soup, candidates):
         if not found:
             continue
         sample = found[0].get_text(" ", strip=True)[:24]
-        described.append({"selector": css, "kind": found[0].name, "count": len(found), "sample": sample})
+        attrs = safe_data(found[0])
+        attr = f"{attrs[0][0]}={attrs[0][1]}" if attrs and attrs[0][1] else attrs[0][0] if attrs else ""
+        described.append({"selector": css, "kind": found[0].name, "count": len(found), "sample": sample, "attr": attr})
     return described
 
 
