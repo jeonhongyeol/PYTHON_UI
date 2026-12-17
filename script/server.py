@@ -554,12 +554,26 @@ class Workspace:
             raise ValueError("별도 코드 파일은 2 MB 이하로 입력하세요.")
         if action == "ask" and body.get("chat_mode") == "ai":
             from engine.sample_fragment import split_sample, guidance
-            task, fragment, kind, partial = split_sample(question, body.get("sample", ""))
+            raw_sample = body.get("sample", "")
+            if not isinstance(raw_sample, str) or "\x00" in raw_sample or len(raw_sample.encode()) > LIMIT:
+                raise ValueError("첨부 표본은 2 MB 이하의 텍스트여야 합니다.")
+            task, fragment, kind, partial = split_sample(question, raw_sample)
+            if kind == "HTML/XML" and not raw_sample:
+                # Retain existing HTML task extraction, including inline suffix requests.
+                html_task, html_page = page_parts(question, "")
+                if html_task and html_page:
+                    task, fragment = html_task, html_page
             if kind and fragment:
                 body = {**body, "sample": fragment}
                 question = task
                 if kind == "JSON":
-                    question += "\n" + guidance(kind, partial)
+                    if partial and not self.studio.phi.available() and not body.get("focus") and not body.get("mentions"):
+                        from engine.sample_fragment import observed_keys
+                        from engine.journal import safe as safe_key
+                        keys = [key for key in observed_keys(fragment) if safe_key(key)]
+                        return {"text": "JSON 발췌 표본 · 관찰된 키 후보: " + ", ".join(keys) + "\n전체 응답과 배열 경로는 미확인입니다. 상세 분석에는 로컬 모델이 필요합니다.", "local": True}
+                    if partial:
+                        question += "\n" + guidance(kind, partial)
                 elif kind == "HTML/XML":
                     # Preserve fast deterministic extraction for HTML fragments.
                     from engine.web_tasks import parse_html
