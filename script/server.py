@@ -504,10 +504,10 @@ class Workspace:
             return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
         if action == "nocode-build":
             from engine.nocode_codegen import build as build_job
-            return build_job(body, db_path=str(self.catalogue.db))
+            return build_job(body, db_path=str(self.catalogue.db), root=self.root)
         if action == "nocode-similar":
             from engine.nocode_codegen import recommend
-            return recommend(body, db_path=str(self.catalogue.db))
+            return recommend(body, db_path=str(self.catalogue.db), root=self.root)
         if action == "nocode-merge":
             from engine.nocode_codegen import merge_sources
             return merge_sources(body.get("base", ""), body.get("generated", ""))

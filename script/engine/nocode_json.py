@@ -40,7 +40,7 @@ def repair_json(text):
     if start is None:
         raise ValueError("JSON 객체나 배열을 찾지 못했습니다. 보이는 키만으로는 경로를 만들 수 없습니다.")
     data = text[start:]
-    stack, stable = [], []
+    stack, stable, closes = [], [], []
     in_string = False
     escaped = False
     index = 0
@@ -72,8 +72,9 @@ def repair_json(text):
             if not stack or stack[-1] != char:
                 break
             stack.pop()
-            stable.append((index + 1, list(stack)))
             index += 1
+            stable.append((index, list(stack)))
+            closes.append((index, list(stack)))
             continue
         if char in ",:":
             index += 1
@@ -87,13 +88,15 @@ def repair_json(text):
             end = index + 1
             while end < len(data) and data[end] in "0123456789.eE+-":
                 end += 1
+            if end >= len(data):
+                break
             index = end
             stable.append((index, list(stack)))
             continue
         break
-    if not stable:
-        raise ValueError("JSON 구조를 복구하지 못했습니다. 키 이름이 보이면 배열 경로를 직접 입력하세요.")
-    pos, open_stack = stable[-1]
+    if not closes:
+        raise ValueError("완전히 끝난 레코드가 없습니다. 잘린 마지막 값은 미리보기에 넣지 않습니다.")
+    pos, open_stack = closes[-1]
     snippet = re.sub(r",\s*$", "", data[:pos].rstrip())
     return snippet + "".join(reversed(open_stack))
 
@@ -120,6 +123,9 @@ def parse_document(text):
         return value, False, notes
     except json.JSONDecodeError:
         value = json.loads(repair_json(raw[start:]))
+        notes.append("완전히 끝난 레코드만 미리보기에 남깁니다. 복구로 닫힌 마지막 값은 제외했습니다.")
+        if re.search(r"\d\s*$", raw) and not raw.rstrip().endswith(("}", "]")):
+            notes.append("숫자가 중간에서 잘려 그 값은 미리보기에서 뺐습니다.")
         return value, True, notes
 
 
@@ -820,6 +826,7 @@ def build(text, selector="", columns=None, join="", on=""):
         "kind": "json",
         "columns": list(columns),
         "rows": rows[:200],
+        "data_rows": rows,
         "count": len(rows),
         "candidates": [encode_path(item) for item in found] + [encode_path(item) for item in empties],
         "suggestions": suggestions,

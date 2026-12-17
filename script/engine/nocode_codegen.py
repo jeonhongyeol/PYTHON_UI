@@ -2,10 +2,12 @@
 import ast
 import calendar
 import csv
+import difflib
 import io
 import json
 import re
 import sqlite3
+from contextvars import ContextVar
 from datetime import date, timedelta
 from inspect import getsource
 from pathlib import Path
@@ -41,10 +43,13 @@ CALLS = (
 )
 
 
+CONTRACT_ROOT = ContextVar("nocode_contract_root", default=None)
+
+
 def methods():
     from engine.common_contract import contract_source
 
-    path, _origin = contract_source(Path("/das"))
+    path, _origin = contract_source(CONTRACT_ROOT.get())
     tree = ast.parse(path.read_text(encoding="utf-8"))
     found = {}
     for node in tree.body:
@@ -790,15 +795,37 @@ def plain(value):
     return str(value)
 
 
+def write_csv(frame, path):
+    """미리보기와 같은 문자 보존으로 CSV를 쓴다."""
+    import csv
+    import re
+    from pathlib import Path
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    def cell(value):
+        value = "" if value is None else str(value)
+        if value.lstrip().startswith(("=", "+", "-", "@")) and not re.fullmatch(r"-?\d+(?:\.\d+)?", value):
+            return "'" + value
+        return value
+
+    with target.open("w", encoding="utf-8-sig", newline="") as stream:
+        writer = csv.writer(stream, lineterminator="\n")
+        writer.writerow([cell(name) for name in frame.columns])
+        writer.writerows([cell(value) for value in row] for row in frame.itertuples(index=False, name=None))
+
+
 def save_new_csv(frame, path, source):
     """결과 CSV만 새 경로에 쓴다. 원본 경로와 같으면 쓰지 않는다."""
+    from pathlib import Path
+
     target = Path(path)
     if source:
         origin = Path(source)
         if target.resolve() == origin.resolve():
             raise RuntimeError("원본 파일은 덮어쓰지 않습니다.")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    frame.to_csv(target, index=False, encoding="utf-8-sig")
+    write_csv(frame, target)
 
 
 def blanked_date_count(columns, rows, planned):
@@ -977,7 +1004,7 @@ def valid_script(spec, steps):
         + repr(spec["url"])
         + "\ndown_path = 'download'\n\n"
         + pandas
-        + ("\n" + dedent(getsource(save_new_csv)) + "\n" if any(name == "dates" for name, _detail in spec["planned"]) else "")
+        + ("\n" + dedent(getsource(write_csv)) + "\n" + (dedent(getsource(save_new_csv)) + "\n" if any(name == "dates" for name, _detail in spec["planned"]) else "") if spec["steps_pandas"] else "")
         + "\ndef run(common):\n"
         + "".join(f"    {line}\n" for line in lines)
         + "\ndef main():\n"
@@ -988,11 +1015,11 @@ def valid_script(spec, steps):
             "        saved = das_common.get_latest_downloaded_file(down_path)\n"
             "        if saved and str(saved).lower().endswith('.csv'):\n"
             "            import pandas as pd\n"
-            "            frame = transform(pd.read_csv(saved, encoding='utf-8-sig'))\n"
+            "            frame = transform(pd.read_csv(saved, dtype=str, keep_default_na=False, encoding='utf-8-sig'))\n"
             + (
                 "            save_new_csv(frame, Path(down_path) / (file_nm + '_parsed.csv'), saved)\n"
                 if any(name == "dates" for name, _detail in spec["planned"])
-                else "            frame.to_csv(Path(down_path) / (file_nm + '_parsed.csv'), index=False, encoding='utf-8-sig')\n"
+                else "            write_csv(frame, Path(down_path) / (file_nm + '_parsed.csv'))\n"
             )
             if spec["steps_pandas"] else ""
         )
@@ -1706,12 +1733,18 @@ def py_script(spec, source_kind):
     dates, plain = parameter_map(spec["params"])
     pandas = pandas_code(spec["planned"])
     fresh = any(name == "dates" for name, _detail in spec["planned"])
-    saver = dedent(getsource(save_new_csv)) + "\n" if fresh else ""
+    saver = dedent(getsource(write_csv)) + "\n" + (dedent(getsource(save_new_csv)) + "\n" if fresh else "")
     params = "{\n" + "".join(
         f"    {name!r}: {param_value(name, spec.get('query_range', ''), spec.get('day_repeat', ''))},\n" for name in dates
     ) + "".join(f"    {name!r}: '',\n" for name in plain) + "}\n"
-    request = "" if source_kind == "html" else f"METHOD = {spec['method']!r}\nURL = {spec['url']!r}\nPARAMS = {params}\n"
-    if source_kind == "html":
+    fetch = spec.get("html_fetch") or "file"
+    request = "" if source_kind == "html" and fetch != "requests" else f"METHOD = {spec['method']!r}\nURL = {spec['url']!r}\nPARAMS = {params}\n"
+    store = (
+        "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), path)\n"
+        if fresh else
+        "    write_csv(frame, Path('crawled') / (file_nm + '.csv'))\n"
+    )
+    if source_kind == "html" and fetch != "requests":
         body = (
             "def main():\n"
             "    # 저장된 표본 파일만 읽습니다. 네트워크 요청은 만들지 않습니다.\n"
@@ -1719,12 +1752,25 @@ def py_script(spec, source_kind):
             "    try:\n        html = path.read_text(encoding='utf-8-sig')\n"
             "    except UnicodeDecodeError:\n        html = path.read_text(encoding='cp949')\n"
             "    frame = transform(collect(html))\n"
-            + (
-                "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), path)\n"
-                if fresh else
-                "    Path('crawled').mkdir(exist_ok=True)\n"
-                "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
-            )
+            + store
+            + "    print(file_nm, len(frame))\n"
+        )
+        extra = spec.get("html_code", "")
+    elif source_kind == "html":
+        call = (
+            "    response = requests.get(URL, params=PARAMS, timeout=(3, 20))\n"
+            if spec.get("method") == "GET" else
+            "    response = requests.post(URL, json=PARAMS, timeout=(3, 20))\n"
+        )
+        body = (
+            "def main():\n"
+            "    import requests\n"
+            + call
+            + "    response.raise_for_status()\n"
+            "    html = response.text\n"
+            "    path = ''\n"
+            "    frame = transform(collect(html))\n"
+            + store
             + "    print(file_nm, len(frame))\n"
         )
         extra = spec.get("html_code", "")
@@ -1736,18 +1782,18 @@ def py_script(spec, source_kind):
             "    response = requests.request(METHOD, URL, timeout=(3, 20), **{keyword: payload})\n"
             "    response.raise_for_status()\n"
         )
+        json_store = (
+            "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), '')\n"
+            if fresh else
+            "    write_csv(frame, Path('crawled') / (file_nm + '.csv'))\n"
+        )
         body = (
             "def main():\n"
             "    import json\n"
             "    import requests\n"
             + call
             + "    frame = transform(collect(json.dumps(response.json(), ensure_ascii=False)))\n"
-            + (
-                "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), '')\n"
-                if fresh else
-                "    Path('crawled').mkdir(exist_ok=True)\n"
-                "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
-            )
+            + json_store
             + "    print(file_nm, len(frame))\n"
         )
         extra = spec.get("json_code", "")
@@ -2313,6 +2359,9 @@ def normalize(body):
     role = body.get("role", "PY")
     if role not in {"PY", "VALID"}:
         raise ValueError("PY 또는 VALID를 선택하세요.")
+    html_fetch = body.get("html_fetch") or "file"
+    if html_fetch not in {"file", "requests"}:
+        raise ValueError("HTML 입수는 저장된 파일 또는 requests 응답 중 하나를 고르세요.")
     method = body.get("method", "GET")
     if method not in {"GET", "POST"}:
         raise ValueError("GET 또는 POST만 지원합니다.")
@@ -2340,13 +2389,18 @@ def normalize(body):
         clean_split(body.get("split")),
     )
     columns = body.get("columns") or []
-    rows = body.get("sample_rows") or []
+    preview = body.get("sample_rows") or []
     if columns and (not isinstance(columns, list) or any(not isinstance(name, str) or not name.strip() for name in columns)):
         raise ValueError("컬럼명을 확인하세요.")
-    if rows and (not isinstance(rows, list) or len(rows) > 200 or any(not isinstance(row, list) or len(row) != len(columns) for row in rows)):
+    if preview and (not isinstance(preview, list) or len(preview) > 200 or any(not isinstance(row, list) or len(row) != len(columns) for row in preview)):
         raise ValueError("미리보기 행과 컬럼 수가 일치하지 않습니다.")
+    data = body.get("data_rows") if isinstance(body.get("data_rows"), list) else preview
+    if data and (not isinstance(data, list) or len(data) > 20000 or any(not isinstance(row, list) or len(row) != len(columns) for row in data)):
+        raise ValueError("조립 행과 컬럼 수가 일치하지 않습니다.")
+    rows = data
     return {
         "role": role,
+        "html_fetch": html_fetch,
         "method": method,
         "url": url,
         "date_format": date_format,
@@ -2387,7 +2441,15 @@ def excerpt(code):
     return "\n".join(kept).strip() + "\n"
 
 
-def build(body, db_path=""):
+def build(body, db_path="", root=None):
+    token = CONTRACT_ROOT.set(Path(root) if root else None)
+    try:
+        return _assemble(body, db_path)
+    finally:
+        CONTRACT_ROOT.reset(token)
+
+
+def _assemble(body, db_path=""):
     assert_contract()
     spec = normalize(body)
     columns = spec["columns"]
@@ -2418,7 +2480,7 @@ def build(body, db_path=""):
         notes.append("필수 인자가 있는 das_common 호출만 코드로 만듭니다. webdriver.Chrome 호출은 만들지 않습니다.")
         from engine.common_contract import contract_source
 
-        _path, origin = contract_source(Path("/das"))
+        _path, origin = contract_source(CONTRACT_ROOT.get())
         if origin == "valid":
             notes.append("VALID/das_common.py 정의를 사용했습니다.")
         else:
@@ -2429,11 +2491,15 @@ def build(body, db_path=""):
         if spec["source"] == "html":
             spec["html_code"] = excerpt(spec["html_code"])
             notes.append("HTML 파싱 코드를 입수 흐름에 연결했습니다.")
-            notes.append("HTML 입수는 저장된 input.html만 읽습니다. 네트워크 요청은 만들지 않습니다.")
+            if spec.get("html_fetch") == "requests":
+                notes.append("HTML 입수는 requests 응답 본문을 읽습니다. 실제 사이트는 열지 않고 예시 주소만 사용합니다.")
+            else:
+                notes.append("HTML 입수는 저장된 input.html만 읽습니다. 네트워크 요청은 만들지 않습니다.")
         else:
             spec["json_code"] = excerpt(spec["json_code"]) if spec["json_code"] else default_json(columns)
             notes.append("요청 값이 비어 있는 변수는 실행 전에 입력하세요.")
             notes.append("응답은 상태 확인 뒤 JSON만 읽습니다. 조회 기간 반복은 월별 수집 설정에 있습니다.")
+            notes.append("학습 원본의 함수 구조, 변수명, 날짜 처리, 저장 방식, 예외 처리, 전체 흐름은 복사하지 않습니다. 학습 호출은 params, json, data, timeout, stream만 사용합니다.")
             call, _used = learned_request(db_path, spec["method"])
             if call:
                 spec["learned_request"] = (call, _used)
@@ -2444,6 +2510,8 @@ def build(body, db_path=""):
     if frame is not None:
         rows = [[plain(value) for value in row] for row in frame.itertuples(index=False, name=None)]
         csv_value = csv_text(frame)
+    if len(rows) > 200:
+        notes.append("미리보기는 200행입니다. 가공과 CSV는 전달된 전체 표본을 사용합니다.")
     return {
         "kind": "job",
         "mode": spec["role"],
@@ -2533,20 +2601,14 @@ def merge_sources(base, generated):
     try:
         base_tree = ast.parse(base)
     except SyntaxError:
-        quoted = "\n".join("# " + line.replace("\r", "") for line in base.splitlines())
-        code = (
-            "# 기존 코드는 문법 오류가 있어 주석으로 남겼습니다. 고친 뒤 주석을 지우세요.\n"
-            + quoted
-            + "\n\n"
-            + generated.strip()
-            + "\n"
-        )
-        compile(code, "merged.py", "exec")
+        kept = base if base.endswith("\n") or not base else base + "\n"
         return {
-            "code": code,
-            "notes": ["기존 Python에 문법 오류가 있어 주석으로 남기고, 생성 코드는 실행할 수 있게 넣었습니다."],
+            "code": kept,
+            "diff": "",
+            "notes": ["문법 오류가 있는 원본은 그대로 둡니다. 생성 코드로 바꾸지 않았습니다."],
             "replaced": [],
             "added": [],
+            "preserved": True,
         }
     gen_tree = ast.parse(generated)
     base_funcs = {node.name: node for node in base_tree.body if isinstance(node, ast.FunctionDef)}
@@ -2557,10 +2619,9 @@ def merge_sources(base, generated):
     }
 
     def job_action(name):
-        current = base_funcs.get(name)
-        if current is None:
+        if base_funcs.get(name) is None:
             return "add"
-        return "replace" if looks_generated(segment(base, current)) else "skip"
+        return "skip"
 
     include_header = any(job_action(name) in {"add", "replace"} for name in JOB_FUNCS if any(
         isinstance(node, ast.FunctionDef) and node.name == name for node in gen_tree.body
@@ -2586,16 +2647,13 @@ def merge_sources(base, generated):
                 extras.append(segment(generated, node).rstrip("\n"))
                 added.append(node.name)
             else:
-                replacements.append((node_start(current), current.end_lineno, segment(generated, node)))
-                replaced.append(node.name)
+                skipped.append(node.name)
         elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             name = node.targets[0].id
             if name not in HEADER_ASSIGN or not include_header:
                 continue
             if name in base_assign and name in OWNED_ASSIGN:
-                current = base_assign[name]
-                replacements.append((current.lineno, current.end_lineno, segment(generated, node)))
-                replaced.append(name)
+                skipped.append(name)
             elif name not in base_assign:
                 extras.append(segment(generated, node).rstrip("\n"))
                 added.append(name)
@@ -2631,11 +2689,21 @@ def merge_sources(base, generated):
         notes.append("없는 항목만 추가했습니다: " + ", ".join(added) + ".")
     if skipped:
         notes.append("이미 있는 업무 코드는 유지했습니다: " + ", ".join(skipped) + ".")
-    notes.append("실행은 직접 하세요.")
-    return {"code": code, "notes": notes, "replaced": replaced, "added": added}
+    notes.append("실행은 직접 하세요. 편집기 반영은 Diff 확인 뒤입니다.")
+    diff = "".join(difflib.unified_diff(
+        base.splitlines(keepends=True),
+        code.splitlines(keepends=True),
+        fromfile="현재",
+        tofile="병합안",
+    ))
+    return {"code": code, "diff": diff, "notes": notes, "replaced": replaced, "added": added, "preserved": False}
 
 
-def recommend(body, db_path=""):
-    spec = normalize(body) if isinstance(body, dict) else {"role": "PY", "question": ""}
-    agency = body.get("agency") if isinstance(body, dict) else ""
-    return {"similar": similar(db_path, spec.get("role", "PY"), spec.get("question", ""), agency), "kind": "similar"}
+def recommend(body, db_path="", root=None):
+    token = CONTRACT_ROOT.set(Path(root) if root else None)
+    try:
+        spec = normalize(body) if isinstance(body, dict) else {"role": "PY", "question": ""}
+        agency = body.get("agency") if isinstance(body, dict) else ""
+        return {"similar": similar(db_path, spec.get("role", "PY"), spec.get("question", ""), agency), "kind": "similar"}
+    finally:
+        CONTRACT_ROOT.reset(token)

@@ -1025,5 +1025,6 @@ def build(html, selector="", mode="auto", fields=None, columns=None, join="", on
         result["notes"].append("버튼과 입력의 id, class, name, CSS, XPath 후보입니다. Chrome은 열지 않습니다.")
     if result["count"] > 200:
         result["notes"].append("미리보기는 200행까지입니다. CSV와 생성 코드는 전체 행을 유지합니다.")
+    result["data_rows"] = result["rows"]
     result["rows"] = result["rows"][:200]
     return result

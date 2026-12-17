@@ -2181,9 +2181,13 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("# 유지", merged["code"])
         self.assertIn("def helper()", merged["code"])
         self.assertIn("return helper()", merged["code"])
-        self.assertNotIn('return "old"', merged["code"])
+        self.assertIn('return "old"', merged["code"])
+        self.assertIn("def helper()", merged["code"])
+        self.assertIn("return helper()", merged["code"])
         self.assertEqual(merged["code"].count("def main("), 1)
+        self.assertEqual(merged["replaced"], [])
         self.assertIn("유지", " ".join(merged["notes"]))
+        self.assertIn("diff", merged)
         compile(merged["code"], "merged.py", "exec")
         fresh = merge_sources("def helper():\n    return 1\n", job["code"])
         self.assertIn("def helper()", fresh["code"])
@@ -2196,10 +2200,11 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("def helper()", again["code"])
         compile(again["code"], "merged.py", "exec")
         loose = merge_sources("def broken(:\n", job["code"])
-        self.assertIn("주석으로 남기", " ".join(loose["notes"]))
-        self.assertIn("# def broken(", loose["code"])
-        self.assertIn("def collect(", loose["code"])
-        compile(loose["code"], "merged.py", "exec")
+        self.assertTrue(loose["preserved"])
+        self.assertIn("def broken(", loose["code"])
+        self.assertNotIn("# def broken", loose["code"])
+        self.assertNotIn("def collect(", loose["code"])
+        self.assertIn("그대로", " ".join(loose["notes"]))
 
     def test_learned_recipes_drop_secrets_and_keep_domains_apart(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -2557,6 +2562,92 @@ class CodegenTests(unittest.TestCase):
             else:
                 sys.modules["requests"] = previous
 
+    def test_project_root_selects_the_valid_contract(self):
+        stub = (
+            "class das_common:\n"
+            "    def __init__(self, target_url, down_path, headless=True, removefile=False):\n"
+            "        pass\n"
+            "    def click_element(self, by, identifier):\n"
+            "        pass\n"
+            "    def find_element(self, by, identifier):\n"
+            "        pass\n"
+            "    def find_elements(self, by, identifier):\n"
+            "        pass\n"
+            "    def set_input_value(self, by, identifier, value):\n"
+            "        pass\n"
+            "    def select_dropdown_by_text(self, by, identifier, text):\n"
+            "        pass\n"
+            "    def wait_for_page_load(self):\n"
+            "        pass\n"
+            "    def wait_for_element_to_disappear(self, by, identifier):\n"
+            "        pass\n"
+            "    def file_save(self, file_nm, down_path=None):\n"
+            "        pass\n"
+            "    @staticmethod\n"
+            "    def get_latest_downloaded_file(down_path):\n"
+            "        return down_path\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            target = root / "VALID"
+            target.mkdir()
+            (target / "das_common.py").write_text(stub, encoding="utf-8")
+            job = build_job({"role": "VALID", "steps": [{"call": "click_element", "by": "id", "identifier": "go"}]}, root=root)
+        self.assertTrue(any("VALID/das_common.py 정의를 사용했습니다." in note for note in job["notes"]))
+        self.assertIn("click_element", job["code"])
+
+    def test_assembled_csv_keeps_codes_as_text(self):
+        job = build_job({
+            "role": "VALID",
+            "columns": ["code"],
+            "sample_rows": [["01"]],
+            "data_rows": [["01"], ["NA"], ["00123"]],
+            "pandas": ["dedupe"],
+        })
+        self.assertIn("dtype=str", job["code"])
+        self.assertIn("keep_default_na=False", job["code"])
+        self.assertIn("def write_csv(", job["code"])
+        self.assertNotIn(".to_csv(", job["code"])
+
+    def test_assembly_counts_rows_past_the_preview(self):
+        rows = [["가"]] * 200 + [["나"]]
+        job = build_job({
+            "role": "PY",
+            "columns": ["name"],
+            "sample_rows": rows[:200],
+            "data_rows": rows,
+            "pandas": ["count"],
+            "count": {"column": "name"},
+        })
+        found = {row[0]: row[1] for row in job["rows"]}
+        self.assertEqual(found["가"], "200")
+        self.assertEqual(found["나"], "1")
+        self.assertEqual(job["count"], 2)
+
+    def test_cut_json_number_is_not_a_preview_row(self):
+        result = build_json('{"items":[{"code":"01"},{"code":12')
+        self.assertEqual(result["rows"], [["01"]])
+        self.assertTrue(any("숫자" in note for note in result["notes"]))
+        self.assertIn("data_rows", result)
+        self.assertEqual(result["data_rows"], [["01"]])
+
+    def test_requests_html_mode_reads_the_response(self):
+        job = build_job({
+            "role": "PY",
+            "source": "html",
+            "html_fetch": "requests",
+            "method": "GET",
+            "url": "https://example.invalid/list",
+            "html_code": "\ndef collect(html):\n    import pandas as pd\n    return pd.DataFrame([{'name': '연필'}])\n",
+        })
+        self.assertIn("requests.get(", job["code"])
+        self.assertIn("response.text", job["code"])
+        self.assertIn("raise_for_status()", job["code"])
+        self.assertNotIn("input.html", job["code"])
+        self.assertTrue(any("실제 사이트는 열지 않고" in note for note in job["notes"]))
+        with self.assertRaisesRegex(ValueError, "저장된 파일 또는 requests"):
+            build_job({"html_fetch": "browser"})
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html
@@ -2607,7 +2698,7 @@ class PageTests(unittest.TestCase):
         for element_id in (
             "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeMergeOn", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
-            "nocodeRecommend", "nocodeRole", "nocodeSteps",
+            "nocodeRecommend", "nocodeRole", "nocodeHtmlFetch", "nocodeSteps",
             "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn",
             "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeStripColumn",
             "nocodeReplaceColumn", "nocodeReplaceOld", "nocodeReplaceNew",
@@ -2752,6 +2843,10 @@ class PageTests(unittest.TestCase):
         show = script.split("function showSimilar", 1)[1].split("function openNocodeExtra", 1)[0]
         self.assertIn("placeInEditor(item.block,false)", show)
         self.assertNotIn("placeInEditor(item.code,false)", show)
+        self.assertIn("검토 후 병합", script)
+        self.assertIn("nocodeJobSerial", script)
+        self.assertIn("data_rows", script)
+        self.assertIn("root=self.root", (ROOT / "script" / "server.py").read_text(encoding="utf-8"))
         self.assertIn("재사용 · ", show)
         self.assertNotIn("재사용 없음", show)
 

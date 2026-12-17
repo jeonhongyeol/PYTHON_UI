@@ -3113,7 +3113,21 @@ $("perfForm").onsubmit=async event=>{
 
 
 // Offline code builder. Parsing and assembly do not load an AI model.
-let nocodeResult=null,nocodeSerial=0,nocodeBusy=false;
+let nocodeResult=null,nocodeSerial=0,nocodeJobSerial=0,nocodeBusy=false;
+function nocodeJobSnapshot(){
+  return JSON.stringify({
+    role:$("nocodeRole").value,
+    kind:nocodeKind(),
+    columns:nocodeColumns(),
+    method:$("nocodeMethod").value,
+    url:$("nocodeUrl").value,
+    html:$("nocodeHtml").value,
+    fetch:$("nocodeHtmlFetch").value,
+    selector:$("nocodeSelector").value,
+    steps:nocodeSteps(),
+    pandas:nocodePandas(),
+  });
+}
 function nocodeKind(){
   const picked=$("nocodeKind").value;
   if(picked!=="job")return picked;
@@ -3351,13 +3365,47 @@ async function placeInEditor(code, merge){
   const view=$("codeview");
   if(view.readOnly){notice("읽기 전용 편집기입니다. 코드를 복사해 사용하세요.");return;}
   const before=view.value, start=view.selectionStart, end=view.selectionEnd;
+  if(merge&&/\.py$/i.test(openPath)&&before.trim()&&start===end){
+    const path=openPath;
+    let merged;
+    try{
+      merged=await api("nocode-merge",{base:before, generated:code});
+    }catch(error){
+      notice("오류코드 "+(error.info?.code||699)+" · "+error.message);
+      return;
+    }
+    if(editorText()!==before||openPath!==path){
+      notice("편집기 내용이 바뀌어 병합을 보류했습니다.");
+      return;
+    }
+    const panel=$("editdiff");
+    panel.hidden=false;
+    const review=diffNode(merged.diff||"변경 없음",{target:path,after:false,expected:merged.code});
+    const apply=node("button", merged.preserved?"원본 유지":"검토 후 병합");
+    apply.type="button";
+    apply.onclick=()=>{
+      if(editorText()!==before||openPath!==path){
+        notice("편집기 내용이 바뀌어 병합을 보류했습니다.");
+        return;
+      }
+      if(merged.preserved){
+        notice("문법 오류가 있는 원본은 그대로 둡니다.");
+        return;
+      }
+      view.value=merged.code;
+      view.focus();
+      view.setSelectionRange(merged.code.length, merged.code.length);
+      view.dispatchEvent(new Event("input"));
+      lineNumbers(merged.code);
+      notice((merged.notes||[]).join(" ")||"검토한 병합을 편집기에 넣었습니다. 저장은 직접 하세요.");
+    };
+    panel.replaceChildren(review, apply);
+    notice((merged.notes||[]).join(" ")+" 편집기는 아직 바꾸지 않았습니다.");
+    return;
+  }
   let next=code.replace(/\s+$/,"")+"\n", note="편집기에 넣었습니다. 검사 후 저장하고, 실행은 직접 하세요.";
   try{
-    if(merge&&/\.py$/i.test(openPath)&&before.trim()&&start===end){
-      const merged=await api("nocode-merge",{base:before, generated:code});
-      next=merged.code;
-      if(merged.notes?.length)note=merged.notes.join(" ");
-    }else if(start!==end){
+    if(start!==end){
       next=before.slice(0,start)+next+before.slice(end);
     }else if(before.trim()){
       const gap=before.endsWith("\n")?"\n":"\n\n";
@@ -3431,7 +3479,8 @@ function syncNocodeKind(){
 $("nocodeOpen").onclick=()=>{$("nocodeDialog").showModal();syncNocodeKind();$("nocodeHtml").focus();};
 $("nocodeClose").onclick=()=>$("nocodeDialog").close();
 $("nocodeKind").onchange=syncNocodeKind;
-$("nocodeRole").onchange=syncNocodeKind;
+$("nocodeRole").onchange=()=>{syncNocodeKind();nocodeJobSerial++;};
+$("nocodeHtmlFetch").onchange=()=>nocodeJobSerial++;
 $("nocodeFromEditor").onclick=()=>{
   const v=$("codeview");
   $("nocodeHtml").value=v.value.slice(v.selectionStart,v.selectionEnd)||v.value;
@@ -3475,17 +3524,27 @@ $("nocodePy").onclick=()=>{if(nocodeResult?.code)downloadFile(nocodeResult.kind=
 $("nocodeCopy").onclick=async()=>{if(nocodeResult?.code){try{await navigator.clipboard.writeText(nocodeResult.code);notice("Python 코드 복사 완료");}catch(error){notice(error.message);}}};
 $("nocodeUse").onclick=()=>{if(nocodeResult?.code)placeInEditor(nocodeResult.code,true);};
 $("nocodeRecommend").onclick=async()=>{
+  const serial=++nocodeJobSerial;
+  const snapshot=nocodeJobSnapshot();
   try{
     const payload={role:$("nocodeRole").value,question:$("nocodeParams").value||$("nocodeRole").value,url:$("nocodeUrl").value};
     const agency=$("nocodeAgency").value.trim();
     if(agency)payload.agency=agency;
     const result=await api("nocode-similar",payload);
+    if(serial!==nocodeJobSerial||snapshot!==nocodeJobSnapshot()){
+      $("nocodeStatus").textContent="입력이 바뀌어 이전 추천은 표시하지 않습니다.";
+      return;
+    }
     showSimilar(result.similar||[]);
     $("nocodeStatus").textContent="유사 코드 "+(result.similar||[]).length+"건 · 값은 복사하지 않습니다 · AI 미사용";
-  }catch(error){$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;}
+  }catch(error){
+    if(serial===nocodeJobSerial)$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;
+  }
 };
 $("nocodeAssemble").onclick=async()=>{
   if(nocodeBusy)return;
+  const serial=++nocodeJobSerial;
+  const snapshot=nocodeJobSnapshot();
   nocodeBusy=true;
   $("nocodeAssemble").disabled=true;
   $("nocodeStatus").textContent="업무 코드 조립 중…";
@@ -3503,17 +3562,28 @@ $("nocodeAssemble").onclick=async()=>{
       }
       parsed=await api(kind==="json"?"nocode-json":"nocode-html",payload);
     }
+    if(serial!==nocodeJobSerial||snapshot!==nocodeJobSnapshot()){
+      $("nocodeStatus").textContent="입력이 바뀌어 이전 조립 결과는 표시하지 않습니다.";
+      return;
+    }
     const result=await api("nocode-build",{
       role:$("nocodeRole").value,method:$("nocodeMethod").value,url:$("nocodeUrl").value,
       params:$("nocodeParams").value.split(",").map(item=>item.trim()).filter(Boolean),
       job:$("nocodeJobName").value,date_format:$("nocodeDate").value,filename:$("nocodeFile").value,
       base_day:$("nocodeBaseDay").value.trim(),day_shift:$("nocodeDayShift").value,query_range:$("nocodeQueryRange").value,day_repeat:$("nocodeDayRepeat").value,
+      html_fetch:$("nocodeHtmlFetch").value,
       ...nocodePandas(),
-      columns:parsed?.columns||columns,sample_rows:parsed?.rows||[],sample_columns:parsed?.columns||[],
+      columns:parsed?.columns||columns,sample_rows:(parsed?.rows||[]).slice(0,200),data_rows:parsed?.data_rows||parsed?.rows||[],sample_columns:parsed?.columns||[],
       source:kind==="html"?"html":"json",html_code:kind==="html"?parsed?.code||"":"",json_code:kind==="json"?parsed?.code||"":"",
       steps:$("nocodeRole").value==="VALID"?nocodeSteps():[],question:$("nocodeParams").value
     });
+    if(serial!==nocodeJobSerial||snapshot!==nocodeJobSnapshot()){
+      $("nocodeStatus").textContent="입력이 바뀌어 이전 조립 결과는 표시하지 않습니다.";
+      return;
+    }
     showNocode(result);
-  }catch(error){$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;}
+  }catch(error){
+    if(serial===nocodeJobSerial)$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;
+  }
   finally{nocodeBusy=false;$("nocodeAssemble").disabled=false;}
 };

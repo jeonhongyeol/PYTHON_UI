@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 88건 통과, 약 5.6초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 93건 통과, 약 6.1초.
 
 추가 확인:
 
@@ -80,6 +80,12 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 클릭 코드는 `common.click_element(By.ID, 'go')`와 `das_common(target_url, down_path, headless=True, removefile=False)`이다. `file_save`는 `file_nm`과 `down_path`만 받는다. PY의 `requests.request`는 `METHOD`, `URL`, `timeout`이다. `by`가 없으면 `필수 인자`로 거절되고 `by=`는 없다. `api_key`, `headers`, `extension=`, `pandas_sum`은 없다.
 - PY 코드의 역할은 `PY`이고 `requests.request`만 있다. `das_common`, `selenium`, `webdriver.Chrome`은 없다. VALID 클릭의 역할은 `VALID`이고 `from das_common import das_common`이 있으며 `requests`는 없다. `ETL`은 `PY 또는 VALID를 선택하세요`와 `없는 역할입니다: ETL`로 거절된다. `pandas_sum`은 없다.
 - PY와 VALID 클릭 코드는 최종 `compile`을 통과하고 같은 문자열이 반환된다. `def collect(`만 있는 코드는 `최종 compile에 실패했습니다`로 거절되고 오류에 `def `와 `pandas_sum`은 없다.
+- 프로젝트 `VALID/das_common.py`를 주면 정의 안내가 `VALID/das_common.py`다. 서버는 `root=self.root`를 넘긴다.
+- 병합은 기존 `collect`의 `return "old"`와 `def main` 하나를 유지한다. `def broken(:` 원본은 `preserved`이고 생성 `collect`를 넣지 않는다. 화면에는 `검토 후 병합`과 `nocodeJobSerial`이 있다.
+- VALID 중복 제거 코드는 `dtype=str`, `keep_default_na=False`, `def write_csv(`가 있고 `.to_csv(`는 없다.
+- 미리보기 200행과 `data_rows` 201행의 건수는 `가` 200, `나` 1, `count` 2다.
+- `{"items":[{"code":"01"},{"code":12`의 미리보기와 `data_rows`는 `01`만 있고 `숫자` 안내가 있다.
+- requests HTML 코드는 `requests.get(`, `response.text`, `raise_for_status()`가 있고 `input.html`은 없다. `html_fetch`가 `browser`이면 `저장된 파일 또는 requests`로 거절한다. `pandas_sum`은 없다.
 
 추가 확인:
 
@@ -91,4 +97,4 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - JSON 객체 표본을 HTML 파서에 넣으면 `JSON 파싱`이 들어 있는 `ValueError`가 난다.
 - 페이지 원문에 `HTML 표 → CSV`, `입수·검증 코드`, `nocodeCsvName`이 있다.
 
-확인하지 않은 것: 브라우저 클릭, 실제 기관, 실제 Chrome, 로컬 GGUF. `tests.test_team`의 모델 전환은 이 환경에서 여유 메모리를 측정하지 못하면 실패한다.
+확인하지 않은 것: 브라우저 클릭, 실제 기관, 실제 Chrome, 로컬 GGUF, 사용자 PC의 학습 DB, `/das` 학습 원본. `tests.test_team`의 모델 전환은 이 환경에서 여유 메모리를 측정하지 못하면 실패한다.
