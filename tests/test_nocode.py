@@ -4063,8 +4063,9 @@ class OfflineVerificationTests(unittest.TestCase):
                 url = f"http://127.0.0.1:{server.server_address[1]}/"
                 result = subprocess.run(
                     [chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
-                     f"--user-data-dir={profile}", "--virtual-time-budget=2500", "--timeout=8000", "--dump-dom", url],
-                    capture_output=True, text=True, timeout=25,
+                     "--disable-background-networking", "--disable-extensions", "--no-first-run",
+                     f"--user-data-dir={profile}", "--virtual-time-budget=2500", "--timeout=12000", "--dump-dom", url],
+                    capture_output=True, text=True, timeout=75,
                 )
             finally:
                 server.shutdown()

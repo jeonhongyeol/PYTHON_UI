@@ -654,7 +654,7 @@ class Workspace:
             if kind == "HTML/XML" and not raw_sample:
                 # Retain existing HTML task extraction, including inline suffix requests.
                 html_task, html_page = page_parts(question, "")
-                if html_task and html_page:
+                if html_page:
                     task, fragment = html_task, html_page
             if kind and fragment:
                 body = {**body, "sample": fragment}
@@ -669,7 +669,6 @@ class Workspace:
                         question += "\n" + guidance(kind, partial)
                 elif kind == "HTML/XML":
                     # Preserve fast deterministic extraction for HTML fragments.
-                    from engine.web_tasks import parse_html
                     if body.get("source_scope") in (None, "", "none") and not body.get("focus") and not body.get("mentions") and body.get("code_intent") != "edit":
                         parsed = parse_html(task, fragment)
                         if parsed:

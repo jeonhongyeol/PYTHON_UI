@@ -126,3 +126,13 @@ PYTHONPATH=script python3 -m unittest discover -s tests -q
 - `/usr/bin/google-chrome-stable --headless=new --dump-dom`이 로컬 페이지에서 `interpreterPick` 옵션, `localGgufNote`, `nocodePreview`를 확인했다.
 
 확인하지 않은 것: 실제 기관 화면, 로컬 GGUF 추론, 사용자 PC의 학습 DB, `/das` 학습 원본. `tests.test_team`의 모델 전환은 이 환경에서 여유 메모리를 측정하지 못하면 실패한다.
+
+## 추가 main 병합 검증
+
+- 기준 main: b7c1a3022988d5b93525aec9c8e19e5436a62d8b.
+- 45c2cf86: GitHub Actions PR 및 push에서 노코드 113건 통과.
+- 9f986798: GitHub Actions PR 노코드 114건 통과 (8.147초).
+- 동일 Linux 환경 전체 회귀: main 325건, 실패 4, 오류 10, skip 5; 후보 439건, 실패 3, 오류 10, skip 5. 양쪽 모두 Qt libEGL.so.1 누락 9건, HTML 지역 변수 오류 1건이 확인됨. 후보의 실패 3건은 기존 main에도 있음. 이 수치만으로 완전 검증 완료라고 판단하지 않는다.
+- 72fdf3c9 push에서 Chrome dump-dom 25초 timeout 오류 1건, PR에서는 통과. Chrome 시작 옵션 및 제한 시간을 보완한다.
+- HTML parse_html 지역 import shadow 제거, HTML만 입력한 경우 빈 task 허용, Linux Qt 시스템 의존성 추가. 수정 후 결과는 최신 Actions에서 확인해야 한다.
+- 실제 Windows 사용자 환경, GGUF 추론, 실제 업무 학습 DB는 미검증.

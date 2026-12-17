@@ -196,7 +196,7 @@ def run_local(model, binary, prompt):
 
     def detail():
         reader.join(0.5)
-        return tail_text(notes)
+        return tail_text(notes.copy())
 
     try:
         deadline = time.monotonic() + 90
