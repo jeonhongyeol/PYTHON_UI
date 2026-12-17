@@ -3318,7 +3318,9 @@ function nocodePandas(){
   const descending=$("nocodeSortOrder").value==="desc";
   if((sortColumn||descending)&&!pandas.includes("sort"))pandas.push("sort");
   const sort=pandas.includes("sort")?{column:sortColumn,descending}:undefined;
-  return {pandas, rename, keep, count, flatten, sort};
+  const stripColumn=$("nocodeStripColumn").value.trim();
+  const strip=stripColumn?{column:stripColumn}:undefined;
+  return {pandas, rename, keep, count, flatten, sort, strip};
 }
 async function placeInEditor(code, merge){
   if(!code)return;

@@ -8,12 +8,12 @@
 
 |단계|상태|현재 소스|
 |---|---|---|
-|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 60건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
+|Phase 0 기존 안정화|부분 검증|`tests.test_nocode` 61건과 `node --check web/app.js` 통과. 전체 unittest와 브라우저 클릭은 이 환경에서 다시 돌리지 않았다.|
 |Phase 1 HTML|부분 검증|옵션 짧은 코드, 후보 종류·개수, 빈 표 건너뛰기, value만 선택, 여러 줄 머리글, `data-*` 후보 설명, 단순 표의 `pandas.read_html`, 후보의 `name`과 예상 행 수, 복수 select의 id/name, 헤더 없는 표의 `column_1` 안내, 링크 href와 이미지 src, 빈 셀 안내, thead/tbody 구분, 중첩 표 분리, 미리보기 200행, 표본 2MB와 생성 코드의 구분, CSV 수식 문자의 값 유지, 하위 CSS 지정 열은 검증 완료. 브라우저 클릭은 남아 있다.|
 |Phase 2 JSON|부분 검증|점 있는 키, `json_normalize`, 빈 배열, 혼합 타입, 선행 0 문자열, 배열 인덱스 경로, 미리보기 200행, 표본 2MB와 생성 코드의 구분, 생성 CSV와 OpenAPI 응답 CSV의 수식 문자, 사용자가 고른 열 순서, 완전한 레코드의 건수·경로 범위 안내는 검증 완료. 브라우저에서 경로를 고르는 동작은 남아 있다.|
 |Phase 3 PY|부분 검증|학습된 requests 인자만 사용한다. 헤더·쿠키·주소 값은 복사하지 않는다. JSON 입수는 모의 응답의 상태와 JSON만 읽는다. HTML 입수는 저장된 `input.html`만 읽는다. 조회 기간 반복은 월별 수집 설정에 있다. 이 환경에는 `/das` 학습 원본이 없다.|
 |Phase 4 VALID|부분 검증|`script/das_common.py` 계약과 대역 호출을 테스트했다. `file_save`는 `file_nm`과 `down_path`만 받는다. `/das/VALID/das_common.py`가 없으면 `script/das_common.py`를 썼다고 알린다. 붙여넣은 버튼은 id, class, name, CSS, XPath 후보를 Chrome 없이 제안한다. 단계 오류가 나도 `with`가 공통 객체를 종료한다. 필수 인자가 없으면 생성을 보류하고 `webdriver.Chrome` 호출은 만들지 않는다. 학습 호출의 인자 이름이 정의와 다르면 추천하지 않는다. selenium을 직접 import한 학습 코드는 추천하지 않고, 남는 import는 `das_common`뿐이다. 생성자 인자가 정의와 다르면 추천하지 않는다. 학습 호출 순서는 원문 그대로다.|
-|Phase 5 pandas·날짜|부분 검증|숫자, 중복, 정렬, 빈 값, 날짜, 파일명을 테스트했다. 문자열 치환과 임의 groupby 집계는 기본 화면에 없다. 열 합계는 빼 두었다.|
+|Phase 5 pandas·날짜|부분 검증|숫자, 중복, 정렬, 빈 값, 날짜, 파일명, 고른 열의 앞뒤 공백을 테스트했다. 앞뒤 공백은 추가 가공 안에 있다. 문자열 치환과 임의 groupby 집계는 기본 화면에 없다. 열 합계는 빼 두었다.|
 |Phase 6 유사 추천|부분 검증|역할별 추천과 고유값 제외를 테스트했다. 기관 파일·라인 근거 표시는 학습 DB가 있을 때로 제한된다.|
 |Phase 7 조립|부분 검증|PY/VALID 분리, 편집기 병합, `compile`을 테스트했다.|
 |Phase 8 IDE|구현 완료·미검증|편집, 검사, 실행 콘솔은 기존 코드에 있다. 이번 턴에 통합 재실행하지 않았다.|
@@ -59,7 +59,8 @@
 - `from das_common import das_common`과 맞는 클릭, `file_save(file_nm=file_nm)`은 추천에 남는다. `from selenium import webdriver`, `import selenium`, `from selenium.webdriver.common.by import By`, selenium과 das_common이 같이 있는 코드는 추천에 없다. 추천 코드에 `selenium`과 `webdriver.Chrome`은 없다.
 - `das_common(target_url, down_path)`, `headless=True, removefile=False`, 키워드 생성자, `with das_common(...)` 안의 클릭은 추천에 남는다. `das_common(url, path)`, `das_common(target_url)`, `browser='chrome'`, `webdriver.Chrome()`은 추천에 없고 다른 코드로 바뀌지 않는다.
 - 학습 코드의 호출 순서는 `click_element`, `file_save`와 그 반대, `das_common`, `click_element`, `file_save`가 원문 그대로다. 클릭과 저장 사이의 `webdriver.Chrome()`은 추천에 없고, 그 줄을 뺀 순서로 다시 만들지 않는다.
+- `name`의 앞뒤 공백을 지우면 ` 연필 `은 `연필`이고 `연 필`의 가운데 공백은 남는다. `code`의 ` 01 `은 그대로다. 생성 `transform`도 같다. 없는 열과 `api_key`는 거절한다. `pandas_sum`과 `.sum(`은 없다. 입력칸 `nocodeStripColumn`은 추가 가공 안에 있고 기본 체크 목록에는 없다.
 
 ## 다음
 
-Phase 5에서 다음 코드 항목은 고른 열의 앞뒤 공백을 지우는 가공을 고급 설정에 두고, 열 합계는 만들지 않는지 확인하는 일이다.
+Phase 5에서 다음 코드 항목은 고른 열의 글자를 바꾸는 가공을 추가 가공 안에 두고, 열 합계는 만들지 않는지 확인하는 일이다.

@@ -1095,6 +1095,49 @@ class CodegenTests(unittest.TestCase):
                 "json_code": source,
             })
 
+    def test_strip_trims_one_column_without_a_sum(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "columns": ["name", "code"],
+            "sample_rows": [[" 연필 ", " 01 "], ["연 필", "02"]],
+            "strip": {"column": "name"},
+            "json_code": source,
+        })
+        self.assertEqual(job["rows"], [["연필", " 01 "], ["연 필", "02"]])
+        self.assertIn("pandas_strip(frame, 'name')", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        import pandas as pd
+        frame = execute(job["code"])["transform"](pd.DataFrame({
+            "name": [" 연필 ", "연 필", None],
+            "code": [" 01 ", "02", " 03 "],
+        }))
+        self.assertEqual(frame["name"].tolist(), ["연필", "연 필", ""])
+        self.assertEqual(frame["code"].tolist(), [" 01 ", "02", " 03 "])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "strip": "missing",
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "strip": "api_key",
+                "json_code": source,
+            })
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
+        self.assertIn('id="nocodeStripColumn"', extra)
+        main = html.split('class="nocodeChecks"', 1)[1].split("</div>", 1)[0]
+        self.assertNotIn("nocodeStripColumn", main)
+        self.assertNotIn("pandas_sum", html)
+
     def test_keep_rows_by_column_text_and_drop_blanks(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         kept = build_job({
@@ -1607,7 +1650,7 @@ class PageTests(unittest.TestCase):
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
             "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn",
-            "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText",
+            "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeStripColumn",
             "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
@@ -1620,7 +1663,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('id="nocodeJoin"', advanced)
         self.assertIn('id="nocodeMergeOn"', advanced)
         extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
-        for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom"):
+        for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom", "nocodeStripColumn"):
             self.assertIn(f'id="{extra_id}"', extra)
         self.assertIn("nocodeMergeOn", script)
         self.assertIn("function nocodeCsvName()", script)
