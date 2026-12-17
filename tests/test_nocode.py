@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, audit, build as build_job, colliding_names, merge_sources, similar, unbound_names
+from engine.nocode_codegen import assert_contract, audit, build as build_job, colliding_names, common_calls, early_function_calls, merge_sources, similar, unbound_names
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -2934,6 +2934,44 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("import os", dated["code"])
         self.assertNotIn("pandas_sum", dated["code"])
         compile(dated["code"], "dated.py", "exec")
+
+    def test_assembled_job_keeps_calls_after_definitions_without_inventing_order(self):
+        saved = build_job({
+            "role": "VALID",
+            "steps": [
+                {"call": "file_save"},
+                {"call": "click_element", "by": "id", "identifier": "go"},
+            ],
+        })
+        code = saved["code"]
+        self.assertEqual(common_calls(code), ["file_save", "click_element"])
+        self.assertEqual(early_function_calls(code), [])
+        run = code.split("def run", 1)[1].split("def main", 1)[0]
+        self.assertLess(run.index("file_save"), run.index("click_element"))
+        self.assertLess(code.index("def run"), code.index("run(common)"))
+        self.assertLess(code.index("def main"), code.rindex("main()"))
+        self.assertNotIn("webdriver.Chrome", code)
+        self.assertNotIn("pandas_sum", code)
+        only = build_job({"role": "VALID", "steps": [{"call": "file_save"}]})
+        self.assertEqual(common_calls(only["code"]), ["file_save"])
+        self.assertNotIn("click_element", only["code"])
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "pandas": ["sort", "dedupe"],
+            "columns": ["name", "price"],
+            "sample_rows": [["연필", "1000"], ["노트", "500"]],
+            "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+        })
+        py = job["code"]
+        self.assertEqual(early_function_calls(py), [])
+        self.assertLess(py.index("def collect"), py.index("def transform"))
+        self.assertLess(py.index("def transform"), py.index("def main"))
+        self.assertLess(py.index("def main"), py.rindex("main()"))
+        transform = py.split("def transform", 1)[1].split("def main", 1)[0]
+        self.assertLess(transform.index("sort_values"), transform.index("drop_duplicates"))
+        self.assertNotIn("click_element", py)
+        self.assertNotIn("pandas_sum", py)
 
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar

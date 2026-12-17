@@ -1004,6 +1004,13 @@ def valid_script(spec, steps):
     overlap = colliding_names(source)
     if overlap:
         raise ValueError("이름이 겹칩니다: " + ", ".join(overlap))
+    early = early_function_calls(source)
+    if early:
+        raise ValueError("정의보다 앞선 호출입니다: " + ", ".join(early))
+    actual = common_calls(source)
+    expected = [step["call"] for step in steps]
+    if actual != expected:
+        raise ValueError("호출 순서가 다릅니다: " + ", ".join(actual))
     return source
 
 
@@ -1352,6 +1359,59 @@ def drop_unused_imports(source):
     return code
 
 
+def ordered_calls(node):
+    found = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Call):
+            found.append(child)
+        found.extend(ordered_calls(child))
+    return found
+
+
+def early_function_calls(source):
+    """Module function calls that appear before the function. This does not add a call."""
+    if not isinstance(source, str) or not source.strip():
+        return []
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    defined = {
+        node.name: node.lineno
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef)
+    }
+    found = []
+    for call in ordered_calls(tree):
+        func = call.func
+        if not isinstance(func, ast.Name):
+            continue
+        line = defined.get(func.id)
+        if line is not None and call.lineno < line and func.id not in found and func.id != "pandas_sum":
+            found.append(func.id)
+    return found
+
+
+def common_calls(source):
+    """das_common calls inside run, in source order. This does not add a call."""
+    if not isinstance(source, str) or not source.strip():
+        return []
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    run = next((node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "run"), None)
+    if run is None:
+        return []
+    names = []
+    for call in ordered_calls(run):
+        func = call.func
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name) and func.value.id == "common":
+            if func.attr != "pandas_sum":
+                names.append(func.attr)
+    return names
+
+
 def dedupe_imports(source):
     """Keep a repeated import once. Leave a single nested import where it is."""
     try:
@@ -1525,6 +1585,9 @@ def py_script(spec, source_kind):
     overlap = colliding_names(source)
     if overlap:
         raise ValueError("이름이 겹칩니다: " + ", ".join(overlap))
+    early = early_function_calls(source)
+    if early:
+        raise ValueError("정의보다 앞선 호출입니다: " + ", ".join(early))
     return source
 
 
