@@ -551,6 +551,41 @@ def option_selector(selector, nodes):
     return selector
 
 
+CONTROLS = {"button", "input", "a", "select", "textarea"}
+TOKEN = re.compile(r"[A-Za-z_][\w-]*\Z")
+
+
+def control_locators(soup):
+    """Propose id, class, name, CSS, and XPath from the pasted markup. No browser."""
+    found = []
+    seen = set()
+
+    def add(by, value):
+        key = (by, value)
+        if not value or key in seen or len(found) >= 24 or DATA_SECRET.search(value):
+            return
+        seen.add(key)
+        found.append({"by": by, "value": value})
+
+    for tag in soup.find_all(list(CONTROLS)):
+        ident = str(tag.get("id") or "")
+        classes = [str(item) for item in (tag.get("class") or []) if TOKEN.fullmatch(str(item))]
+        name = safe_name(tag)
+        if TOKEN.fullmatch(ident):
+            add("id", ident)
+            add("css", f"{tag.name}#{escape(ident)}")
+            add("xpath", f"//{tag.name}[@id='{ident}']")
+        for item in classes[:2]:
+            add("class", item)
+            add("css", tag.name + "." + escape(item))
+            add("xpath", f"//{tag.name}[contains(@class,'{item}')]")
+        if name and TOKEN.fullmatch(name):
+            add("name", name)
+            add("css", f"{tag.name}[name={escape(name)}]")
+            add("xpath", f"//{tag.name}[@name='{name}']")
+    return found
+
+
 def safe_name(tag):
     value = tag.get("name")
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][\w.-]{0,40}", value) or DATA_SECRET.search(value):
@@ -609,6 +644,10 @@ def parse(html, selector="", mode="auto", fields=None):
     for tag in soup.find_all(["script", "style", "noscript", "template"]):
         tag.decompose()
     candidates = candidates_for(soup)
+    locators = control_locators(soup)
+    for item in locators:
+        if item["by"] == "css":
+            add_candidate(soup, candidates, item["value"])
     notes = []
     selector = selector.strip()
     if selector:
@@ -671,6 +710,7 @@ def parse(html, selector="", mode="auto", fields=None):
         "suggestions": used,
         "fields": used,
         "notes": notes,
+        "locators": locators,
         "reader": "read_html" if mode == "table" and all(plain_table(node) for node in nodes) else "grid",
     }
 
@@ -981,6 +1021,8 @@ def build(html, selector="", mode="auto", fields=None, columns=None, join="", on
     if quoted:
         result["notes"].append("수식으로 읽힐 수 있는 글자는 CSV에만 따옴표를 붙입니다. 미리보기와 생성 데이터의 값은 바꾸지 않습니다.")
     result["notes"].append("표본은 2MB까지입니다. 생성 코드는 그 제한 없이 전체 문서를 읽습니다.")
+    if result.get("locators"):
+        result["notes"].append("버튼과 입력의 id, class, name, CSS, XPath 후보입니다. Chrome은 열지 않습니다.")
     if result["count"] > 200:
         result["notes"].append("미리보기는 200행까지입니다. CSV와 생성 코드는 전체 행을 유지합니다.")
     result["rows"] = result["rows"][:200]

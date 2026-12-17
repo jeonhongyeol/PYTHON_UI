@@ -28,6 +28,32 @@ def execute(source):
 
 
 class HtmlTests(unittest.TestCase):
+    def test_button_locators_are_proposed_without_chrome(self):
+        page = '<button id="searchBtn" class="btn_search" name="query">조회</button>'
+        result = build_html(page)
+        locators = {(item["by"], item["value"]) for item in result["locators"]}
+        self.assertIn(("id", "searchBtn"), locators)
+        self.assertIn(("class", "btn_search"), locators)
+        self.assertIn(("name", "query"), locators)
+        self.assertIn(("css", "button#searchBtn"), locators)
+        self.assertIn(("css", "button.btn_search"), locators)
+        self.assertIn(("xpath", "//button[@id='searchBtn']"), locators)
+        self.assertIn("button.btn_search", result["candidates"])
+        self.assertIn("조회", result["rows"][0])
+        self.assertNotIn("webdriver", result["code"])
+        self.assertNotIn("Chrome", result["code"])
+        self.assertTrue(any("id, class, name, CSS, XPath" in note and "Chrome은 열지 않습니다" in note for note in result["notes"]))
+        hidden = build_html('<button id="searchBtn" name="api_key">조회</button>')
+        self.assertFalse(any(item["by"] == "name" for item in hidden["locators"]))
+        self.assertNotIn("api_key", str(hidden["locators"]))
+        job = build_job({
+            "role": "VALID",
+            "steps": [{"call": "click_element", "by": "id", "identifier": "searchBtn"}],
+            "job": "sample",
+        })
+        self.assertIn("common.click_element(By.ID, 'searchBtn')", job["code"])
+        self.assertNotIn("webdriver.Chrome", job["code"])
+
     def test_two_tables_use_the_first_until_the_user_picks_another(self):
         result = build_html(SHOP)
         self.assertEqual(result["columns"], ["상품명", "가격"])
