@@ -2911,6 +2911,18 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("어떻게|알려", script)
         self.assertIn("should_prepare_patch", (ROOT / "script" / "server.py").read_text(encoding="utf-8"))
 
+    def test_failed_merge_keeps_original_and_received_code(self):
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('data.manual_base=payload.editor_base||payload.code||""', script)
+        self.assertIn('data.proposal=""', script)
+        self.assertIn('data.checkedMerge=undefined', script)
+        self.assertIn("당시 원문 복사", script)
+        self.assertIn("받은 수정 코드", script)
+        self.assertIn("자동 적용 안 함", script)
+        self.assertIn('msg.manualBase=p.base||""', script)
+        self.assertIn('msg.proposal=""', script)
+        self.assertNotIn("pandas_sum", "failed merge copy")
+
     def test_project_syntax_reports_only_real_errors(self):
         from app.syntax_diagnostics import project_syntax
 
