@@ -2897,6 +2897,20 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("environment_report()", server)
         self.assertNotIn("pandas_sum", json.dumps(report, ensure_ascii=False))
 
+    def test_explain_only_question_does_not_prepare_a_patch(self):
+        from engine.file_merge import should_prepare_patch, wants_merge
+
+        self.assertFalse(should_prepare_patch("코드 설명만 해주세요", "auto", True))
+        self.assertFalse(should_prepare_patch("어떻게 수정하는지 알려줘", "auto", True))
+        self.assertFalse(should_prepare_patch("수정 방법을 알려 주세요", "auto", True))
+        self.assertFalse(wants_merge("이 함수의 동작을 설명해 주세요"))
+        self.assertTrue(should_prepare_patch("중복 제거 기능을 추가해 주세요", "auto", False))
+        self.assertTrue(should_prepare_patch("코드 더 간단하게", "auto", False))
+        self.assertTrue(should_prepare_patch("코드 설명만 해주세요", "edit", True))
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("어떻게|알려", script)
+        self.assertIn("should_prepare_patch", (ROOT / "script" / "server.py").read_text(encoding="utf-8"))
+
     def test_project_syntax_reports_only_real_errors(self):
         from app.syntax_diagnostics import project_syntax
 
@@ -2984,7 +2998,7 @@ class CodegenTests(unittest.TestCase):
 
         runner = ScriptRunner(ROOT)
         idle = runner.status()
-        self.assertEqual(idle, {"active": False, "interpreter": idle["interpreter"]})
+        self.assertEqual(idle, {"active": False, "running": False, "interpreter": idle["interpreter"]})
         self.assertNotIn("output", idle)
         self.assertNotIn("exit_code", idle)
         self.assertNotIn("path", idle)

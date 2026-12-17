@@ -222,10 +222,13 @@ class FileMergeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.handle("ask", {**body, "editor_base": source.replace("return df", "return 99")})
             run.assert_called_once()
-            converted = app.handle("ask", {**body, "question": "코드 설명만 해주세요", "merge_request": True,
+        with patch.object(app.studio, "chat", return_value={"text": "설명"}) as chat:
+            explained = app.handle("ask", {**body, "question": "코드 설명만 해주세요", "merge_request": True,
                                            "conversation": [{"role": "assistant", "content": "drop_duplicates()를 사용하세요."}]})
-            self.assertTrue(converted["merge_spans"])
-            self.assertEqual(run.call_count, 2)
+            chat.assert_called_once()
+            self.assertNotIn("merge_spans", explained)
+            self.assertNotIn("merge_changes", explained)
+            self.assertEqual(path.read_text(encoding="utf8"), source)
 
     def test_selection_context_and_explicit_analysis_mode(self):
         from engine.code_context import selection_bounds, selection_context

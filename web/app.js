@@ -2936,7 +2936,7 @@ $("composer").onsubmit=async e=>{
     payload.source_scope=scope;
     payload.auto_related=$("autoRelated").checked;
     payload.code_intent=scope==="none"?"explain":"auto";
-    payload.merge_request=scope!=="none"&&!/(?:설명만|분석만|검토만|수정하지\s*말|변경하지\s*말)/.test(question);
+    payload.merge_request=scope!=="none"&&!/(?:설명만|분석만|검토만|수정하지\s*말|변경하지\s*말|어떻게|알려)/.test(question);
     if(scope==="selection"&&chosen){
       payload.focus=chosen.path;
       payload.code=chosen.text;

@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 106건 통과, 약 5.1초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 107건 통과, 약 5.2초.
 
 추가 확인:
 
@@ -99,6 +99,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 모듈 수준 `open()`이 있는 생성은 `ran.txt`를 만들지 않는다. `executed`는 거짓이다. 빈 `das_common`이 있어도 PY는 생성된다. `das/VALID/das_common.py`의 `file_save`는 `file_nm`만 넘긴다. 이름 충돌 병합은 원문을 유지한다. 선택 Diff와 날짜·페이지 반복, 가상환경 링크 보존을 확인했다. `pandas_sum`은 없다.
 - `pandas` METADATA는 버전 `2.2.2`다. 없는 `requests`는 빈 버전이고 `auto_install`은 거짓이다. 가상환경 `python` 링크의 경로는 유지된다. 화면은 `interpreterLabel`을 쓴다. `pandas_sum`은 없다.
 - 학습 본문의 `except requests.RequestException`만 생성 코드에 남고 `agency-only-marker`는 없다. 주소와 `password`가 있는 본문은 예외 처리를 만들지 않는다. `pandas_sum`은 없다.
+- 설명만, `어떻게`, `수정 방법` 질문은 `merge_request`가 있어도 수정안을 만들지 않는다. 추가 요청과 `코드 더 간단하게`는 수정안을 만든다. 선택 설명 질문은 채팅으로 가고 `merge_spans`가 없다. 실행이 없으면 `running`은 거짓이다. `pandas_sum`은 없다.
 
 추가 확인:
 

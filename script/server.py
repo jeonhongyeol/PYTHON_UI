@@ -771,7 +771,7 @@ class Workspace:
             request_id = body.get("request_id", "")
             if not isinstance(request_id, str) or len(request_id) > 80:
                 raise ValueError("AI 요청 ID를 확인하세요.")
-            from engine.file_merge import wants_edit, wants_merge
+            from engine.file_merge import should_prepare_patch, wants_edit, wants_merge
             from engine.code_context import selection_bounds, selection_context
             intent = body.get("code_intent", "auto")
             if intent not in ("auto", "explain", "edit"):
@@ -795,7 +795,7 @@ class Workspace:
                     explicit = {item["path"] for item in attached}
                     surroundings.extend(item for item in related
                                         if item["path"] not in explicit and code_reference(item["path"]) and safe(item["code"]))
-            edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
+            edit_requested = should_prepare_patch(question, intent, body.get("merge_request") is True)
             if (intent != "edit" and not body.get("merge_request") and not attached
                     and not indexed_status and not body.get("console")):
                 markup = sample
