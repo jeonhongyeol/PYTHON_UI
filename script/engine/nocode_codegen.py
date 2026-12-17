@@ -1,0 +1,562 @@
+"""Assemble offline acquisition and validation scripts. No model and no network."""
+import ast
+import csv
+import io
+import re
+import sqlite3
+from datetime import date
+from pathlib import Path
+from textwrap import dedent
+
+from app.safety import contains_secret, public_https
+from engine.nocode_html import safe_cell
+
+ROOT = Path(__file__).resolve().parents[1]
+DATE_FORMATS = ("%Y%m%d", "%Y-%m-%d", "%Y%m", "%Y/%m/%d")
+FILE_TEMPLATES = ("{job}_{day}", "{day}_{job}", "{job}", "{day}")
+JOB = re.compile(r"[A-Za-z가-힣_][A-Za-z0-9가-힣_]{0,40}\Z")
+PARAM = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,40}\Z")
+DATE_PARAM = re.compile(r"start|end|begin|period|bgnde|endde|ymd|date|day|dt", re.I)
+RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9])$", re.I)
+BY = {
+    "id": "By.ID",
+    "class": "By.CLASS_NAME",
+    "css": "By.CSS_SELECTOR",
+    "name": "By.NAME",
+    "xpath": "By.XPATH",
+}
+CALLS = (
+    "click_element",
+    "find_element",
+    "find_elements",
+    "set_input_value",
+    "select_dropdown_by_text",
+    "wait_for_page_load",
+    "wait_for_element_to_disappear",
+    "file_save",
+    "get_latest_downloaded_file",
+)
+
+
+def methods():
+    tree = ast.parse((ROOT / "das_common.py").read_text(encoding="utf-8"))
+    found = {}
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef) or node.name != "das_common":
+            continue
+        for fn in node.body:
+            if not isinstance(fn, ast.FunctionDef) or fn.name in found:
+                continue
+            static = any(isinstance(item, ast.Name) and item.id == "staticmethod" for item in fn.decorator_list)
+            names = [arg.arg for arg in fn.args.args]
+            required_count = len(names) - len(fn.args.defaults)
+            required = names[:required_count]
+            optional = names[required_count:]
+            if not static:
+                if not required or required[0] not in {"self", "cls"}:
+                    continue
+                required = required[1:]
+            found[fn.name] = {"required": required, "optional": optional, "static": static}
+    return found
+
+
+def assert_contract():
+    rows = methods()
+    expected = {
+        "click_element": ["by", "identifier"],
+        "find_element": ["by", "identifier"],
+        "find_elements": ["by", "identifier"],
+        "set_input_value": ["by", "identifier", "value"],
+        "select_dropdown_by_text": ["by", "identifier", "text"],
+        "wait_for_page_load": [],
+        "wait_for_element_to_disappear": ["by", "identifier"],
+        "file_save": ["file_nm"],
+        "get_latest_downloaded_file": ["down_path"],
+        "__init__": ["target_url", "down_path"],
+    }
+    for name, required in expected.items():
+        if name not in rows or rows[name]["required"] != required:
+            raise RuntimeError(f"das_common.{name} 정의가 코드 생성 계약과 다릅니다.")
+    return rows
+
+
+def file_stem(template, job):
+    if template not in FILE_TEMPLATES or not JOB.fullmatch(job or ""):
+        raise ValueError("작업명과 파일명 형식을 확인하세요.")
+    if RESERVED.fullmatch(job):
+        raise ValueError("예약된 Windows 파일명은 사용할 수 없습니다.")
+    return template
+
+
+def example_name(template, job):
+    return template.format(job=job, day=date.today().strftime("%Y%m%d"))
+
+
+def filename_code(template):
+    if template == "{job}_{day}":
+        return 'f"{job}_{day}"'
+    if template == "{day}_{job}":
+        return 'f"{day}_{job}"'
+    if template == "{job}":
+        return "job"
+    return "day"
+
+
+def header(date_format, job, template):
+    return (
+        "from datetime import date\n\n"
+        f"DATE_FORMAT = {date_format!r}\n"
+        f"job = {job!r}\n"
+        "day = date.today().strftime(DATE_FORMAT)\n"
+        f"file_nm = {filename_code(template)}\n"
+    )
+
+
+def pandas_code(columns, steps, numeric_columns):
+    if not steps:
+        return "def transform(frame):\n    return frame\n"
+    lines = ["def transform(frame):"]
+    for step in steps:
+        if step == "dedupe":
+            lines.append("    frame = frame.drop_duplicates()")
+        elif step == "sort":
+            column = columns[0]
+            lines.append(f"    frame = frame.sort_values(by=[{column!r}], kind='mergesort')")
+        elif step == "numeric":
+            for column in numeric_columns:
+                lines.append(f"    frame[{column!r}] = pandas_numeric(frame[{column!r}])")
+        else:
+            raise ValueError("지원하는 가공은 숫자 변환, 중복 제거, 정렬입니다.")
+    lines.append("    return frame")
+    helper = ""
+    if "numeric" in steps:
+        helper = (
+            "def pandas_numeric(series):\n"
+            "    import pandas as pd\n"
+            "    return pd.to_numeric(series, errors='coerce')\n\n"
+        )
+    return helper + "\n".join(lines) + "\n"
+
+
+def numeric_columns(columns, rows):
+    found = []
+    for index, name in enumerate(columns):
+        values = [row[index] for row in rows if row[index] != ""]
+        if values and sum(bool(re.fullmatch(r"-?\d+(?:\.\d+)?", str(value).strip())) for value in values) / len(values) >= 0.6:
+            found.append(name)
+    return found
+
+
+def apply_steps(columns, rows, steps):
+    import pandas as pd
+
+    frame = pd.DataFrame(rows, columns=columns)
+    numbers = numeric_columns(columns, rows)
+    for step in steps:
+        if step == "dedupe":
+            frame = frame.drop_duplicates()
+        elif step == "sort":
+            frame = frame.sort_values(by=[columns[0]], kind="mergesort")
+        elif step == "numeric":
+            for name in numbers:
+                frame[name] = pd.to_numeric(frame[name], errors="coerce")
+        else:
+            raise ValueError("지원하는 가공은 숫자 변환, 중복 제거, 정렬입니다.")
+    return frame, numbers
+
+
+def plain(value):
+    if value is None:
+        return ""
+    try:
+        if value != value:
+            return ""
+    except Exception:
+        return str(value)
+    if hasattr(value, "is_integer"):
+        try:
+            if value.is_integer():
+                return str(int(value))
+        except (TypeError, ValueError):
+            pass
+    return str(value)
+
+
+def csv_text(frame):
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream, lineterminator="\n")
+    writer.writerow([safe_cell(value) for value in frame.columns])
+    writer.writerows([safe_cell(plain(value)) for value in row] for row in frame.itertuples(index=False, name=None))
+    return stream.getvalue()
+
+
+def clean_steps(raw):
+    if not raw:
+        raw = [
+            {"call": "wait_for_page_load"},
+            {"call": "click_element", "by": "id", "identifier": "search"},
+            {"call": "file_save"},
+        ]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 20:
+        raise ValueError("검증 단계는 1~20개로 지정하세요.")
+    rows = methods()
+    steps = []
+    for item in raw:
+        if not isinstance(item, dict) or item.get("call") not in CALLS or item["call"] == "get_latest_downloaded_file":
+            raise ValueError("das_common에 정의된 검증 함수만 사용할 수 있습니다.")
+        call = item["call"]
+        spec = rows[call]
+        step = {"call": call}
+        if "by" in spec["required"]:
+            if item.get("by") not in BY:
+                raise ValueError("요소 위치는 ID, CLASS, CSS, NAME, XPATH 중 하나여야 합니다.")
+            identifier = item.get("identifier", "")
+            if not isinstance(identifier, str) or not identifier.strip() or len(identifier) > 300 or "\n" in identifier:
+                raise ValueError("요소 식별자를 입력하세요.")
+            step.update(by=item["by"], identifier=identifier.strip())
+        if "value" in spec["required"] or "text" in spec["required"]:
+            value = item.get("value", "")
+            if not isinstance(value, str) or not value.strip() or len(value) > 200 or contains_secret(value):
+                raise ValueError("입력값은 인증정보 없이 200자 이내로 입력하세요.")
+            step["value"] = value
+        steps.append(step)
+    return steps
+
+
+def step_line(step):
+    call = step["call"]
+    if call == "wait_for_page_load":
+        return "common.wait_for_page_load()"
+    if call == "file_save":
+        return "common.file_save(file_nm=file_nm)"
+    by = BY[step["by"]]
+    identifier = repr(step["identifier"])
+    if call == "set_input_value":
+        return f"common.set_input_value({by}, {identifier}, {step['value']!r})"
+    if call == "select_dropdown_by_text":
+        return f"common.select_dropdown_by_text({by}, {identifier}, {step['value']!r})"
+    if call in {"click_element", "find_element", "find_elements", "wait_for_element_to_disappear"}:
+        return f"common.{call}({by}, {identifier})"
+    raise ValueError("지원하지 않는 das_common 호출입니다.")
+
+
+def audit(source, role):
+    """Reject generated calls that do not match das_common.py."""
+    tree = ast.parse(source)
+    if role == "VALID" and any(isinstance(node, ast.Import) and any(alias.name == "requests" for alias in node.names) for node in ast.walk(tree)):
+        raise ValueError("VALID 코드에는 requests 입수를 섞지 않습니다.")
+    if role == "PY" and any(
+        isinstance(node, ast.ImportFrom) and node.module == "das_common" for node in ast.walk(tree)
+    ):
+        raise ValueError("PY 입수 코드에는 das_common 검증을 섞지 않습니다.")
+    if role != "VALID":
+        compile(source, "job.py", "exec")
+        return
+    rows = assert_contract()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        owner = node.func.value
+        name = node.func.attr
+        if isinstance(owner, ast.Name) and owner.id == "common":
+            spec = rows.get(name)
+            if spec is None or spec["static"]:
+                raise ValueError(f"das_common에 없는 호출입니다: {name}")
+            if any(word.arg is None or word.arg not in spec["required"] + spec["optional"] for word in node.keywords):
+                raise ValueError(f"{name}에 정의되지 않은 인자가 있습니다.")
+            covered = set(spec["required"][: len(node.args)]) | {word.arg for word in node.keywords}
+            if any(arg not in covered for arg in spec["required"]):
+                raise ValueError(f"{name}의 필수 인자가 빠졌습니다.")
+        if isinstance(owner, ast.Name) and owner.id == "das_common":
+            spec = rows.get(name)
+            if spec is None or not spec["static"]:
+                raise ValueError(f"das_common 정적 함수가 아닙니다: {name}")
+            if len(node.args) < len(spec["required"]):
+                raise ValueError(f"{name}의 필수 인자가 빠졌습니다.")
+    init = rows["__init__"]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "das_common":
+            keywords = {word.arg for word in node.keywords}
+            if len(node.args) < len(init["required"]) or any(word not in init["optional"] for word in keywords):
+                raise ValueError("das_common 생성자 인자가 정의와 다릅니다.")
+    compile(source, "valid_job.py", "exec")
+
+
+def valid_script(spec, steps, columns, numbers):
+    lines = [step_line(step) for step in steps]
+    pandas = pandas_code(columns or ["column_1"], spec["steps_pandas"], numbers)
+    source = (
+        '"""PyNote VALID 검증 코드. das_common.py에 있는 함수만 호출합니다."""\n'
+        "from pathlib import Path\n"
+        "from selenium.webdriver.common.by import By\n"
+        "from das_common import das_common\n\n"
+        + header(spec["date_format"], spec["job"], spec["filename"])
+        + "\ntarget_url = "
+        + repr(spec["url"])
+        + "\ndown_path = 'download'\n\n"
+        + pandas
+        + "\ndef run(common):\n"
+        + "".join(f"    {line}\n" for line in lines)
+        + "\ndef main():\n"
+        + "    with das_common(target_url, down_path, headless=True, removefile=False) as common:\n"
+        + "        run(common)\n"
+        + (
+            "        saved = das_common.get_latest_downloaded_file(down_path)\n"
+            "        if saved and str(saved).lower().endswith('.csv'):\n"
+            "            import pandas as pd\n"
+            "            frame = transform(pd.read_csv(saved, encoding='utf-8-sig'))\n"
+            "            frame.to_csv(Path(down_path) / (file_nm + '_parsed.csv'), index=False, encoding='utf-8-sig')\n"
+            if spec["steps_pandas"] else ""
+        )
+        + "\nif __name__ == '__main__':\n    main()\n"
+    )
+    audit(source, "VALID")
+    return source
+
+
+def parameter_map(names):
+    if not isinstance(names, list) or len(names) > 30:
+        raise ValueError("요청 변수는 30개 이하로 지정하세요.")
+    dates, plain = [], []
+    for name in names:
+        if not isinstance(name, str) or not PARAM.fullmatch(name) or contains_secret(name):
+            raise ValueError("요청 변수명을 확인하세요. 인증 변수는 넣지 않습니다.")
+        (dates if DATE_PARAM.search(name) else plain).append(name)
+    return dates, plain
+
+
+def py_script(spec, columns, numbers, source_kind):
+    dates, plain = parameter_map(spec["params"])
+    pandas = pandas_code(columns or ["column_1"], spec["steps_pandas"], numbers)
+    params = "{\n" + "".join(f"    {name!r}: day,\n" for name in dates) + "".join(f"    {name!r}: '',\n" for name in plain) + "}\n"
+    request = "" if source_kind == "html" else f"METHOD = {spec['method']!r}\nURL = {spec['url']!r}\nPARAMS = {params}\n"
+    if source_kind == "html":
+        body = (
+            "def main():\n"
+            "    path = Path('input.html')\n"
+            "    try:\n        html = path.read_text(encoding='utf-8-sig')\n"
+            "    except UnicodeDecodeError:\n        html = path.read_text(encoding='cp949')\n"
+            "    frame = transform(collect(html))\n"
+            "    Path('crawled').mkdir(exist_ok=True)\n"
+            "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
+            "    print(file_nm, len(frame))\n"
+        )
+        extra = spec.get("html_code", "")
+    else:
+        body = (
+            "def main():\n"
+            "    import requests\n"
+            "    payload = dict(PARAMS)\n"
+            "    keyword = 'params' if METHOD == 'GET' else 'json'\n"
+            "    response = requests.request(METHOD, URL, timeout=(3, 20), **{keyword: payload})\n"
+            "    response.raise_for_status()\n"
+            "    frame = transform(collect(response.text))\n"
+            "    Path('crawled').mkdir(exist_ok=True)\n"
+            "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
+            "    print(file_nm, len(frame))\n"
+        )
+        extra = spec.get("json_code", "")
+    source = (
+        '"""PyNote PY 입수 코드. 인증값과 기관 고유값은 복사하지 않습니다. 실행 전에 주소와 빈 변수를 확인하세요."""\n'
+        "from pathlib import Path\n\n"
+        + header(spec["date_format"], spec["job"], spec["filename"])
+        + "\n"
+        + request
+        + extra
+        + "\n"
+        + pandas
+        + "\n"
+        + body
+        + "\nif __name__ == '__main__':\n    main()\n"
+    )
+    audit(source, "PY")
+    return source
+
+
+def builtin_similar(role, question):
+    text = question or ""
+    if role == "VALID":
+        rows = [
+            ("요소 클릭", "common.click_element(By.ID, identifier)"),
+            ("값 입력", "common.set_input_value(By.ID, identifier, value)"),
+            ("파일 저장", "common.file_save(file_nm=file_nm)"),
+            ("화면 대기", "common.wait_for_page_load()"),
+        ]
+    else:
+        rows = [
+            ("GET 요청", "response = requests.request('GET', url, params=params, timeout=(3, 20))"),
+            ("POST JSON", "response = requests.request('POST', url, json=payload, timeout=(3, 20))"),
+            ("JSON 목록", "rows = data['items']"),
+            ("CSV 저장", "frame.to_csv(path, index=False, encoding='utf-8-sig')"),
+        ]
+        if re.search(r"post", text, re.I):
+            rows = [rows[1], rows[0], rows[2], rows[3]]
+    return [{"label": label, "code": code, "learned": False, "agencies": 0, "sources": []} for label, code in rows]
+
+
+def learned_similar(db_path, role, question):
+    if not db_path or not Path(db_path).is_file():
+        return []
+    try:
+        from app.common_patterns import catalogue, choose
+    except (ImportError, OSError):
+        return []
+    try:
+        items = catalogue(db_path, role)
+    except (sqlite3.Error, OSError, ValueError):
+        return []
+    chosen = choose(items, question or "") if question else None
+    visible = [chosen] if chosen else items[:5]
+    result = []
+    for item in visible:
+        if not item:
+            continue
+        code = item.get("direct") or ""
+        if not code or contains_secret(code) or re.search(r"https?://", code):
+            continue
+        result.append({
+            "label": item.get("label", item.get("key", "")),
+            "code": code,
+            "learned": True,
+            "agencies": item.get("agencies", 0),
+            "sources": item.get("sources", [])[:3],
+        })
+    return result
+
+
+def similar(db_path, role, question):
+    learned = learned_similar(db_path, role, question)
+    return (learned + builtin_similar(role, question))[:8]
+
+
+def normalize(body):
+    if not isinstance(body, dict):
+        raise ValueError("요청 형식을 확인하세요.")
+    role = body.get("role", "PY")
+    if role not in {"PY", "VALID"}:
+        raise ValueError("PY 또는 VALID를 선택하세요.")
+    method = body.get("method", "GET")
+    if method not in {"GET", "POST"}:
+        raise ValueError("GET 또는 POST만 지원합니다.")
+    url = body.get("url") or "https://example.invalid/api"
+    url = public_https(url)
+    # public_https rejects queries and embedded credentials.
+    date_format = body.get("date_format", "%Y%m%d")
+    if date_format not in DATE_FORMATS:
+        raise ValueError("날짜 형식을 확인하세요.")
+    job = body.get("job") or "sample"
+    template = file_stem(body.get("filename") or "{job}_{day}", job)
+    steps = body.get("pandas") or []
+    if not isinstance(steps, list) or any(step not in {"numeric", "dedupe", "sort"} for step in steps):
+        raise ValueError("가공 단계를 확인하세요.")
+    columns = body.get("columns") or []
+    rows = body.get("sample_rows") or []
+    if columns and (not isinstance(columns, list) or any(not isinstance(name, str) or not name.strip() for name in columns)):
+        raise ValueError("컬럼명을 확인하세요.")
+    if rows and (not isinstance(rows, list) or len(rows) > 200 or any(not isinstance(row, list) or len(row) != len(columns) for row in rows)):
+        raise ValueError("미리보기 행과 컬럼 수가 일치하지 않습니다.")
+    return {
+        "role": role,
+        "method": method,
+        "url": url,
+        "date_format": date_format,
+        "job": job,
+        "filename": template,
+        "steps_pandas": steps,
+        "columns": columns,
+        "rows": rows,
+        "params": body.get("params") or [],
+        "question": body.get("question") if isinstance(body.get("question"), str) else "",
+        "source": "html" if body.get("source") == "html" else "json",
+        "html_code": body.get("html_code") if isinstance(body.get("html_code"), str) else "",
+        "json_code": body.get("json_code") if isinstance(body.get("json_code"), str) else "",
+        "valid_steps": body.get("steps") or [],
+    }
+
+
+def excerpt(code):
+    """Keep imports, constants and helpers. Drop the sample runner."""
+    if not code:
+        raise ValueError("먼저 HTML 또는 JSON을 분석한 뒤 업무 코드에 연결하세요.")
+    if len(code.encode("utf-8")) > 200_000:
+        raise ValueError("연결할 파싱 코드가 너무 깁니다.")
+    if "\ndef collect(" not in code:
+        raise ValueError("파싱 코드에 collect 함수가 없습니다.")
+    compile(code, "excerpt.py", "exec")
+    lines = code.splitlines()
+    start = 1 if lines and lines[0].startswith('"""') and lines[0].endswith('"""') else 0
+    kept = []
+    for line in lines[start:]:
+        if line.startswith("if __name__"):
+            break
+        kept.append(line)
+    return "\n".join(kept).strip() + "\n"
+
+
+def build(body, db_path=""):
+    assert_contract()
+    spec = normalize(body)
+    columns = spec["columns"]
+    frame = None
+    numbers = []
+    if "sort" in spec["steps_pandas"] and not columns:
+        raise ValueError("정렬할 컬럼을 선택하세요.")
+    if columns and spec["rows"]:
+        frame, numbers = apply_steps(columns, spec["rows"], spec["steps_pandas"])
+    elif spec["steps_pandas"]:
+        numbers = numeric_columns(columns, spec["rows"]) if columns else []
+    notes = [
+        "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다.",
+        "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
+        f"예시 파일명 · {example_name(spec['filename'], spec['job'])}",
+    ]
+    if spec["role"] == "VALID":
+        code = valid_script(spec, clean_steps(spec["valid_steps"]), columns, numbers)
+        notes.append("VALID 코드는 das_common 정의만 사용하며 PY 입수 코드와 분리되어 있습니다.")
+    else:
+        if spec["source"] == "html":
+            spec["html_code"] = excerpt(spec["html_code"])
+            notes.append("HTML 파싱 코드를 입수 흐름에 연결했습니다.")
+        else:
+            spec["json_code"] = excerpt(spec["json_code"]) if spec["json_code"] else default_json(columns)
+            notes.append("요청 값이 비어 있는 변수는 실행 전에 입력하세요.")
+        code = py_script(spec, columns, numbers, spec["source"])
+    rows = []
+    csv_value = ""
+    if frame is not None:
+        rows = [[plain(value) for value in row] for row in frame.itertuples(index=False, name=None)]
+        csv_value = csv_text(frame)
+    return {
+        "kind": "job",
+        "mode": spec["role"],
+        "selector": "",
+        "candidates": [],
+        "columns": list(frame.columns) if frame is not None else columns,
+        "rows": rows[:200],
+        "count": len(rows),
+        "suggestions": [{"name": name, "selector": "", "attribute": "text"} for name in columns],
+        "notes": notes,
+        "similar": similar(db_path, spec["role"], spec["question"]),
+        "code": code,
+        "csv": csv_value,
+        "filename": example_name(spec["filename"], spec["job"]),
+    }
+
+
+def default_json(columns):
+    names = columns or ["column_1"]
+    source = (
+        "def collect(text):\n"
+        "    import json\n"
+        "    import pandas as pd\n"
+        "    data = json.loads(text)\n"
+        "    rows = data if isinstance(data, list) else []\n"
+        f"    return pd.DataFrame(rows, columns={names!r}) if rows and isinstance(rows[0], dict) else pd.DataFrame(columns={names!r})\n"
+    )
+    compile(source, "default_json.py", "exec")
+    return source
+
+
+def recommend(body, db_path=""):
+    spec = normalize(body) if isinstance(body, dict) else {"role": "PY", "question": ""}
+    return {"similar": similar(db_path, spec.get("role", "PY"), spec.get("question", "")), "kind": "similar"}

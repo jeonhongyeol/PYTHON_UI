@@ -631,7 +631,11 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 .nocodeHead strong{font-size:16px}.nocodeHead small{color:#9ce1c8;margin-right:auto}
 #nocodeDialog details{margin:10px 0;border:1px solid #3e5064;padding:8px;border-radius:5px}
 #nocodeDialog summary{cursor:pointer;color:#b9c9dc}
-.nocodeField{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:5px;margin:6px 0}
+.nocodeField{display:grid;grid-template-columns:1.1fr .7fr 1fr 1fr auto;gap:5px;margin:6px 0}
+.nocodeChecks{display:flex;flex-wrap:wrap;gap:8px 12px;margin:8px 0}
+.nocodeChecks label{display:flex;align-items:center;gap:4px;margin:0;font-size:12px}
+#nocodeSimilar{display:grid;gap:6px}
+#nocodeSimilar pre{white-space:pre-wrap;background:#111923;padding:8px;border-radius:5px}
 #nocodeResults{max-height:31vh;overflow:auto}
 #nocodeResults table{border-collapse:collapse;width:100%;font-size:12px}
 #nocodeResults th,#nocodeResults td{border:1px solid #3b4c60;padding:6px 8px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}

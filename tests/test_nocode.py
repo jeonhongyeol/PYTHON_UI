@@ -1,0 +1,224 @@
+import ast
+import csv
+import io
+import json
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+
+from engine.nocode_codegen import assert_contract, build as build_job, similar
+from engine.nocode_html import build as build_html
+from engine.nocode_json import build as build_json, repair_json
+
+ROOT = Path(__file__).resolve().parents[1]
+SHOP = (ROOT / "examples" / "shop.html").read_text(encoding="utf-8")
+
+
+def execute(source):
+    namespace = {}
+    exec(source, namespace)
+    return namespace
+
+
+class HtmlTests(unittest.TestCase):
+    def test_two_tables_use_the_first_until_the_user_picks_another(self):
+        result = build_html(SHOP)
+        self.assertEqual(result["columns"], ["상품명", "가격"])
+        self.assertEqual(result["rows"], [["연필", "1000"], ["노트", "5000"]])
+        second = next(item for item in result["candidates"] if item != result["selector"] and "table" in item)
+        other = build_html(SHOP, second)
+        self.assertEqual(other["rows"], [["연필", "23"], ["노트", "12"]])
+
+    def test_fragment_recommends_child_columns_and_runs_on_a_full_document(self):
+        fragment = '<div class="item"><span class="name">연필</span><span class="price">1000</div><div class="item"><span class="name">노트</span><span class="price">5000'
+        result = build_html(fragment)
+        self.assertEqual(result["selector"], "div.item")
+        self.assertEqual(result["columns"], ["name", "price"])
+        self.assertEqual(result["rows"], [["연필", "1000"], ["노트", "5000"]])
+        self.assertTrue(result["partial"] if "partial" in result else result["notes"])
+        full = "<html><body>" + fragment + "</body></html>"
+        frame = execute(result["code"])["collect"](full)
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"], ["노트", "5000"]])
+
+    def test_loose_rows_options_and_merged_cells(self):
+        rows = build_html("<tr><th>상품명</th><th>가격<tr><td>연필</td><td>1000<tr><td>노트</td><td>5000")
+        self.assertEqual(rows["mode"], "rows")
+        self.assertEqual(rows["rows"], [["연필", "1000"], ["노트", "5000"]])
+        options = build_html('<select id="category"><option value="all">전체<option value="pen">문구')
+        self.assertEqual(options["rows"], [["all", "전체"], ["pen", "문구"]])
+        merged = build_html('<table id="t"><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>2</td></tr></table>')
+        self.assertEqual(merged["rows"], [["A", "1"], ["A", "2"]])
+        self.assertTrue(any("병합" in note for note in merged["notes"]))
+
+    def test_column_choice_and_formula_csv(self):
+        result = build_html("<table><tr><th>상품명</th><th>가격</th></tr><tr><td>=cmd</td><td>1000</td></tr></table>", columns=["가격"])
+        self.assertEqual(result["columns"], ["가격"])
+        self.assertEqual(result["rows"], [["1000"]])
+        full = build_html("<table><tr><th>상품명</th><th>가격</th></tr><tr><td>=cmd</td><td>1000</td></tr></table>")
+        self.assertTrue(full["csv"].splitlines()[1].startswith("'=cmd"))
+        frame = execute(full["code"])["collect"]("<table><tr><th>상품명</th><th>가격</th></tr><tr><td>=cmd</td><td>1000</td></tr></table>")
+        self.assertEqual(frame.values.tolist(), [["=cmd", "1000"]])
+
+
+class JsonTests(unittest.TestCase):
+    def test_partial_sample_generates_code_for_the_complete_payload(self):
+        fragment = '{"response":{"body":{"items":[{"name":"연필","price":1000,"api_key":"secret-value"},{"name":"노'
+        repaired = repair_json(fragment)
+        self.assertNotIn("secret-value-invented", repaired)
+        self.assertIn("연필", repaired)
+        result = build_json(fragment)
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["selector"], "response.body.items")
+        self.assertEqual(result["columns"], ["name", "price"])
+        self.assertNotIn("secret-value", result["code"])
+        self.assertNotIn("api_key", result["code"])
+        full = '{"response":{"body":{"items":[{"name":"연필","price":1000},{"name":"노트","price":5000}]}}}'
+        frame = execute(result["code"])["collect"](full)
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"], ["노트", "5000"]])
+
+    def test_root_array_and_selected_columns(self):
+        result = build_json('[{"id":"A","value":1},{"id":"B","value":2}]', columns=["id"])
+        self.assertEqual(result["selector"], "$")
+        self.assertEqual(result["rows"], [["A"], ["B"]])
+        text = io.StringIO(result["csv"])
+        self.assertEqual(list(csv.reader(text)), [["id"], ["A"], ["B"]])
+
+
+class CodegenTests(unittest.TestCase):
+    def test_contract_and_separated_scripts(self):
+        rows = assert_contract()
+        self.assertEqual(rows["file_save"]["required"], ["file_nm"])
+        self.assertEqual(rows["click_element"]["required"], ["by", "identifier"])
+        parsed = build_json('{"items":[{"name":"연필","price":"1000"},{"name":"연필","price":"1000"},{"name":"노트","price":"5000"}]}')
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "params": ["startDt", "org"],
+            "columns": parsed["columns"],
+            "sample_rows": parsed["rows"],
+            "pandas": ["numeric", "dedupe", "sort"],
+            "json_code": parsed["code"],
+            "question": "get 입수",
+            "job": "sample",
+            "filename": "{job}_{day}",
+        })
+        self.assertIn("date.today().strftime", job["code"])
+        self.assertIn("requests.request", job["code"])
+        self.assertNotIn("api_key", job["code"])
+        self.assertIn("'org': ''", job["code"])
+        self.assertNotIn("das_common", job["code"])
+        self.assertEqual(job["rows"], [["노트", "5000"], ["연필", "1000"]])
+        namespace = execute(job["code"])
+        frame = namespace["transform"](namespace["collect"]('{"items":[{"name":"연필","price":"1000"},{"name":"노트","price":"5000"}]}'))
+        self.assertEqual(frame["name"].tolist(), ["노트", "연필"])
+        valid = build_job({
+            "role": "VALID",
+            "steps": [
+                {"call": "set_input_value", "by": "id", "identifier": "query", "value": "연필"},
+                {"call": "click_element", "by": "css", "identifier": "#go"},
+                {"call": "file_save"},
+            ],
+            "pandas": ["dedupe"],
+            "columns": ["name"],
+            "sample_rows": [["연필"], ["연필"]],
+        })
+        self.assertNotIn("import requests", valid["code"])
+        self.assertIn("from das_common import das_common", valid["code"])
+        tree = ast.parse(valid["code"])
+        calls = [
+            node.func.attr for node in ast.walk(tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "common"
+        ]
+        self.assertEqual(calls, ["set_input_value", "click_element", "file_save"])
+        with self.assertRaises(ValueError):
+            build_job({"role": "VALID", "steps": [{"call": "click_magic", "by": "id", "identifier": "a"}]})
+        with self.assertRaises(ValueError):
+            build_job({"role": "PY", "job": "con"})
+
+    def test_learned_recipes_drop_secrets_and_keep_domains_apart(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "project.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "requests.get", 3, 4, "[]", json.dumps(["agency/a.py:10"])),
+                )
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "body:sample:hidden", 2, 2, json.dumps("password = secret"), json.dumps(["agency/b.py:4"])),
+                )
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("VALID", "body:sample:click", 2, 2, json.dumps("common.click_element(by, identifier)"), json.dumps(["VALID/agency/c.py:8"])),
+                )
+            py_items = similar(path, "PY", "get 입수")
+            self.assertTrue(py_items[0]["learned"])
+            self.assertNotIn("password", "\n".join(item["code"] for item in py_items))
+            valid_items = similar(path, "VALID", "클릭")
+            self.assertTrue(any(item["learned"] for item in valid_items))
+            self.assertNotIn("requests.get", "\n".join(item["code"] for item in valid_items if item["learned"]))
+
+    def test_builders_do_not_load_a_model(self):
+        import engine.nocode_codegen
+        import engine.nocode_html
+        import engine.nocode_json
+        for module in (engine.nocode_html, engine.nocode_json, engine.nocode_codegen):
+            source = Path(module.__file__).read_text(encoding="utf-8")
+            self.assertNotIn("model_loader", source)
+            self.assertNotIn("llama", source)
+            self.assertNotIn("import engine.model", source)
+
+
+class ApiTests(unittest.TestCase):
+    def test_workspace_routes_do_not_execute_generated_code(self):
+        import tempfile
+        from server import Workspace
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "proj"
+            root.mkdir()
+            (root / "sample.py").write_text("value = 1\n", encoding="utf-8")
+            app = Workspace(root, Path(folder) / "state")
+            html = app.handle("nocode-html", {"html": "<p class='name'>연필</p><p class='name'>노트"})
+            self.assertEqual(html["rows"], [["연필"], ["노트"]])
+            payload = app.handle("nocode-json", {"text": '{"rows":[{"name":"연필","price":1000}'})
+            self.assertEqual(payload["columns"], ["name", "price"])
+            job = app.handle("nocode-build", {
+                "role": "PY",
+                "json_code": payload["code"],
+                "columns": payload["columns"],
+                "sample_rows": payload["rows"],
+                "params": ["startDt"],
+            })
+            self.assertIn("requests.request", job["code"])
+            self.assertNotIn("1000", job["code"])
+            valid = app.handle("nocode-build", {"role": "VALID", "steps": [{"call": "click_element", "by": "id", "identifier": "go"}]})
+            self.assertIn("common.click_element(By.ID, 'go')", valid["code"])
+            self.assertNotIn("import requests", valid["code"])
+
+
+class PageTests(unittest.TestCase):
+    def test_main_menu_wires_parser_actions(self):
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        for element_id in (
+            "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeColumns",
+            "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
+            "nocodeRecommend", "nocodeRole", "nocodeSteps",
+        ):
+            self.assertIn(f'id="{element_id}"', html)
+            self.assertIn(element_id, script)
+        for action in ("nocode-html", "nocode-json", "nocode-build", "nocode-similar"):
+            self.assertIn(action, script)
+            self.assertIn(f'action == "{action}"', (ROOT / "script" / "server.py").read_text(encoding="utf-8"))
+        subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3112,15 +3112,24 @@ $("perfForm").onsubmit=async event=>{
 };
 
 
-// Offline no-code parser. Invalidate results on every input change.
+// Offline code builder. Parsing and assembly do not load an AI model.
 let nocodeResult=null,nocodeSerial=0,nocodeBusy=false;
-function invalidateNocode(){
+function nocodeKind(){
+  const picked=$("nocodeKind").value;
+  if(picked!=="job")return picked;
+  const text=$("nocodeHtml").value.trim();
+  if(text.startsWith("<"))return "html";
+  if(text.startsWith("{")||text.startsWith("[")||text.startsWith("```"))return "json";
+  return nocodeResult?.kind==="html"?"html":"json";
+}
+function invalidateNocode(keepColumns=false){
   nocodeSerial++;
   nocodeResult=null;
-  for(const id of ["nocodeCsv","nocodePy","nocodeCopy"])$(id).disabled=true;
+  for(const id of ["nocodeCsv","nocodePy","nocodeCopy","nocodeUse"])$(id).disabled=true;
   $("nocodeResults").replaceChildren();
   $("nocodeCodeBox").hidden=true;
   $("nocodeCode").textContent="";
+  if(!keepColumns)$("nocodeColumns").replaceChildren();
   $("nocodeStatus").textContent="자동 분석 또는 결과 확인을 눌러 주세요.";
 }
 function addNocodeField(){
@@ -3132,42 +3141,97 @@ function addNocodeField(){
     row.append(input);
   }
   const remove=node("button","삭제");remove.type="button";
-  remove.onclick=()=>{row.remove();invalidateNocode();};
-  row.append(remove);$("nocodeFields").append(row);invalidateNocode();
+  remove.onclick=()=>{row.remove();invalidateNocode(true);};
+  row.append(remove);$("nocodeFields").append(row);invalidateNocode(true);
 }
-async function runNocode(auto){
-  if(nocodeBusy)return;
-  const html=$("nocodeHtml").value;
-  if(!html.trim()){invalidateNocode();$("nocodeStatus").textContent="HTML 원문을 붙여넣어 주세요.";return;}
-  if(auto){$("nocodeSelector").value="";$("nocodeMode").value="auto";}
-  const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()])));
-  invalidateNocode();
-  const serial=nocodeSerial;
-  nocodeBusy=true;
-  $("nocodeAnalyze").disabled=$("nocodePreview").disabled=true;
-  $("nocodeStatus").textContent="로컬 HTML 분석 중…";
-  try{
-    const result=await api("nocode-html",{html,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null});
-    if(serial!==nocodeSerial)return;
-    nocodeResult=result;
-    $("nocodeCandidates").replaceChildren(...[...new Set([result.selector,...result.candidates])].map(css=>new Option(css,css)));
-    $("nocodeCandidates").value=result.selector;
-    $("nocodeSelector").value=result.selector;
-    const table=node("table","");
+function addNocodeStep(call="click_element"){
+  if($("nocodeSteps").children.length>=20)return;
+  const row=node("div","","nocodeField");
+  const calls=document.createElement("select");
+  calls.dataset.field="call";
+  for(const name of ["click_element","set_input_value","select_dropdown_by_text","wait_for_page_load","wait_for_element_to_disappear","find_element","file_save"])calls.append(new Option(name,name));
+  calls.value=call;
+  const by=document.createElement("select");
+  by.dataset.field="by";
+  for(const [value,label] of [["id","ID"],["class","CLASS"],["css","CSS"],["name","NAME"],["xpath","XPATH"]])by.append(new Option(label,value));
+  const identifier=document.createElement("input");
+  identifier.dataset.field="identifier";identifier.placeholder="요소 ID 또는 CSS";identifier.setAttribute("aria-label","요소");
+  const value=document.createElement("input");
+  value.dataset.field="value";value.placeholder="입력값";value.setAttribute("aria-label","입력값");
+  const remove=node("button","삭제");remove.type="button";
+  remove.onclick=()=>row.remove();
+  row.append(calls,by,identifier,value,remove);
+  $("nocodeSteps").append(row);
+}
+function nocodeColumns(){
+  return [...$("nocodeColumns").querySelectorAll("input:checked")].map(input=>input.dataset.name).filter(Boolean);
+}
+function showNocode(result){
+  nocodeResult=result;
+  const options=[...new Set([result.selector,...(result.candidates||[])].filter(value=>value!==undefined&&value!==null&&value!==""))];
+  $("nocodeCandidates").replaceChildren(...(options.length?options:[""]).map(css=>new Option(css||"배열 전체",css)));
+  if(result.selector)$("nocodeCandidates").value=result.selector;
+  if(result.selector)$("nocodeSelector").value=result.selector;
+  const selected=new Set(result.columns||[]);
+  const suggestions=result.suggestions?.length?result.suggestions:(result.columns||[]).map(name=>({name}));
+  $("nocodeColumns").replaceChildren(...suggestions.map(item=>{
+    const label=document.createElement("label");
+    const input=document.createElement("input");
+    input.type="checkbox";input.dataset.name=item.name;input.checked=!item.secret&&selected.has(item.name);
+    label.append(input,document.createTextNode(item.name+(item.secret?" · 제외":"")));
+    input.onchange=()=>invalidateNocode(true);
+    return label;
+  }));
+  const table=node("table","");
+  if(result.columns?.length){
     const head=node("thead",""),tr=node("tr","");
     for(const [i,value] of result.columns.entries())tr.append(node("th",value,"syntax-csv-"+i%10));
     head.append(tr);table.append(head);
     const tbody=node("tbody","");
-    for(const values of result.rows){
+    for(const values of result.rows||[]){
       const row=node("tr","");
       for(const [i,value] of values.entries())row.append(node("td",String(value),"syntax-csv-"+i%10));
       tbody.append(row);
     }
-    table.append(tbody);$("nocodeResults").replaceChildren(table);
-    $("nocodeStatus").textContent="표본 "+result.count+"행 · "+result.columns.length+"열 · "+result.selector+" · AI 미사용"+(result.count>result.rows.length?" · 처음 "+result.rows.length+"행 표시, CSV는 전체":"");
-    $("nocodeCodeBox").hidden=false;
-    if(!renderSyntax(result.code,"Python",$("nocodeCode")))$("nocodeCode").textContent=result.code;
-    for(const id of ["nocodeCsv","nocodePy","nocodeCopy"])$(id).disabled=false;
+    table.append(tbody);
+  }
+  $("nocodeResults").replaceChildren(table);
+  const notes=(result.notes||[]).join(" · ");
+  $("nocodeStatus").textContent=["표본 "+(result.count??0)+"행",(result.columns||[]).length+"열",result.selector||result.mode||"",result.filename||"","AI 미사용",notes].filter(Boolean).join(" · ");
+  $("nocodeCodeBox").hidden=!result.code;
+  if(result.code){if(!renderSyntax(result.code,"Python",$("nocodeCode")))$("nocodeCode").textContent=result.code;}
+  else $("nocodeCode").textContent="";
+  for(const id of ["nocodeCsv","nocodePy","nocodeCopy","nocodeUse"])$(id).disabled=!result.code;
+  if(result.similar)showSimilar(result.similar);
+}
+function showSimilar(items){
+  $("nocodeSimilar").replaceChildren(...items.map(item=>{
+    const box=document.createElement("details");
+    const title=node("summary",(item.learned?"학습 "+item.agencies+"개 기관 · ":"공통 레시피 · ")+item.label);
+    const pre=node("pre",item.code);
+    box.append(title,pre);
+    return box;
+  }));
+}
+async function runNocode(auto){
+  if(nocodeBusy)return;
+  const text=$("nocodeHtml").value;
+  const kind=nocodeKind();
+  if(!text.trim()){invalidateNocode();$("nocodeStatus").textContent="HTML 또는 JSON 원문을 붙여넣어 주세요.";return;}
+  if(auto){$("nocodeSelector").value="";$("nocodeMode").value="auto";}
+  const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()]))).filter(field=>field.name);
+  const columnBox=$("nocodeColumns").querySelector("input");
+  const columns=auto||!columnBox?null:nocodeColumns();
+  invalidateNocode(true);
+  const serial=nocodeSerial;
+  nocodeBusy=true;
+  $("nocodeAnalyze").disabled=$("nocodePreview").disabled=true;
+  $("nocodeStatus").textContent=kind==="json"?"로컬 JSON 분석 중…":"로컬 HTML 분석 중…";
+  try{
+    const payload={html:text,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null,columns};
+    const result=await api(kind==="json"?"nocode-json":"nocode-html",payload);
+    if(serial!==nocodeSerial)return;
+    showNocode(result);
   }catch(error){
     if(serial===nocodeSerial)$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;
   }finally{
@@ -3175,8 +3239,26 @@ async function runNocode(auto){
     $("nocodeAnalyze").disabled=$("nocodePreview").disabled=false;
   }
 }
-$("nocodeOpen").onclick=()=>{$("nocodeDialog").showModal();$("nocodeHtml").focus();};
+function nocodeSteps(){
+  return [...$("nocodeSteps").children].map(row=>{
+    const data={};
+    for(const input of row.querySelectorAll("input,select"))data[input.dataset.field]=input.value.trim();
+    return data;
+  });
+}
+function syncNocodeKind(){
+  const job=$("nocodeKind").value==="job";
+  $("nocodeJob").hidden=!job;
+  $("nocodePasteLabel").textContent=job?"1. 표본 HTML / JSON 붙여넣기":$("nocodeKind").value==="json"?"1. JSON 붙여넣기":"1. HTML / Element 붙여넣기";
+  const valid=$("nocodeRole").value==="VALID";
+  $("nocodePyBox").hidden=valid;
+  $("nocodeValidBox").hidden=!valid;
+  if(valid&&!$("nocodeSteps").children.length){addNocodeStep("click_element");addNocodeStep("file_save");}
+}
+$("nocodeOpen").onclick=()=>{$("nocodeDialog").showModal();syncNocodeKind();$("nocodeHtml").focus();};
 $("nocodeClose").onclick=()=>$("nocodeDialog").close();
+$("nocodeKind").onchange=syncNocodeKind;
+$("nocodeRole").onchange=syncNocodeKind;
 $("nocodeFromEditor").onclick=()=>{
   const v=$("codeview");
   $("nocodeHtml").value=v.value.slice(v.selectionStart,v.selectionEnd)||v.value;
@@ -3188,17 +3270,68 @@ $("nocodeHtml").oninput=()=>{
   $("nocodeSelector").value="";
   invalidateNocode();
 };
-$("nocodeSelector").oninput=invalidateNocode;
-$("nocodeMode").onchange=invalidateNocode;
-$("nocodeFields").oninput=invalidateNocode;
+$("nocodeSelector").oninput=()=>invalidateNocode(true);
+$("nocodeMode").onchange=()=>invalidateNocode(true);
+$("nocodeFields").oninput=()=>invalidateNocode(true);
 $("nocodeAddField").onclick=addNocodeField;
+$("nocodeAddStep").onclick=()=>addNocodeStep();
 $("nocodeCandidates").onchange=()=>{
   $("nocodeSelector").value=$("nocodeCandidates").value;
   $("nocodeMode").value="auto";
+  $("nocodeColumns").replaceChildren();
   runNocode(false);
 };
 $("nocodeAnalyze").onclick=()=>runNocode(true);
 $("nocodePreview").onclick=()=>runNocode(false);
-$("nocodeCsv").onclick=()=>{if(nocodeResult)downloadFile("result.csv","\ufeff"+nocodeResult.csv,"text/csv;charset=utf-8");};
-$("nocodePy").onclick=()=>{if(nocodeResult)downloadFile("parse_html.py",nocodeResult.code,"text/plain;charset=utf-8");};
-$("nocodeCopy").onclick=async()=>{if(nocodeResult){try{await navigator.clipboard.writeText(nocodeResult.code);notice("Python 코드 복사 완료");}catch(error){notice(error.message);}}};
+$("nocodeCsv").onclick=()=>{if(nocodeResult?.csv)downloadFile("result.csv","\ufeff"+nocodeResult.csv,"text/csv;charset=utf-8");};
+$("nocodePy").onclick=()=>{if(nocodeResult?.code)downloadFile(nocodeResult.kind==="json"?"parse_json.py":nocodeResult.kind==="job"?"job.py":"parse_html.py",nocodeResult.code,"text/plain;charset=utf-8");};
+$("nocodeCopy").onclick=async()=>{if(nocodeResult?.code){try{await navigator.clipboard.writeText(nocodeResult.code);notice("Python 코드 복사 완료");}catch(error){notice(error.message);}}};
+$("nocodeUse").onclick=()=>{
+  if(!nocodeResult?.code)return;
+  const view=$("codeview");
+  if(view.readOnly){notice("읽기 전용 편집기입니다. 코드를 복사해 사용하세요.");return;}
+  const block=nocodeResult.code.replace(/\s+$/,"")+"\n";
+  const before=view.value,start=view.selectionStart,end=view.selectionEnd;
+  let next,pos;
+  if(start!==end){next=before.slice(0,start)+block+before.slice(end);pos=start+block.length;}
+  else if(!before.trim()){next=block;pos=block.length;}
+  else{const gap=before.endsWith("\n")?"\n":"\n\n";next=before+gap+block;pos=next.length;}
+  view.value=next;
+  view.focus();
+  view.setSelectionRange(pos,pos);
+  view.dispatchEvent(new Event("input"));
+  lineNumbers(next);
+  notice("편집기에 넣었습니다. 검사 후 저장하고, 실행은 직접 하세요.");
+};
+$("nocodeRecommend").onclick=async()=>{
+  try{
+    const result=await api("nocode-similar",{role:$("nocodeRole").value,question:$("nocodeParams").value||$("nocodeRole").value,url:$("nocodeUrl").value});
+    showSimilar(result.similar||[]);
+    $("nocodeStatus").textContent="유사 코드 "+(result.similar||[]).length+"건 · 값은 복사하지 않습니다 · AI 미사용";
+  }catch(error){$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;}
+};
+$("nocodeAssemble").onclick=async()=>{
+  if(nocodeBusy)return;
+  nocodeBusy=true;
+  $("nocodeAssemble").disabled=true;
+  $("nocodeStatus").textContent="업무 코드 조립 중…";
+  try{
+    const kind=$("nocodeRole").value==="VALID"?"valid":nocodeKind();
+    let parsed=nocodeResult;
+    const columns=nocodeColumns();
+    if(kind!=="valid"&&$("nocodeHtml").value.trim()){
+      parsed=await api(kind==="json"?"nocode-json":"nocode-html",{html:$("nocodeHtml").value,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,columns:$("nocodeColumns").querySelector("input")?columns:null});
+    }
+    const result=await api("nocode-build",{
+      role:$("nocodeRole").value,method:$("nocodeMethod").value,url:$("nocodeUrl").value,
+      params:$("nocodeParams").value.split(",").map(item=>item.trim()).filter(Boolean),
+      job:$("nocodeJobName").value,date_format:$("nocodeDate").value,filename:$("nocodeFile").value,
+      pandas:["nocodeNumeric","nocodeDedupe","nocodeSort"].filter(id=>$(id).checked).map(id=>$(id).value),
+      columns:parsed?.columns||columns,sample_rows:parsed?.rows||[],sample_columns:parsed?.columns||[],
+      source:kind==="html"?"html":"json",html_code:kind==="html"?parsed?.code||"":"",json_code:kind==="json"?parsed?.code||"":"",
+      steps:$("nocodeRole").value==="VALID"?nocodeSteps():[],question:$("nocodeParams").value
+    });
+    showNocode(result);
+  }catch(error){$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;}
+  finally{nocodeBusy=false;$("nocodeAssemble").disabled=false;}
+};

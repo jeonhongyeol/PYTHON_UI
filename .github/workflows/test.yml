@@ -1,0 +1,21 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  nocode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install offline parser dependencies
+        run: python -m pip install "beautifulsoup4>=4.12,<5" soupsieve lxml "pandas>=2.2,<4"
+      - name: No-code parser, code generation, and JavaScript syntax
+        run: python -m unittest tests.test_nocode

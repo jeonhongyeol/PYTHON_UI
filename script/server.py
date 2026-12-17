@@ -496,9 +496,18 @@ class Workspace:
             from engine.nocode_html import build
             from soupsieve import SelectorSyntaxError
             try:
-                return build(body.get("html", ""), body.get("selector", ""), body.get("mode", "auto"), body.get("fields"))
+                return build(body.get("html", ""), body.get("selector", ""), body.get("mode", "auto"), body.get("fields"), body.get("columns"))
             except SelectorSyntaxError as exc:
                 raise ValueError("CSS 선택자 문법을 확인하세요.") from exc
+        if action == "nocode-json":
+            from engine.nocode_json import build as build_json
+            return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"))
+        if action == "nocode-build":
+            from engine.nocode_codegen import build as build_job
+            return build_job(body, db_path=str(self.catalogue.db))
+        if action == "nocode-similar":
+            from engine.nocode_codegen import recommend
+            return recommend(body, db_path=str(self.catalogue.db))
         if action == "common-recipes":
             from app.common_patterns import catalogue, library
             role = body.get("role", "PY")
