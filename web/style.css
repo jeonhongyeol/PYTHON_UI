@@ -603,3 +603,17 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 .syntax-csv-9{color:#a8c7d8}
 .syntax-csv-separator{color:#8291a5}
 @media(forced-colors:active){[class*="syntax-csv-"]{color:CanvasText}}
+
+/* Main IDE diagnostics and execution console */
+#ideConsole[hidden],#problemList[hidden],#runOutput[hidden]{display:none!important}
+#ideConsole{flex:0 0 auto;max-height:38vh;min-height:105px;display:flex;flex-direction:column;gap:4px;background:#19212c;border-top:1px solid #43566f;padding:5px 8px;overflow:hidden}
+#ideConsoleTools{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:11px}
+#ideConsoleTools button{border:1px solid #415571;border-radius:4px;padding:4px 6px}
+#ideConsoleTools button[aria-pressed="true"]{background:#254c47;color:#a9e5d5}
+#runState{flex:1;min-width:80px;overflow-wrap:anywhere}
+#ideInterpreter{font-size:10px;color:#9db0c7;overflow-wrap:anywhere}
+#problemList,#runOutput{margin:0;overflow:auto;min-height:45px;max-height:25vh}
+#problemList .ideProblem{display:block;width:100%;text-align:left;padding:6px 5px;color:#ff9ca6;border-bottom:1px solid #354252;font-size:12px}
+#problemList .ideProblem:hover{background:#344252}
+#runOutput{background:#111923;color:#dbe6ee;font:12px/1.5 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px}
+#runPython{color:#80d9ad}
