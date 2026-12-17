@@ -7,6 +7,7 @@ import ast
 import importlib.machinery
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -127,6 +128,86 @@ def run_guard(runner, path, confirmed, ai_busy):
 OUTPUT_LIMIT = 160000
 
 
+def owned_process(process, expected=None):
+    """The live process this run started. Nothing else is a stop target."""
+    if process is None or (expected is not None and process is not expected):
+        return None
+    try:
+        running = process.poll() is None
+    except OSError:
+        return None
+    if not running:
+        return None
+    return process
+
+
+def shutdown_runner(runner):
+    """Stop only the run PyNote started when the server closes."""
+    return runner.stop("PyNote 종료")
+
+
+def descendant_pids(pid):
+    """Child processes of one started run. Other pids are not included."""
+    found = []
+    seen = set()
+    pending = [pid]
+    while pending:
+        current = pending.pop()
+        for child in _child_pids(current):
+            if child in seen:
+                continue
+            seen.add(child)
+            found.append(child)
+            pending.append(child)
+    return found
+
+
+def _child_pids(pid):
+    root = Path("/proc")
+    if not root.is_dir():
+        return []
+    children = []
+    for entry in root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            stat = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        end = stat.rfind(")")
+        fields = stat[end + 2:].split()
+        if len(fields) > 1 and fields[1] == str(pid):
+            children.append(int(entry.name))
+    return children
+
+
+def stop_owned(process):
+    """Kill the started process and its children, never a different pid."""
+    try:
+        import psutil
+    except ImportError:
+        psutil = None
+    if psutil is not None:
+        try:
+            parent = psutil.Process(process.pid)
+            for child in reversed(parent.children(recursive=True)):
+                try:
+                    child.kill()
+                except psutil.Error:
+                    pass
+        except psutil.Error:
+            pass
+    for child in reversed(descendant_pids(process.pid)):
+        try:
+            os.kill(child, signal.SIGKILL)
+        except OSError:
+            pass
+    try:
+        process.kill()
+    except OSError:
+        pass
+
+
 def append_output(current, piece, limit=OUTPUT_LIMIT):
     """Keep the tail once the captured text is too long. An empty piece adds nothing."""
     if not piece:
@@ -220,23 +301,12 @@ class ScriptRunner:
                 return
 
     def stop(self, reason="사용자 중지", expected=None):
-        import psutil
         with self.lock:
-            process = self.process
-            if process is None or process.poll() is not None or (expected is not None and process is not expected):
+            process = owned_process(self.process, expected)
+            if process is None:
                 return self.status()
             self.reason = reason
-            try:
-                parent = psutil.Process(process.pid)
-                children = parent.children(recursive=True)
-                for child in reversed(children):
-                    try:
-                        child.kill()
-                    except psutil.Error:
-                        pass
-                process.kill()
-            except (psutil.Error, OSError):
-                pass
+            stop_owned(process)
             return self.status()
 
     def status(self):

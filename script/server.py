@@ -1206,7 +1206,8 @@ def main():
         try:
             server.serve_forever()
         finally:
-            workspace.runner.stop("PyNote 종료")
+            from app.ide_runtime import shutdown_runner
+            shutdown_runner(workspace.runner)
             workspace.stop_auto_learning()
             workspace.studio.phi.close()
 

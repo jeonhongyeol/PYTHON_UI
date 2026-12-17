@@ -2815,6 +2815,82 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("if(!data.active)return;", script)
         self.assertNotIn("pandas_sum", script[script.find("async function restoreRun"):script.find("async function restoreRun") + 500])
 
+    def test_shutdown_stops_only_the_started_run(self):
+        import os
+        import signal
+        import time
+        from app.ide_runtime import ScriptRunner, owned_process, shutdown_runner
+
+        runner = ScriptRunner(ROOT)
+        self.assertIsNone(owned_process(None))
+        idle = shutdown_runner(runner)
+        self.assertFalse(idle["active"])
+        self.assertEqual(runner.reason, "")
+        self.assertIsNone(runner.process)
+        finished = types.SimpleNamespace(poll=lambda: 0, pid=1)
+        self.assertIsNone(owned_process(finished))
+        runner.process = finished
+        runner.token = "done"
+        runner.done = True
+        done = runner.stop("PyNote 종료")
+        self.assertEqual(runner.reason, "")
+        self.assertEqual(done["exit_code"], None)
+        other = object()
+        alive = types.SimpleNamespace(poll=lambda: None, pid=1)
+        self.assertIsNone(owned_process(alive, expected=other))
+        parent_code = (
+            "import subprocess,sys,time\n"
+            "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])\n"
+            "open(sys.argv[1],'w',encoding='utf-8').write(str(child.pid))\n"
+            "time.sleep(60)\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            pid_path = Path(folder) / "child.pid"
+            own = subprocess.Popen([sys.executable, "-c", parent_code, str(pid_path)])
+            bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            child_pid = None
+            try:
+                deadline = time.time() + 5
+                while not pid_path.exists() and time.time() < deadline:
+                    time.sleep(0.05)
+                child_pid = int(pid_path.read_text(encoding="utf-8"))
+                started = ScriptRunner(ROOT)
+                started.process = own
+                started.token = "live"
+                started.path = "job.py"
+                started.done = False
+                shutdown_runner(started)
+                own.wait(timeout=5)
+                self.assertIsNone(bystander.poll())
+                self.assertEqual(started.reason, "PyNote 종료")
+                gone = False
+                for _ in range(50):
+                    stat = Path(f"/proc/{child_pid}/stat")
+                    if not stat.exists():
+                        gone = True
+                        break
+                    text = stat.read_text(encoding="utf-8", errors="replace")
+                    end = text.rfind(")")
+                    state = text[end + 2:].split()[0] if end >= 0 else ""
+                    if state in {"Z", "X"}:
+                        gone = True
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(gone)
+            finally:
+                for proc in (own, bystander):
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                if child_pid:
+                    try:
+                        os.kill(child_pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+        server = (ROOT / "script" / "server.py").read_text(encoding="utf-8")
+        self.assertIn("shutdown_runner(workspace.runner)", server)
+        self.assertNotIn("pandas_sum", server[server.find("shutdown_runner"):server.find("shutdown_runner") + 200])
+
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen
         import engine.nocode_html
