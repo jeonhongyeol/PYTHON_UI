@@ -729,6 +729,58 @@ def builtin_similar(role, question):
     return [{"label": label, "code": code, "learned": False, "agencies": 0, "sources": []} for label, code in rows]
 
 
+def call_matches_contract(node, spec):
+    if any(word.arg is None for word in node.keywords):
+        return False
+    allowed = spec["required"] + spec["optional"]
+    names = []
+    for arg in node.args:
+        if isinstance(arg, ast.Starred):
+            return False
+        names.append(arg.id if isinstance(arg, ast.Name) else None)
+    keywords = [word.arg for word in node.keywords]
+    if any(name not in allowed for name in keywords):
+        return False
+    for index, name in enumerate(names):
+        if name is not None and (index >= len(allowed) or name != allowed[index]):
+            return False
+    if set(keywords) & set(allowed[: len(names)]):
+        return False
+    covered = set(allowed[: len(names)]) | set(keywords)
+    return all(arg in covered for arg in spec["required"]) and len(names) + len(keywords) <= len(allowed)
+
+
+def accepted_valid_recipe(code):
+    """Keep a learned VALID call only when its argument names match das_common."""
+    if not code or contains_secret(code) or re.search(r"https?://", code) or "chromedriver" in code:
+        return ""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return ""
+    if any(isinstance(node, ast.Call) and direct_chrome(node) for node in ast.walk(tree)):
+        return ""
+    rows = methods()
+    saw = False
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        owner = node.func.value
+        if not isinstance(owner, ast.Name) or owner.id not in {"common", "das_common"}:
+            continue
+        spec = rows.get(node.func.attr)
+        if spec is None:
+            return ""
+        if owner.id == "common" and spec["static"]:
+            return ""
+        if owner.id == "das_common" and not spec["static"]:
+            return ""
+        if not call_matches_contract(node, spec):
+            return ""
+        saw = True
+    return code if saw else ""
+
+
 def learned_similar(db_path, role, question):
     if not db_path or not Path(db_path).is_file():
         return []
@@ -749,6 +801,10 @@ def learned_similar(db_path, role, question):
         code = item.get("direct") or ""
         if not code or contains_secret(code) or re.search(r"https?://", code):
             continue
+        if role == "VALID":
+            code = accepted_valid_recipe(code)
+            if not code:
+                continue
         result.append({
             "label": item.get("label", item.get("key", "")),
             "code": code,

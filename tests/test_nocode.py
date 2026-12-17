@@ -1223,6 +1223,45 @@ class CodegenTests(unittest.TestCase):
             self.assertTrue(any(item["learned"] for item in valid_items))
             self.assertNotIn("requests.get", "\n".join(item["code"] for item in valid_items if item["learned"]))
 
+    def test_learned_valid_arguments_must_match_das_common(self):
+        def recipes(path, rows):
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                for agencies, name, code in rows:
+                    db.execute(
+                        "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                        ("VALID", f"body:sample:{name}", agencies, 2, json.dumps(code), json.dumps([f"VALID/agency/{name}.py:1"])),
+                    )
+
+        with tempfile.TemporaryDirectory() as folder:
+            matched = Path(folder) / "matched.db"
+            recipes(matched, [
+                (8, "click", "common.click_element(by, identifier)"),
+                (7, "typed", "common.click_element(By.ID, 'searchBtn')"),
+                (6, "save", "common.file_save(file_nm=file_nm, down_path=down_path)"),
+                (5, "wait", "common.click_element(by, identifier, timeout=10)"),
+                (4, "locator", "common.click_element(locator)"),
+            ])
+            rejected = Path(folder) / "rejected.db"
+            recipes(rejected, [
+                (8, "click", "common.click_element(by, identifier)"),
+                (7, "swapped", "common.click_element(identifier, by)"),
+                (6, "renamed", "common.file_save(name=file_nm)"),
+                (5, "chrome", "webdriver.Chrome()\ncommon.click_element(by, identifier)"),
+            ])
+            kept = similar(matched, "VALID", "")
+            dropped = similar(rejected, "VALID", "")
+        learned = "\n".join(item["code"] for item in kept if item["learned"])
+        self.assertIn("common.click_element(by, identifier)", learned)
+        self.assertIn("common.click_element(By.ID, 'searchBtn')", learned)
+        self.assertIn("common.file_save(file_nm=file_nm, down_path=down_path)", learned)
+        self.assertIn("timeout=10", learned)
+        self.assertNotIn("locator", learned)
+        rejected_learned = "\n".join(item["code"] for item in dropped if item["learned"])
+        self.assertEqual(rejected_learned, "common.click_element(by, identifier)")
+        self.assertNotIn("webdriver.Chrome", "\n".join(item["code"] for item in kept + dropped))
+        self.assertTrue(any(item["code"].startswith("common.click_element") and not item["learned"] for item in kept))
+
     def test_learned_get_uses_project_call_shape_without_headers(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"
