@@ -11,6 +11,7 @@ import time
 import types
 import unittest
 from pathlib import Path
+from contextlib import closing, chdir
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
@@ -812,8 +813,7 @@ class CodegenTests(unittest.TestCase):
         sys.modules["das_common"] = das
         cwd = Path.cwd()
         try:
-            with tempfile.TemporaryDirectory() as folder:
-                os.chdir(folder)
+            with tempfile.TemporaryDirectory() as folder, chdir(folder):
                 execute(source)["main"]()
                 if "_parsed.csv" in source:
                     parsed = list(Path(folder, "download").glob("*_parsed.csv"))
@@ -962,7 +962,7 @@ class CodegenTests(unittest.TestCase):
 
         path, origin = contract_source(Path("/das"))
         self.assertEqual(origin, "script")
-        self.assertTrue(str(path).endswith("script/das_common.py"))
+        self.assertTrue(path.as_posix().endswith("script/das_common.py"))
         job = build_job({"role": "VALID", "steps": [{"call": "file_save"}], "job": "sample"})
         joined = " ".join(job["notes"])
         self.assertIn("VALID/das_common.py는 없습니다", joined)
@@ -2122,8 +2122,7 @@ class CodegenTests(unittest.TestCase):
         import pandas as pd
         origin = Path.cwd()
         try:
-            with tempfile.TemporaryDirectory() as folder:
-                os.chdir(folder)
+            with tempfile.TemporaryDirectory() as folder, chdir(folder):
                 source = Path("input.html")
                 source.write_text(page, encoding="utf-8")
                 before = source.read_bytes()
@@ -2210,7 +2209,7 @@ class CodegenTests(unittest.TestCase):
     def test_learned_recipes_drop_secrets_and_keep_domains_apart(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 db.execute(
                     "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
@@ -2233,7 +2232,7 @@ class CodegenTests(unittest.TestCase):
 
     def test_learned_valid_arguments_must_match_das_common(self):
         def recipes(path, rows):
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 for agencies, name, code in rows:
                     db.execute(
@@ -2272,7 +2271,7 @@ class CodegenTests(unittest.TestCase):
 
     def test_learned_valid_import_stays_on_das_common(self):
         def recipes(path, rows):
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 for agencies, name, code in rows:
                     db.execute(
@@ -2307,7 +2306,7 @@ class CodegenTests(unittest.TestCase):
 
     def test_learned_valid_constructor_must_match_das_common(self):
         def recipes(path, rows):
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 for agencies, name, code in rows:
                     db.execute(
@@ -2347,7 +2346,7 @@ class CodegenTests(unittest.TestCase):
 
     def test_learned_valid_call_order_stays_in_source_order(self):
         def recipes(path, rows):
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 for agencies, name, code in rows:
                     db.execute(
@@ -2393,7 +2392,7 @@ class CodegenTests(unittest.TestCase):
     def test_learned_get_uses_project_call_shape_without_headers(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 db.execute(
                     "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
@@ -2441,7 +2440,7 @@ class CodegenTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 db.execute(
                     "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
@@ -2458,7 +2457,7 @@ class CodegenTests(unittest.TestCase):
                 "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
             }, path)
             only_secret = Path(folder) / "secret.db"
-            with sqlite3.connect(only_secret) as db:
+            with closing(sqlite3.connect(only_secret)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 db.execute(
                     "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
@@ -2541,8 +2540,7 @@ class CodegenTests(unittest.TestCase):
         sys.modules["requests"] = Requests()
         origin = Path.cwd()
         try:
-            with tempfile.TemporaryDirectory() as folder:
-                os.chdir(folder)
+            with tempfile.TemporaryDirectory() as folder, chdir(folder):
                 execute(code)["main"]()
                 saved = list(Path(folder, "crawled").glob("*.csv"))
                 self.assertEqual(len(saved), 1)
@@ -2601,8 +2599,7 @@ class CodegenTests(unittest.TestCase):
         sys.modules["requests"] = Requests()
         origin = Path.cwd()
         try:
-            with tempfile.TemporaryDirectory() as folder:
-                os.chdir(folder)
+            with tempfile.TemporaryDirectory() as folder, chdir(folder):
                 Path("input.html").write_text(page, encoding="utf-8")
                 execute(code)["main"]()
                 saved = list(Path(folder, "crawled").glob("*.csv"))
@@ -2867,9 +2864,12 @@ class CodegenTests(unittest.TestCase):
             self.assertEqual(plain[0]["severity"], "warning")
             self.assertEqual(plain[0]["kind"], "missing_import")
             windows = import_diagnostics("import winreg\n", folder, "sample.py")
-            self.assertEqual(windows[0]["kind"], "platform")
-            self.assertEqual(windows[0]["severity"], "warning")
-            self.assertIn("Windows", windows[0]["message"])
+            if os.name == "nt":
+                self.assertEqual(windows, [])  # winreg exists on Windows
+            else:
+                self.assertEqual(windows[0]["kind"], "platform")
+                self.assertEqual(windows[0]["severity"], "warning")
+                self.assertIn("Windows", windows[0]["message"])
             self.assertNotIn("pandas_sum", json.dumps(plain + windows, ensure_ascii=False))
         script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         self.assertIn("확정 오류", script)
@@ -3148,7 +3148,7 @@ class CodegenTests(unittest.TestCase):
 
     def test_shutdown_stops_only_the_started_run(self):
         import os
-        import signal
+        import psutil
         import time
         from app.ide_runtime import ScriptRunner, owned_process, shutdown_runner
 
@@ -3180,11 +3180,13 @@ class CodegenTests(unittest.TestCase):
             own = subprocess.Popen([sys.executable, "-c", parent_code, str(pid_path)])
             bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
             child_pid = None
+            child_proc = None
             try:
                 deadline = time.time() + 5
                 while not pid_path.exists() and time.time() < deadline:
                     time.sleep(0.05)
                 child_pid = int(pid_path.read_text(encoding="utf-8"))
+                child_proc = psutil.Process(child_pid)
                 started = ScriptRunner(ROOT)
                 started.process = own
                 started.token = "live"
@@ -3196,15 +3198,11 @@ class CodegenTests(unittest.TestCase):
                 self.assertEqual(started.reason, "PyNote 종료")
                 gone = False
                 for _ in range(50):
-                    stat = Path(f"/proc/{child_pid}/stat")
-                    if not stat.exists():
+                    try:
+                        gone = not child_proc.is_running() or child_proc.status() == psutil.STATUS_ZOMBIE
+                    except psutil.NoSuchProcess:
                         gone = True
-                        break
-                    text = stat.read_text(encoding="utf-8", errors="replace")
-                    end = text.rfind(")")
-                    state = text[end + 2:].split()[0] if end >= 0 else ""
-                    if state in {"Z", "X"}:
-                        gone = True
+                    if gone:
                         break
                     time.sleep(0.05)
                 self.assertTrue(gone)
@@ -3213,10 +3211,10 @@ class CodegenTests(unittest.TestCase):
                     if proc.poll() is None:
                         proc.kill()
                         proc.wait(timeout=5)
-                if child_pid:
+                if child_proc is not None and child_proc.is_running():
                     try:
-                        os.kill(child_pid, signal.SIGKILL)
-                    except OSError:
+                        child_proc.kill()
+                    except psutil.Error:
                         pass
         server = (ROOT / "script" / "server.py").read_text(encoding="utf-8")
         self.assertIn("shutdown_runner(workspace.runner)", server)
@@ -3331,7 +3329,7 @@ class PageTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 db.execute(
                     "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
@@ -3374,7 +3372,7 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("pandas_sum", "\n".join(item["code"] for item in fetched + clicked))
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 db.execute(
                     "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
@@ -3427,7 +3425,7 @@ class PageTests(unittest.TestCase):
     def test_same_role_learned_recipes_stay_ahead_of_builtins(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
                 db.execute(
                     "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
@@ -3952,7 +3950,7 @@ class OfflineVerificationTests(unittest.TestCase):
         database = None
         with tempfile.TemporaryDirectory() as folder:
             database = Path(folder) / "learn.db"
-            with sqlite3.connect(database) as connection:
+            with closing(sqlite3.connect(database)) as connection, connection:
                 connection.execute(
                     "CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)"
                 )
@@ -4008,12 +4006,13 @@ class OfflineVerificationTests(unittest.TestCase):
             (env / "pyvenv.cfg").write_text("version = 3.12.1\n", encoding="utf-8")
             with patch.object(runtime.subprocess, "run", side_effect=AssertionError("unexpected execution")):
                 options = runtime.interpreter_choices(root)
-                selected = next(item for item in options if item["path"] == str(executable))
+                selected_path = runtime.interpreter_path(executable)
+                selected = next(item for item in options if item["path"] == selected_path)
                 self.assertEqual(selected["version"], "3.12.1")
                 self.assertEqual(runtime.environment_report(executable)["version"], "3.12.1")
                 self.assertEqual(runtime.import_diagnostics("import missing_package_for_test\n", root, "a.py", executable), [])
                 runner = runtime.ScriptRunner(root)
-                runner.use(str(executable))
+                runner.use(selected_path)
                 runner.done = False
                 with self.assertRaises(ValueError):
                     runner.use(runtime.interpreter())

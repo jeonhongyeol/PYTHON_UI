@@ -4,6 +4,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
 """Chat generation of agency collect/parse jobs, without calling a real API."""
 import importlib.util
+import os
 import json
 import sys
 import tempfile
@@ -90,8 +91,9 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(calls[2][1]["params"]["region"], "부산")
         self.assertIn("'=서울", (dest / "parsed/seoul.csv").read_text(encoding="utf-8-sig"))
         self.assertFalse((dest / "parsed/gwangju.csv").exists())
-        self.assertEqual((dest / "script/C30_sales.py").stat().st_mode & 0o777, 0o600)
-        self.assertEqual((dest / "url").stat().st_mode & 0o777, 0o700)
+        if os.name != "nt":  # POSIX mode bits are not Windows ACLs.
+            self.assertEqual((dest / "script/C30_sales.py").stat().st_mode & 0o777, 0o600)
+            self.assertEqual((dest / "url").stat().st_mode & 0o777, 0o700)
 
     def test_draft_does_not_capture_unrelated_questions(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))

@@ -33,7 +33,7 @@ class TreeTests(unittest.TestCase):
         (weights / "skip.py").write_text("x = 1\n", encoding="utf-8")
         app = Workspace(base, home / "state", home / "out")
         listed = app.handle("browse", {})
-        self.assertEqual(listed["root"], str(base))
+        self.assertEqual(Path(listed["root"]).resolve(), base.resolve())
         self.assertEqual([item["path"] for item in listed["entries"]], ["ASIL", "Model", "note.txt"])
         opened_dir = app.handle("browse", {"path": "ASIL/script"})
         self.assertEqual([item["path"] for item in opened_dir["entries"]], ["ASIL/script/C30_a.py"])

@@ -136,3 +136,9 @@ PYTHONPATH=script python3 -m unittest discover -s tests -q
 - 72fdf3c9 push에서 Chrome dump-dom 25초 timeout 오류 1건, PR에서는 통과. Chrome 시작 옵션 및 제한 시간을 보완한다.
 - HTML parse_html 지역 import shadow 제거, HTML만 입력한 경우 빈 task 허용, Linux Qt 시스템 의존성 추가. 수정 후 결과는 최신 Actions에서 확인해야 한다.
 - 실제 Windows 사용자 환경, GGUF 추론, 실제 업무 학습 DB는 미검증.
+
+## Linux 통합 및 Windows 후속 수정
+
+- 7ca24202 PR Linux 후보 전체: 471건 실행, 실패/오류 0, skip 7 (24.854초). Actions 50185246752, job 154768194583.
+- 기존 9f986798 Windows 후보: 470건, 실패 9, 오류 19, skip 8. 기존 main 356건, 실패 9, 오류 3, skip 7. 로그에서 임시 디렉터리 CWD 정리, SQLite 연결 수명, POSIX 전용 테스트, Windows 경로 및 줄바꿈 차이, 포트 중복 바인딩 문제를 확인했다.
+- CHECKLIST SQLite 연결 닫기, Windows 독점 소켓 바인딩, 닫힌 HTML 뒤의 발췌 표본 보존, 테스트 CWD/DB/경로/프로세스 정리를 개선했다. 수정 결과는 새 커밋 CI에서 확인해야 한다.

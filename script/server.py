@@ -8,7 +8,8 @@ import threading
 import time
 import sqlite3
 from dataclasses import asdict
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
+import socket
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -1137,12 +1138,22 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, result)
 
 
+class ThreadingHTTPServer(_ThreadingHTTPServer):
+    # SO_REUSEADDR on Windows can let two servers bind the same port.
+    def server_bind(self):
+        if os.name == "nt":
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def bind_server(port, auto_port=False):
     import errno
     try:
         return ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError as exc:
-        if not auto_port or exc.errno not in (errno.EADDRINUSE, 10048):
+        occupied = exc.errno in (errno.EADDRINUSE, 10048) or getattr(exc, "winerror", None) in (10048, 10013)
+        if not auto_port or not occupied:
             raise
         return ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 

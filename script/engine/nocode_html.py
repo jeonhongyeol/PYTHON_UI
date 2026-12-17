@@ -21,6 +21,10 @@ def read_soup(html):
     """Parse the document the caller passes, without a size cap."""
     if not isinstance(html, str):
         raise ValueError("HTML 원문을 입력하세요.")
+    # libxml2 versions differ on fragments appended after a closed document.
+    # Preserve those explicitly supplied elements consistently across platforms.
+    if re.search(r"</html\s*>\s*<", html, re.I):
+        return BeautifulSoup(html, "html.parser")
     try:
         return BeautifulSoup(html, "lxml")
     except Exception:

@@ -13,7 +13,7 @@ from server import Workspace
 
 class SiteLayoutTests(unittest.TestCase):
     def test_python_ai_folders(self):
-        base = Path(self.enterContext(tempfile.TemporaryDirectory())) / "PYTHON_AI"
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "PYTHON_AI"
         layout = place(base)
         self.assertEqual(layout.program, base / "script")
         self.assertEqual(layout.model, base / "Model")
