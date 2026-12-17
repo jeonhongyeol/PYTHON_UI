@@ -60,10 +60,11 @@ def contract_source(root=None):
     """Prefer the project's VALID/das_common.py. The bundled copy is example mode."""
     for path in contract_candidates(root):
         try:
-            if path.is_symlink() or not path.is_file() or path.stat().st_size > 1024**2:
+            path = safe_path(Path(root), path.relative_to(Path(root)))
+            if not path.is_file() or path.stat().st_size > 1024**2:
                 continue
             return path, "valid"
-        except OSError:
+        except (OSError, ValueError, RuntimeError):
             continue
     return BUNDLED, "script"
 
