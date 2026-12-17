@@ -341,7 +341,7 @@ class Studio:
                                           {k: v for k, v in minimal.items() if k != "surrounding"}, limit=limit)
                     else:
                         raise
-                patch = merge_reply(source, reply, path, parts, selection=selection)
+                patch = merge_reply(source, reply, path, parts, selection=selection, request=question)
             except (InputContextError, ResponseLimitError) as first_error:
                 from engine.file_merge import review_candidates
                 try:
@@ -361,12 +361,14 @@ class Studio:
             text = patch["message"] or "변경할 부분을 찾지 못했습니다."
             if patch.get("warnings"):
                 text += "\n\n검토 필요: " + " / ".join(patch["warnings"])
+            if patch.get("layout_restored"):
+                text += "\n기존 코드 서식 유지: 로컬 프로그램으로 공백·줄바꿈을 복원하고 전체 Python 구조를 비교했습니다."
             if patch["changes"]:
                 text += "\n변경 " + str(len(patch["changes"])) + "개 구간 원문·문법 검사 완료. 실제 동작은 검증하지 않았습니다. 변경점을 확인하고 병합하세요."
             return {"text": text, "local": True, "trace": team.trace, "answer_mode": "ai",
                     "model": primary, "target": path, "merge_changes": patch["changes"],
                     "merge_spans": patch.get("spans", []), "merge_warnings": patch.get("warnings", []),
-                    "diff": patch["diff"], "review_only": True, "metrics": dict(self.phi.chat_metrics),
+                    "diff": patch["diff"], "layout_restored": patch.get("layout_restored", 0), "review_only": True, "metrics": dict(self.phi.chat_metrics),
                     "chunk_count": chunk_count,
                     "source_status": (status or (("선택 원문" if selection is not None else "현재 파일 원문") + " · 생략 없이 전달" +
                     (" · 주변 함수 문맥 포함" if used_context else ""))) + related_status(surrounding, used_context and not chunk_count)}
