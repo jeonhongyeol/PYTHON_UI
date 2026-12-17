@@ -508,6 +508,9 @@ class Workspace:
         if action == "nocode-similar":
             from engine.nocode_codegen import recommend
             return recommend(body, db_path=str(self.catalogue.db))
+        if action == "nocode-merge":
+            from engine.nocode_codegen import merge_sources
+            return merge_sources(body.get("base", ""), body.get("generated", ""))
         if action == "common-recipes":
             from app.common_patterns import catalogue, library
             role = body.get("role", "PY")

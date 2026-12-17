@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, build as build_job, similar
+from engine.nocode_codegen import assert_contract, build as build_job, merge_sources, similar
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -140,6 +140,56 @@ class CodegenTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_job({"role": "PY", "job": "con"})
 
+    def test_extra_pandas_steps_and_editor_merge_keep_user_code(self):
+        parsed = build_json(
+            '{"items":[{"name":"노트","day":"20240203","price":"5000"},{"name":"연필","day":"20240102","price":"1000"}]}'
+        )
+        job = build_job({
+            "role": "PY",
+            "columns": parsed["columns"],
+            "sample_rows": parsed["rows"],
+            "pandas": ["dates", "fill", "rename"],
+            "rename": [{"from": "price", "to": "amount"}],
+            "json_code": parsed["code"],
+            "params": ["startDt"],
+        })
+        self.assertIn("pandas_dates", job["code"])
+        self.assertIn("fillna('')", job["code"])
+        self.assertIn("'price': 'amount'", job["code"])
+        import pandas as pd
+        namespace = execute(job["code"])
+        frame = namespace["transform"](pd.DataFrame({
+            "name": ["연필", None],
+            "day": ["20240102", "20240203"],
+            "price": ["1000", None],
+        }))
+        self.assertIn("amount", list(frame.columns))
+        self.assertEqual(frame["name"].tolist()[1], "")
+        base = '"""업무"""\n# 유지\nimport os\n\ndef collect(text):\n    return "old"\n\ndef helper():\n    return 1\n\ndef main():\n    return helper()\n'
+        merged = merge_sources(base, job["code"])
+        self.assertIn('"""업무"""', merged["code"])
+        self.assertIn("# 유지", merged["code"])
+        self.assertIn("def helper()", merged["code"])
+        self.assertIn("return helper()", merged["code"])
+        self.assertNotIn('return "old"', merged["code"])
+        self.assertEqual(merged["code"].count("def main("), 1)
+        self.assertIn("유지", " ".join(merged["notes"]))
+        compile(merged["code"], "merged.py", "exec")
+        fresh = merge_sources("def helper():\n    return 1\n", job["code"])
+        self.assertIn("def helper()", fresh["code"])
+        self.assertIn("def main(", fresh["code"])
+        self.assertIn("requests.request", fresh["code"])
+        compile(fresh["code"], "merged.py", "exec")
+        again = merge_sources(fresh["code"], job["code"])
+        self.assertEqual(again["code"].count("def collect("), 1)
+        self.assertEqual(again["code"].count("def main("), 1)
+        self.assertIn("def helper()", again["code"])
+        compile(again["code"], "merged.py", "exec")
+        loose = merge_sources("def broken(:\n", job["code"])
+        self.assertIn("끝에", " ".join(loose["notes"]))
+        self.assertIn("def collect(", loose["code"])
+        self.assertTrue(loose["code"].startswith("def broken("))
+
     def test_learned_recipes_drop_secrets_and_keep_domains_apart(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"
@@ -201,6 +251,10 @@ class ApiTests(unittest.TestCase):
             valid = app.handle("nocode-build", {"role": "VALID", "steps": [{"call": "click_element", "by": "id", "identifier": "go"}]})
             self.assertIn("common.click_element(By.ID, 'go')", valid["code"])
             self.assertNotIn("import requests", valid["code"])
+            merged = app.handle("nocode-merge", {"base": "def helper():\n    return 1\n", "generated": job["code"]})
+            self.assertIn("def helper()", merged["code"])
+            self.assertIn("def collect(", merged["code"])
+            compile(merged["code"], "merged.py", "exec")
 
 
 class PageTests(unittest.TestCase):
@@ -211,10 +265,11 @@ class PageTests(unittest.TestCase):
             "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
+            "nocodeFill", "nocodeDates", "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
             self.assertIn(element_id, script)
-        for action in ("nocode-html", "nocode-json", "nocode-build", "nocode-similar"):
+        for action in ("nocode-html", "nocode-json", "nocode-build", "nocode-similar", "nocode-merge"):
             self.assertIn(action, script)
             self.assertIn(f'action == "{action}"', (ROOT / "script" / "server.py").read_text(encoding="utf-8"))
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)

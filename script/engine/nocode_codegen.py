@@ -112,57 +112,135 @@ def header(date_format, job, template):
     )
 
 
-def pandas_code(columns, steps, numeric_columns):
-    if not steps:
-        return "def transform(frame):\n    return frame\n"
-    lines = ["def transform(frame):"]
-    for step in steps:
-        if step == "dedupe":
-            lines.append("    frame = frame.drop_duplicates()")
-        elif step == "sort":
-            column = columns[0]
-            lines.append(f"    frame = frame.sort_values(by=[{column!r}], kind='mergesort')")
-        elif step == "numeric":
-            for column in numeric_columns:
-                lines.append(f"    frame[{column!r}] = pandas_numeric(frame[{column!r}])")
-        else:
-            raise ValueError("지원하는 가공은 숫자 변환, 중복 제거, 정렬입니다.")
-    lines.append("    return frame")
-    helper = ""
-    if "numeric" in steps:
-        helper = (
-            "def pandas_numeric(series):\n"
-            "    import pandas as pd\n"
-            "    return pd.to_numeric(series, errors='coerce')\n\n"
-        )
-    return helper + "\n".join(lines) + "\n"
+PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "rename"}
+DATE_VALUE = re.compile(r"\d{8}|\d{4}[-/]\d{2}[-/]\d{2}")
+
+
+def column_name(value):
+    if not isinstance(value, str):
+        raise ValueError("열 이름을 확인하세요.")
+    text = value.strip()
+    if not text or len(text) > 40 or any(char in text for char in "\n\r\"'\\") or contains_secret(text):
+        raise ValueError("열 이름을 확인하세요.")
+    return text
 
 
 def numeric_columns(columns, rows):
     found = []
     for index, name in enumerate(columns):
-        values = [row[index] for row in rows if row[index] != ""]
+        values = [row[index] for row in rows if str(row[index]).strip()]
         if values and sum(bool(re.fullmatch(r"-?\d+(?:\.\d+)?", str(value).strip())) for value in values) / len(values) >= 0.6:
             found.append(name)
     return found
 
 
+def date_columns(columns, rows):
+    found = []
+    for index, name in enumerate(columns):
+        values = [str(row[index]).strip() for row in rows if str(row[index]).strip()]
+        if values and sum(bool(DATE_VALUE.fullmatch(value)) for value in values) / len(values) >= 0.6:
+            found.append(name)
+    return found
+
+
+def resolved_steps(columns, steps, numbers, dates):
+    """Walk the user's order and keep column names aligned after a rename."""
+    current = list(columns)
+    live = {name: name for name in columns}
+    planned = []
+    for step in steps:
+        name = step if isinstance(step, str) else step[0]
+        if name == "numeric":
+            planned.append(("numeric", [live[column] for column in numbers if live.get(column) in current]))
+        elif name == "dates":
+            chosen = [live[column] for column in dates if live.get(column) in current]
+            if not chosen:
+                raise ValueError("날짜로 변환할 값이 보이는 컬럼이 없습니다.")
+            planned.append(("dates", chosen))
+        elif name == "sort":
+            if not current:
+                raise ValueError("정렬할 컬럼을 선택하세요.")
+            planned.append(("sort", current[0]))
+        elif name == "dedupe":
+            planned.append(("dedupe", None))
+        elif name == "fill":
+            planned.append(("fill", None))
+        elif name == "rename":
+            mapping = {}
+            for src, dst in step[1]:
+                actual = live.get(src, src)
+                if actual not in current:
+                    raise ValueError("없는 열 이름입니다.")
+                mapping[actual] = dst
+                for key, value in list(live.items()):
+                    if value == actual:
+                        live[key] = dst
+            planned.append(("rename", mapping))
+            current = [mapping.get(column, column) for column in current]
+        else:
+            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, 열 이름입니다.")
+    return planned
+
+
+def pandas_code(planned):
+    if not planned:
+        return "def transform(frame):\n    return frame\n"
+    lines = ["def transform(frame):"]
+    for name, detail in planned:
+        if name == "dedupe":
+            lines.append("    frame = frame.drop_duplicates()")
+        elif name == "sort":
+            lines.append(f"    frame = frame.sort_values(by=[{detail!r}], kind='mergesort')")
+        elif name == "numeric":
+            for column in detail:
+                lines.append(f"    frame[{column!r}] = pandas_numeric(frame[{column!r}])")
+        elif name == "fill":
+            lines.append("    frame = frame.fillna('')")
+        elif name == "dates":
+            for column in detail:
+                lines.append(f"    frame[{column!r}] = pandas_dates(frame[{column!r}])")
+        elif name == "rename":
+            lines.append(f"    frame = frame.rename(columns={detail!r})")
+    lines.append("    return frame")
+    helper = ""
+    if any(name == "numeric" and detail for name, detail in planned):
+        helper += (
+            "def pandas_numeric(series):\n"
+            "    import pandas as pd\n"
+            "    return pd.to_numeric(series, errors='coerce')\n\n"
+        )
+    if any(name == "dates" for name, _detail in planned):
+        helper += (
+            "def pandas_dates(series):\n"
+            "    import pandas as pd\n"
+            "    return pd.to_datetime(series, errors='coerce')\n\n"
+        )
+    return helper + "\n".join(lines) + "\n"
+
+
 def apply_steps(columns, rows, steps):
     import pandas as pd
 
-    frame = pd.DataFrame(rows, columns=columns)
     numbers = numeric_columns(columns, rows)
-    for step in steps:
-        if step == "dedupe":
+    dates = date_columns(columns, rows)
+    planned = resolved_steps(columns, steps, numbers, dates)
+    frame = pd.DataFrame(rows, columns=columns)
+    for name, detail in planned:
+        if name == "dedupe":
             frame = frame.drop_duplicates()
-        elif step == "sort":
-            frame = frame.sort_values(by=[columns[0]], kind="mergesort")
-        elif step == "numeric":
-            for name in numbers:
-                frame[name] = pd.to_numeric(frame[name], errors="coerce")
-        else:
-            raise ValueError("지원하는 가공은 숫자 변환, 중복 제거, 정렬입니다.")
-    return frame, numbers
+        elif name == "sort":
+            frame = frame.sort_values(by=[detail], kind="mergesort")
+        elif name == "numeric":
+            for column in detail:
+                frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        elif name == "fill":
+            frame = frame.fillna("")
+        elif name == "dates":
+            for column in detail:
+                frame[column] = pd.to_datetime(frame[column], errors="coerce")
+        elif name == "rename":
+            frame = frame.rename(columns=detail)
+    return frame, planned
 
 
 def plain(value):
@@ -282,9 +360,9 @@ def audit(source, role):
     compile(source, "valid_job.py", "exec")
 
 
-def valid_script(spec, steps, columns, numbers):
+def valid_script(spec, steps):
     lines = [step_line(step) for step in steps]
-    pandas = pandas_code(columns or ["column_1"], spec["steps_pandas"], numbers)
+    pandas = pandas_code(spec["planned"])
     source = (
         '"""PyNote VALID 검증 코드. das_common.py에 있는 함수만 호출합니다."""\n'
         "from pathlib import Path\n"
@@ -325,9 +403,9 @@ def parameter_map(names):
     return dates, plain
 
 
-def py_script(spec, columns, numbers, source_kind):
+def py_script(spec, source_kind):
     dates, plain = parameter_map(spec["params"])
-    pandas = pandas_code(columns or ["column_1"], spec["steps_pandas"], numbers)
+    pandas = pandas_code(spec["planned"])
     params = "{\n" + "".join(f"    {name!r}: day,\n" for name in dates) + "".join(f"    {name!r}: '',\n" for name in plain) + "}\n"
     request = "" if source_kind == "html" else f"METHOD = {spec['method']!r}\nURL = {spec['url']!r}\nPARAMS = {params}\n"
     if source_kind == "html":
@@ -429,6 +507,29 @@ def similar(db_path, role, question):
     return (learned + builtin_similar(role, question))[:8]
 
 
+def clean_pandas(raw, rename):
+    if not isinstance(raw, list) or any(step not in PANDAS for step in raw):
+        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, 열 이름입니다.")
+    if not isinstance(rename, list) or len(rename) > 20:
+        raise ValueError("열 이름은 20개 이하로 바꾸세요.")
+    pairs = []
+    for item in rename:
+        if not isinstance(item, dict):
+            raise ValueError("열 이름을 확인하세요.")
+        pairs.append((column_name(item.get("from", "")), column_name(item.get("to", ""))))
+    steps = []
+    for step in raw:
+        if step == "rename":
+            if not pairs:
+                raise ValueError("바꿀 열 이름을 입력하세요.")
+            steps.append(("rename", pairs))
+        else:
+            steps.append(step)
+    if pairs and "rename" not in raw:
+        steps.append(("rename", pairs))
+    return steps
+
+
 def normalize(body):
     if not isinstance(body, dict):
         raise ValueError("요청 형식을 확인하세요.")
@@ -446,9 +547,7 @@ def normalize(body):
         raise ValueError("날짜 형식을 확인하세요.")
     job = body.get("job") or "sample"
     template = file_stem(body.get("filename") or "{job}_{day}", job)
-    steps = body.get("pandas") or []
-    if not isinstance(steps, list) or any(step not in {"numeric", "dedupe", "sort"} for step in steps):
-        raise ValueError("가공 단계를 확인하세요.")
+    steps = clean_pandas(body.get("pandas") or [], body.get("rename") or [])
     columns = body.get("columns") or []
     rows = body.get("sample_rows") or []
     if columns and (not isinstance(columns, list) or any(not isinstance(name, str) or not name.strip() for name in columns)):
@@ -498,20 +597,20 @@ def build(body, db_path=""):
     spec = normalize(body)
     columns = spec["columns"]
     frame = None
-    numbers = []
-    if "sort" in spec["steps_pandas"] and not columns:
-        raise ValueError("정렬할 컬럼을 선택하세요.")
     if columns and spec["rows"]:
-        frame, numbers = apply_steps(columns, spec["rows"], spec["steps_pandas"])
-    elif spec["steps_pandas"]:
+        frame, planned = apply_steps(columns, spec["rows"], spec["steps_pandas"])
+    else:
         numbers = numeric_columns(columns, spec["rows"]) if columns else []
+        dates = date_columns(columns, spec["rows"]) if columns else []
+        planned = resolved_steps(columns, spec["steps_pandas"], numbers, dates)
+    spec["planned"] = planned
     notes = [
         "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다.",
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
         f"예시 파일명 · {example_name(spec['filename'], spec['job'])}",
     ]
     if spec["role"] == "VALID":
-        code = valid_script(spec, clean_steps(spec["valid_steps"]), columns, numbers)
+        code = valid_script(spec, clean_steps(spec["valid_steps"]))
         notes.append("VALID 코드는 das_common 정의만 사용하며 PY 입수 코드와 분리되어 있습니다.")
     else:
         if spec["source"] == "html":
@@ -520,7 +619,7 @@ def build(body, db_path=""):
         else:
             spec["json_code"] = excerpt(spec["json_code"]) if spec["json_code"] else default_json(columns)
             notes.append("요청 값이 비어 있는 변수는 실행 전에 입력하세요.")
-        code = py_script(spec, columns, numbers, spec["source"])
+        code = py_script(spec, spec["source"])
     rows = []
     csv_value = ""
     if frame is not None:
@@ -555,6 +654,155 @@ def default_json(columns):
     )
     compile(source, "default_json.py", "exec")
     return source
+
+
+OWNED_ASSIGN = {"DATE_FORMAT", "file_nm", "METHOD", "URL", "PARAMS", "target_url", "down_path"}
+HEADER_ASSIGN = OWNED_ASSIGN | {"job", "day"}
+JOB_FUNCS = {"main", "run"}
+
+
+def node_start(node):
+    return min([node.lineno, *[item.lineno for item in getattr(node, "decorator_list", ())]])
+
+
+def segment(source, node):
+    text = ast.get_source_segment(source, node) or ""
+    return text if text.endswith("\n") else text + "\n"
+
+
+def import_label(node):
+    if isinstance(node, ast.Import):
+        return "import " + ", ".join(
+            alias.name + (f" as {alias.asname}" if alias.asname else "") for alias in node.names
+        )
+    if isinstance(node, ast.ImportFrom):
+        names = ", ".join(alias.name + (f" as {alias.asname}" if alias.asname else "") for alias in node.names)
+        return f"from {node.module or ''} import {names}"
+    return ""
+
+
+def header_end(tree, lines):
+    index = 0
+    while index < len(lines) and index < 2 and (lines[index].startswith("#!") or "coding" in lines[index]):
+        index += 1
+    if tree.body and isinstance(tree.body[0], ast.Expr):
+        value = getattr(tree.body[0], "value", None)
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            index = max(index, tree.body[0].end_lineno)
+    return index
+
+
+def looks_generated(source):
+    return "file_nm" in source and ("crawled" in source or "das_common" in source)
+
+
+def merge_sources(base, generated):
+    """Replace generated helpers in place and keep the user's other code."""
+    if not isinstance(base, str) or not isinstance(generated, str):
+        raise ValueError("병합할 코드 형식을 확인하세요.")
+    if len(base.encode("utf-8")) > 1_000_000 or len(generated.encode("utf-8")) > 200_000:
+        raise ValueError("병합할 코드가 너무 깁니다.")
+    if not generated.strip():
+        raise ValueError("넣을 생성 코드가 없습니다.")
+    compile(generated, "generated.py", "exec")
+    if not base.strip():
+        code = generated if generated.endswith("\n") else generated + "\n"
+        return {"code": code, "notes": ["빈 편집기에 생성 코드를 넣었습니다."], "replaced": [], "added": []}
+    try:
+        base_tree = ast.parse(base)
+    except SyntaxError:
+        code = base.rstrip() + "\n\n" + generated.strip() + "\n"
+        return {
+            "code": code,
+            "notes": ["기존 Python을 해석하지 못해 파일 끝에 붙였습니다. 문법 오류를 고친 뒤 다시 넣으면 함수 단위로 합칩니다."],
+            "replaced": [],
+            "added": [],
+        }
+    gen_tree = ast.parse(generated)
+    base_funcs = {node.name: node for node in base_tree.body if isinstance(node, ast.FunctionDef)}
+    base_assign = {
+        node.targets[0].id: node
+        for node in base_tree.body
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
+    }
+
+    def job_action(name):
+        current = base_funcs.get(name)
+        if current is None:
+            return "add"
+        return "replace" if looks_generated(segment(base, current)) else "skip"
+
+    include_header = any(job_action(name) in {"add", "replace"} for name in JOB_FUNCS if any(
+        isinstance(node, ast.FunctionDef) and node.name == name for node in gen_tree.body
+    ))
+    replacements = []
+    extras = []
+    replaced, added, skipped = [], [], []
+    for node in gen_tree.body:
+        if isinstance(node, ast.FunctionDef):
+            current = base_funcs.get(node.name)
+            if node.name in JOB_FUNCS:
+                action = job_action(node.name)
+                if action == "add":
+                    extras.append(segment(generated, node).rstrip("\n"))
+                    added.append(node.name)
+                elif action == "replace":
+                    replacements.append((node_start(current), current.end_lineno, segment(generated, node)))
+                    replaced.append(node.name)
+                else:
+                    skipped.append(node.name)
+                continue
+            if current is None:
+                extras.append(segment(generated, node).rstrip("\n"))
+                added.append(node.name)
+            else:
+                replacements.append((node_start(current), current.end_lineno, segment(generated, node)))
+                replaced.append(node.name)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name not in HEADER_ASSIGN or not include_header:
+                continue
+            if name in base_assign and name in OWNED_ASSIGN:
+                current = base_assign[name]
+                replacements.append((current.lineno, current.end_lineno, segment(generated, node)))
+                replaced.append(name)
+            elif name not in base_assign:
+                extras.append(segment(generated, node).rstrip("\n"))
+                added.append(name)
+            else:
+                skipped.append(name)
+    lines = base.splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    for start, end, text in sorted(replacements, key=lambda item: item[0], reverse=True):
+        lines[start - 1:end] = [text if text.endswith("\n") else text + "\n"]
+    code = "".join(lines).rstrip() + "\n"
+    if extras:
+        code = code.rstrip() + "\n\n" + "\n\n".join(extras) + "\n"
+    tree = ast.parse(code)
+    existing = {import_label(node) for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))}
+    missing = []
+    for node in gen_tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            label = import_label(node)
+            text = ast.get_source_segment(generated, node)
+            if label and text and label not in existing:
+                missing.append(text if text.endswith("\n") else text + "\n")
+                added.append(label)
+    if missing:
+        lines = code.splitlines(keepends=True)
+        lines.insert(header_end(tree, lines), "".join(missing))
+        code = "".join(lines)
+    compile(code, "merged.py", "exec")
+    notes = []
+    if replaced:
+        notes.append("기존 생성 코드를 바꿨습니다: " + ", ".join(replaced) + ".")
+    if added:
+        notes.append("없는 항목만 추가했습니다: " + ", ".join(added) + ".")
+    if skipped:
+        notes.append("이미 있는 업무 코드는 유지했습니다: " + ", ".join(skipped) + ".")
+    notes.append("실행은 직접 하세요.")
+    return {"code": code, "notes": notes, "replaced": replaced, "added": added}
 
 
 def recommend(body, db_path=""):

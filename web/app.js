@@ -3209,9 +3209,68 @@ function showSimilar(items){
     const box=document.createElement("details");
     const title=node("summary",(item.learned?"학습 "+item.agencies+"개 기관 · ":"공통 레시피 · ")+item.label);
     const pre=node("pre",item.code);
-    box.append(title,pre);
+    const use=node("button","이 패턴 반영");
+    use.type="button";
+    use.onclick=()=>applyPattern(item);
+    const insert=node("button","코드만 넣기");
+    insert.type="button";
+    insert.onclick=()=>placeInEditor(item.code,false);
+    box.append(title,pre,use,insert);
     return box;
   }));
+}
+function applyPattern(item){
+  const code=item.code||"";
+  if(/requests\.(?:request\(\s*'POST'|post\b)/.test(code))$("nocodeMethod").value="POST";
+  if(/requests\.(?:request\(\s*'GET'|get\b)/.test(code))$("nocodeMethod").value="GET";
+  if(/drop_duplicates/.test(code))$("nocodeDedupe").checked=true;
+  if(/sort_values/.test(code))$("nocodeSort").checked=true;
+  if(/to_numeric/.test(code))$("nocodeNumeric").checked=true;
+  if(/fillna/.test(code))$("nocodeFill").checked=true;
+  if(/to_datetime/.test(code))$("nocodeDates").checked=true;
+  const call=(code.match(/common\.([A-Za-z_]+)/)||[])[1];
+  if(call&&$("nocodeRole").value==="VALID"){
+    $("nocodeKind").value="job";
+    syncNocodeKind();
+    addNocodeStep(call);
+  }
+  $("nocodeStatus").textContent="패턴을 조립 설정에 반영했습니다. 인증값과 기관 고유값은 넣지 않았습니다.";
+}
+function nocodePandas(){
+  const pandas=["nocodeNumeric","nocodeDedupe","nocodeSort","nocodeFill","nocodeDates"].filter(id=>$(id).checked).map(id=>$(id).value);
+  const renameFrom=$("nocodeRenameFrom").value.trim(), renameTo=$("nocodeRenameTo").value.trim();
+  const rename=[];
+  if(renameFrom||renameTo){pandas.push("rename");rename.push({from:renameFrom,to:renameTo});}
+  return {pandas, rename};
+}
+async function placeInEditor(code, merge){
+  if(!code)return;
+  const view=$("codeview");
+  if(view.readOnly){notice("읽기 전용 편집기입니다. 코드를 복사해 사용하세요.");return;}
+  const before=view.value, start=view.selectionStart, end=view.selectionEnd;
+  let next=code.replace(/\s+$/,"")+"\n", note="편집기에 넣었습니다. 검사 후 저장하고, 실행은 직접 하세요.";
+  try{
+    if(merge&&/\.py$/i.test(openPath)&&before.trim()&&start===end){
+      const merged=await api("nocode-merge",{base:before, generated:code});
+      next=merged.code;
+      if(merged.notes?.length)note=merged.notes.join(" ");
+    }else if(start!==end){
+      next=before.slice(0,start)+next+before.slice(end);
+    }else if(before.trim()){
+      const gap=before.endsWith("\n")?"\n":"\n\n";
+      next=before+gap+next;
+    }
+  }catch(error){
+    notice("오류코드 "+(error.info?.code||699)+" · "+error.message);
+    return;
+  }
+  view.value=next;
+  view.focus();
+  const pos=next.length;
+  view.setSelectionRange(pos,pos);
+  view.dispatchEvent(new Event("input"));
+  lineNumbers(next);
+  notice(note);
 }
 async function runNocode(auto){
   if(nocodeBusy)return;
@@ -3286,23 +3345,7 @@ $("nocodePreview").onclick=()=>runNocode(false);
 $("nocodeCsv").onclick=()=>{if(nocodeResult?.csv)downloadFile("result.csv","\ufeff"+nocodeResult.csv,"text/csv;charset=utf-8");};
 $("nocodePy").onclick=()=>{if(nocodeResult?.code)downloadFile(nocodeResult.kind==="json"?"parse_json.py":nocodeResult.kind==="job"?"job.py":"parse_html.py",nocodeResult.code,"text/plain;charset=utf-8");};
 $("nocodeCopy").onclick=async()=>{if(nocodeResult?.code){try{await navigator.clipboard.writeText(nocodeResult.code);notice("Python 코드 복사 완료");}catch(error){notice(error.message);}}};
-$("nocodeUse").onclick=()=>{
-  if(!nocodeResult?.code)return;
-  const view=$("codeview");
-  if(view.readOnly){notice("읽기 전용 편집기입니다. 코드를 복사해 사용하세요.");return;}
-  const block=nocodeResult.code.replace(/\s+$/,"")+"\n";
-  const before=view.value,start=view.selectionStart,end=view.selectionEnd;
-  let next,pos;
-  if(start!==end){next=before.slice(0,start)+block+before.slice(end);pos=start+block.length;}
-  else if(!before.trim()){next=block;pos=block.length;}
-  else{const gap=before.endsWith("\n")?"\n":"\n\n";next=before+gap+block;pos=next.length;}
-  view.value=next;
-  view.focus();
-  view.setSelectionRange(pos,pos);
-  view.dispatchEvent(new Event("input"));
-  lineNumbers(next);
-  notice("편집기에 넣었습니다. 검사 후 저장하고, 실행은 직접 하세요.");
-};
+$("nocodeUse").onclick=()=>{if(nocodeResult?.code)placeInEditor(nocodeResult.code,true);};
 $("nocodeRecommend").onclick=async()=>{
   try{
     const result=await api("nocode-similar",{role:$("nocodeRole").value,question:$("nocodeParams").value||$("nocodeRole").value,url:$("nocodeUrl").value});
@@ -3326,7 +3369,7 @@ $("nocodeAssemble").onclick=async()=>{
       role:$("nocodeRole").value,method:$("nocodeMethod").value,url:$("nocodeUrl").value,
       params:$("nocodeParams").value.split(",").map(item=>item.trim()).filter(Boolean),
       job:$("nocodeJobName").value,date_format:$("nocodeDate").value,filename:$("nocodeFile").value,
-      pandas:["nocodeNumeric","nocodeDedupe","nocodeSort"].filter(id=>$(id).checked).map(id=>$(id).value),
+      ...nocodePandas(),
       columns:parsed?.columns||columns,sample_rows:parsed?.rows||[],sample_columns:parsed?.columns||[],
       source:kind==="html"?"html":"json",html_code:kind==="html"?parsed?.code||"":"",json_code:kind==="json"?parsed?.code||"":"",
       steps:$("nocodeRole").value==="VALID"?nocodeSteps():[],question:$("nocodeParams").value
