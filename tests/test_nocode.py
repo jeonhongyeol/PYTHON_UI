@@ -81,6 +81,26 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(info["#category"]["kind"], "select")
         self.assertGreaterEqual(info["#category"]["count"], 1)
 
+    def test_plain_table_uses_learned_read_html(self):
+        html = "<table><tr><th>코드</th><th>이름</th></tr><tr><td>01</td><td>서울</td></tr></table>"
+        result = build_html(html)
+        self.assertEqual(result["reader"], "read_html")
+        self.assertEqual(result["rows"], [["01", "서울"]])
+        self.assertIn("pandas.read_html", " ".join(result["notes"]))
+        self.assertIn('flavor="lxml"', result["code"])
+        self.assertIn("header=0", result["code"])
+        self.assertIn("keep_default_na=False", result["code"])
+        self.assertNotIn("def grid", result["code"])
+        self.assertNotIn("attrs=", result["code"])
+        self.assertNotIn("서울", result["code"])
+        frame = execute(result["code"])["collect"](html)
+        self.assertEqual(frame.values.tolist(), [["01", "서울"]])
+        chosen = build_html(html, columns=["코드"])
+        self.assertEqual(execute(chosen["code"])["collect"](html).values.tolist(), [["01"]])
+        spanned = build_html('<table><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>2</td></tr></table>')
+        self.assertEqual(spanned["reader"], "grid")
+        self.assertNotIn("read_html", spanned["code"])
+
     def test_data_attribute_is_described_and_selectable(self):
         html = '<div data-code="01">연필</div><div data-code="02">노트</div><div data-token="hidden">숨김</div>'
         result = build_html(html)

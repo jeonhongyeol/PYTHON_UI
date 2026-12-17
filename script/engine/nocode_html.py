@@ -136,6 +136,58 @@ def row_table(nodes):
     return columns, body, notes
 
 
+def plain_table(table):
+    """A learned read_html call matches tables with one header and no spans."""
+    if table.find("table"):
+        return False
+    rows = [tr for tr in table.find_all("tr") if tr.find_parent("table") is table]
+    if len(rows) < 2:
+        return False
+    widths = []
+    for index, tr in enumerate(rows):
+        cells = tr.find_all(["th", "td"], recursive=False)
+        if not cells or any(cell.find(True) or cell.has_attr("rowspan") or cell.has_attr("colspan") for cell in cells):
+            return False
+        if index == 0:
+            names = [cell.get_text(" ", strip=True) for cell in cells]
+            if not all(cell.name == "th" for cell in cells) or any(not name for name in names) or len(set(names)) != len(names):
+                return False
+        elif any(cell.name != "td" for cell in cells):
+            return False
+        widths.append(len(cells))
+    return len(set(widths)) == 1
+
+
+def read_html_tables(nodes):
+    """Read plain tables with the learned pandas.read_html options."""
+    import pandas as pd
+    from io import StringIO
+
+    columns = None
+    rows = []
+    stopped = False
+    for table in nodes:
+        header = table.find("tr")
+        width = len(header.find_all(["th", "td"], recursive=False)) if header else 0
+        frame = pd.read_html(
+            StringIO(str(table)),
+            flavor="lxml",
+            header=0,
+            displayed_only=False,
+            keep_default_na=False,
+            thousands=None,
+            converters={index: str for index in range(width)},
+        )[0]
+        current = [str(name) for name in frame.columns]
+        if columns is None:
+            columns = current
+        elif current != columns:
+            stopped = True
+            break
+        rows.extend([["" if value is None else str(value) for value in line] for line in frame.astype(object).values.tolist()])
+    return columns, rows, stopped
+
+
 def safe_cell(value):
     value = str(value)
     return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) and not re.fullmatch(r"-?\d+(?:\.\d+)?", value) else value
@@ -327,15 +379,21 @@ def read_nodes(nodes, mode, fields):
             raise ValueError("표 모드에서는 table 요소를 선택하세요.")
         columns = None
         rows = []
-        for table in nodes:
-            current, body, extra = grid(table)
-            notes.extend(extra)
-            if columns is None:
-                columns = current
-            elif current != columns:
+        if all(plain_table(table) for table in nodes):
+            columns, rows, stopped = read_html_tables(nodes)
+            notes.append("학습된 pandas.read_html(flavor='lxml', header=0)로 읽었습니다.")
+            if stopped:
                 notes.append("헤더가 다른 표는 제외하고 첫 표만 사용했습니다.")
-                break
-            rows.extend(body)
+        else:
+            for table in nodes:
+                current, body, extra = grid(table)
+                notes.extend(extra)
+                if columns is None:
+                    columns = current
+                elif current != columns:
+                    notes.append("헤더가 다른 표는 제외하고 첫 표만 사용했습니다.")
+                    break
+                rows.extend(body)
         fields = column_fields(columns)
     elif mode == "rows":
         columns, rows, notes = row_table(nodes)
@@ -465,6 +523,7 @@ def parse(html, selector="", mode="auto", fields=None):
         "suggestions": used,
         "fields": used,
         "notes": notes,
+        "reader": "read_html" if mode == "table" and all(plain_table(node) for node in nodes) else "grid",
     }
 
 
@@ -570,8 +629,43 @@ def option_code(selector, columns):
     )
 
 
-def render_code(selector, mode, fields, columns, join="", on=""):
+def table_html_code(selector, columns):
+    source = (
+        '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
+        "import csv\nfrom pathlib import Path\nimport pandas as pd\nfrom bs4 import BeautifulSoup\n\n"
+        f"SELECTOR = {selector!r}\nCOLUMNS = {columns!r}\n\n"
+        + dedent(getsource(safe_cell))
+        + "\n"
+        + dedent(getsource(read_html_tables))
+        + "\ndef collect(html):\n"
+        + "    soup = BeautifulSoup(html, 'lxml')\n"
+        + "    nodes = [node for node in soup.select(SELECTOR) if getattr(node, 'name', None) == 'table']\n"
+        + "    if not nodes:\n"
+        + "        raise ValueError('선택자와 일치하는 요소가 없습니다.')\n"
+        + "    columns, rows, _stopped = read_html_tables(nodes)\n"
+        + "    index = [columns.index(name) for name in COLUMNS]\n"
+        + "    rows = [[row[i] for i in index] for row in rows]\n"
+        + "    return pd.DataFrame(rows, columns=COLUMNS)\n\n"
+        + "if __name__ == '__main__':\n"
+        + "    import sys\n"
+        + "    path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('input.html')\n"
+        + "    try:\n        html = path.read_text(encoding='utf-8-sig')\n"
+        + "    except UnicodeDecodeError:\n        html = path.read_text(encoding='cp949')\n"
+        + "    df = collect(html)\n"
+        + "    with open('result.csv', 'w', encoding='utf-8-sig', newline='') as out:\n"
+        + "        writer = csv.writer(out, lineterminator='\\n')\n"
+        + "        writer.writerow([safe_cell(value) for value in df.columns])\n"
+        + "        writer.writerows([safe_cell(value) for value in row] for row in df.itertuples(index=False, name=None))\n"
+        + "    print(df)\n"
+    )
+    compile(source, "parse_html.py", "exec")
+    return source
+
+
+def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
     helpers = [dedent(getsource(load_soup)), dedent(getsource(safe_cell))]
+    if mode == "table" and reader == "read_html" and not join:
+        return table_html_code(selector, columns)
     if mode == "table":
         helpers.insert(1, dedent(getsource(split_headers)) + "\n" + dedent(getsource(grid)))
         body = (
@@ -725,7 +819,9 @@ def build(html, selector="", mode="auto", fields=None, columns=None, join="", on
     writer = csv.writer(stream, lineterminator="\n")
     writer.writerow([safe_cell(value) for value in result["columns"]])
     writer.writerows([safe_cell(value) for value in row] for row in result["rows"])
-    source = render_code(result["selector"], result["mode"], result["fields"], result["columns"], other_selector, key)
+    source = render_code(
+        result["selector"], result["mode"], result["fields"], result["columns"], other_selector, key, result.get("reader", "grid")
+    )
     if len(stream.getvalue().encode("utf-8")) > 4_000_000:
         raise ValueError("CSV 결과가 4MB를 초과합니다. 추출 범위를 좁혀 주세요.")
     result.update(code=source, csv=stream.getvalue(), count=len(result["rows"]), kind="html", join=other_selector, on=key)
