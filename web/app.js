@@ -3206,6 +3206,11 @@ function showNocode(result){
   if(result.method)$("nocodeMethod").value=result.method;
   if(result.url)$("nocodeUrl").value=result.url;
   if(Array.isArray(result.params))$("nocodeParams").value=result.params.join(", ");
+  const join=$("nocodeJoin"), previous=join.value;
+  const others=(result.candidates||[]).filter(value=>value&&value!==result.selector);
+  join.replaceChildren(new Option("이어 붙이지 않음",""), ...others.map(value=>new Option(value,value)));
+  const chosen=result.join||previous;
+  if([...join.options].some(option=>option.value===chosen))join.value=chosen;
 }
 function showSimilar(items){
   $("nocodeSimilar").replaceChildren(...items.map(item=>{
@@ -3291,6 +3296,7 @@ async function runNocode(auto){
   $("nocodeStatus").textContent=kind==="json"?"로컬 JSON 분석 중…":"로컬 HTML 분석 중…";
   try{
     const payload={html:text,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null,columns};
+    if(kind==="json"&&$("nocodeJoin").value)payload.join=$("nocodeJoin").value;
     const result=await api(kind==="json"?"nocode-json":"nocode-html",payload);
     if(serial!==nocodeSerial)return;
     showNocode(result);
@@ -3329,6 +3335,7 @@ $("nocodeFromEditor").onclick=()=>{
 };
 $("nocodeHtml").oninput=()=>{
   $("nocodeCandidates").replaceChildren(new Option("자동 분석 후 선택",""));
+  $("nocodeJoin").replaceChildren(new Option("이어 붙이지 않음",""));
   $("nocodeSelector").value="";
   invalidateNocode();
 };
@@ -3340,6 +3347,10 @@ $("nocodeAddStep").onclick=()=>addNocodeStep();
 $("nocodeCandidates").onchange=()=>{
   $("nocodeSelector").value=$("nocodeCandidates").value;
   $("nocodeMode").value="auto";
+  $("nocodeColumns").replaceChildren();
+  runNocode(false);
+};
+$("nocodeJoin").onchange=()=>{
   $("nocodeColumns").replaceChildren();
   runNocode(false);
 };
@@ -3366,7 +3377,9 @@ $("nocodeAssemble").onclick=async()=>{
     let parsed=nocodeResult;
     const columns=nocodeColumns();
     if(kind!=="valid"&&$("nocodeHtml").value.trim()){
-      parsed=await api(kind==="json"?"nocode-json":"nocode-html",{html:$("nocodeHtml").value,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,columns:$("nocodeColumns").querySelector("input")?columns:null});
+      const payload={html:$("nocodeHtml").value,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,columns:$("nocodeColumns").querySelector("input")?columns:null};
+      if(kind==="json"&&$("nocodeJoin").value)payload.join=$("nocodeJoin").value;
+      parsed=await api(kind==="json"?"nocode-json":"nocode-html",payload);
     }
     const result=await api("nocode-build",{
       role:$("nocodeRole").value,method:$("nocodeMethod").value,url:$("nocodeUrl").value,

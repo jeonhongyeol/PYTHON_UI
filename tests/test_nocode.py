@@ -108,6 +108,19 @@ class JsonTests(unittest.TestCase):
         listed = namespace["collect"]('[{"name":"연필"}]')
         self.assertEqual(listed["name"].tolist(), ["연필"])
 
+    def test_two_arrays_concat_without_secrets(self):
+        text = '{"old":[{"name":"연필","price":1000}],"new":[{"name":"노트","qty":2,"api_key":"hidden"}]}'
+        result = build_json(text, "old", None, "new")
+        self.assertEqual(result["columns"], ["name", "price", "qty"])
+        self.assertEqual(result["rows"], [["연필", "1000", ""], ["노트", "", "2"]])
+        self.assertNotIn("hidden", result["csv"])
+        self.assertNotIn("api_key", result["code"])
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(frame["name"].tolist(), ["연필", "노트"])
+        self.assertEqual(frame["qty"].tolist(), ["", "2"])
+        with self.assertRaises(ValueError):
+            build_json(text, "old", None, "old")
+
     def test_nested_list_keeps_parent_values(self):
         text = '[{"name":"연필","api_key":"hidden","tags":[{"code":"A"},{"code":"B"}]},{"name":"노트","tags":[{"code":"C"}]}]'
         result = build_json(text, "tags")
@@ -353,7 +366,7 @@ class PageTests(unittest.TestCase):
         html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
         script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         for element_id in (
-            "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeColumns",
+            "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
             "nocodeFill", "nocodeDates", "nocodeRenameFrom", "nocodeRenameTo",

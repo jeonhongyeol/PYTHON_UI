@@ -421,11 +421,20 @@ def choose_path(document, selector, found):
     return found[0] or "$"
 
 
-def render_code(path, columns):
+def render_code(path, columns, join=""):
+    joined = ""
+    if join:
+        joined = (
+            f"JOIN = {parts_of(join)!r}\n\n"
+            "def joined_rows(data):\n"
+            "    rows = project_rows(descend(data, PATH), COLUMNS)\n"
+            "    rows.extend(project_rows(descend(data, JOIN), COLUMNS))\n"
+            "    return rows\n\n"
+        )
     source = (
         '"""PyNote JSON 파싱. 잘린 표본 복구는 하지 않고 전체 JSON에 json.loads를 사용합니다."""\n'
         "import csv\nimport json\nimport re\nfrom pathlib import Path\n\n"
-        f"PATH = {parts_of(path)!r}\nCOLUMNS = {columns!r}\n\n"
+        f"PATH = {parts_of(path)!r}\nCOLUMNS = {columns!r}\n"
         + dedent(getsource(dig))
         + "\n"
         + dedent(getsource(cell))
@@ -437,8 +446,9 @@ def render_code(path, columns):
         + dedent(getsource(scalars))
         + "\n"
         + dedent(getsource(descend))
-        + "\n\ndef records_from(data):\n"
-        + "    return project_rows(descend(data, PATH), COLUMNS)\n\n"
+        + "\n"
+        + (joined or "\ndef records_from(data):\n    return project_rows(descend(data, PATH), COLUMNS)\n\n")
+        + ("def records_from(data):\n    return joined_rows(data)\n\n" if join else "")
         + "def collect(text):\n"
         + "    import pandas as pd\n"
         + "    rows = [[cell(value) for value in row] for row in records_from(json.loads(text))]\n"
@@ -456,26 +466,49 @@ def render_code(path, columns):
     return source
 
 
-def build(text, selector="", columns=None):
+def extra_records(document, path, join):
+    if not isinstance(join, str) or not join.strip():
+        return "", []
+    other = "$" if join.strip() in {"", "$"} else join.strip()
+    if other == path:
+        raise ValueError("같은 경로는 이어 붙일 수 없습니다.")
+    try:
+        rows = descend(document, parts_of("" if other == "$" else other))
+    except KeyError as exc:
+        raise ValueError("이어 붙일 경로를 찾지 못했습니다.") from exc
+    if not columns_of(rows):
+        raise ValueError("이어 붙일 배열에서 객체 필드를 찾지 못했습니다.")
+    return other, rows
+
+
+def build(text, selector="", columns=None, join=""):
     document, partial, notes = parse_document(text)
     if is_openapi(document):
+        if isinstance(join, str) and join.strip():
+            raise ValueError("OpenAPI 명세는 배열을 이어 붙이지 않습니다.")
         return build_openapi(document, selector.strip() if isinstance(selector, str) else "", partial, notes, columns)
     found = paths_of(document)
     path = choose_path(document, selector.strip() if isinstance(selector, str) else "", found)
     parts = parts_of(path)
     records = descend(document, parts)
+    other, extra = extra_records(document, path, join)
     if isinstance(document, list) and parts:
         notes.append("중첩 목록은 같은 행의 상위 값과 함께 펼칩니다. 상위 인증 필드는 넣지 않습니다.")
     available = columns_of(records)
+    for name in columns_of(extra):
+        if name not in available:
+            available.append(name)
     if not available:
         raise ValueError("배열 안에서 객체 필드를 찾지 못했습니다.")
     if columns is None:
-        columns = available
+        columns = [name for name in available if not SECRET_KEY.fullmatch(name.split(".")[-1])]
     elif not isinstance(columns, list) or not columns or any(name not in available or SECRET_KEY.fullmatch(name.split(".")[-1]) for name in columns):
         raise ValueError("결과 컬럼을 확인하세요. 인증 필드는 자동으로 넣지 않습니다.")
+    if extra:
+        notes.append(f"{path or '$'} {len(records)}행과 {other} {len(extra)}행을 이어 붙입니다. 한쪽에만 있는 값은 빈 칸입니다.")
     if len(set(columns)) != len(columns):
         raise ValueError("컬럼명이 중복됩니다.")
-    raw_rows = project_rows(records, columns)
+    raw_rows = project_rows(records, columns) + project_rows(extra, columns)
     if len(raw_rows) * len(columns) > MAX_CELLS:
         raise ValueError("표본 추출 결과가 너무 큽니다. 배열 경로를 좁혀 주세요.")
     rows = [[cell(value) for value in row] for row in raw_rows]
@@ -498,6 +531,7 @@ def build(text, selector="", columns=None):
         "fields": [{"name": name, "selector": "", "attribute": "text"} for name in columns],
         "notes": notes,
         "partial": partial,
-        "code": render_code(path, list(columns)),
+        "join": other,
+        "code": render_code(path, list(columns), other),
         "csv": stream.getvalue(),
     }

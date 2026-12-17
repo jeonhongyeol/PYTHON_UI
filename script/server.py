@@ -501,7 +501,7 @@ class Workspace:
                 raise ValueError("CSS 선택자 문법을 확인하세요.") from exc
         if action == "nocode-json":
             from engine.nocode_json import build as build_json
-            return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"))
+            return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "")
         if action == "nocode-build":
             from engine.nocode_codegen import build as build_job
             return build_job(body, db_path=str(self.catalogue.db))
