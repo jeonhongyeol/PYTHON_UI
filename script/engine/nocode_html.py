@@ -54,6 +54,7 @@ def grid(table):
     pending = {}
     parsed = []
     expanded = False
+    blank = False
     row_index = 0
     for tr in table.find_all("tr"):
         if tr.find_parent("table") is not table:
@@ -81,6 +82,8 @@ def grid(table):
             if rowspan > 1 or colspan > 1:
                 expanded = True
             text = cell.get_text(" ", strip=True)
+            if not text:
+                blank = True
             for offset in range(colspan):
                 values.append(text)
                 for extra in range(1, rowspan):
@@ -97,6 +100,8 @@ def grid(table):
         notes.append("병합 셀은 같은 값으로 펼쳤습니다.")
     if any(len(values) != width for _, values in parsed):
         notes.append("열 개수가 다른 행은 빈 칸으로 맞췄습니다.")
+    if blank:
+        notes.append("빈 셀은 빈 칸으로 두었습니다.")
     header_row, body_rows, header_notes = split_headers(parsed)
     notes.extend(header_notes)
     body = [values + [""] * (width - len(values)) for values in body_rows]
@@ -117,18 +122,27 @@ def grid(table):
 def row_table(nodes):
     """Read a copied fragment that has tr rows but no table wrapper."""
     parsed = []
+    blank = False
     for tr in nodes:
         cells = tr.find_all(["th", "td"], recursive=False)
         if not cells:
             continue
         header = all(cell.name == "th" for cell in cells)
-        parsed.append((header, [cell.get_text(" ", strip=True) for cell in cells]))
+        values = []
+        for cell in cells:
+            text = cell.get_text(" ", strip=True)
+            if not text:
+                blank = True
+            values.append(text)
+        parsed.append((header, values))
     if not parsed:
         raise ValueError("행에서 셀을 찾지 못했습니다.")
     width = max(len(values) for _, values in parsed)
     notes = []
     if any(len(values) != width for _, values in parsed):
         notes.append("열 개수가 다른 행은 빈 칸으로 맞췄습니다.")
+    if blank:
+        notes.append("빈 셀은 빈 칸으로 두었습니다.")
     header_row, body_rows, header_notes = split_headers(parsed)
     notes.extend(header_notes)
     body = [values + [""] * (width - len(values)) for values in body_rows]
@@ -187,7 +201,7 @@ def read_html_tables(nodes):
         elif current != columns:
             stopped = True
             break
-        rows.extend([["" if value is None else str(value) for value in line] for line in frame.astype(object).values.tolist()])
+        rows.extend([["" if value is None or str(value).strip() == "" else str(value) for value in line] for line in frame.astype(object).values.tolist()])
     return columns, rows, stopped
 
 
@@ -416,6 +430,8 @@ def read_nodes(nodes, mode, fields):
             notes.append("학습된 pandas.read_html(flavor='lxml', header=0)로 읽었습니다.")
             if stopped:
                 notes.append("헤더가 다른 표는 제외하고 첫 표만 사용했습니다.")
+            if any(not cell for row in rows for cell in row):
+                notes.append("빈 셀은 빈 칸으로 두었습니다.")
         else:
             for table in nodes:
                 current, body, extra = grid(table)

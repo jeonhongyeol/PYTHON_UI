@@ -101,6 +101,21 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_empty_cells_stay_blank_and_are_noted(self):
+        html = "<table><tr><th>상품명</th><th>가격</th></tr><tr><td>연필</td><td></td></tr><tr><td>노트</td><td>5000</td></tr></table>"
+        result = build_html(html)
+        self.assertEqual(result["columns"], ["상품명", "가격"])
+        self.assertEqual(result["rows"], [["연필", ""], ["노트", "5000"]])
+        self.assertTrue(any("빈 셀은 빈 칸" in note for note in result["notes"]))
+        frame = execute(result["code"])["collect"](html)
+        self.assertEqual(frame.values.tolist(), [["연필", ""], ["노트", "5000"]])
+        spaced = build_html("<table><tr><th>상품명</th><th>가격</th></tr><tr><td>연필</td><td> </td></tr></table>")
+        self.assertEqual(spaced["rows"], [["연필", ""]])
+        nested = build_html("<table><tr><th>상품명</th><th>가격</th></tr><tr><td><span>연필</span></td><td></td></tr></table>")
+        self.assertEqual(nested["rows"], [["연필", ""]])
+        self.assertEqual(nested["reader"], "grid")
+        self.assertTrue(any("빈 셀은 빈 칸" in note for note in nested["notes"]))
+
     def test_links_and_images_keep_href_and_src(self):
         html = (
             '<div class="item"><a href="/pencil">연필</a><img src="/pencil.png" alt="연필"></div>'

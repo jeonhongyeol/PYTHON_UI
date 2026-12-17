@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 37건 통과, 약 1.4초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 38건 통과, 약 1.4초.
 
 추가 확인:
 
@@ -28,6 +28,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `name="region"`과 `name="kind"`가 같이 있으면 자동 선택자는 `select[name="region"] option`이고 행은 `01, 서울`, `02, 경기`다. 생성 `collect`도 같다. `kind`를 고르면 `pen, 문구`다. `password`는 코드와 후보 설명에 없다. class만 같은 select 둘은 첫 select의 `서울`만 CSV에 남는다.
 - `<table><tr><td>연필</td><td>1000</td></tr><tr><td>노트</td><td>5000</td></tr></table>`의 열은 `column_1`, `column_2`이고 안내에 `머리글이 없어`와 `column_1`이 있다. 생성 `collect`도 같다. `tr`만 있는 조각도 같은 열과 행이다.
 - `div.item`의 링크와 이미지는 `연필, /pencil, /pencil.png`와 `노트, 빈 칸, 빈 칸`이다. `token=hidden`은 CSV에 없고 `pass@`는 생성 코드에 없다. 생성 `collect`도 같다. `a.item`의 `javascript:` 주소는 빈 칸이다.
+- `<td></td>`인 가격은 빈 칸이고 안내에 `빈 셀은 빈 칸`이 있다. 행은 `연필, 빈 칸`, `노트, 5000`이며 생성 `collect`도 같다. 공백 칸도 빈 칸이다. `span`이 있는 칸과 빈 칸이 같이 있으면 행은 `연필, 빈 칸`이다.
 
 추가 확인:
 
