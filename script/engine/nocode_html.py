@@ -49,12 +49,31 @@ def split_headers(parsed):
     return (header_rows[-1] if header_rows else None), body_rows, notes
 
 
+def cell_text(node, skipped=None):
+    """Visible text in this node. A nested table is not part of the cell."""
+    parts = []
+    for child in getattr(node, "children", []):
+        name = getattr(child, "name", None)
+        if name == "table":
+            if skipped is not None:
+                skipped.append(True)
+            continue
+        if name:
+            parts.append(cell_text(child, skipped))
+        else:
+            text = str(child).strip()
+            if text:
+                parts.append(text)
+    return " ".join(parts).strip()
+
+
 def grid(table):
     """Expand rowspan and colspan. Only direct rows of this table are read."""
     pending = {}
     parsed = []
     expanded = False
     blank = False
+    nested = False
     row_index = 0
     for tr in table.find_all("tr"):
         if tr.find_parent("table") is not table:
@@ -81,7 +100,10 @@ def grid(table):
             colspan = min(max(colspan, 1), 30)
             if rowspan > 1 or colspan > 1:
                 expanded = True
-            text = cell.get_text(" ", strip=True)
+            skipped = []
+            text = cell_text(cell, skipped)
+            if skipped:
+                nested = True
             if not text:
                 blank = True
             for offset in range(colspan):
@@ -102,6 +124,8 @@ def grid(table):
         notes.append("열 개수가 다른 행은 빈 칸으로 맞췄습니다.")
     if blank:
         notes.append("빈 셀은 빈 칸으로 두었습니다.")
+    if nested:
+        notes.append("안쪽 표는 바깥 행에 섞지 않았습니다.")
     header_row, body_rows, header_notes = split_headers(parsed)
     notes.extend(header_notes)
     body = [values + [""] * (width - len(values)) for values in body_rows]
@@ -123,6 +147,7 @@ def row_table(nodes):
     """Read a copied fragment that has tr rows but no table wrapper."""
     parsed = []
     blank = False
+    nested = False
     for tr in nodes:
         cells = tr.find_all(["th", "td"], recursive=False)
         if not cells:
@@ -130,7 +155,10 @@ def row_table(nodes):
         header = all(cell.name == "th" for cell in cells)
         values = []
         for cell in cells:
-            text = cell.get_text(" ", strip=True)
+            skipped = []
+            text = cell_text(cell, skipped)
+            if skipped:
+                nested = True
             if not text:
                 blank = True
             values.append(text)
@@ -143,6 +171,8 @@ def row_table(nodes):
         notes.append("열 개수가 다른 행은 빈 칸으로 맞췄습니다.")
     if blank:
         notes.append("빈 셀은 빈 칸으로 두었습니다.")
+    if nested:
+        notes.append("안쪽 표는 바깥 행에 섞지 않았습니다.")
     header_row, body_rows, header_notes = split_headers(parsed)
     notes.extend(header_notes)
     body = [values + [""] * (width - len(values)) for values in body_rows]
@@ -763,7 +793,7 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
     if mode == "table" and reader == "read_html" and not join:
         return table_html_code(selector, columns)
     if mode == "table":
-        helpers.insert(1, dedent(getsource(split_headers)) + "\n" + dedent(getsource(grid)))
+        helpers.insert(1, dedent(getsource(split_headers)) + "\n" + dedent(getsource(cell_text)) + "\n" + dedent(getsource(grid)))
         body = (
             "    columns = None\n"
             "    rows = []\n"
@@ -780,7 +810,7 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
             "    rows = [[row[i] for i in index] for row in rows]\n"
         )
     elif mode == "rows":
-        helpers.insert(1, dedent(getsource(split_headers)) + "\n" + dedent(getsource(row_table)))
+        helpers.insert(1, dedent(getsource(split_headers)) + "\n" + dedent(getsource(cell_text)) + "\n" + dedent(getsource(row_table)))
         body = (
             "    columns, rows, _notes = row_table(nodes)\n"
             "    index = [columns.index(name) for name in COLUMNS]\n"
@@ -837,6 +867,8 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
             + dedent(getsource(load_soup))
             + "\n"
             + dedent(getsource(split_headers))
+            + "\n"
+            + dedent(getsource(cell_text))
             + "\n"
             + dedent(getsource(grid))
             + "\n"

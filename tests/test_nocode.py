@@ -101,6 +101,25 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_nested_table_stays_out_of_the_outer_rows(self):
+        html = (
+            '<table id="outer"><tr><th>상품명</th><th>가격</th></tr>'
+            '<tr><td>연필<table id="inner"><tr><th>색</th><th>재고</th></tr>'
+            '<tr><td>빨강</td><td>3</td></tr></table></td><td>1000</td></tr></table>'
+        )
+        result = build_html(html)
+        self.assertEqual(result["columns"], ["상품명", "가격"])
+        self.assertEqual(result["rows"], [["연필", "1000"]])
+        self.assertNotIn("빨강", result["csv"])
+        self.assertNotIn("재고", result["csv"])
+        self.assertTrue(any("안쪽 표" in note for note in result["notes"]))
+        frame = execute(result["code"])["collect"](html)
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"]])
+        inner = build_html(html, "#inner")
+        self.assertEqual(inner["columns"], ["색", "재고"])
+        self.assertEqual(inner["rows"], [["빨강", "3"]])
+        self.assertNotIn("연필", inner["csv"])
+
     def test_thead_and_tbody_share_column_names(self):
         html = (
             "<table><thead><tr><th>상품명</th><th>가격</th></tr></thead>"

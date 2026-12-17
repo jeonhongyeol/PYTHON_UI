@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 39건 통과, 약 1.3초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 40건 통과, 약 1.3초.
 
 추가 확인:
 
@@ -30,6 +30,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `div.item`의 링크와 이미지는 `연필, /pencil, /pencil.png`와 `노트, 빈 칸, 빈 칸`이다. `token=hidden`은 CSV에 없고 `pass@`는 생성 코드에 없다. 생성 `collect`도 같다. `a.item`의 `javascript:` 주소는 빈 칸이다.
 - `<td></td>`인 가격은 빈 칸이고 안내에 `빈 셀은 빈 칸`이 있다. 행은 `연필, 빈 칸`, `노트, 5000`이며 생성 `collect`도 같다. 공백 칸도 빈 칸이다. `span`이 있는 칸과 빈 칸이 같이 있으면 행은 `연필, 빈 칸`이다.
 - thead 한 줄과 tbody 둘의 열은 `상품명, 가격`이고 행은 `연필, 1000`, `노트, 5000`이다. 안내에 `thead와 tbody`가 있고 생성 `collect`도 같다. thead가 `그룹`과 `상품명, 가격`이면 열은 마지막 머리글이고 tbody의 `소계` 행은 빠진다.
+- `#outer` 칸 안의 `#inner` 표는 바깥 CSV에 없다. 바깥 행은 `연필, 1000`이고 안내에 `안쪽 표`가 있다. 생성 `collect`도 같다. `#inner`를 고르면 `빨강, 3`만 있고 `연필`은 없다.
 
 추가 확인:
 
