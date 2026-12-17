@@ -550,3 +550,12 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 #kvReport div{border-top:1px solid #505660;padding:10px 0}
 #kvReport small{color:#c4d4df}
 #kvPanel .row{flex-wrap:wrap}
+
+/* Shared code answer panels in learning and work views. */
+:is(#messages,#studioCodePreview) .chatCode{margin:8px 0;border:1px solid #3b4046;border-radius:7px;overflow:hidden;background:#16181b;color:#e0e7ed;min-width:0;max-width:100%}
+:is(#messages,#studioCodePreview) .chatCodeHeader{display:flex;align-items:center;justify-content:space-between;background:#292d32;padding:4px 8px;color:#e0e7ed}
+:is(#messages,#studioCodePreview) .chatCodeHeader button{padding:3px 8px;color:#ddd;background:#343a42}
+:is(#messages,#studioCodePreview) .chatCode pre{margin:0;padding:10px;border-radius:0;white-space:pre;overflow:auto;tab-size:4;line-height:1.6;background:#16181b;color:#e0e7ed;max-width:100%}
+:is(#messages,#studioCodePreview) .codeDiagnostic{padding:4px 8px;font-size:11px;color:#aab6c5}
+:is(#messages,#studioCodePreview) .codeDiagnostic.error{color:#ff8585}
+#messages .chatProse{white-space:pre-wrap;overflow-wrap:anywhere}
