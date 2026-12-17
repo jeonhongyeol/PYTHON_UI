@@ -1,5 +1,6 @@
 """Assemble offline acquisition and validation scripts. No model and no network."""
 import ast
+import calendar
 import csv
 import io
 import json
@@ -99,10 +100,15 @@ def file_day(base_day, shift):
         return origin - timedelta(days=1)
     if shift == "prev-month":
         return date(origin.year, origin.month, 1) - timedelta(days=1)
+    if shift == "this-month":
+        return date(origin.year, origin.month, calendar.monthrange(origin.year, origin.month)[1])
     return origin
 
 
 def file_note(base_day, shift):
+    if base_day and shift == "this-month":
+        end = file_day(base_day, shift).strftime("%Y%m%d")
+        return f"파일명의 날짜는 업무 기준일 {base_day.strftime('%Y%m%d')}의 당월 말일 {end}입니다. 실행 시점의 오늘은 run_day입니다."
     if base_day and shift == "prev-month":
         end = file_day(base_day, shift).strftime("%Y%m%d")
         return f"파일명의 날짜는 업무 기준일 {base_day.strftime('%Y%m%d')}의 전월 말일 {end}입니다. 실행 시점의 오늘은 run_day입니다."
@@ -115,6 +121,8 @@ def file_note(base_day, shift):
         return "파일명의 날짜는 실행일의 어제입니다. 실행 시점의 오늘은 run_day입니다."
     if shift == "prev-month":
         return "파일명의 날짜는 실행일의 전월 말일입니다. 실행 시점의 오늘은 run_day입니다."
+    if shift == "this-month":
+        return "파일명의 날짜는 실행일의 당월 말일입니다. 실행 시점의 오늘은 run_day입니다."
     return "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다."
 
 
@@ -123,6 +131,8 @@ def day_line(shift, source):
         return f"day = ({source} - timedelta(days=1)).strftime(DATE_FORMAT)\n"
     if shift == "prev-month":
         return f"day = (date({source}.year, {source}.month, 1) - timedelta(days=1)).strftime(DATE_FORMAT)\n"
+    if shift == "this-month":
+        return f"day = date({source}.year, {source}.month, calendar.monthrange({source}.year, {source}.month)[1]).strftime(DATE_FORMAT)\n"
     return f"day = {source}.strftime(DATE_FORMAT)\n"
 
 
@@ -143,7 +153,9 @@ def filename_code(template):
 
 def header(date_format, job, template, base_day=None, shift=0):
     lines = [
-        "from datetime import date, timedelta\n\n" if shift in (-1, "prev-month") else "from datetime import date\n\n",
+        "import calendar\nfrom datetime import date\n\n" if shift == "this-month" else
+        "from datetime import date, timedelta\n\n" if shift in (-1, "prev-month") else
+        "from datetime import date\n\n",
         f"DATE_FORMAT = {date_format!r}\n",
         f"job = {job!r}\n",
     ]
@@ -184,7 +196,9 @@ def clean_day_shift(raw):
         return -1
     if raw in ("prev-month", "month-end"):
         return "prev-month"
-    raise ValueError("파일명 날짜는 기준일, 어제, 전월 말일만 고릅니다.")
+    if raw in ("this-month", "current-month"):
+        return "this-month"
+    raise ValueError("파일명 날짜는 기준일, 어제, 전월 말일, 당월 말일만 고릅니다.")
 
 
 PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip", "replace", "split"}

@@ -107,7 +107,7 @@
         <label>날짜<select id="nocodeDate"><option value="%Y%m%d">YYYYMMDD</option><option value="%Y-%m-%d">YYYY-MM-DD</option><option value="%Y%m">YYYYMM</option><option value="%Y/%m/%d">YYYY/MM/DD</option></select></label>
         <label>파일명<select id="nocodeFile"><option value="{job}_{day}">{작업}_{날짜}</option><option value="{day}_{job}">{날짜}_{작업}</option><option value="{job}">{작업}</option><option value="{day}">{날짜}</option></select></label>
         <label>업무 기준일<input id="nocodeBaseDay" placeholder="비우면 실행일 · 20240229" aria-label="업무 기준일" spellcheck="false"></label>
-        <label>파일명 날짜<select id="nocodeDayShift" aria-label="파일명에 쓸 날짜"><option value="0">기준일</option><option value="-1">어제</option><option value="prev-month">전월 말일</option></select></label>
+        <label>파일명 날짜<select id="nocodeDayShift" aria-label="파일명에 쓸 날짜"><option value="0">기준일</option><option value="-1">어제</option><option value="prev-month">전월 말일</option><option value="this-month">당월 말일</option></select></label>
         <div class="nocodeChecks">
           <label><input type="checkbox" id="nocodeNumeric" value="numeric">숫자 변환</label>
           <label><input type="checkbox" id="nocodeDedupe" value="dedupe">중복 제거</label>
