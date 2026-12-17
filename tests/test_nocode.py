@@ -387,6 +387,29 @@ class HtmlTests(unittest.TestCase):
 
 
 class JsonTests(unittest.TestCase):
+    def test_json_formula_text_is_quoted_only_in_csv(self):
+        text = json.dumps(
+            {"items": [{"name": "=cmd", "code": "+1"}, {"name": "@sum", "code": "-12"}, {"name": "-12a", "code": "1000"}]},
+            ensure_ascii=False,
+        )
+        result = build_json(text)
+        self.assertEqual(result["rows"], [["=cmd", "+1"], ["@sum", "-12"], ["-12a", "1000"]])
+        self.assertEqual(result["csv"].splitlines()[1:], ["'=cmd,'+1", "'@sum,-12", "'-12a,1000"])
+        self.assertTrue(any("CSV에만" in note and "바꾸지 않습니다" in note for note in result["notes"]))
+        self.assertNotIn("to_csv", result["code"])
+        self.assertIn("def safe_cell", result["code"])
+        namespace = execute(result["code"])
+        frame = namespace["collect"](text)
+        self.assertEqual(frame.values.tolist(), [["=cmd", "+1"], ["@sum", "-12"], ["-12a", "1000"]])
+        saved = io.StringIO(newline="")
+        writer = csv.writer(saved, lineterminator="\n")
+        writer.writerow([namespace["safe_cell"](value) for value in frame.columns])
+        writer.writerows([namespace["safe_cell"](value) for value in row] for row in frame.itertuples(index=False, name=None))
+        self.assertEqual(saved.getvalue(), result["csv"])
+        self.assertEqual(namespace["safe_cell"]("-12.5"), "-12.5")
+        plain = build_json('{"items":[{"name":"연필","code":"01"}]}')
+        self.assertFalse(any("CSV에만" in note for note in plain["notes"]))
+
     def test_json_sample_limit_stays_out_of_generated_code(self):
         text = '{"items":[{"name":"연필","code":"01"}]}'
         result = build_json(text)

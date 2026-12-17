@@ -677,6 +677,8 @@ def render_code(path, columns, join="", on=""):
         + "\n"
         + dedent(getsource(normalize_rows))
         + "\n"
+        + dedent(getsource(safe_cell))
+        + "\n"
         + (joined or "\ndef records_from(data):\n    return normalize_rows(descend(data, PATH), COLUMNS)\n\n")
         + ("def records_from(data):\n    return joined_rows(data)\n\n" if join and not on else "")
         + "def collect(text):\n"
@@ -689,7 +691,10 @@ def render_code(path, columns, join="", on=""):
         + "    try:\n        text = path.read_text(encoding='utf-8-sig')\n"
         + "    except UnicodeDecodeError:\n        text = path.read_text(encoding='cp949')\n"
         + "    df = collect(text)\n"
-        + "    df.to_csv('result.csv', index=False, encoding='utf-8-sig')\n"
+        + "    with open('result.csv', 'w', encoding='utf-8-sig', newline='') as out:\n"
+        + "        writer = csv.writer(out, lineterminator='\\n')\n"
+        + "        writer.writerow([safe_cell(value) for value in df.columns])\n"
+        + "        writer.writerows([safe_cell(value) for value in row] for row in df.itertuples(index=False, name=None))\n"
         + "    print(df)\n"
     )
     compile(source, "parse_json.py", "exec")
@@ -793,6 +798,10 @@ def build(text, selector="", columns=None, join="", on=""):
     writer.writerows([safe_cell(value) for value in row] for row in rows)
     if len(stream.getvalue().encode("utf-8")) > 4_000_000:
         raise ValueError("CSV 결과가 4MB를 초과합니다.")
+    if any(safe_cell(value) != str(value) for value in columns) or any(
+        safe_cell(value) != str(value) for row in rows for value in row
+    ):
+        notes.append("수식으로 읽힐 수 있는 글자는 CSV에만 따옴표를 붙입니다. 미리보기와 생성 데이터의 값은 바꾸지 않습니다.")
     if len(rows) > 200:
         notes.append("미리보기는 200행까지입니다. CSV와 생성 코드는 전체 행을 유지합니다.")
     suggestions = [{"name": name, "selector": "", "attribute": "text", "secret": bool(SECRET_KEY.fullmatch(leaf_key(name)))} for name in available]
