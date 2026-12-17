@@ -1156,6 +1156,39 @@ def source_evidence(sources):
     return rows
 
 
+def call_text(node):
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        owner = call_text(node.value)
+        return f"{owner}.{node.attr}" if owner else ""
+    return ""
+
+
+def processing_calls(code):
+    """Names of calls that are already in the recipe, in source order."""
+    if not isinstance(code, str) or not code.strip() or contains_secret(code):
+        return []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    found = []
+
+    def visit(node):
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+        if not isinstance(node, ast.Call):
+            return
+        name = call_text(node.func)
+        if not name or name in {"sum", "pandas_sum"} or name.endswith(".sum") or contains_secret(name):
+            return
+        found.append(name)
+
+    visit(tree)
+    return found
+
+
 def builtin_similar(role, question):
     text = question or ""
     if role == "VALID":
@@ -1190,7 +1223,15 @@ def builtin_similar(role, question):
             hints.append(("건수 세기", "frame.groupby('name', sort=False).size().reset_index(name='건수')"))
         rows = hints + rows
     return [
-        {"label": label, "code": code, "learned": False, "agencies": 0, "sources": [], "evidence": []}
+        {
+            "label": label,
+            "code": code,
+            "learned": False,
+            "agencies": 0,
+            "sources": [],
+            "evidence": [],
+            "ways": processing_calls(code),
+        }
         for label, code in rows
     ]
 
@@ -1321,6 +1362,7 @@ def learned_similar(db_path, role, question):
             "sources": sources,
             "evidence": source_evidence(sources),
             "calls": calls,
+            "ways": processing_calls(code),
         })
     return result
 

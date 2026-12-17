@@ -3237,6 +3237,11 @@ function similarEvidence(item){
   if(!rows.length)return "";
   return rows.map(row=>row.agency?row.agency+" · "+row.file+":"+row.line:row.file+":"+row.line).join(" · ");
 }
+function similarWays(item){
+  const rows=(item.ways||[]).filter(name=>typeof name==="string"&&name&&name!=="sum"&&name!=="pandas_sum"&&!name.endsWith(".sum"));
+  if(!rows.length)return "";
+  return rows.join(" · ");
+}
 function showSimilar(items){
   $("nocodeSimilar").replaceChildren(...items.map(item=>{
     const box=document.createElement("details");
@@ -3249,6 +3254,8 @@ function showSimilar(items){
     insert.type="button";
     insert.onclick=()=>placeInEditor(item.code,false);
     box.append(title,pre,use,insert);
+    const ways=similarWays(item);
+    if(ways)box.append(node("small","처리 · "+ways));
     const evidence=similarEvidence(item);
     if(evidence)box.append(node("small","참고 · "+evidence));
     return box;

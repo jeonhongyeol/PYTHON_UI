@@ -2689,6 +2689,42 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("참고 파일 없음", show)
         self.assertNotIn("unknown.py", show)
 
+    def test_similar_ways_list_only_calls_present_in_the_code(self):
+        from engine.nocode_codegen import builtin_similar, processing_calls
+
+        fetched = builtin_similar("PY", "get")
+        get_item = next(item for item in fetched if item["label"] == "GET 요청")
+        listed = next(item for item in fetched if item["label"] == "JSON 목록")
+        saved = next(item for item in fetched if item["label"] == "CSV 저장")
+        self.assertEqual(get_item["ways"], ["requests.request"])
+        self.assertNotIn("POST", get_item["ways"])
+        self.assertEqual(listed["ways"], [])
+        self.assertEqual(saved["ways"], ["frame.to_csv"])
+        clicked = builtin_similar("VALID", "클릭")
+        self.assertEqual(clicked[0]["ways"], ["common.click_element"])
+        self.assertNotIn("webdriver.Chrome", clicked[0]["ways"])
+        self.assertEqual(processing_calls("rows = data['items']"), [])
+        self.assertEqual(processing_calls("frame['price'].sum()"), [])
+        self.assertEqual(processing_calls("total = pandas_sum(frame)"), [])
+        self.assertNotIn("pandas_sum", "\n".join(item["code"] for item in fetched + clicked))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "project.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "requests.get", 3, 4, "[]", json.dumps(["VALID/agency/c.py:8"])),
+                )
+            learned = [item for item in similar(path, "PY", "get 입수") if item["learned"]]
+        self.assertEqual(learned[0]["ways"], ["requests.get"])
+        self.assertNotIn("requests.request", learned[0]["ways"])
+        self.assertNotIn("requests.post", learned[0]["ways"])
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        show = script.split("function showSimilar", 1)[1].split("function openNocodeExtra", 1)[0]
+        self.assertIn("similarWays(item)", show)
+        self.assertIn("처리 · ", show)
+        self.assertNotIn("처리 방식 없음", show)
+
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar
 
