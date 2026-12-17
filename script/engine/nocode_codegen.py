@@ -41,7 +41,10 @@ CALLS = (
 
 
 def methods():
-    tree = ast.parse((ROOT / "das_common.py").read_text(encoding="utf-8"))
+    from engine.common_contract import contract_source
+
+    path, _origin = contract_source(Path("/das"))
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     found = {}
     for node in tree.body:
         if not isinstance(node, ast.ClassDef) or node.name != "das_common":
@@ -913,6 +916,13 @@ def build(body, db_path=""):
     if spec["role"] == "VALID":
         code = valid_script(spec, clean_steps(spec["valid_steps"]))
         notes.append("VALID 코드는 das_common 정의만 사용하며 PY 입수 코드와 분리되어 있습니다.")
+        from engine.common_contract import contract_source
+
+        _path, origin = contract_source(Path("/das"))
+        if origin == "valid":
+            notes.append("VALID/das_common.py 정의를 사용했습니다.")
+        else:
+            notes.append("VALID/das_common.py는 없습니다. 정의는 script/das_common.py입니다.")
         if "common.file_save(" in code:
             notes.append("파일 저장은 common.file_save(file_nm=file_nm, down_path=down_path)와 down_path만 사용합니다. 생성 코드는 webdriver.Chrome을 호출하지 않습니다.")
     else:

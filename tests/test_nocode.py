@@ -823,6 +823,34 @@ class CodegenTests(unittest.TestCase):
         self.assertEqual(saved[0][2], "download")
         self.assertNotIn("chrome", [item[0] for item in calls])
 
+    def test_missing_valid_module_uses_the_script_copy(self):
+        from engine.common_contract import CommonContract, contract_source
+
+        path, origin = contract_source(Path("/das"))
+        self.assertEqual(origin, "script")
+        self.assertTrue(str(path).endswith("script/das_common.py"))
+        job = build_job({"role": "VALID", "steps": [{"call": "file_save"}], "job": "sample"})
+        joined = " ".join(job["notes"])
+        self.assertIn("VALID/das_common.py는 없습니다", joined)
+        self.assertIn("script/das_common.py", joined)
+        self.assertNotIn("VALID/das_common.py 정의를 사용", joined)
+        absent = CommonContract(Path("/das"))
+        example = absent.suggest("VALID 클릭", "", "VALID")["example"]
+        self.assertIn("script/das_common.py", example)
+        self.assertIn("VALID/das_common.py는 없습니다", example)
+        self.assertNotIn("VALID/das_common.py 실제 정의", example)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            chosen = root / "VALID" / "das_common.py"
+            chosen.parent.mkdir()
+            chosen.write_bytes((ROOT / "script" / "das_common.py").read_bytes())
+            found, kind = contract_source(root)
+            self.assertEqual(kind, "valid")
+            self.assertEqual(found, chosen)
+            text = CommonContract(root).suggest("VALID 파일 저장", "", "VALID")["example"]
+            self.assertIn("VALID/das_common.py 실제 정의", text)
+            self.assertNotIn("script/das_common.py", text)
+
     def test_sort_by_a_chosen_column_and_direction(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         job = build_job({

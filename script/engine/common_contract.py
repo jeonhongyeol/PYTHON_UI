@@ -42,21 +42,50 @@ def signature(node, bound=False):
         result.append("**" + args.kwarg.arg)
     return "(" + ", ".join(result) + ")"
 
+BUNDLED = Path(__file__).resolve().parents[1] / "das_common.py"
+
+
+def contract_source(root=None):
+    """Prefer VALID/das_common.py. The bundled copy is not a VALID selection."""
+    bases = []
+    if root is not None:
+        bases.append(Path(root))
+    das = Path("/das")
+    if das not in bases:
+        bases.append(das)
+    for base in bases:
+        try:
+            if not base.exists() or base.is_symlink():
+                continue
+            path = safe_path(base, "VALID/das_common.py")
+            if path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024**2:
+                return path, "valid"
+        except (OSError, ValueError):
+            continue
+    return BUNDLED, "script"
+
+
 class CommonContract:
     def __init__(self, root):
         self.root = Path(root)
         self.digest = None
+        self.path = None
+        self.origin = "root"
         self.rows = {}
 
-    def load(self):
+    def load(self, role="PY"):
         try:
-            path = safe_path(self.root, "das_common.py")
+            if role == "VALID":
+                path, origin = contract_source(self.root)
+            else:
+                path, origin = safe_path(self.root, "das_common.py"), "root"
+            self.origin = origin
             if not path.is_file() or path.stat().st_size > 1024**2:
-                self.rows, self.digest = {}, None
+                self.rows, self.digest, self.path = {}, None, path
                 return {}
             raw = path.read_bytes()
             digest = hashlib.sha256(raw).hexdigest()
-            if digest == self.digest:
+            if digest == self.digest and self.path == path:
                 return self.rows
             with tokenize.open(path) as stream:
                 tree = ast.parse(stream.read())
@@ -77,17 +106,17 @@ class CommonContract:
                     if fn.name in rows:
                         return {}
                     rows[fn.name] = (signature(fn, "staticmethod" not in decorators), fn.lineno)
-            self.digest, self.rows = digest, rows
+            self.digest, self.path, self.rows = digest, path, rows
             return rows
         except (OSError, ValueError, SyntaxError, UnicodeError, RecursionError):
-            self.digest, self.rows = None, {}
+            self.digest, self.path, self.rows = None, None, {}
             return {}
 
     def suggest(self, question, source="", role="PY"):
         if not preference(question):
             return None
         text = question + "\n" + source[:2000]
-        rows = self.load()
+        rows = self.load(role)
         if not rows:
             return None
         names = []
@@ -105,7 +134,13 @@ class CommonContract:
         names = [n for n in dict.fromkeys(names) if n in rows][:5]
         if not names:
             return None
-        lines = ["das_common.py 실제 정의 (… = 기본값 있음; 호출에 …를 복사하지 말 것)"]
+        if role == "VALID" and self.origin == "script":
+            heading = "script/das_common.py 정의입니다. VALID/das_common.py는 없습니다."
+        elif role == "VALID" and self.origin == "valid":
+            heading = "VALID/das_common.py 실제 정의 (… = 기본값 있음; 호출에 …를 복사하지 말 것)"
+        else:
+            heading = "das_common.py 실제 정의 (… = 기본값 있음; 호출에 …를 복사하지 말 것)"
+        lines = [heading]
         for name in names:
             sig, line = rows[name]
             lines.append(f"{'das_common' if name == '__init__' else name}{sig} · {line}행")

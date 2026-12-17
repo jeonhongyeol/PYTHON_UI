@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 52건 통과, 약 1.7초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 53건 통과, 약 1.8초.
 
 추가 확인:
 
@@ -44,6 +44,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - JSON 입수 코드에 `response.raise_for_status()`와 `response.json()`이 있고 `response.text`와 `for month`는 없다. 안내에 `JSON만`과 `월별 수집`이 있다. 모의 `requests.request`의 200 JSON은 CSV에 `연필`, `1000`을 남긴다. 주소는 `https://example.invalid/api`이고 헤더는 없다. 500 응답은 `상태` 오류이고 `json` 호출은 없다. HTML 입수 코드에는 `response.json`이 없다. `monthFrom`은 `monthlyOptions` 안에 있고 `nocodeDialog`에는 없다.
 - HTML 입수 코드에 `Path('input.html')`과 `네트워크 요청은 만들지 않습니다`가 있고 `import requests`, `requests.`, `https://`는 없다. 저장한 표의 CSV는 `연필`, `1000`, `노트`, `5000`을 담는다. 파일을 지우면 `FileNotFoundError`다. `requests.request`가 예외를 내는 대역을 넣어도 그 예외는 나지 않는다.
 - `file_save`만 있는 VALID 코드에 `common.file_save(file_nm=file_nm, down_path=down_path)`와 `down_path = 'download'`가 있다. `webdriver.Chrome`과 `chromedriver`는 없다. 안내에 `file_save`와 `webdriver.Chrome`이 있다. 대역 실행의 저장 인자는 `sample_`로 시작하는 이름과 `download`다. `webdriver.Chrome`이 예외를 내는 대역을 넣어도 그 예외는 나지 않는다.
+- `contract_source(Path("/das"))`는 `script`이고 경로는 `script/das_common.py`로 끝난다. VALID 업무 안내에는 `VALID/das_common.py는 없습니다`와 `script/das_common.py`가 있고 `VALID/das_common.py 정의를 사용`은 없다. 같은 문구가 계약 제안에도 있다. 임시 `VALID/das_common.py`가 있으면 출처는 `valid`이고 제안은 `VALID/das_common.py 실제 정의`이며 `script/das_common.py`는 없다.
 
 추가 확인:
 
