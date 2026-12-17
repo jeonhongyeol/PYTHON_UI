@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, merge_sources, similar, unbound_names
+from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, foreign_role, merge_sources, similar, unbound_names
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -3032,6 +3032,39 @@ class PageTests(unittest.TestCase):
         self.assertIn("by", str(raised.exception))
         self.assertNotIn("by=", str(raised.exception))
         self.assertNotIn("pandas_sum", str(raised.exception))
+
+    def test_assembled_job_keeps_roles_apart_without_inventing_one(self):
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+        })
+        self.assertEqual(job["mode"], "PY")
+        self.assertEqual(foreign_role(job["code"], "PY"), [])
+        self.assertIn("requests.request(METHOD, URL, timeout=(3, 20)", job["code"])
+        self.assertNotIn("das_common", job["code"])
+        self.assertNotIn("selenium", job["code"])
+        self.assertNotIn("webdriver.Chrome", job["code"])
+        click = build_job({
+            "role": "VALID",
+            "steps": [{"call": "click_element", "by": "id", "identifier": "go"}],
+        })
+        self.assertEqual(click["mode"], "VALID")
+        self.assertEqual(foreign_role(click["code"], "VALID"), [])
+        self.assertIn("from das_common import das_common", click["code"])
+        self.assertNotIn("requests", click["code"])
+        self.assertNotIn("pandas_sum", click["code"])
+        mixed = "import requests\nfrom das_common import das_common\n"
+        self.assertEqual(foreign_role(mixed, "PY"), ["das_common"])
+        self.assertEqual(foreign_role(mixed, "VALID"), ["requests"])
+        self.assertEqual(foreign_role(mixed, "ETL"), ["ETL"])
+        with self.assertRaises(ValueError) as raised:
+            build_job({"role": "ETL"})
+        self.assertEqual(str(raised.exception), "PY 또는 VALID를 선택하세요.")
+        self.assertNotIn("pandas_sum", str(raised.exception))
+        with self.assertRaises(ValueError) as unknown:
+            audit("x = 1\n", "ETL")
+        self.assertEqual(str(unknown.exception), "없는 역할입니다: ETL")
 
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar

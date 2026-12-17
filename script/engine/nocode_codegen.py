@@ -919,6 +919,9 @@ def direct_chrome(node):
 
 def audit(source, role):
     """Reject generated calls that do not match das_common.py."""
+    if role not in {"PY", "VALID"}:
+        shown = role if isinstance(role, str) and role else "role"
+        raise ValueError("없는 역할입니다: " + shown)
     tree = ast.parse(source)
     if role == "VALID" and any(isinstance(node, ast.Call) and direct_chrome(node) for node in ast.walk(tree)):
         raise ValueError("webdriver.Chrome 호출은 만들지 않습니다. 생성은 보류합니다.")
@@ -1015,6 +1018,9 @@ def valid_script(spec, steps):
     faults = call_argument_faults(source)
     if faults:
         raise ValueError("필수 인자가 빠졌거나 없는 인자입니다: " + ", ".join(faults))
+    mixed = foreign_role(source, "VALID")
+    if mixed:
+        raise ValueError("역할이 섞입니다: " + ", ".join(mixed))
     return source
 
 
@@ -1540,6 +1546,50 @@ def call_argument_faults(source):
     return faults
 
 
+def foreign_role(source, role):
+    """Markers from the other role. An unknown role is reported and left unchanged."""
+    if role not in {"PY", "VALID"}:
+        shown = role if isinstance(role, str) and role and role != "pandas_sum" else "role"
+        return [shown]
+    if not isinstance(source, str) or not source.strip():
+        return []
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    found = []
+
+    def add(name):
+        if name and name not in found and name != "pandas_sum":
+            found.append(name)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots = [alias.name.split(".", 1)[0] for alias in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            roots = [node.module.split(".", 1)[0]]
+        else:
+            roots = []
+        for root in roots:
+            if role == "VALID" and root == "requests":
+                add("requests")
+            if role == "PY" and root in {"das_common", "selenium"}:
+                add(root)
+        if not isinstance(node, ast.Call):
+            continue
+        if role == "PY" and direct_chrome(node):
+            add("webdriver")
+        func = node.func
+        if isinstance(func, ast.Name) and role == "PY" and func.id == "das_common":
+            add("das_common")
+        if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+            if role == "PY" and func.value.id in {"common", "das_common"}:
+                add(func.value.id)
+            if role == "VALID" and func.value.id == "requests":
+                add("requests")
+    return found
+
+
 def dedupe_imports(source):
     """Keep a repeated import once. Leave a single nested import where it is."""
     try:
@@ -1720,6 +1770,9 @@ def py_script(spec, source_kind):
     faults = call_argument_faults(source)
     if faults:
         raise ValueError("필수 인자가 빠졌거나 없는 인자입니다: " + ", ".join(faults))
+    mixed = foreign_role(source, "PY")
+    if mixed:
+        raise ValueError("역할이 섞입니다: " + ", ".join(mixed))
     return source
 
 

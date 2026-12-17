@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 86건 통과, 약 5.3초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 87건 통과, 약 5.5초.
 
 추가 확인:
 
@@ -78,6 +78,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 저장 다음 클릭의 `run` 호출은 `file_save`, `click_element` 순이다. 저장만 있으면 `click_element`가 없다. `def run`과 `def main`은 각 호출보다 앞이다. PY는 `def collect`, `def transform`, `def main`, `main()` 순이고 `transform` 안에서는 `sort_values`가 `drop_duplicates`보다 앞이다. 정의보다 앞선 호출과 `pandas_sum`은 없다.
 - 두 칸 들여쓰기의 `collect`는 `    import pandas as pd`와 `    return pd.DataFrame()`이 된다. 클릭 코드는 `    with das_common(`과 `        run(common)`을 유지한다. `if True`와 `pandas_sum`은 없다. `compile`은 통과한다.
 - 클릭 코드는 `common.click_element(By.ID, 'go')`와 `das_common(target_url, down_path, headless=True, removefile=False)`이다. `file_save`는 `file_nm`과 `down_path`만 받는다. PY의 `requests.request`는 `METHOD`, `URL`, `timeout`이다. `by`가 없으면 `필수 인자`로 거절되고 `by=`는 없다. `api_key`, `headers`, `extension=`, `pandas_sum`은 없다.
+- PY 코드의 역할은 `PY`이고 `requests.request`만 있다. `das_common`, `selenium`, `webdriver.Chrome`은 없다. VALID 클릭의 역할은 `VALID`이고 `from das_common import das_common`이 있으며 `requests`는 없다. `ETL`은 `PY 또는 VALID를 선택하세요`와 `없는 역할입니다: ETL`로 거절된다. `pandas_sum`은 없다.
 
 추가 확인:
 
