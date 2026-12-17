@@ -316,7 +316,13 @@ class ScriptRunner:
             payload = {"active": True, "run_id":self.token,"path":self.path,"output":self.output,
                     "running":not self.done,"exit_code":self.exit_code,"reason":self.reason,
                     "interpreter":interpreter(),"seconds":round(time.monotonic()-self.started,1) if not self.done else self.elapsed,
-                    "truncated":self.truncated,"error_code":613 if self.done and self.exit_code not in (0,None) and not self.reason else None}
+                    "truncated":self.truncated}
+            if self.done and self.exit_code not in (0, None) and not self.reason:
+                from engine.error_codes import ERRORS
+                title, hint = ERRORS[613]
+                payload["error_code"] = 613
+                payload["error_title"] = title
+                payload["error_hint"] = hint
             if self.read_error:
                 payload["read_error"] = self.read_error
             return payload

@@ -2815,6 +2815,40 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("if(!data.active)return;", script)
         self.assertNotIn("pandas_sum", script[script.find("async function restoreRun"):script.find("async function restoreRun") + 500])
 
+    def test_code_613_follows_only_a_failed_exit(self):
+        from app.ide_runtime import ScriptRunner
+        from engine.error_codes import ERRORS
+
+        runner = ScriptRunner(ROOT)
+        self.assertNotIn("error_code", runner.status())
+        runner.token = "run"
+        runner.path = "job.py"
+        runner.done = True
+        runner.exit_code = 0
+        clean = runner.status()
+        self.assertEqual(clean["exit_code"], 0)
+        self.assertNotIn("error_code", clean)
+        runner.exit_code = 1
+        failed = runner.status()
+        self.assertEqual(failed["exit_code"], 1)
+        self.assertEqual(failed["error_code"], 613)
+        self.assertEqual(failed["error_title"], ERRORS[613][0])
+        self.assertEqual(failed["error_hint"], ERRORS[613][1])
+        runner.reason = "사용자 중지"
+        runner.exit_code = -9
+        stopped = runner.status()
+        self.assertEqual(stopped["exit_code"], -9)
+        self.assertNotIn("error_code", stopped)
+        runner.reason = ""
+        runner.done = False
+        runner.exit_code = 1
+        self.assertNotIn("error_code", runner.status())
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        view = script[script.find("function renderRun"):script.find("function renderRun") + 900]
+        self.assertIn("data.error_code===613", view)
+        self.assertIn("종료 코드 ", view)
+        self.assertNotIn("pandas_sum", view)
+
     def test_shutdown_stops_only_the_started_run(self):
         import os
         import signal

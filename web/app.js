@@ -2154,7 +2154,11 @@ function renderRun(data){
   if(!data?.active)return;
   lastRun=data;
   const extra=data.read_error?data.read_error:(data.truncated?"출력이 잘렸습니다":"");
-  $("runState").textContent=[data.path||"",data.running?"실행 중":data.reason||("종료 코드 "+(data.exit_code??"-")),extra].filter(Boolean).join(" · ");
+  const failed=data.error_code===613;
+  const exitText=data.running?"실행 중":data.reason||("종료 코드 "+(data.exit_code??"-"));
+  const codeText=failed?"오류코드 613 · "+(data.error_title||"Python 실행 오류"):"";
+  $("runState").textContent=[data.path||"",exitText,codeText,extra].filter(Boolean).join(" · ");
+  $("runState").title=failed?(data.error_hint||""):"";
   $("ideInterpreter").textContent="Python: "+data.interpreter;
   const output=$("runOutput"),follow=output.scrollHeight-output.clientHeight-output.scrollTop<40;
   output.textContent=data.running?(data.output||"출력 대기 중"):(data.output||"");
