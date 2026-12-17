@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 69건 통과, 약 3.4초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 70건 통과, 약 3.2초.
 
 추가 확인:
 
@@ -61,6 +61,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 업무 기준일 `2024-03-01`과 어제 선택의 예시 파일명은 `sample_20240229`다. 생성 코드는 `day = (base_day - timedelta(days=1)).strftime(DATE_FORMAT)`이고 실행 `file_nm`은 `sample_20240229`다. `2024-01-01`의 어제는 `sample_20231231`이고 `2023-03-01`의 어제는 `sample_20230228`이다. 어제를 고르지 않으면 `timedelta`가 없고 `file_nm`은 `sample_20240301`이다. `day_shift`가 `2`면 거절한다. 코드에 `pandas_sum`과 `.sum(`은 없다. `nocodeDayShift`는 추가 가공과 첫 체크 목록 밖에 있다.
 - 업무 기준일 `2024-03-15`와 전월 말일의 예시 파일명은 `sample_20240229`다. 생성 코드는 `day = (date(base_day.year, base_day.month, 1) - timedelta(days=1)).strftime(DATE_FORMAT)`이고 실행 `file_nm`은 `sample_20240229`다. `2024-03-31`도 `sample_20240229`다. `2023-03-01`은 `sample_20230228`, `2024-01-10`은 `sample_20231231`, `2024-05-31`은 `sample_20240430`이다. 안내에 `전월 말일 20240229`가 있다. 코드에 `pandas_sum`과 `.sum(`은 없다. `전월 말일` 선택은 추가 가공 밖에 있다.
 - 업무 기준일 `2024-02-10`과 당월 말일의 예시 파일명은 `sample_20240229`다. 생성 코드는 `calendar.monthrange(base_day.year, base_day.month)[1]`이고 실행 `file_nm`은 `sample_20240229`다. `2024-02-29`도 `sample_20240229`다. `2023-02-10`은 `sample_20230228`, `2024-01-15`는 `sample_20240131`, `2024-04-01`은 `sample_20240430`, `2024-12-01`은 `sample_20241231`이다. 안내에 `당월 말일 20240229`가 있다. 코드에 `pandas_sum`과 `.sum(`은 없다. `당월 말일` 선택은 추가 가공 밖에 있다.
+- 업무 기준일 `2024-02-29`와 전년 같은 날의 예시 파일명은 `sample_20230228`이다. 생성 코드는 `calendar.monthrange(base_day.year - 1, base_day.month)[1]`이고 실행 `file_nm`은 `sample_20230228`이다. `2024-03-15`는 `sample_20230315`, `2024-01-01`은 `sample_20230101`, `2020-02-29`는 `sample_20190228`, `2023-02-28`은 `sample_20220228`이다. 안내에 `전년 같은 날 20230228`이 있다. 코드에 `pandas_sum`과 `.sum(`은 없다. `전년 같은 날` 선택은 추가 가공 밖에 있다.
 
 추가 확인:
 
