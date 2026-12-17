@@ -3206,11 +3206,14 @@ function showNocode(result){
   if(result.method)$("nocodeMethod").value=result.method;
   if(result.url)$("nocodeUrl").value=result.url;
   if(Array.isArray(result.params))$("nocodeParams").value=result.params.join(", ");
-  const join=$("nocodeJoin"), previous=join.value;
-  const others=(result.candidates||[]).filter(value=>value&&value!==result.selector);
-  join.replaceChildren(new Option("이어 붙이지 않음",""), ...others.map(value=>new Option(value,value)));
-  const chosen=result.join||previous;
-  if([...join.options].some(option=>option.value===chosen))join.value=chosen;
+  if(result.kind==="json"){
+    const join=$("nocodeJoin");
+    const others=(result.candidates||[]).filter(value=>value&&value!==result.selector);
+    if(result.join&&result.join!==result.selector&&!others.includes(result.join))others.push(result.join);
+    join.replaceChildren(new Option("이어 붙이지 않음",""), ...others.map(value=>new Option(value,value)));
+    join.value=[...join.options].some(option=>option.value===result.join)?result.join:"";
+    if(typeof result.on==="string")$("nocodeMergeOn").value=result.on;
+  }
 }
 function showSimilar(items){
   $("nocodeSimilar").replaceChildren(...items.map(item=>{
@@ -3295,8 +3298,18 @@ async function runNocode(auto){
   $("nocodeAnalyze").disabled=$("nocodePreview").disabled=true;
   $("nocodeStatus").textContent=kind==="json"?"로컬 JSON 분석 중…":"로컬 HTML 분석 중…";
   try{
+    if(kind==="json"&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value){
+      $("nocodeStatus").textContent="맞출 열을 쓰려면 이어 붙일 경로를 고르세요.";
+      nocodeBusy=false;
+      $("nocodeAnalyze").disabled=$("nocodePreview").disabled=false;
+      return;
+    }
     const payload={html:text,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null,columns};
-    if(kind==="json"&&$("nocodeJoin").value)payload.join=$("nocodeJoin").value;
+    if(kind==="json"&&$("nocodeJoin").value){
+      payload.join=$("nocodeJoin").value;
+      const on=$("nocodeMergeOn").value.trim();
+      if(on)payload.on=on;
+    }
     const result=await api(kind==="json"?"nocode-json":"nocode-html",payload);
     if(serial!==nocodeSerial)return;
     showNocode(result);
@@ -3336,6 +3349,7 @@ $("nocodeFromEditor").onclick=()=>{
 $("nocodeHtml").oninput=()=>{
   $("nocodeCandidates").replaceChildren(new Option("자동 분석 후 선택",""));
   $("nocodeJoin").replaceChildren(new Option("이어 붙이지 않음",""));
+  $("nocodeMergeOn").value="";
   $("nocodeSelector").value="";
   invalidateNocode();
 };
@@ -3351,6 +3365,10 @@ $("nocodeCandidates").onchange=()=>{
   runNocode(false);
 };
 $("nocodeJoin").onchange=()=>{
+  $("nocodeColumns").replaceChildren();
+  runNocode(false);
+};
+$("nocodeMergeOn").onchange=()=>{
   $("nocodeColumns").replaceChildren();
   runNocode(false);
 };
@@ -3378,7 +3396,12 @@ $("nocodeAssemble").onclick=async()=>{
     const columns=nocodeColumns();
     if(kind!=="valid"&&$("nocodeHtml").value.trim()){
       const payload={html:$("nocodeHtml").value,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,columns:$("nocodeColumns").querySelector("input")?columns:null};
-      if(kind==="json"&&$("nocodeJoin").value)payload.join=$("nocodeJoin").value;
+      if(kind==="json"&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value)throw new Error("맞출 열을 쓰려면 이어 붙일 경로를 고르세요.");
+      if(kind==="json"&&$("nocodeJoin").value){
+        payload.join=$("nocodeJoin").value;
+        const on=$("nocodeMergeOn").value.trim();
+        if(on)payload.on=on;
+      }
       parsed=await api(kind==="json"?"nocode-json":"nocode-html",payload);
     }
     const result=await api("nocode-build",{

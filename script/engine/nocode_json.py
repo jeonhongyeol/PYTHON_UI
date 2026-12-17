@@ -421,9 +421,51 @@ def choose_path(document, selector, found):
     return found[0] or "$"
 
 
-def render_code(path, columns, join=""):
+def merge_rows(left, right, key):
+    key = key.strip()
+    if not key or len(key) > 80 or any(char in key for char in "\n\r\"'\\") or SECRET_KEY.fullmatch(key.split(".")[-1]):
+        raise ValueError("맞출 열 이름을 확인하세요.")
+    index = {}
+    for row in right:
+        if not isinstance(row, dict):
+            continue
+        value = cell(dig(row, key))
+        if not value:
+            continue
+        if value in index:
+            raise ValueError("맞출 열에 같은 값이 두 번 있습니다.")
+        index[value] = row
+    if not index or not any(cell(dig(row, key)) for row in left if isinstance(row, dict)):
+        raise ValueError("맞출 열이 양쪽 배열에 없습니다.")
+    seen = set()
+    rows = []
+    for row in left:
+        if not isinstance(row, dict):
+            continue
+        value = cell(dig(row, key))
+        if value:
+            if value in seen:
+                raise ValueError("맞출 열에 같은 값이 두 번 있습니다.")
+            seen.add(value)
+        match = index.get(value, {})
+        merged = dict(row)
+        for name, item in match.items():
+            if name not in merged and not SECRET_KEY.fullmatch(str(name).split(".")[-1]):
+                merged[name] = item
+        rows.append(merged)
+    return rows
+
+
+def render_code(path, columns, join="", on=""):
     joined = ""
-    if join:
+    if join and on:
+        joined = (
+            f"JOIN = {parts_of(join)!r}\nON = {on!r}\n\n"
+            + dedent(getsource(merge_rows))
+            + "\ndef records_from(data):\n"
+            + "    return project_rows(merge_rows(descend(data, PATH), descend(data, JOIN), ON), COLUMNS)\n\n"
+        )
+    elif join:
         joined = (
             f"JOIN = {parts_of(join)!r}\n\n"
             "def joined_rows(data):\n"
@@ -448,7 +490,7 @@ def render_code(path, columns, join=""):
         + dedent(getsource(descend))
         + "\n"
         + (joined or "\ndef records_from(data):\n    return project_rows(descend(data, PATH), COLUMNS)\n\n")
-        + ("def records_from(data):\n    return joined_rows(data)\n\n" if join else "")
+        + ("def records_from(data):\n    return joined_rows(data)\n\n" if join and not on else "")
         + "def collect(text):\n"
         + "    import pandas as pd\n"
         + "    rows = [[cell(value) for value in row] for row in records_from(json.loads(text))]\n"
@@ -481,10 +523,11 @@ def extra_records(document, path, join):
     return other, rows
 
 
-def build(text, selector="", columns=None, join=""):
+def build(text, selector="", columns=None, join="", on=""):
     document, partial, notes = parse_document(text)
+    key = on.strip() if isinstance(on, str) else ""
     if is_openapi(document):
-        if isinstance(join, str) and join.strip():
+        if (isinstance(join, str) and join.strip()) or key:
             raise ValueError("OpenAPI 명세는 배열을 이어 붙이지 않습니다.")
         return build_openapi(document, selector.strip() if isinstance(selector, str) else "", partial, notes, columns)
     found = paths_of(document)
@@ -492,6 +535,12 @@ def build(text, selector="", columns=None, join=""):
     parts = parts_of(path)
     records = descend(document, parts)
     other, extra = extra_records(document, path, join)
+    if key and not other:
+        raise ValueError("맞출 열을 쓰려면 이어 붙일 경로를 고르세요.")
+    if key:
+        records = merge_rows(records, extra, key)
+        extra = []
+        notes.append(f"{key} 값이 같은 행을 맞춥니다. 오른쪽에 없는 왼쪽 행은 빈 칸으로 남고, 중복 값은 거절합니다.")
     if isinstance(document, list) and parts:
         notes.append("중첩 목록은 같은 행의 상위 값과 함께 펼칩니다. 상위 인증 필드는 넣지 않습니다.")
     available = columns_of(records)
@@ -532,6 +581,7 @@ def build(text, selector="", columns=None, join=""):
         "notes": notes,
         "partial": partial,
         "join": other,
-        "code": render_code(path, list(columns), other),
+        "on": key,
+        "code": render_code(path, list(columns), other, key),
         "csv": stream.getvalue(),
     }

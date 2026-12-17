@@ -121,6 +121,21 @@ class JsonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_json(text, "old", None, "old")
 
+    def test_merge_keeps_left_rows_and_rejects_duplicate_keys(self):
+        text = '{"users":[{"id":"1","name":"연필"},{"id":"2","name":"노트"}],"prices":[{"id":"1","price":1000,"api_key":"hidden"},{"id":"9","price":5}]}'
+        result = build_json(text, "users", None, "prices", "id")
+        self.assertEqual(result["columns"], ["id", "name", "price"])
+        self.assertEqual(result["rows"], [["1", "연필", "1000"], ["2", "노트", ""]])
+        self.assertNotIn("hidden", result["csv"])
+        self.assertNotIn("api_key", result["code"])
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(frame.values.tolist(), [["1", "연필", "1000"], ["2", "노트", ""]])
+        duplicated = '{"users":[{"id":"1","name":"연필"},{"id":"1","name":"노트"}],"prices":[{"id":"1","price":1000}]}'
+        with self.assertRaises(ValueError):
+            build_json(duplicated, "users", None, "prices", "id")
+        with self.assertRaises(ValueError):
+            build_json(text, "users", None, "", "id")
+
     def test_nested_list_keeps_parent_values(self):
         text = '[{"name":"연필","api_key":"hidden","tags":[{"code":"A"},{"code":"B"}]},{"name":"노트","tags":[{"code":"C"}]}]'
         result = build_json(text, "tags")
@@ -366,7 +381,7 @@ class PageTests(unittest.TestCase):
         html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
         script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
         for element_id in (
-            "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeColumns",
+            "nocodeOpen", "nocodeKind", "nocodeHtml", "nocodeCandidates", "nocodeJoin", "nocodeMergeOn", "nocodeColumns",
             "nocodeAnalyze", "nocodePreview", "nocodeCsv", "nocodeUse", "nocodeAssemble",
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
             "nocodeFill", "nocodeDates", "nocodeRenameFrom", "nocodeRenameTo",
