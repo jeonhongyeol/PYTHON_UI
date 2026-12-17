@@ -2,10 +2,12 @@ import ast
 import csv
 import io
 import json
+import os
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -213,8 +215,88 @@ class CodegenTests(unittest.TestCase):
         self.assertEqual(calls, ["set_input_value", "click_element", "file_save"])
         with self.assertRaises(ValueError):
             build_job({"role": "VALID", "steps": [{"call": "click_magic", "by": "id", "identifier": "a"}]})
+        self.drive_valid_script(valid["code"])
         with self.assertRaises(ValueError):
             build_job({"role": "PY", "job": "con"})
+
+    def drive_valid_script(self, source):
+        """Run generated VALID code against stand-ins. No browser and no agency site."""
+        by_mod = types.ModuleType("selenium.webdriver.common.by")
+
+        class By:
+            ID = "id"
+            CLASS_NAME = "class"
+            CSS_SELECTOR = "css"
+            NAME = "name"
+            XPATH = "xpath"
+
+        by_mod.By = By
+        das = types.ModuleType("das_common")
+        calls = []
+
+        class das_common:
+            def __init__(self, target_url, down_path, headless=True, removefile=False):
+                calls.append(("init", target_url, down_path, headless, removefile))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                calls.append(("exit",))
+                return False
+
+            def set_input_value(self, by, identifier, value):
+                calls.append(("set_input_value", by, identifier, value))
+
+            def click_element(self, by, identifier):
+                calls.append(("click_element", by, identifier))
+
+            def file_save(self, file_nm):
+                calls.append(("file_save", file_nm))
+                return True
+
+            @staticmethod
+            def get_latest_downloaded_file(down_path):
+                folder = Path(down_path)
+                folder.mkdir(parents=True, exist_ok=True)
+                path = folder / "latest.csv"
+                path.write_text("name\n연필\n연필\n", encoding="utf-8-sig")
+                return str(path)
+
+        das.das_common = das_common
+        names = [
+            "selenium",
+            "selenium.webdriver",
+            "selenium.webdriver.common",
+            "selenium.webdriver.common.by",
+            "das_common",
+        ]
+        previous = {name: sys.modules.get(name) for name in names}
+        sys.modules["selenium"] = types.ModuleType("selenium")
+        sys.modules["selenium.webdriver"] = types.ModuleType("selenium.webdriver")
+        sys.modules["selenium.webdriver.common"] = types.ModuleType("selenium.webdriver.common")
+        sys.modules["selenium.webdriver.common.by"] = by_mod
+        sys.modules["das_common"] = das
+        cwd = Path.cwd()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                os.chdir(folder)
+                execute(source)["main"]()
+                parsed = list(Path(folder, "download").glob("*_parsed.csv"))
+                self.assertEqual(len(parsed), 1)
+                self.assertEqual(parsed[0].read_text(encoding="utf-8-sig").count("연필"), 1)
+        finally:
+            os.chdir(cwd)
+            for name, module in previous.items():
+                if module is None:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = module
+        self.assertEqual(calls[0][1:], ("https://example.invalid/api", "download", True, False))
+        self.assertIn(("set_input_value", "id", "query", "연필"), calls)
+        self.assertIn(("click_element", "css", "#go"), calls)
+        self.assertTrue(any(item[0] == "file_save" and item[1].startswith("sample_") for item in calls))
+        self.assertIn(("exit",), calls)
 
     def test_extra_pandas_steps_and_editor_merge_keep_user_code(self):
         parsed = build_json(
