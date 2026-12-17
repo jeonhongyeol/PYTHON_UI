@@ -116,6 +116,7 @@ def parse(html, selector="", mode="auto", fields=None):
 
 def build(html, selector="", mode="auto", fields=None):
     from inspect import getsource
+    from textwrap import dedent
     result = parse(html, selector, mode, fields)
     # CSV cells are literal data. Protect spreadsheet formula interpretation
     # in the preview download while retaining raw rows for programmatic use.
@@ -128,7 +129,7 @@ def build(html, selector="", mode="auto", fields=None):
     writer.writerows([safe_cell(v) for v in row] for row in result["rows"])
     source = ("import re\nimport csv\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\nfrom soupsieve import escape\n\n"
               + f"MAX_HTML = {MAX_HTML}\nMAX_CELLS = {MAX_CELLS}\n\n"
-              + getsource(parse) + "\n\n" + getsource(safe_cell).replace("    def safe_cell", "def safe_cell").replace("\n        ", "\n    ")
+              + getsource(parse) + "\n\n" + dedent(getsource(safe_cell))
               + "\n\ndef collect(html):\n"
               + f"    result = parse(html, {result['selector']!r}, {result['mode']!r}, {fields!r})\n"
               + "    import pandas as pd\n    return pd.DataFrame(result['rows'], columns=result['columns'])\n\n"
@@ -138,6 +139,8 @@ def build(html, selector="", mode="auto", fields=None):
               + "    df = collect(html)\n    with open('result.csv', 'w', encoding='utf-8-sig', newline='') as out:\n"
               + "        writer = csv.writer(out, lineterminator='\\n')\n        writer.writerow([safe_cell(v) for v in df.columns])\n        writer.writerows([safe_cell(v) for v in row] for row in df.itertuples(index=False, name=None))\n    print(df)\n")
     compile(source, "parse_html.py", "exec")
+    if len(stream.getvalue().encode("utf8")) > 4_000_000:
+        raise ValueError("CSV 결과가 4MB를 초과합니다. 추출 범위를 좁혀 주세요.")
     result.update(code=source, csv=stream.getvalue(), count=len(result["rows"]))
     result["rows"] = result["rows"][:200]
     return result
