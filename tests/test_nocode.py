@@ -387,6 +387,20 @@ class HtmlTests(unittest.TestCase):
 
 
 class JsonTests(unittest.TestCase):
+    def test_json_sample_limit_stays_out_of_generated_code(self):
+        text = '{"items":[{"name":"연필","code":"01"}]}'
+        result = build_json(text)
+        self.assertNotIn("MAX_TEXT", result["code"])
+        self.assertNotIn("2MB", result["code"])
+        self.assertTrue(any("2MB" in note and "전체 문서" in note for note in result["notes"]))
+        big = json.dumps({"items": [{"name": "연필", "code": "01", "pad": "x" * 2_100_000}]}, ensure_ascii=False)
+        with self.assertRaises(ValueError) as caught:
+            build_json(big)
+        self.assertIn("2MB", str(caught.exception))
+        frame = execute(result["code"])["collect"](big)
+        self.assertEqual(frame.values.tolist(), [["연필", "01"]])
+        self.assertNotIn("x" * 20, result["code"])
+
     def test_json_preview_keeps_two_hundred_rows_and_csv_keeps_all(self):
         items = [{"name": f"항목{i}", "code": str(i)} for i in range(201)]
         text = json.dumps({"items": items}, ensure_ascii=False)

@@ -713,6 +713,7 @@ def extra_records(document, path, join):
 
 def build(text, selector="", columns=None, join="", on=""):
     document, partial, notes = parse_document(text)
+    notes.append("표본은 2MB까지입니다. 생성 코드는 그 제한 없이 전체 문서를 읽습니다.")
     key = on.strip() if isinstance(on, str) else ""
     if is_openapi(document):
         if (isinstance(join, str) and join.strip()) or key:

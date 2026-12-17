@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 45건 통과, 약 1.4초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 46건 통과, 약 1.5초.
 
 추가 확인:
 
@@ -36,6 +36,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `=cmd`, `+1`, `@sum`, `-12a`의 미리보기 행과 생성 `collect`는 원문 그대로다. CSV 데이터 행은 `'=cmd,'+1`, `'@sum,-12`, `'-12a,1000`이다. 생성 `safe_cell`은 ` -note`에 따옴표를 붙이고 `-12.5`는 그대로 둔다. 그 함수로 다시 쓴 CSV는 미리보기 CSV와 같다. 안내에 `CSV에만`과 `바꾸지 않습니다`가 있고, `연필, 1000` 표에는 그 안내가 없다.
 - `div.item`에 `span.name`과 `a.go` href를 지정하면 행은 `연필, /pencil`, `노트, 빈 칸`이다. `비밀메모`는 CSV와 코드에 없고 `span.name`과 `a.go`는 코드에 있다. 안내에 `하위 CSS`와 `없는 하위 요소는 빈 칸`이 있다. 전체 문서의 생성 `collect`도 같다. 같은 열 이름은 `중복`, 깨진 선택자는 `하위 CSS`, `data-token`은 `인증` 오류다. 생성 `field_value`는 `data-token`을 빈 칸으로 두고 글은 `연필`로 남긴다. `javascript:` 주소는 빈 칸이고 CSV에 `alert`가 없다.
 - JSON `items` 201개의 미리보기는 200행이고 마지막은 `항목199, 199`다. `count`는 201이고 CSV는 머리글을 포함해 202줄이며 마지막은 `항목200`이다. 생성 `collect`는 201행이고 마지막은 `항목200, 200`이다. 안내에 `200행`과 `전체 행`이 있다. 한 행짜리 JSON에는 그 안내가 없다.
+- `{"items":[{"name":"연필","code":"01"}]}`의 생성 코드에는 `MAX_TEXT`와 `2MB`가 없다. 2.1MB `pad`를 붙인 같은 문서는 표본 파서가 `2MB` 오류로 거절하고, 생성 `collect`는 `연필, 01`만 읽는다. 안내에 `2MB`와 `전체 문서`가 있다.
 
 추가 확인:
 
