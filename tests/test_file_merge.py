@@ -25,16 +25,36 @@ class FileMergeTests(unittest.TestCase):
         self.assertNotIn("-print('keep')", result["diff"])
         self.assertNotIn("code", result)
 
+    def test_local_layout_preserved_in_diff_and_spans(self):
+        source = "def collect( url ):\n    response  = requests.get( url )\n    data      = response.json()\n\n    return data\n\nprint('keep')\n"
+        old = source[:source.index("\n\nprint")]
+        new = "def collect(url):\n    response = requests.get(url, timeout=30)\n    data = response.json()\n    return data"
+        expected = old.replace("get( url )", "get( url, timeout=30 )")
+        result = merge_reply(source, self.reply(old, new), "test.py", [source])
+        self.assertEqual(result["spans"][0]["new"], expected)
+        self.assertGreater(result["layout_restored"], 0)
+        self.assertNotIn("-    data", result["diff"])
+        self.assertNotIn("-def collect", result["diff"])
+
+    def test_layout_only_edit_is_noop_unless_requested(self):
+        source = "x  = 1\nprint(x)\n"
+        old, new = "x  = 1", "x = 1"
+        result = merge_reply(source, self.reply(old, new), "test.py", [source])
+        self.assertEqual(result["spans"], [])
+        result = merge_reply(source, self.reply(old, new), "test.py", [source], request="공백 정리")
+        self.assertEqual(result["spans"][0]["new"], new)
+
     def test_invalid_or_ambiguous_patch_never_merges(self):
         for old, new in (
             ("    return wrong", "    return df"),
             ("return df", "return df.drop_duplicates()"),
             ("    return df", "    return ("),
             (self.source, "print(1)\n"),
-            ("    return df\n", "    return df.drop_duplicates()"),
         ):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 merge_reply(self.source, self.reply(old, new), "test.py", [self.source])
+        newline = merge_reply(self.source, self.reply("    return df\n", "    return df.drop_duplicates()"), "test.py", [self.source])
+        self.assertTrue(newline["spans"][0]["new"].endswith("\n"))
         repeated = self.source + "\ndef other(df):\n    return df\n"
         with self.assertRaises(ValueError):
             merge_reply(repeated, self.reply("    return df", "    return None"), "test.py", [repeated])
