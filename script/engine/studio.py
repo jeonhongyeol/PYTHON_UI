@@ -392,7 +392,14 @@ class Studio:
             payload["source"] = source
         if sample:
             payload["sample"] = sample
-        optional = dict(payload)
+        from engine.input_compaction import compact_sample
+        wire = dict(payload)
+        if sample:
+            wire["sample"] = compact_sample(sample)
+        saved_chars = len(sample) - len(wire.get("sample", ""))
+        if saved_chars:
+            team.trace.append(f"표본 공백 최적화 · {saved_chars}자 감소 · 원본 유지")
+        optional = dict(wire)
         if history:
             recent = list(history[-2:])
             if cost({**optional, "conversation": recent}) <= self.phi.context:
@@ -402,9 +409,9 @@ class Studio:
             try:
                 text = team.call("AI 채팅", [primary], system, optional, limit=None)
             except InputContextError:
-                if optional == payload:
+                if optional == wire:
                     raise
-                text = team.call("AI 채팅", [primary], system, payload, limit=None)
+                text = team.call("AI 채팅", [primary], system, wire, limit=None)
         except InputContextError:
             text, count, complete = analyze_inputs(team, primary, payload, system)
             return {"text": text, "local": True, "trace": team.trace, "focus": None,
@@ -420,7 +427,8 @@ class Studio:
             raise ValueError("로컬 AI가 빈 답변을 반환했습니다.")
         return {"text": text, "local": True, "trace": team.trace,
                 "focus": None, "answer_mode": "ai", "model": primary,
-                "metrics": dict(self.phi.chat_metrics)}
+                "metrics": dict(self.phi.chat_metrics),
+                "source_status": f"표본 공백 {saved_chars}자 최적화 · 원본 유지" if saved_chars else ""}
 
     def dispatch(self, action, body):
         if action == "engine-kv-stop":
