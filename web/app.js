@@ -3546,6 +3546,7 @@ async function placeInEditor(code, merge){
       notice((merged.notes||[]).join(" ")||"검토한 병합을 편집기에 넣었습니다. 저장은 직접 하세요.");
     };
     panel.replaceChildren(review, apply);
+    if($("nocodeDialog").open)$("nocodeDialog").close();
     notice((merged.notes||[]).join(" ")+" 편집기는 아직 바꾸지 않았습니다.");
     return;
   }

@@ -2206,6 +2206,22 @@ class CodegenTests(unittest.TestCase):
         self.assertNotIn("def collect(", loose["code"])
         self.assertIn("그대로", " ".join(loose["notes"]))
 
+    def test_merge_preserves_parser_constants_and_blocks_collisions(self):
+        html = '<select id="region"><option value="01">서울</option></select>'
+        parsed = build_html(html)
+        base = "keep = 1\n"
+        merged = merge_sources(base, parsed["code"])
+        self.assertFalse(merged["held"])
+        self.assertIn("keep = 1", merged["code"])
+        self.assertIn("SELECTOR =", merged["code"])
+        self.assertIn("COLUMNS =", merged["code"])
+        namespace = execute(merged["code"])
+        self.assertEqual(namespace["collect"](html).values.tolist(), parsed["rows"])
+        conflicting = "SELECTOR = '#other'\n"
+        held = merge_sources(conflicting, parsed["code"])
+        self.assertTrue(held["held"])
+        self.assertEqual(held["code"], conflicting)
+
     def test_learned_recipes_drop_secrets_and_keep_domains_apart(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "project.db"

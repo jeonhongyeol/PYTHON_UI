@@ -3012,11 +3012,7 @@ def merge_sources(base, generated, selection=None, path=""):
         }
     gen_tree = ast.parse(generated)
     base_funcs = {node.name: node for node in base_tree.body if isinstance(node, ast.FunctionDef)}
-    base_assign = {
-        node.targets[0].id: node
-        for node in base_tree.body
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-    }
+    base_names = {name for node in base_tree.body for name in module_bindings(node)}
 
     def job_action(name):
         if base_funcs.get(name) is None:
@@ -3033,6 +3029,9 @@ def merge_sources(base, generated, selection=None, path=""):
     for node in gen_tree.body:
         if isinstance(node, ast.FunctionDef):
             current = base_funcs.get(node.name)
+            if current is None and node.name in base_names:
+                skipped.append(node.name)
+                continue
             if node.name in JOB_FUNCS:
                 action = job_action(node.name)
                 if action == "add":
@@ -3053,15 +3052,15 @@ def merge_sources(base, generated, selection=None, path=""):
                 skipped.append(node.name)
         elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             name = node.targets[0].id
-            if name not in HEADER_ASSIGN or not include_header:
-                continue
-            if name in base_assign and name in OWNED_ASSIGN:
+            if name in HEADER_ASSIGN and not include_header:
                 skipped.append(name)
-            elif name not in base_assign:
+                continue
+            if name in base_names:
+                skipped.append(name)
+            else:
                 extras.append(segment(generated, node).rstrip("\n"))
                 added.append(name)
-            else:
-                skipped.append(name)
+                added_nodes.append(node)
     blocked = set(skipped)
     clash = []
     for node in added_nodes:
@@ -3085,6 +3084,9 @@ def merge_sources(base, generated, selection=None, path=""):
             label = import_label(node)
             text = ast.get_source_segment(generated, node)
             if label and text and label not in existing:
+                collision = sorted(set(module_bindings(node)) & base_names)
+                if collision:
+                    return _held(base, collision)
                 missing.append(text if text.endswith("\n") else text + "\n")
                 added.append(label)
     if missing:
@@ -3099,7 +3101,7 @@ def merge_sources(base, generated, selection=None, path=""):
         notes.append("없는 항목만 추가했습니다: " + ", ".join(added) + ".")
     if skipped:
         notes.append("이미 있는 업무 코드는 유지했습니다: " + ", ".join(skipped) + ".")
-    notes.append("실행은 직접 하세요. 편집기 반영은 Diff 확인 뒤입니다.")
+    notes.append("실행은 직접 하세요. 편집기 반영은 Diff 확인 뒤입니다. 독립 실행 진입점은 기존 파일에 자동 추가하지 않습니다.")
     diff = "".join(difflib.unified_diff(
         base.splitlines(keepends=True),
         code.splitlines(keepends=True),
