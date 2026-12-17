@@ -1061,9 +1061,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("잘못된 요청입니다.")
             result = self.server.workspace.handle(self.path[5:], body)
         except (SyntaxError, ValueError, OSError, RecursionError) as exc:
-            return self.respond(400, {"error": str(exc)[:300]})
-        except Exception:
-            return self.respond(400, {"error": "분석할 수 없습니다. 입력을 확인하세요."})
+            from engine.error_codes import error_info
+            return self.respond(400, {"error": str(exc)[:300], "error_info": error_info(exc, self.path[5:])})
+        except Exception as exc:
+            from engine.error_codes import error_info
+            return self.respond(500, {"error": "내부 처리 오류가 발생했습니다.", "error_info": error_info(exc, self.path[5:])})
         self.respond(200, result)
 
 
