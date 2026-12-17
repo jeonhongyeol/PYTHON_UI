@@ -7,6 +7,7 @@ import io
 import json
 import re
 import sqlite3
+import tokenize
 from contextvars import ContextVar
 from datetime import date, timedelta
 from inspect import getsource
@@ -91,7 +92,8 @@ def methods():
     from engine.common_contract import contract_source
 
     path, _origin = contract_source(CONTRACT_ROOT.get())
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    with tokenize.open(path) as stream:
+        tree = ast.parse(stream.read(), filename=str(path))
     found = {}
     for node in tree.body:
         if not isinstance(node, ast.ClassDef) or node.name != "das_common":
@@ -2788,7 +2790,7 @@ def _assemble(body, db_path=""):
         notes.append("미리보기는 200행입니다. 가공과 CSV는 전달된 전체 표본을 사용합니다.")
     checked = None
     if frame is not None and preview_static(code):
-        checked = {"match": True, "executed": False, "count": len(rows), "rows": rows[:200]}
+        checked = {"match": None, "executed": False, "syntax_valid": True, "status": "static_checked", "count": len(rows), "rows": rows[:200]}
         notes.append("미리보기는 내부 가공 결과입니다. 생성 코드는 서버에서 실행하지 않았습니다.")
     payload = {
         "kind": "job",
@@ -2878,6 +2880,15 @@ def _held(base, names):
 
 def _merge_selection(base, generated, selection):
     start, end = selection.get("start"), selection.get("end")
+    if selection.get("encoding") == "utf16":
+        raw = base.encode("utf-16-le")
+        if type(start) is not int or type(end) is not int or not 0 <= start <= end <= len(raw) // 2:
+            raise ValueError("선택 범위를 확인하세요.")
+        try:
+            start = len(raw[:start * 2].decode("utf-16-le"))
+            end = len(raw[:end * 2].decode("utf-16-le"))
+        except UnicodeDecodeError as exc:
+            raise ValueError("문자 중간의 선택 범위입니다.") from exc
     if not isinstance(start, int) or not isinstance(end, int) or start < 0 or end < start or end > len(base):
         raise ValueError("선택 범위를 확인하세요.")
     try:
