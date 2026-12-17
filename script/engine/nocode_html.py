@@ -319,37 +319,60 @@ def select_nodes(soup, selector):
     return selector, []
 
 
+def field_value(child, attribute):
+    if child is None:
+        return ""
+    if attribute == "text":
+        return child.get_text(" ", strip=True)
+    value = child.get(attribute, "")
+    if isinstance(value, list):
+        value = " ".join(str(item) for item in value)
+    value = str(value).strip()
+    if attribute in {"href", "src"} and (
+        re.search(r"(?i)javascript:|data:|password|token|secret|api[_-]?key|cookie|bearer", value)
+        or re.search(r"://[^/\s]*:[^/\s]*@", value)
+    ):
+        return ""
+    return value
+
+
 def suggest_fields(nodes):
-    counts, labels, attributes = Counter(), {}, {}
+    counts, labels = Counter(), {}
     for node in nodes[:40]:
         seen = set()
-        for child in node.find_all(True):
-            if child is node:
+        targets = [(node, True), *[(child, False) for child in node.find_all(True) if child is not node]]
+        for child, own in targets:
+            if own and child.name not in {"a", "img"}:
                 continue
-            if child.get("class"):
+            if child.get("class") and not own:
                 css = child.name + "".join("." + escape(str(item)) for item in child.get("class")[:2])
                 label = re.sub(r"\W+", "_", str(child.get("class")[0]), flags=re.UNICODE).strip("_") or child.name
+            elif own:
+                css = ""
+                label = "link" if child.name == "a" else "image"
             elif child.name in {"a", "img", "time"}:
                 css = child.name
                 label = {"a": "link", "img": "image", "time": "time"}[child.name]
             else:
                 continue
-            if css in seen:
-                continue
-            seen.add(css)
-            counts[css] += 1
-            labels.setdefault(css, label)
             if child.name == "a" and child.has_attr("href"):
-                attributes[css] = "href"
+                specs = [(css, "text", "link" if label == "link" else label), (css, "href", "href" if label == "link" else f"{label}_href")]
             elif child.name == "img":
-                attributes[css] = "src"
+                specs = [(css, "src", "image" if label == "image" else f"{label}_src")]
             else:
-                attributes[css] = "text"
+                specs = [(css, "text", label)]
+            for css_key, attribute, field_label in specs:
+                key = (css_key, attribute)
+                if key in seen:
+                    continue
+                seen.add(key)
+                counts[key] += 1
+                labels.setdefault(key, field_label)
     fields, used = [], set()
-    for css, count in counts.most_common(12):
+    for (css, attribute), count in counts.most_common(12):
         if count < max(1, (len(nodes) + 1) // 2):
             continue
-        name = labels[css]
+        name = labels[(css, attribute)]
         if not NAME.fullmatch(name):
             name = "column"
         base, number = name, 2
@@ -357,7 +380,7 @@ def suggest_fields(nodes):
             name = f"{base}_{number}"
             number += 1
         used.add(name)
-        fields.append({"name": name, "selector": css, "attribute": attributes[css]})
+        fields.append({"name": name, "selector": css, "attribute": attribute})
     if not fields:
         fields = [{"name": "text", "selector": "", "attribute": "text"}]
     return fields
@@ -426,13 +449,7 @@ def read_nodes(nodes, mode, fields):
             row = []
             for field in fields:
                 child = node.select_one(field["selector"]) if field["selector"] else node
-                if child is None:
-                    value = ""
-                elif field["attribute"] == "text":
-                    value = child.get_text(" ", strip=True)
-                else:
-                    value = child.get(field["attribute"], "")
-                row.append(" ".join(value) if isinstance(value, list) else str(value))
+                row.append(field_value(child, field["attribute"]))
             rows.append(row)
     if not columns or len(rows) * len(columns) > MAX_CELLS:
         raise ValueError("표본 추출 결과가 없거나 너무 큽니다. 선택 범위를 좁혀 주세요.")
@@ -737,24 +754,19 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
         compile(source, "parse_html.py", "exec")
         return source
     else:
+        helpers.append(dedent(getsource(field_value)))
         body = (
             "    rows = []\n"
             "    for node in nodes:\n"
             "        row = []\n"
             "        for field in FIELDS:\n"
             "            child = node.select_one(field['selector']) if field['selector'] else node\n"
-            "            if child is None:\n"
-            "                value = ''\n"
-            "            elif field['attribute'] == 'text':\n"
-            "                value = child.get_text(' ', strip=True)\n"
-            "            else:\n"
-            "                value = child.get(field['attribute'], '')\n"
-            "            row.append(' '.join(value) if isinstance(value, list) else str(value))\n"
+            "            row.append(field_value(child, field['attribute']))\n"
             "        rows.append(row)\n"
         )
     source = (
         '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
-        "import csv\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
+        "import csv\nimport re\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
         f"MAX_HTML = {MAX_HTML}\nSELECTOR = {selector!r}\nCOLUMNS = {columns!r}\n"
         f"FIELDS = {fields!r}\n\n"
         + "\n".join(helpers)

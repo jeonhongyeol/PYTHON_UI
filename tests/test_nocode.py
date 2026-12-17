@@ -101,6 +101,22 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_links_and_images_keep_href_and_src(self):
+        html = (
+            '<div class="item"><a href="/pencil">연필</a><img src="/pencil.png" alt="연필"></div>'
+            '<div class="item"><a href="/note?token=hidden">노트</a><img src="https://user:pass@example.invalid/note.png"></div>'
+        )
+        result = build_html(html)
+        self.assertEqual(result["columns"], ["link", "href", "image"])
+        self.assertEqual(result["rows"], [["연필", "/pencil", "/pencil.png"], ["노트", "", ""]])
+        self.assertNotIn("hidden", result["csv"])
+        self.assertNotIn("pass@", result["code"])
+        frame = execute(result["code"])["collect"](html)
+        self.assertEqual(frame.values.tolist(), [["연필", "/pencil", "/pencil.png"], ["노트", "", ""]])
+        anchors = build_html('<a class="item" href="/pencil">연필</a><a class="item" href="javascript:alert(1)">노트</a>')
+        self.assertEqual(anchors["columns"], ["link", "href"])
+        self.assertEqual(anchors["rows"], [["연필", "/pencil"], ["노트", ""]])
+
     def test_headerless_table_uses_column_names_and_says_so(self):
         html = "<table><tr><td>연필</td><td>1000</td></tr><tr><td>노트</td><td>5000</td></tr></table>"
         result = build_html(html)
