@@ -585,9 +585,8 @@ $("studioPlan").onsubmit=async e=>{
   $("previewStats").textContent="생성 코드의 처리 조건과 정적 검사\n"+JSON.stringify([result.plan,result.stats],null,2);
   $("studioOut").textContent=result.code;
   $("studioCodePreview").replaceChildren(codeAnswerPanel(result.code,"python"));
-  $("collectSave").disabled=false;
-  $("caseName").value=question;
-  $("caseText").value=result.code;
+  $("collectSave").disabled=!!result.partial_sample;
+  if(!result.partial_sample){$("caseName").value=question;$("caseText").value=result.code;}
 };
 $("collectSave").onclick=()=>pySave("collect.py",$("studioOut").textContent);
 function invalidateEdit(){
@@ -2498,7 +2497,7 @@ $("composer").onsubmit=async e=>{
   const history=recentConversation();
   const mode=$("chatMode").value;
   const typedQuestion=$("prompt").value;
-  const question=!typedQuestion.trim()&&!$("pyLog").value&&/<[a-z][\w:-]*(?:\s|\/?>)/i.test(sampleText)?"HTML 파싱해줘":typedQuestion;
+  const question=!typedQuestion.trim()&&!$("pyLog").value&&sampleText.trim()?(/^[\s\ufeff]*[\[{]/.test(sampleText)?"JSON 표본 구조와 파싱 방법을 알려줘":"첨부 표본의 구조와 파싱 방법을 알려줘"):typedQuestion;
   const url=$("sampleUrl").value.trim();
   const consoleText=$("pyLog").value;
   const selection=pinned?.selection||pendingSelection;
