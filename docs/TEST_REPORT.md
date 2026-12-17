@@ -11,7 +11,12 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 25건 통과, 약 1.1초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 26건 통과, 약 1.5초.
+
+추가 확인:
+
+- `#category` 옵션 코드에는 `load_soup`와 `MAX_HTML`이 없고, 전체 문서의 옵션 3개를 읽는다.
+- 빈 표 다음의 select를 옵션으로 읽는다.
 
 이번 추가 확인:
 

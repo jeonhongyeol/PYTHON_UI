@@ -326,6 +326,26 @@ def read_nodes(nodes, mode, fields):
     return columns, rows, fields, list(dict.fromkeys(notes))
 
 
+def option_selector(selector, nodes):
+    if nodes and all(getattr(node, "name", None) == "select" for node in nodes) and not selector.endswith("option"):
+        return f"{selector} option"
+    return selector
+
+
+def describe_candidates(soup, candidates):
+    described = []
+    for css in candidates:
+        try:
+            found = soup.select(css)
+        except SelectorSyntaxError:
+            continue
+        if not found:
+            continue
+        sample = found[0].get_text(" ", strip=True)[:24]
+        described.append({"selector": css, "kind": found[0].name, "count": len(found), "sample": sample})
+    return described
+
+
 def parse(html, selector="", mode="auto", fields=None):
     if mode not in {"auto", "table", "option", "elements", "rows"}:
         raise ValueError("추출 유형을 확인하세요.")
@@ -339,20 +359,39 @@ def parse(html, selector="", mode="auto", fields=None):
     selector = selector.strip()
     if selector:
         selector, nodes = select_nodes(soup, selector)
+        if not nodes:
+            raise ValueError("추출할 CSS 선택자 또는 요소를 입력하세요.")
     else:
-        selector, nodes, best = "", [], -1
+        ranked = []
         for css in candidates:
             try:
                 found = soup.select(css)
             except SelectorSyntaxError:
                 continue
-            if not found:
+            if found:
+                ranked.append((score_nodes(found), css, found))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        selector, nodes, failure = "", [], ""
+        for _score, css, found in ranked:
+            trial = mode
+            if trial == "auto":
+                if all(node.name == "table" for node in found):
+                    trial = "table"
+                elif all(node.name in {"select", "option"} for node in found):
+                    trial = "option"
+                elif all(node.name == "tr" for node in found):
+                    trial = "rows"
+                else:
+                    trial = "elements"
+            try:
+                read_nodes(found, trial, fields)
+            except ValueError as exc:
+                failure = str(exc)
                 continue
-            score = score_nodes(found)
-            if score > best:
-                selector, nodes, best = css, found, score
-    if not selector or not nodes:
-        raise ValueError("추출할 CSS 선택자 또는 요소를 입력하세요.")
+            selector, nodes = css, found
+            break
+        if not selector or not nodes:
+            raise ValueError(failure or "추출할 CSS 선택자 또는 요소를 입력하세요.")
     if mode == "auto":
         if all(node.name == "table" for node in nodes):
             mode = "table"
@@ -363,6 +402,8 @@ def parse(html, selector="", mode="auto", fields=None):
         else:
             mode = "elements"
     columns, rows, used, extra = read_nodes(nodes, mode, fields)
+    if mode == "option":
+        selector = option_selector(selector, nodes)
     notes.extend(extra)
     if not re.search(r"(?i)<(?:html|body)[\s>]", html):
         notes.insert(0, "일부 HTML 표본입니다. 생성 코드는 같은 선택자를 전체 문서에 적용합니다.")
@@ -372,6 +413,7 @@ def parse(html, selector="", mode="auto", fields=None):
         "columns": columns,
         "rows": rows,
         "candidates": candidates,
+        "candidate_info": describe_candidates(soup, candidates),
         "suggestions": used,
         "fields": used,
         "notes": notes,
@@ -447,6 +489,39 @@ def combine_tables(left_columns, left_rows, right_columns, right_rows, key):
     return columns, [[str(row.get(name, "")) for name in columns] for row in left]
 
 
+def option_code(selector, columns):
+    cells = {
+        "value": "option.get('value', option.get_text(' ', strip=True))",
+        "text": "option.get_text(' ', strip=True)",
+    }
+    chosen = [name for name in columns if name in cells] or ["value", "text"]
+    row = ", ".join(cells[name] for name in chosen)
+    return (
+        '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
+        "import csv\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
+        f"SELECTOR = {selector!r}\nCOLUMNS = {chosen!r}\n\n"
+        + dedent(getsource(safe_cell))
+        + "\ndef collect(html):\n"
+        + "    soup = BeautifulSoup(html, 'html.parser')\n"
+        + "    rows = []\n"
+        + "    for option in soup.select(SELECTOR):\n"
+        + f"        rows.append([{row}])\n"
+        + "    import pandas as pd\n"
+        + "    return pd.DataFrame(rows, columns=COLUMNS)\n\n"
+        + "if __name__ == '__main__':\n"
+        + "    import sys\n"
+        + "    path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('input.html')\n"
+        + "    try:\n        html = path.read_text(encoding='utf-8-sig')\n"
+        + "    except UnicodeDecodeError:\n        html = path.read_text(encoding='cp949')\n"
+        + "    df = collect(html)\n"
+        + "    with open('result.csv', 'w', encoding='utf-8-sig', newline='') as out:\n"
+        + "        writer = csv.writer(out, lineterminator='\\n')\n"
+        + "        writer.writerow([safe_cell(value) for value in df.columns])\n"
+        + "        writer.writerows([safe_cell(value) for value in row] for row in df.itertuples(index=False, name=None))\n"
+        + "    print(df)\n"
+    )
+
+
 def render_code(selector, mode, fields, columns, join="", on=""):
     helpers = [dedent(getsource(load_soup)), dedent(getsource(safe_cell))]
     if mode == "table":
@@ -474,18 +549,9 @@ def render_code(selector, mode, fields, columns, join="", on=""):
             "    rows = [[row[i] for i in index] for row in rows]\n"
         )
     elif mode == "option":
-        body = (
-            "    options, seen = [], set()\n"
-            "    for node in nodes:\n"
-            "        found = [node] if node.name == 'option' else node.find_all('option')\n"
-            "        for option in found:\n"
-            "            if id(option) not in seen:\n"
-            "                seen.add(id(option))\n"
-            "                options.append(option)\n"
-            "    rows = [[option.get('value', option.get_text(' ', strip=True)), option.get_text(' ', strip=True)] for option in options]\n"
-            "    index = [ ['value', 'text'].index(name) for name in COLUMNS]\n"
-            "    rows = [[row[i] for i in index] for row in rows]\n"
-        )
+        source = option_code(selector, columns)
+        compile(source, "parse_html.py", "exec")
+        return source
     else:
         body = (
             "    rows = []\n"

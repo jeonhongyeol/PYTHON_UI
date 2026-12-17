@@ -3170,7 +3170,12 @@ function showNocode(result){
   nocodeResult=result;
   if(result.kind==="html"||result.kind==="json"||result.kind==="openapi"){
     const options=[...new Set([result.selector,...(result.candidates||[])].filter(value=>value!==undefined&&value!==null&&value!==""))];
-    $("nocodeCandidates").replaceChildren(...(options.length?options:[""]).map(css=>new Option(css||"배열 전체",css)));
+    const described=new Map((result.candidate_info||[]).map(item=>[item.selector,item]));
+    $("nocodeCandidates").replaceChildren(...(options.length?options:[""]).map(css=>{
+      const info=described.get(css);
+      const label=info?`${info.kind} ${info.count}개 · ${css}${info.sample?" · "+info.sample:""}`:(css||"배열 전체");
+      return new Option(label,css);
+    }));
     if(result.selector)$("nocodeCandidates").value=result.selector;
     if(result.selector)$("nocodeSelector").value=result.selector;
     const selected=new Set(result.columns||[]);

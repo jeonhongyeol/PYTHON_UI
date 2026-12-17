@@ -70,6 +70,23 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(rows["rows"], [["연필", "1000"], ["노트", "5000"]])
         options = build_html('<select id="category"><option value="all">전체<option value="pen">문구')
         self.assertEqual(options["rows"], [["all", "전체"], ["pen", "문구"]])
+        self.assertIn("BeautifulSoup", options["code"])
+        self.assertNotIn("def load_soup", options["code"])
+        self.assertNotIn("MAX_HTML", options["code"])
+        self.assertIn("#category option", options["code"])
+        full = "<html><body><select id=\"category\"><option value=\"all\">전체</option><option value=\"pen\">문구</option><option value=\"03\">부산</option></select></body></html>"
+        frame = execute(options["code"])["collect"](full)
+        self.assertEqual(frame.values.tolist(), [["all", "전체"], ["pen", "문구"], ["03", "부산"]])
+        info = {item["selector"]: item for item in options["candidate_info"]}
+        self.assertEqual(info["#category"]["kind"], "select")
+        self.assertGreaterEqual(info["#category"]["count"], 1)
+
+    def test_empty_table_falls_through_to_the_next_candidate(self):
+        html = '<table id="empty"></table><select id="region"><option value="01">서울</option></select>'
+        result = build_html(html)
+        self.assertEqual(result["mode"], "option")
+        self.assertEqual(result["rows"], [["01", "서울"]])
+        self.assertIn("#empty", result["candidates"])
         plain = build_html("<div>연필</div><div>노트")
         self.assertEqual(plain["selector"], "div")
         self.assertEqual(plain["rows"], [["연필"], ["노트"]])
@@ -660,6 +677,7 @@ class PageTests(unittest.TestCase):
             self.assertIn(f'id="{extra_id}"', extra)
         self.assertIn("nocodeMergeOn", script)
         self.assertIn("function nocodeCsvName()", script)
+        self.assertIn("candidate_info", script)
         self.assertIn("HTML 표 → CSV", html)
         self.assertIn("입수·검증 코드", html)
         subprocess.run(["node", "--check", str(ROOT / "web" / "app.js")], check=True)
