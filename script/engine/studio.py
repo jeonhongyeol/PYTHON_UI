@@ -221,7 +221,7 @@ class Studio:
                 if not exc.partial.strip() or not self.phi.stage.startswith("AI 채팅"):
                     raise
                 from engine.error_codes import error_info
-                self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask")}
+                self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask"), "unmatched_fragment": getattr(exc, "unmatched_fragment", "")}
                 text = "[답변 일부 · 코드가 완전하지 않을 수 있습니다.]\n" + str(exc) + "\n\n" + exc.partial.rstrip()
             if not text.strip():
                 raise ValueError("로컬 AI가 빈 답변을 반환했습니다. 다시 요청하세요.")
@@ -313,7 +313,7 @@ class Studio:
             if not exc.partial.strip():
                 raise
             from engine.error_codes import error_info
-            self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask")}
+            self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask"), "unmatched_fragment": getattr(exc, "unmatched_fragment", "")}
             text = "[답변 일부 · 출력 한도 도달 · 미완성 코드를 사용하지 마세요.]\n" + str(exc) + "\n\n" + exc.partial.rstrip()
         if not text.strip():
             raise ValueError("로컬 AI가 빈 답변을 반환했습니다.")
@@ -474,7 +474,7 @@ class Studio:
         limit = None
         payload = {"request": question}
         if cost(payload) > budget - 180:
-            raise ValueError("질문이 빠른 답변의 입력 범위를 넘었습니다. 일반/상세 답변을 선택하거나 요청을 나눠 주세요.")
+            return self.grounded_chat(team, primary, "제공된 질문 및 표본을 분석하고 필요한 코드와 설명을 제시하세요.", question, sample, history, style, "selection", "긴 질문 원문")
         truncated = False
         references = [(key, text) for key, text in (("source", source), ("sample", sample)) if text]
         for index, (key, text) in enumerate(references):
@@ -519,14 +519,20 @@ class Studio:
                 text = team.call("AI 채팅", [primary], system, payload, limit=limit)
             except InputContextError:
                 minimal = {k: v for k, v in payload.items() if k not in {"conversation", "examples"}}
-                if minimal == payload:
-                    raise
-                text = team.call("AI 채팅", [primary], system, minimal, limit=limit)
+                try:
+                    if minimal == payload:
+                        raise
+                    text = team.call("AI 채팅", [primary], system, minimal, limit=limit)
+                except InputContextError:
+                    raw = "\n\n".join(x for x in (source, sample) if x)
+                    if raw:
+                        return self.grounded_chat(team, primary, question, raw, "", (), style, "selection", "참고 원문")
+                    text = team.call("AI 채팅", [primary], "한국어로 질문에 답하고 필요한 코드를 코드 블록으로 제시하세요.", {"request": question}, limit=None)
         except ResponseLimitError as exc:
             if not exc.partial.strip():
                 raise
             from engine.error_codes import error_info
-            self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask")}
+            self.phi.chat_metrics = {**self.phi.chat_metrics, "finish_reason": "length", "error_info": error_info(exc, "ask"), "unmatched_fragment": getattr(exc, "unmatched_fragment", "")}
             text = "[답변 일부 · 코드가 완전하지 않을 수 있습니다.]\n" + str(exc) + "\n\n" + exc.partial.rstrip()
         if not text.strip():
             raise ValueError("로컬 AI가 빈 답변을 반환했습니다.")
