@@ -144,12 +144,60 @@ def collect_changes(source, reply, references, *, selection=None, chunk=None):
     return message, operations
 
 
-def finalize_changes(source, path, message, operations):
+def preserve_patch_layout(source, path, operations, request=""):
+    """Restore original spelling inside validated edits, not outside them.
+
+    Only accept formatting changes that preserve the complete proposed Python
+    AST (including type comments). No model call or whole-file formatter.
+    """
+    if PurePosixPath(path).suffix.lower() not in {".py", ".pyw", ".pyi"}:
+        return operations, 0
+    if re.search(r"포매팅|포맷팅|자동 정렬|공백 정리|들여쓰기 수정|줄바꿈 변경|줄 간격 조정", request):
+        return operations, 0
+    from app.minimal_edit import minimal_edit
+    def apply(items):
+        out, cursor = [], 0
+        for start, end, old, new in sorted(items):
+            if start < cursor or not 0 <= start < end <= len(source) or source[start:end] != old:
+                raise ValueError("수정 범위가 겹치거나 원본과 일치하지 않습니다. 원본은 유지됩니다.")
+            out.extend((source[cursor:start], new))
+            cursor = end
+        return "".join(out) + source[cursor:]
+    def tree(code):
+        return ast.dump(ast.parse(code, type_comments=True), include_attributes=False)
+    raw = apply(operations)
+    try:
+        expected = tree(raw)
+    except (SyntaxError, ValueError, RecursionError):
+        return operations, 0
+    restored = []
+    count = 0
+    for start, end, old, new in operations:
+        # Fragment layout inference is best-effort. Full-file AST is decisive.
+        try:
+            candidate = minimal_edit(old, new, request)
+        except (ValueError, SyntaxError, IndexError, RecursionError):
+            candidate = new
+        if candidate != new:
+            count += 1
+        restored.append((start, end, old, candidate))
+    if not count:
+        return operations, 0
+    try:
+        if tree(apply(restored)) != expected:
+            return operations, 0
+    except (SyntaxError, ValueError, RecursionError):
+        return operations, 0
+    return [op for op in restored if op[2] != op[3]], count
+
+
+def finalize_changes(source, path, message, operations, *, request=""):
     """Apply all validated ranges together, then check the complete result once."""
     if len(operations) > MAX_MERGE_SPANS:
         raise ValueError("변경 구간이 500개를 초과했습니다. 요청을 나누어 주세요. 원본은 유지됩니다.")
+    operations, layout_count = preserve_patch_layout(source, path, operations, request)
     if not operations:
-        return {"message": message or "변경할 부분을 찾지 못했습니다.", "changes": [], "diff": "", "spans": [], "warnings": []}
+        return {"message": message or "변경할 부분을 찾지 못했습니다.", "changes": [], "diff": "", "spans": [], "warnings": [], "layout_restored": layout_count}
     output, last = [], 0
     for start, end, old, new in sorted(operations):
         if start < last or not 0 <= start < end <= len(source) or source[start:end] != old:
@@ -196,13 +244,13 @@ def finalize_changes(source, path, message, operations):
               "old": old, "new": new}
              for start, end, old, new in sorted(operations)]
     return {"message": message, "changes": [{"old": old, "new": new} for _, _, old, new in sorted(operations)],
-            "spans": spans, "diff": diff, "warnings": warnings}
+            "spans": spans, "diff": diff, "warnings": warnings, "layout_restored": layout_count}
 
 
-def merge_reply(source, reply, path, references, *, selection=None):
+def merge_reply(source, reply, path, references, *, selection=None, request=""):
     """Return verified, non-overlapping text edits; no filesystem writes."""
     message, operations = collect_changes(source, reply, references, selection=selection)
-    return finalize_changes(source, path, message, operations)
+    return finalize_changes(source, path, message, operations, request=request)
 
 
 def review_candidates(reply, path, limit=20):
