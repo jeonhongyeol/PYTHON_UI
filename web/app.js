@@ -3250,10 +3250,13 @@ function showSimilar(items){
     const use=node("button","이 패턴 반영");
     use.type="button";
     use.onclick=()=>applyPattern(item);
-    const insert=node("button","코드만 넣기");
-    insert.type="button";
-    insert.onclick=()=>placeInEditor(item.code,false);
-    box.append(title,pre,use,insert);
+    box.append(title,pre,use);
+    if(typeof item.block==="string"&&item.block.trim()){
+      const insert=node("button","코드만 넣기");
+      insert.type="button";
+      insert.onclick=()=>placeInEditor(item.block,false);
+      box.append(insert,node("small","재사용 · "+item.block.trim()));
+    }
     const ways=similarWays(item);
     if(ways)box.append(node("small","처리 · "+ways));
     const evidence=similarEvidence(item);

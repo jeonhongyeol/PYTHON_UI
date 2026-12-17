@@ -2725,6 +2725,36 @@ class PageTests(unittest.TestCase):
         self.assertIn("처리 · ", show)
         self.assertNotIn("처리 방식 없음", show)
 
+    def test_selected_similar_block_excludes_other_recipes(self):
+        from engine.nocode_codegen import builtin_similar, reusable_block
+
+        fetched = builtin_similar("PY", "get")
+        get_item = next(item for item in fetched if item["label"] == "GET 요청")
+        listed = next(item for item in fetched if item["label"] == "JSON 목록")
+        posted = next(item for item in fetched if item["label"] == "POST JSON")
+        self.assertEqual(get_item["block"], "response = requests.request('GET', url, params=params, timeout=(3, 20))\n")
+        self.assertNotIn("POST", get_item["block"])
+        self.assertNotIn(posted["code"], get_item["block"])
+        self.assertEqual(listed["block"], "")
+        clicked = builtin_similar("VALID", "클릭")[0]
+        self.assertEqual(clicked["block"], "common.click_element(By.ID, identifier)\n")
+        self.assertNotIn("file_save", clicked["block"])
+        mixed = "import requests\nresponse = requests.get(url)\npassword = 'hidden'\nimport selenium\nframe['price'].sum()\n"
+        block = reusable_block(mixed)
+        self.assertIn("import requests", block)
+        self.assertIn("requests.get(url)", block)
+        self.assertNotIn("password", block)
+        self.assertNotIn("selenium", block)
+        self.assertNotIn(".sum(", block)
+        self.assertNotIn("pandas_sum", block)
+        self.assertEqual(reusable_block("rows = data['items']"), "")
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        show = script.split("function showSimilar", 1)[1].split("function openNocodeExtra", 1)[0]
+        self.assertIn("placeInEditor(item.block,false)", show)
+        self.assertNotIn("placeInEditor(item.code,false)", show)
+        self.assertIn("재사용 · ", show)
+        self.assertNotIn("재사용 없음", show)
+
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar
 

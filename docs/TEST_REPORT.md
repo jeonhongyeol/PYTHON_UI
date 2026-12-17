@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 77건 통과, 약 3.9초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 78건 통과, 약 3.9초.
 
 추가 확인:
 
@@ -69,6 +69,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 날짜 형식 `%Y/%m/%d`와 업무 기준일 `2024-02-29`의 예시 파일명은 `sample_2024-02-29`다. 생성 코드는 `DATE_FORMAT = '%Y/%m/%d'`과 `day.replace('/', '-')`이고 실행 `day`는 `2024/02/29`, `file_nm`은 `sample_2024-02-29`다. 파일명에 `/`는 없다. 안내에 `2024/02/29는 2024-02-29`가 있다. `2024-03-01`의 어제도 `day`는 `2024/02/29`이고 파일명은 `sample_2024-02-29`다. `2023-02-28`은 `sample_2023-02-28`이고, `2024-01-01`은 `2024-01-01_sample`, `2024-12-31`은 `sample_2024-12-31`이다. 코드에 `pandas_sum`과 `.sum(`은 없다. `YYYY/MM/DD` 선택은 추가 가공 밖에 있다.
 - `VALID/agency/c.py:8`과 `branch/sample.py:21`만 참고 근거가 된다. 기관은 `agency`와 `branch`다. `notes/only.py`, `:12`, `token/a.py:3`, `../secret/a.py:4`, `/tmp/a.py:4`, `C:/agency/a.py:4`는 근거가 없다. 학습 `requests.get`의 `evidence`는 `VALID/agency/c.py` 8행뿐이다. 공통 레시피의 `evidence`는 빈 목록이고 항목에 `file` 키는 없다. 화면은 `evidence`가 있을 때만 `참고`를 붙인다. `참고 파일 없음`과 `unknown.py`는 없다. 코드에 `pandas_sum`은 없다.
 - 공통 GET 요청의 `ways`는 `requests.request`뿐이다. JSON 목록의 `ways`는 빈 목록이다. CSV 저장은 `frame.to_csv`이고, VALID 클릭은 `common.click_element`다. `rows = data['items']`, `frame['price'].sum()`, `pandas_sum(frame)`의 처리 방식은 없다. 학습된 GET의 `ways`는 `requests.get`뿐이고 `requests.request`와 `requests.post`는 없다. 화면은 `ways`가 있을 때만 `처리`를 붙인다. `처리 방식 없음`은 없다.
+- 고른 GET의 `block`은 `response = requests.request('GET', url, params=params, timeout=(3, 20))`뿐이다. POST 코드는 그 블록에 없다. JSON 목록의 `block`은 빈 문자열이다. VALID 클릭 블록은 `common.click_element(By.ID, identifier)`이고 `file_save`는 없다. `import requests`와 `requests.get(url)`은 남고 `password`, `selenium`, `.sum(`은 빠진다. `rows = data['items']`의 블록은 빈 문자열이다. 화면은 `item.block`만 `placeInEditor`에 넘긴다. `placeInEditor(item.code,false)`와 `재사용 없음`은 없다.
 
 추가 확인:
 

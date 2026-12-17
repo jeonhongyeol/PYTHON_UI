@@ -1189,6 +1189,47 @@ def processing_calls(code):
     return found
 
 
+def reusable_block(code):
+    """Statements from one recipe that contain a real call. Other recipes are not added."""
+    if not isinstance(code, str) or not code.strip():
+        return ""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return ""
+    lines = code.splitlines()
+    allowed_imports = {"requests", "pandas", "das_common"}
+    kept = []
+    for node in tree.body:
+        if not hasattr(node, "lineno") or not getattr(node, "end_lineno", None):
+            continue
+        segment = "\n".join(lines[node.lineno - 1:node.end_lineno]).strip()
+        if not segment or contains_secret(segment) or re.search(r"https?://", segment):
+            continue
+        if "pandas_sum" in segment or ".sum(" in segment:
+            continue
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name.split(".", 1)[0] for alias in node.names]
+            elif not node.level and node.module:
+                names = [node.module.split(".", 1)[0]]
+            if names and all(name in allowed_imports for name in names):
+                kept.append(("import", segment, names))
+            continue
+        if processing_calls(segment):
+            kept.append(("call", segment, []))
+    if not any(kind == "call" for kind, _, _ in kept):
+        return ""
+    call_text = "\n".join(text for kind, text, _ in kept if kind == "call")
+    parts = []
+    for kind, text, names in kept:
+        if kind == "import" and not any(name in call_text for name in names):
+            continue
+        parts.append(text)
+    return "\n".join(parts) + "\n"
+
+
 def builtin_similar(role, question):
     text = question or ""
     if role == "VALID":
@@ -1231,6 +1272,7 @@ def builtin_similar(role, question):
             "sources": [],
             "evidence": [],
             "ways": processing_calls(code),
+            "block": reusable_block(code),
         }
         for label, code in rows
     ]
@@ -1363,6 +1405,7 @@ def learned_similar(db_path, role, question):
             "evidence": source_evidence(sources),
             "calls": calls,
             "ways": processing_calls(code),
+            "block": reusable_block(code),
         })
     return result
 
