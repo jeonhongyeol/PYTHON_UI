@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 81건 통과, 약 4.0초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 82건 통과, 약 4.2초.
 
 추가 확인:
 
@@ -73,6 +73,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - PY 학습 `bok`(9개 기관)와 `kosis`(2개 기관)는 질문 없이도 그 순서로 공통 레시피보다 앞에 있다. 질문 `get`의 학습 결과는 `bok`다. 기관 `kosis`를 주면 첫 학습 결과는 `kosis`다. `missing`과 `password`는 `bok`를 유지한다. VALID `click_element`는 PY 결과에 없다. 코드에 `pandas_sum`은 없다. `nocodeAgency`는 추가 가공 밖에 있고, 화면은 기관 칸이 있을 때만 `payload.agency`를 보낸다. `agency:"kosis"`는 없다.
 - 숫자와 날짜 가공이 있는 PY 코드에서 `import pandas as pd`, `import json`, `import requests`, `import re`, `from pathlib import Path`은 각각 한 번이다. `from datetime import`는 한 줄이고 `date`와 `datetime`이 있다. `timedelta`는 없다. `import os`와 `import selenium`은 없다. HTML 입수 코드에는 `import requests`가 없고 `import pandas as pd`는 한 번이다. 코드에 `pandas_sum`과 `.sum(`은 없다. `compile`은 통과한다.
 - 날짜 가공 PY 코드와 `file_save` VALID 코드의 미정의 이름은 없다. `missing_frame`을 반환하는 파서는 `정의되지 않은 이름입니다: missing_frame`으로 거절되고, 오류 문장에 `=`가 없어 변수를 만들지 않는다. `pandas_sum`은 없다.
+- 중복 제거 PY 코드의 `def transform`은 한 번이고 겹치는 이름은 없다. 파서에 `def transform`이 있으면 `이름이 겹칩니다: transform`으로 거절된다. `transform_2`와 `pandas_sum`은 없다. `file_save` VALID 코드도 겹치는 이름이 없다.
 
 추가 확인:
 

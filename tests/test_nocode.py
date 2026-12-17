@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, audit, build as build_job, merge_sources, similar, unbound_names
+from engine.nocode_codegen import assert_contract, audit, build as build_job, colliding_names, merge_sources, similar, unbound_names
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -2862,6 +2862,43 @@ class PageTests(unittest.TestCase):
         })
         self.assertEqual(unbound_names(valid["code"]), [])
         self.assertNotIn("missing_frame", valid["code"])
+        self.assertNotIn("pandas_sum", valid["code"])
+
+    def test_assembled_job_rejects_a_colliding_name_without_inventing_one(self):
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "pandas": ["dedupe"],
+            "columns": ["name"],
+            "sample_rows": [["연필"], ["연필"]],
+            "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+        })
+        self.assertEqual(colliding_names(job["code"]), [])
+        self.assertEqual(job["code"].count("def transform"), 1)
+        self.assertNotIn("transform_2", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        with self.assertRaises(ValueError) as raised:
+            build_job({
+                "role": "PY",
+                "method": "GET",
+                "json_code": (
+                    "\ndef collect(text):\n"
+                    "    import pandas as pd\n"
+                    "    return pd.DataFrame()\n"
+                    "\ndef transform(frame):\n"
+                    "    return frame\n"
+                ),
+            })
+        self.assertEqual(str(raised.exception), "이름이 겹칩니다: transform")
+        self.assertNotIn("transform_2", str(raised.exception))
+        self.assertNotIn("=", str(raised.exception))
+        self.assertNotIn("pandas_sum", str(raised.exception))
+        valid = build_job({
+            "role": "VALID",
+            "steps": [{"call": "file_save"}],
+        })
+        self.assertEqual(colliding_names(valid["code"]), [])
+        self.assertNotIn("transform_2", valid["code"])
         self.assertNotIn("pandas_sum", valid["code"])
 
     def test_merge_pattern_sets_a_key_name_without_secrets(self):

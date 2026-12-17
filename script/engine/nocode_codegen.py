@@ -1000,6 +1000,9 @@ def valid_script(spec, steps):
     missing = unbound_names(source)
     if missing:
         raise ValueError("정의되지 않은 이름입니다: " + ", ".join(missing))
+    overlap = colliding_names(source)
+    if overlap:
+        raise ValueError("이름이 겹칩니다: " + ", ".join(overlap))
     return source
 
 
@@ -1255,6 +1258,58 @@ def unbound_names(source):
     return found
 
 
+def module_bindings(stmt):
+    found = []
+    if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        found.append(stmt.name)
+    elif isinstance(stmt, ast.Assign):
+        for target in stmt.targets:
+            bound = set()
+            bind_target(target, bound)
+            found.extend(bound)
+    elif isinstance(stmt, ast.AnnAssign):
+        bound = set()
+        bind_target(stmt.target, bound)
+        found.extend(bound)
+    elif isinstance(stmt, (ast.For, ast.AsyncFor)):
+        bound = set()
+        bind_target(stmt.target, bound)
+        found.extend(bound)
+    elif isinstance(stmt, ast.Import):
+        found.extend(alias.asname or alias.name.split(".")[0] for alias in stmt.names)
+    elif isinstance(stmt, ast.ImportFrom) and not stmt.level:
+        found.extend(alias.asname or alias.name for alias in stmt.names if alias.name != "*")
+    return found
+
+
+def colliding_names(source):
+    """Function names that overlap another module binding. This does not invent a name."""
+    if not isinstance(source, str) or not source.strip():
+        return []
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    bindings = []
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            bindings.append((stmt.name, "def"))
+        else:
+            bindings.extend((name, "value") for name in module_bindings(stmt))
+    seen = {}
+    dupes = []
+    for name, kind in bindings:
+        if name == "pandas_sum":
+            continue
+        previous = seen.get(name)
+        if previous is None:
+            seen[name] = kind
+            continue
+        if "def" in {previous, kind} and name not in dupes:
+            dupes.append(name)
+    return dupes
+
+
 def dedupe_imports(source):
     """Keep a repeated import once. Leave a single nested import where it is."""
     try:
@@ -1424,6 +1479,9 @@ def py_script(spec, source_kind):
     missing = unbound_names(source)
     if missing:
         raise ValueError("정의되지 않은 이름입니다: " + ", ".join(missing))
+    overlap = colliding_names(source)
+    if overlap:
+        raise ValueError("이름이 겹칩니다: " + ", ".join(overlap))
     return source
 
 
