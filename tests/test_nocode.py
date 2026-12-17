@@ -1336,6 +1336,64 @@ class CodegenTests(unittest.TestCase):
         self.assertEqual(frame["day"].tolist(), ["2024-02-29", "", "", "", "01", "", "2024-02-03"])
         self.assertEqual(frame["code"].tolist(), ["01", "02", "03", "04", "05", "06", "07"])
 
+    def test_blank_dates_warn_and_keep_the_source_file(self):
+        page = (
+            "<table><tr><th>day</th><th>code</th></tr>"
+            "<tr><td>20240102</td><td>01</td></tr>"
+            "<tr><td>20240229</td><td>02</td></tr>"
+            "<tr><td>20240301</td><td>03</td></tr>"
+            "<tr><td>20240401</td><td>04</td></tr>"
+            "<tr><td>20240231</td><td>05</td></tr>"
+            "</table>"
+        )
+        parsed = build_html(page)
+        job = build_job({
+            "role": "PY",
+            "source": "html",
+            "html_code": parsed["code"],
+            "columns": parsed["columns"],
+            "sample_rows": parsed["rows"],
+            "pandas": ["dates"],
+            "job": "sample",
+        })
+        self.assertTrue(any(
+            "1건" in note and "빈 칸이 됩니다" in note and "원본 파일은 덮어쓰지 않습니다" in note
+            for note in job["notes"]
+        ))
+        self.assertIn("save_new_csv", job["code"])
+        self.assertIn("원본 파일은 덮어쓰지 않습니다", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        kept = build_job({
+            "role": "PY",
+            "columns": ["day", "code"],
+            "sample_rows": [["20240102", "01"], ["20240229", "02"], ["20240301", "03"], ["20240401", "04"]],
+            "pandas": ["dates"],
+            "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+        })
+        self.assertFalse(any("빈 칸이 됩니다" in note for note in kept["notes"]))
+        import pandas as pd
+        origin = Path.cwd()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                os.chdir(folder)
+                source = Path("input.html")
+                source.write_text(page, encoding="utf-8")
+                before = source.read_bytes()
+                execute(job["code"])["main"]()
+                self.assertEqual(source.read_bytes(), before)
+                saved = list(Path("crawled").glob("*.csv"))
+                self.assertEqual(len(saved), 1)
+                stored = saved[0].read_text(encoding="utf-8-sig")
+                self.assertIn("2024-01-02", stored)
+                self.assertIn("01", stored)
+                with self.assertRaises(RuntimeError) as raised:
+                    execute(job["code"])["save_new_csv"](pd.DataFrame({"day": ["20240231"]}), source, source)
+                self.assertIn("원본 파일은 덮어쓰지 않습니다", str(raised.exception))
+                self.assertEqual(source.read_bytes(), before)
+        finally:
+            os.chdir(origin)
+
     def test_extra_pandas_steps_and_editor_merge_keep_user_code(self):
         parsed = build_json(
             '{"items":[{"name":"노트","day":"20240203","price":"5000"},{"name":"연필","day":"20240102","price":"1000"}]}'

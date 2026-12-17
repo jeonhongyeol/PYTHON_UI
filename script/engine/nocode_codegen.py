@@ -257,7 +257,7 @@ def pandas_keep(frame, column, text):
 
 
 def calendar_day(value):
-    """YYYYMMDD 또는 YYYY-MM-DD만 달력 날짜로 바꾼다. 없는 날은 빈 칸이다."""
+    """YYYYMMDD 또는 YYYY-MM-DD만 달력 날짜로 바꾼다. 없는 날은 빈 칸이 됩니다. 원본 파일은 덮어쓰지 않습니다."""
     import re
     from datetime import datetime
 
@@ -504,6 +504,31 @@ def plain(value):
     return str(value)
 
 
+def save_new_csv(frame, path, source):
+    """결과 CSV만 새 경로에 쓴다. 원본 경로와 같으면 쓰지 않는다."""
+    target = Path(path)
+    if source:
+        origin = Path(source)
+        if target.resolve() == origin.resolve():
+            raise RuntimeError("원본 파일은 덮어쓰지 않습니다.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    frame.to_csv(target, index=False, encoding="utf-8-sig")
+
+
+def blanked_date_count(columns, rows, planned):
+    chosen = [name for step, detail in planned if step == "dates" for name in detail]
+    indexes = [columns.index(name) for name in chosen if name in columns]
+    count = 0
+    for row in rows or []:
+        for index in indexes:
+            if index >= len(row):
+                continue
+            text = "" if row[index] is None else str(row[index]).strip()
+            if DATE_VALUE.fullmatch(text) and calendar_day(text) == "":
+                count += 1
+    return count
+
+
 def csv_text(frame):
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, lineterminator="\n")
@@ -663,6 +688,7 @@ def valid_script(spec, steps):
         + repr(spec["url"])
         + "\ndown_path = 'download'\n\n"
         + pandas
+        + ("\n" + dedent(getsource(save_new_csv)) + "\n" if any(name == "dates" for name, _detail in spec["planned"]) else "")
         + "\ndef run(common):\n"
         + "".join(f"    {line}\n" for line in lines)
         + "\ndef main():\n"
@@ -674,7 +700,11 @@ def valid_script(spec, steps):
             "        if saved and str(saved).lower().endswith('.csv'):\n"
             "            import pandas as pd\n"
             "            frame = transform(pd.read_csv(saved, encoding='utf-8-sig'))\n"
-            "            frame.to_csv(Path(down_path) / (file_nm + '_parsed.csv'), index=False, encoding='utf-8-sig')\n"
+            + (
+                "            save_new_csv(frame, Path(down_path) / (file_nm + '_parsed.csv'), saved)\n"
+                if any(name == "dates" for name, _detail in spec["planned"])
+                else "            frame.to_csv(Path(down_path) / (file_nm + '_parsed.csv'), index=False, encoding='utf-8-sig')\n"
+            )
             if spec["steps_pandas"] else ""
         )
         + "\nif __name__ == '__main__':\n    main()\n"
@@ -735,6 +765,8 @@ def learned_request(db_path, method):
 def py_script(spec, source_kind):
     dates, plain = parameter_map(spec["params"])
     pandas = pandas_code(spec["planned"])
+    fresh = any(name == "dates" for name, _detail in spec["planned"])
+    saver = dedent(getsource(save_new_csv)) + "\n" if fresh else ""
     params = "{\n" + "".join(f"    {name!r}: day,\n" for name in dates) + "".join(f"    {name!r}: '',\n" for name in plain) + "}\n"
     request = "" if source_kind == "html" else f"METHOD = {spec['method']!r}\nURL = {spec['url']!r}\nPARAMS = {params}\n"
     if source_kind == "html":
@@ -745,9 +777,13 @@ def py_script(spec, source_kind):
             "    try:\n        html = path.read_text(encoding='utf-8-sig')\n"
             "    except UnicodeDecodeError:\n        html = path.read_text(encoding='cp949')\n"
             "    frame = transform(collect(html))\n"
-            "    Path('crawled').mkdir(exist_ok=True)\n"
-            "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
-            "    print(file_nm, len(frame))\n"
+            + (
+                "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), path)\n"
+                if fresh else
+                "    Path('crawled').mkdir(exist_ok=True)\n"
+                "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
+            )
+            + "    print(file_nm, len(frame))\n"
         )
         extra = spec.get("html_code", "")
     else:
@@ -764,9 +800,13 @@ def py_script(spec, source_kind):
             "    import requests\n"
             + call
             + "    frame = transform(collect(json.dumps(response.json(), ensure_ascii=False)))\n"
-            "    Path('crawled').mkdir(exist_ok=True)\n"
-            "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
-            "    print(file_nm, len(frame))\n"
+            + (
+                "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), '')\n"
+                if fresh else
+                "    Path('crawled').mkdir(exist_ok=True)\n"
+                "    frame.to_csv(Path('crawled') / (file_nm + '.csv'), index=False, encoding='utf-8-sig')\n"
+            )
+            + "    print(file_nm, len(frame))\n"
         )
         extra = spec.get("json_code", "")
     source = (
@@ -779,6 +819,7 @@ def py_script(spec, source_kind):
         + "\n"
         + pandas
         + "\n"
+        + saver
         + body
         + "\nif __name__ == '__main__':\n    main()\n"
     )
@@ -1217,6 +1258,9 @@ def build(body, db_path=""):
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
         f"예시 파일명 · {example_name(spec['filename'], spec['job'])}",
     ]
+    lost = blanked_date_count(columns, spec["rows"], planned)
+    if lost:
+        notes.append(f"달력에 없는 날짜 {lost}건은 빈 칸이 됩니다. 원본 파일은 덮어쓰지 않습니다.")
     if spec["role"] == "VALID":
         code = valid_script(spec, clean_steps(spec["valid_steps"]))
         notes.append("VALID 코드는 das_common 정의만 사용하며 PY 입수 코드와 분리되어 있습니다.")
