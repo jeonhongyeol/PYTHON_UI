@@ -3110,3 +3110,95 @@ $("perfForm").onsubmit=async event=>{
   }catch(error){$("perfError").textContent=error.message;}
   finally{$("perfSave").disabled=false;}
 };
+
+
+// Offline no-code parser. Invalidate results on every input change.
+let nocodeResult=null,nocodeSerial=0,nocodeBusy=false;
+function invalidateNocode(){
+  nocodeSerial++;
+  nocodeResult=null;
+  for(const id of ["nocodeCsv","nocodePy","nocodeCopy"])$(id).disabled=true;
+  $("nocodeResults").replaceChildren();
+  $("nocodeCodeBox").hidden=true;
+  $("nocodeCode").textContent="";
+  $("nocodeStatus").textContent="자동 분석 또는 결과 확인을 눌러 주세요.";
+}
+function addNocodeField(){
+  if($("nocodeFields").children.length>=30)return;
+  const row=node("div","","nocodeField");
+  for(const [key,placeholder,value] of [["name","컬럼명",""],["selector","하위 CSS (선택)",""],["attribute","text, href, value","text"]]){
+    const input=document.createElement("input");
+    input.dataset.field=key;input.placeholder=placeholder;input.setAttribute("aria-label",placeholder);input.value=value;
+    row.append(input);
+  }
+  const remove=node("button","삭제");remove.type="button";
+  remove.onclick=()=>{row.remove();invalidateNocode();};
+  row.append(remove);$("nocodeFields").append(row);invalidateNocode();
+}
+async function runNocode(auto){
+  if(nocodeBusy)return;
+  const html=$("nocodeHtml").value;
+  if(!html.trim()){invalidateNocode();$("nocodeStatus").textContent="HTML 원문을 붙여넣어 주세요.";return;}
+  if(auto){$("nocodeSelector").value="";$("nocodeMode").value="auto";}
+  const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()])));
+  invalidateNocode();
+  const serial=nocodeSerial;
+  nocodeBusy=true;
+  $("nocodeAnalyze").disabled=$("nocodePreview").disabled=true;
+  $("nocodeStatus").textContent="로컬 HTML 분석 중…";
+  try{
+    const result=await api("nocode-html",{html,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null});
+    if(serial!==nocodeSerial)return;
+    nocodeResult=result;
+    $("nocodeCandidates").replaceChildren(...[...new Set([result.selector,...result.candidates])].map(css=>new Option(css,css)));
+    $("nocodeCandidates").value=result.selector;
+    $("nocodeSelector").value=result.selector;
+    const table=node("table","");
+    const head=node("thead",""),tr=node("tr","");
+    for(const [i,value] of result.columns.entries())tr.append(node("th",value,"syntax-csv-"+i%10));
+    head.append(tr);table.append(head);
+    const tbody=node("tbody","");
+    for(const values of result.rows){
+      const row=node("tr","");
+      for(const [i,value] of values.entries())row.append(node("td",String(value),"syntax-csv-"+i%10));
+      tbody.append(row);
+    }
+    table.append(tbody);$("nocodeResults").replaceChildren(table);
+    $("nocodeStatus").textContent="표본 "+result.count+"행 · "+result.columns.length+"열 · "+result.selector+" · AI 미사용"+(result.count>result.rows.length?" · 처음 "+result.rows.length+"행 표시, CSV는 전체":"");
+    $("nocodeCodeBox").hidden=false;
+    if(!renderSyntax(result.code,"Python",$("nocodeCode")))$("nocodeCode").textContent=result.code;
+    for(const id of ["nocodeCsv","nocodePy","nocodeCopy"])$(id).disabled=false;
+  }catch(error){
+    if(serial===nocodeSerial)$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;
+  }finally{
+    nocodeBusy=false;
+    $("nocodeAnalyze").disabled=$("nocodePreview").disabled=false;
+  }
+}
+$("nocodeOpen").onclick=()=>{$("nocodeDialog").showModal();$("nocodeHtml").focus();};
+$("nocodeClose").onclick=()=>$("nocodeDialog").close();
+$("nocodeFromEditor").onclick=()=>{
+  const v=$("codeview");
+  $("nocodeHtml").value=v.value.slice(v.selectionStart,v.selectionEnd)||v.value;
+  $("nocodeSelector").value="";$("nocodeMode").value="auto";
+  invalidateNocode();
+};
+$("nocodeHtml").oninput=()=>{
+  $("nocodeCandidates").replaceChildren(new Option("자동 분석 후 선택",""));
+  $("nocodeSelector").value="";
+  invalidateNocode();
+};
+$("nocodeSelector").oninput=invalidateNocode;
+$("nocodeMode").onchange=invalidateNocode;
+$("nocodeFields").oninput=invalidateNocode;
+$("nocodeAddField").onclick=addNocodeField;
+$("nocodeCandidates").onchange=()=>{
+  $("nocodeSelector").value=$("nocodeCandidates").value;
+  $("nocodeMode").value="auto";
+  runNocode(false);
+};
+$("nocodeAnalyze").onclick=()=>runNocode(true);
+$("nocodePreview").onclick=()=>runNocode(false);
+$("nocodeCsv").onclick=()=>{if(nocodeResult)downloadFile("result.csv","\ufeff"+nocodeResult.csv,"text/csv;charset=utf-8");};
+$("nocodePy").onclick=()=>{if(nocodeResult)downloadFile("parse_html.py",nocodeResult.code,"text/plain;charset=utf-8");};
+$("nocodeCopy").onclick=async()=>{if(nocodeResult){try{await navigator.clipboard.writeText(nocodeResult.code);notice("Python 코드 복사 완료");}catch(error){notice(error.message);}}};
