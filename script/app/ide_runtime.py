@@ -205,7 +205,7 @@ def import_diagnostics(source, root, relative, executable=None):
         paths = [str(item) for item in site_folders(executable)]
     else:
         paths = list(sys.path)
-    search = list(dict.fromkeys([str(folder), *paths]))
+    search = list(dict.fromkeys([str(folder), str(root), *paths]))
     lines = source.split("\n")
     lines = [line + "\n" for line in lines[:-1]] + [lines[-1]]
     offsets = [0]
@@ -447,14 +447,15 @@ class ScriptRunner:
             return path
 
     def start(self, path):
-        import psutil
+        from engine.memory_manager import snapshot, emergency_reason
         with self.lock:
             run_guard(self, path, True, False)
             file, _ = editor_file(self.root, path)
             if file.suffix.lower() != ".py":
                 raise ValueError("Python 파일만 실행할 수 있습니다.")
-            if psutil.virtual_memory().available <= 512*1024**2:
-                raise ValueError("실행할 시스템 메모리가 부족합니다.")
+            reason = emergency_reason(snapshot())
+            if reason:
+                raise ValueError(reason)
             env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
             selected = self.chosen()
             if selected not in {item["path"] for item in interpreter_choices(self.root)}:
@@ -509,11 +510,12 @@ class ScriptRunner:
                 pass
 
     def _watch(self, process):
-        import psutil
+        from engine.memory_manager import snapshot, emergency_reason
         while process.poll() is None:
             time.sleep(.25)
-            if psutil.virtual_memory().available <= 512*1024**2:
-                self.stop("메모리 보호 중단", expected=process)
+            reason = emergency_reason(snapshot())
+            if reason:
+                self.stop("메모리 보호 중단 · " + reason, expected=process)
                 return
 
     def stop(self, reason="사용자 중지", expected=None):

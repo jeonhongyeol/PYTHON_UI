@@ -35,9 +35,12 @@ def process_rss(pid):
         status = Path(f"/proc/{pid}/status")
         if not status.is_file():
             return None
-        for line in status.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("VmHWM:"):
-                return int(line.split()[1]) * 1024
+        try:
+            for line in status.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024
+        except (OSError, ValueError, IndexError):
+            return None
     return None
 
 
@@ -66,6 +69,17 @@ class PeakRss:
         self._thread.join(0.2)
         self._note(process_rss(self.pid))
         return self.peak
+
+
+def emergency_reason(reading):
+    """Only the 512 MiB emergency threshold, not a normal reserve target."""
+    free = reading.get("available")
+    commit = reading.get("commit_available")
+    if commit is not None and commit <= APP_TARGET:
+        return "Windows 커밋 메모리 긴급 보호"
+    if free is not None and free <= APP_TARGET:
+        return "시스템 RAM 긴급 보호"
+    return ""
 
 
 def lower_priority(process=None):

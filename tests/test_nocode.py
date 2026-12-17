@@ -4018,6 +4018,28 @@ class OfflineVerificationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     runner.use(runtime.interpreter())
 
+    def test_live_gguf_memory_guard_owns_only_its_child(self):
+        from threading import Event
+        from unittest.mock import Mock
+        from collections import deque
+        import io
+        from engine.memory_manager import emergency_reason
+        from local_gguf_check import watch_memory, drain_log
+        for reading in (
+            {"available": 100 * 1024**2, "commit_available": None},
+            {"available": 8 * 1024**3, "commit_available": 100 * 1024**2},
+        ):
+            child = Mock()
+            child.poll.return_value = None
+            reasons = []
+            watch_memory(child, Event(), reasons, reader=lambda: reading)
+            child.kill.assert_called_once_with()
+            self.assertEqual(reasons, [emergency_reason(reading)])
+        self.assertFalse(emergency_reason({"available": 2 * 1024**3}))
+        notes = deque(maxlen=16)
+        drain_log(io.BytesIO(b"x" * 100000), notes)
+        self.assertLessEqual(sum(map(len, notes)), 65536)
+
     def test_chrome_loads_the_main_controls(self):
         import shutil
         from http.server import ThreadingHTTPServer

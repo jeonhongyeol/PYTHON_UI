@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from collections import deque
 from urllib.request import Request, urlopen
 
 
@@ -130,6 +131,35 @@ def read_completion(base, key, prompt, timeout=120, pid=None):
     }
 
 
+def watch_memory(child, stopped, reasons, reader=None, interval=0.25):
+    """Stop only this Popen child on emergency RAM/commit pressure."""
+    from engine.memory_manager import snapshot, emergency_reason
+    read = reader or snapshot
+    while not stopped.is_set() and child.poll() is None:
+        reason = emergency_reason(read())
+        if reason:
+            reasons.append(reason)
+            try:
+                child.kill()
+            except OSError:
+                pass
+            return
+        if stopped.wait(interval):
+            return
+
+
+def drain_log(pipe, notes):
+    """Keep only the latest 64 KiB, even if stderr has no newlines."""
+    try:
+        while True:
+            chunk = pipe.read1(4096)
+            if not chunk:
+                break
+            notes.append(chunk)
+    except (OSError, ValueError):
+        pass
+
+
 def run_local(model, binary, prompt):
     if blocked():
         raise RuntimeError("이 환경에서는 GGUF를 실행하지 않습니다.")
@@ -144,7 +174,7 @@ def run_local(model, binary, prompt):
         port = sock.getsockname()[1]
     key = os.urandom(16).hex()
     base = f"http://127.0.0.1:{port}"
-    notes = []
+    notes = deque(maxlen=16)
     child = subprocess.Popen(
         [
             str(binary), "-m", str(path), "--host", "127.0.0.1", "--port", str(port),
@@ -156,8 +186,12 @@ def run_local(model, binary, prompt):
         env=offline_env(),
     )
     from engine.memory_manager import PeakRss
-    reader = threading.Thread(target=lambda: notes.extend(child.stderr), daemon=True)
+    reader = threading.Thread(target=drain_log, args=(child.stderr, notes), daemon=True)
     reader.start()
+    stopped = threading.Event()
+    reasons = []
+    watcher = threading.Thread(target=watch_memory, args=(child, stopped, reasons), daemon=True)
+    watcher.start()
     peak = PeakRss(child.pid)
 
     def detail():
@@ -167,6 +201,8 @@ def run_local(model, binary, prompt):
     try:
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
+            if reasons:
+                raise RuntimeError(reasons[0])
             if child.poll() is not None:
                 reason = detail()
                 raise RuntimeError("llama-server가 곧장 종료되었습니다." + (f" {reason}" if reason else ""))
@@ -179,12 +215,22 @@ def run_local(model, binary, prompt):
         else:
             reason = detail()
             raise RuntimeError("llama-server 연결에 실패했습니다." + (f" {reason}" if reason else ""))
-        measured = read_completion(base, key, prompt, timeout=120, pid=child.pid)
+        try:
+            measured = read_completion(base, key, prompt, timeout=120, pid=child.pid)
+        except (OSError, ValueError):
+            if reasons:
+                raise RuntimeError(reasons[0]) from None
+            raise
+        if reasons:
+            raise RuntimeError(reasons[0])
         measured["max_rss_bytes"] = peak.close()
+        measured["rss_measurement"] = "sampled_peak"
         measured["gguf_started"] = True
         measured["model"] = path.name
         return measured
     finally:
+        stopped.set()
+        watcher.join(1)
         peak.close()
         if child.poll() is None:
             child.terminate()
@@ -192,6 +238,7 @@ def run_local(model, binary, prompt):
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 child.kill()
+                child.wait(timeout=5)
         if child.stderr:
             child.stderr.close()
         reader.join(0.5)
