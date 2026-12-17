@@ -117,7 +117,7 @@ def header(date_format, job, template):
     )
 
 
-PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip"}
+PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip", "replace"}
 DATE_VALUE = re.compile(r"\d{8}|\d{4}[-/]\d{2}[-/]\d{2}")
 
 
@@ -210,6 +210,15 @@ def pandas_count(frame, column):
     return counted.groupby(column, sort=False, dropna=False).size().reset_index(name="건수")
 
 
+def pandas_replace(frame, column, old, new):
+    import pandas as pd
+
+    values = frame[column].map(lambda value: "" if pd.isna(value) else str(value).replace(old, new))
+    frame = frame.copy()
+    frame[column] = values
+    return frame
+
+
 def pandas_strip(frame, column):
     import pandas as pd
 
@@ -280,6 +289,12 @@ def resolved_steps(columns, steps, numbers, dates, rows=None):
             if actual not in current:
                 raise ValueError("없는 열 이름입니다.")
             planned.append(("strip", actual))
+        elif name == "replace":
+            column, old, new = step[1]
+            actual = live.get(column, column)
+            if actual not in current:
+                raise ValueError("없는 열 이름입니다.")
+            planned.append(("replace", (actual, old, new)))
         elif name == "keep":
             column, text = step[1]
             actual = live.get(column, column)
@@ -323,7 +338,7 @@ def resolved_steps(columns, steps, numbers, dates, rows=None):
             planned.append(("rename", mapping))
             current = [mapping.get(column, column) for column in current]
         else:
-            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름, 앞뒤 공백입니다.")
+            raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름, 앞뒤 공백, 글자 바꾸기입니다.")
     return planned
 
 
@@ -346,6 +361,9 @@ def pandas_code(planned):
             lines.append("    frame = frame.fillna('')")
         elif name == "strip":
             lines.append(f"    frame = pandas_strip(frame, {detail!r})")
+        elif name == "replace":
+            column, old, new = detail
+            lines.append(f"    frame = pandas_replace(frame, {column!r}, {old!r}, {new!r})")
         elif name == "keep":
             column, text = detail
             lines.append(f"    frame = pandas_keep(frame, {column!r}, {text!r})")
@@ -368,6 +386,8 @@ def pandas_code(planned):
         )
     if any(name == "strip" for name, _detail in planned):
         helper += dedent(getsource(pandas_strip)) + "\n"
+    if any(name == "replace" for name, _detail in planned):
+        helper += dedent(getsource(pandas_replace)) + "\n"
     if any(name == "keep" for name, _detail in planned):
         helper += dedent(getsource(pandas_keep)) + "\n"
     if any(name == "count" for name, _detail in planned):
@@ -399,6 +419,9 @@ def apply_steps(columns, rows, steps):
             frame = frame.fillna("")
         elif name == "strip":
             frame = pandas_strip(frame, detail)
+        elif name == "replace":
+            column, old, new = detail
+            frame = pandas_replace(frame, column, old, new)
         elif name == "keep":
             column, text = detail
             frame = pandas_keep(frame, column, text)
@@ -947,6 +970,26 @@ def clean_sort(raw):
     return column, descending
 
 
+def clean_replace(raw):
+    if not raw:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("바꿀 글자를 확인하세요.")
+    column = raw.get("column") or ""
+    old = raw.get("old") if isinstance(raw.get("old"), str) else ""
+    new = raw.get("new") if isinstance(raw.get("new"), str) else ""
+    if not str(column).strip() and not old and not new:
+        return None
+    column = column_name(column)
+    if not old or len(old) > 80 or any(char in old for char in "\n\r"):
+        raise ValueError("바꿀 글자를 확인하세요.")
+    if len(new) > 80 or any(char in new for char in "\n\r"):
+        raise ValueError("새 글자를 확인하세요.")
+    if contains_secret(old) or contains_secret(new):
+        raise ValueError("바꿀 글자에 인증값은 넣지 않습니다.")
+    return column, old, new
+
+
 def clean_strip(raw):
     if not raw:
         return None
@@ -961,11 +1004,13 @@ def clean_strip(raw):
     return column_name(column)
 
 
-def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, strip=None):
+def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, strip=None, replace=None):
     if not isinstance(raw, list) or any(step not in PANDAS for step in raw):
-        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름, 앞뒤 공백입니다.")
+        raise ValueError("가공 단계는 숫자 변환, 중복 제거, 정렬, 빈 값, 날짜, JSON 펼치기, 행 조건, 건수, 열 이름, 앞뒤 공백, 글자 바꾸기입니다.")
     if any(step == "strip" for step in raw) and not strip:
         raise ValueError("앞뒤 공백을 지울 열 이름을 입력하세요.")
+    if any(step == "replace" for step in raw) and not replace:
+        raise ValueError("바꿀 글자를 입력하세요.")
     if any(step == "keep" for step in raw) and not keep:
         raise ValueError("남길 열 이름을 입력하세요.")
     if any(step == "count" for step in raw) and not count:
@@ -987,7 +1032,7 @@ def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, st
             steps.append(("rename", pairs))
         elif step == "sort":
             steps.append(("sort", sort if sort else ("", False)))
-        elif step in {"keep", "count", "flatten", "strip"}:
+        elif step in {"keep", "count", "flatten", "strip", "replace"}:
             continue
         else:
             steps.append(step)
@@ -999,6 +1044,8 @@ def clean_pandas(raw, rename, keep=None, count=None, flatten=None, sort=None, st
     extra = []
     if strip:
         extra.append(("strip", strip))
+    if replace:
+        extra.append(("replace", replace))
     if flatten:
         extra.append(("flatten", flatten))
     if keep:
@@ -1035,6 +1082,7 @@ def normalize(body):
         clean_flatten(body.get("flatten")),
         clean_sort(body.get("sort")),
         clean_strip(body.get("strip")),
+        clean_replace(body.get("replace")),
     )
     columns = body.get("columns") or []
     rows = body.get("sample_rows") or []

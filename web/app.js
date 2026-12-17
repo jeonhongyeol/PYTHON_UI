@@ -3320,7 +3320,11 @@ function nocodePandas(){
   const sort=pandas.includes("sort")?{column:sortColumn,descending}:undefined;
   const stripColumn=$("nocodeStripColumn").value.trim();
   const strip=stripColumn?{column:stripColumn}:undefined;
-  return {pandas, rename, keep, count, flatten, sort, strip};
+  const replaceColumn=$("nocodeReplaceColumn").value.trim();
+  const replaceOld=$("nocodeReplaceOld").value;
+  const replaceNew=$("nocodeReplaceNew").value;
+  const replaceText=replaceColumn||replaceOld||replaceNew?{column:replaceColumn,old:replaceOld,new:replaceNew}:undefined;
+  return {pandas, rename, keep, count, flatten, sort, strip, replace:replaceText};
 }
 async function placeInEditor(code, merge){
   if(!code)return;

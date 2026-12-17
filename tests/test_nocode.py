@@ -1095,6 +1095,64 @@ class CodegenTests(unittest.TestCase):
                 "json_code": source,
             })
 
+    def test_replace_changes_one_column_without_a_sum(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "columns": ["name", "code"],
+            "sample_rows": [["연필", "01"], ["서울시", "02"]],
+            "replace": {"column": "name", "old": "시", "new": ""},
+            "json_code": source,
+        })
+        self.assertEqual(job["rows"], [["연필", "01"], ["서울", "02"]])
+        self.assertIn("pandas_replace(frame, 'name', '시', '')", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        import pandas as pd
+        frame = execute(job["code"])["transform"](pd.DataFrame({
+            "name": ["연필", "서울시", "a.b", None],
+            "code": ["01", "02", "03", "04"],
+        }))
+        self.assertEqual(frame["name"].tolist(), ["연필", "서울", "a.b", ""])
+        self.assertEqual(frame["code"].tolist(), ["01", "02", "03", "04"])
+        dotted = build_job({
+            "role": "PY",
+            "columns": ["name"],
+            "sample_rows": [["a.b"]],
+            "replace": {"column": "name", "old": ".", "new": "-"},
+            "json_code": source,
+        })
+        self.assertEqual(dotted["rows"], [["a-b"]])
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "replace": {"column": "missing", "old": "연", "new": "샤"},
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "replace": {"column": "name", "old": "password", "new": "x"},
+                "json_code": source,
+            })
+        with self.assertRaises(ValueError):
+            build_job({
+                "role": "PY",
+                "columns": ["name"],
+                "sample_rows": [["연필"]],
+                "replace": {"column": "name", "old": "", "new": "x"},
+                "json_code": source,
+            })
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
+        self.assertIn('id="nocodeReplaceColumn"', extra)
+        main = html.split('class="nocodeChecks"', 1)[1].split("</div>", 1)[0]
+        self.assertNotIn("nocodeReplaceColumn", main)
+
     def test_strip_trims_one_column_without_a_sum(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         job = build_job({
@@ -1651,6 +1709,7 @@ class PageTests(unittest.TestCase):
             "nocodeRecommend", "nocodeRole", "nocodeSteps",
             "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn",
             "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeStripColumn",
+            "nocodeReplaceColumn", "nocodeReplaceOld", "nocodeReplaceNew",
             "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
@@ -1663,7 +1722,7 @@ class PageTests(unittest.TestCase):
         self.assertIn('id="nocodeJoin"', advanced)
         self.assertIn('id="nocodeMergeOn"', advanced)
         extra = html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0]
-        for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom", "nocodeStripColumn"):
+        for extra_id in ("nocodeSortColumn", "nocodeFlattenColumn", "nocodeCountColumn", "nocodeKeepColumn", "nocodeRenameFrom", "nocodeStripColumn", "nocodeReplaceColumn"):
             self.assertIn(f'id="{extra_id}"', extra)
         self.assertIn("nocodeMergeOn", script)
         self.assertIn("function nocodeCsvName()", script)
