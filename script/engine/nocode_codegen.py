@@ -750,6 +750,16 @@ def call_matches_contract(node, spec):
     return all(arg in covered for arg in spec["required"]) and len(names) + len(keywords) <= len(allowed)
 
 
+def allowed_valid_import(node):
+    if isinstance(node, ast.Import):
+        return all(alias.name.split(".", 1)[0] == "das_common" for alias in node.names)
+    if isinstance(node, ast.ImportFrom):
+        if node.level:
+            return False
+        return (node.module or "").split(".", 1)[0] == "das_common"
+    return True
+
+
 def accepted_valid_recipe(code):
     """Keep a learned VALID call only when its argument names match das_common."""
     if not code or contains_secret(code) or re.search(r"https?://", code) or "chromedriver" in code:
@@ -757,6 +767,8 @@ def accepted_valid_recipe(code):
     try:
         tree = ast.parse(code)
     except SyntaxError:
+        return ""
+    if any(isinstance(node, (ast.Import, ast.ImportFrom)) and not allowed_valid_import(node) for node in ast.walk(tree)):
         return ""
     if any(isinstance(node, ast.Call) and direct_chrome(node) for node in ast.walk(tree)):
         return ""
