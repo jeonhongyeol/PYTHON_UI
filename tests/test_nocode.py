@@ -229,6 +229,32 @@ class JsonTests(unittest.TestCase):
         frame = execute(result["code"])["collect"](text)
         self.assertEqual(frame.values.tolist(), [["연필", "red", "", "true"]])
 
+    def test_empty_array_does_not_invent_columns(self):
+        with self.assertRaises(ValueError) as raised:
+            build_json('{"items":[]}')
+        self.assertIn("빈 배열", str(raised.exception))
+        parent = build_json('{"items":[],"name":"연필"}')
+        self.assertEqual(parent["selector"], "$")
+        self.assertEqual(parent["columns"], ["name"])
+        self.assertEqual(parent["rows"], [["연필"]])
+        self.assertIn("items", parent["candidates"])
+        self.assertTrue(any("추측하지" in note for note in parent["notes"]))
+        frame = execute(parent["code"])["collect"]('{"items":[],"name":"연필"}')
+        self.assertEqual(frame.values.tolist(), [["연필"]])
+        with self.assertRaises(ValueError) as selected:
+            build_json('{"items":[],"name":"연필"}', "items")
+        self.assertIn("추측하지", str(selected.exception))
+
+    def test_mixed_array_keeps_complete_objects_only(self):
+        text = '[{"name":"연필","code":"01"},"문자",{"name":"노트","code":1},null]'
+        result = build_json(text)
+        self.assertEqual(result["columns"], ["name", "code"])
+        self.assertEqual(result["rows"], [["연필", "01"], ["노트", "1"]])
+        self.assertEqual(result["count"], 2)
+        self.assertTrue(any("확인된 객체" in note for note in result["notes"]))
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(frame.values.tolist(), [["연필", "01"], ["노트", "1"]])
+
     def test_root_array_and_selected_columns(self):
         result = build_json('[{"id":"A","value":1},{"id":"B","value":2}]', columns=["id"])
         self.assertEqual(result["selector"], "$")

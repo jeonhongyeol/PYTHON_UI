@@ -151,6 +151,44 @@ def paths_of(document, prefix=None, depth=0):
     return unique[:60]
 
 
+def empty_arrays(document, prefix=None, depth=0):
+    """Record lists that were seen and contain no values."""
+    if depth > 8:
+        return []
+    prefix = list(prefix or [])
+    found = []
+    if isinstance(document, list):
+        if not document:
+            found.append(list(prefix))
+        for item in document[:20]:
+            found.extend(empty_arrays(item, prefix, depth + 1))
+        return found
+    if isinstance(document, dict):
+        for key, value in document.items():
+            if not isinstance(key, str) or not key or len(key) > 80 or key.strip() != key:
+                continue
+            found.extend(empty_arrays(value, prefix + [key], depth + 1))
+    return found
+
+
+def skipped_values(document, parts):
+    """Count array values that are not objects. Those rows are not invented."""
+    if not parts:
+        if isinstance(document, list):
+            return sum(not isinstance(item, dict) for item in document)
+        return 0
+    if isinstance(document, list):
+        part = parts[0]
+        return sum(
+            skipped_values(item[part], parts[1:])
+            for item in document
+            if isinstance(item, dict) and part in item
+        )
+    if isinstance(document, dict) and parts[0] in document:
+        return skipped_values(document[parts[0]], parts[1:])
+    return 0
+
+
 def encode_key(key):
     if re.fullmatch(r"[^\s.\"'\\\[\]{}]{1,80}", key):
         return key
@@ -637,8 +675,34 @@ def build(text, selector="", columns=None, join="", on=""):
             raise ValueError("OpenAPI 명세는 배열을 이어 붙이지 않습니다.")
         return build_openapi(document, selector.strip() if isinstance(selector, str) else "", partial, notes, columns)
     found = paths_of(document)
-    path = choose_path(document, selector.strip() if isinstance(selector, str) else "", found)
+    selector = selector.strip() if isinstance(selector, str) else ""
+    empties = []
+    for item in empty_arrays(document):
+        if item not in found and item not in empties:
+            empties.append(item)
+    if selector:
+        chosen = parts_of("" if selector == "$" else selector)
+        target = document
+        for part in chosen:
+            if not isinstance(target, dict) or part not in target:
+                target = None
+                break
+            target = target[part]
+        if isinstance(target, list) and not target:
+            raise ValueError("빈 배열이라 열을 확인할 수 없습니다. 열 이름을 추측하지 않습니다.")
+        path = choose_path(document, selector, found)
+    elif not found and empties and isinstance(document, dict) and flatten(document):
+        path = "$"
+    elif not found and empties:
+        raise ValueError("빈 배열이라 열을 확인할 수 없습니다. 열 이름을 추측하지 않습니다.")
+    else:
+        path = choose_path(document, "", found)
+    if empties:
+        names = ", ".join(encode_path(item) for item in empties)
+        notes.append(f"빈 배열 {names}의 열은 추측하지 않습니다.")
     parts = parts_of(path)
+    if skipped_values(document, parts):
+        notes.append("객체가 아닌 값은 빼 두었습니다. 행 수는 확인된 객체만입니다.")
     if any("." in part for part in parts):
         notes.append("키 이름에 점이 있어 경로는 키 목록으로 저장합니다.")
     records = descend(document, parts)
@@ -685,7 +749,7 @@ def build(text, selector="", columns=None, join="", on=""):
         "columns": list(columns),
         "rows": rows[:200],
         "count": len(rows),
-        "candidates": [encode_path(item) for item in found],
+        "candidates": [encode_path(item) for item in found] + [encode_path(item) for item in empties],
         "suggestions": suggestions,
         "fields": [{"name": name, "selector": "", "attribute": "text"} for name in columns],
         "notes": notes,

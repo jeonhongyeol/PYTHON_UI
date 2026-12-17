@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 28건 통과, 약 1.2초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 30건 통과, 약 1.2초.
 
 추가 확인:
 
@@ -19,6 +19,8 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - 두 줄 머리글과 중간의 머리글 행은 마지막 열 이름 `상품명, 가격`과 데이터 `연필, 1000`만 남긴다. 생성 `collect`도 같다.
 - `{"response":{"item.name":[{"id":"A","값.1":"서울","meta":{"color":"red"}}]}}`의 경로는 `response."item.name"`이고 행은 `A, 서울, red`다. 생성 `collect`도 같다. 키 배열 `["response", "item.name"]`로 `값.1`만 고르면 `서울`만 남는다.
 - `items` 안의 `meta.color=red`, `meta.size=null`, `ok=true`는 `연필, red, 빈 칸, true`가 된다. 생성 코드에 `pd.json_normalize(list(records), sep=".", errors="ignore", max_level=None)`이 있고, 생성 `collect`도 같은 행이다. 중첩 `api_key`는 CSV에 없다.
+- `{"items":[]}`는 `빈 배열`이 들어 있는 `ValueError`다. `{"items":[],"name":"연필"}`는 `name`만 남고, 경로는 `$`이며 `items`를 직접 고르면 거절한다. 생성 `collect`도 `연필`만 낸다.
+- `[{"name":"연필","code":"01"},"문자",{"name":"노트","code":1},null]`은 `연필, 01`과 `노트, 1`만 남긴다. 행 수는 2이고 생성 `collect`도 같다.
 
 추가 확인:
 
