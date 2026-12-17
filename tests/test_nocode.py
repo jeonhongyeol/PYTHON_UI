@@ -101,6 +101,30 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_multiple_selects_keep_one_id_or_name(self):
+        html = (
+            '<select class="box" name="region"><option value="01">서울</option><option value="02">경기</option></select>'
+            '<select class="box" name="kind"><option value="pen">문구</option></select>'
+            '<select id="extra" name="password"><option value="x">숨김</option></select>'
+        )
+        result = build_html(html)
+        self.assertEqual(result["selector"], 'select[name="region"] option')
+        self.assertEqual(result["rows"], [["01", "서울"], ["02", "경기"]])
+        self.assertNotIn("문구", result["csv"])
+        self.assertNotIn("password", result["code"])
+        self.assertNotIn("password", str(result["candidate_info"]))
+        frame = execute(result["code"])["collect"](html)
+        self.assertEqual(frame.values.tolist(), [["01", "서울"], ["02", "경기"]])
+        kind = build_html(html, 'select[name="kind"]')
+        self.assertEqual(kind["rows"], [["pen", "문구"]])
+        self.assertIn('select[name="kind"] option', kind["code"])
+        numbered = build_html(
+            '<select class="box"><option value="01">서울</option></select>'
+            '<select class="box"><option value="02">부산</option></select>'
+        )
+        self.assertEqual(numbered["rows"], [["01", "서울"]])
+        self.assertNotIn("부산", numbered["csv"])
+
     def test_candidate_describes_name_and_expected_rows(self):
         html = '<select name="region" id="region"><option value="01">서울</option><option value="02">경기</option></select>'
         result = build_html(html)

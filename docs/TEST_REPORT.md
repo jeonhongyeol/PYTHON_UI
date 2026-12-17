@@ -11,7 +11,7 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 34건 통과, 약 1.3초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 35건 통과, 약 1.3초.
 
 추가 확인:
 
@@ -25,6 +25,7 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - `<div data-code="01">연필</div><div data-code="02">노트</div>`의 후보는 `div[data-code]`이고 `candidate_info`의 `attr`은 `data-code=01`이다. 행은 `연필`, `노트`다. `data-token="hidden"`은 후보 설명과 CSV에 없다. 화면 후보 문구는 `info.attr`을 붙인다.
 - `<table><tr><th>코드</th><th>이름</th></tr><tr><td>01</td><td>서울</td></tr></table>`은 `pandas.read_html`로 읽고 행은 `01, 서울`이다. 생성 코드에 `flavor="lxml"`, `header=0`이 있고 `def grid`와 `attrs=`는 없다. 생성 `collect`도 `01, 서울`이다. `코드`만 고르면 `01`만 남는다. `rowspan` 표는 `read_html`을 쓰지 않는다.
 - `<select name="region" id="region">`의 `#region` 후보는 `name=region`, 예상 행 수 2다. 상품 두 행 표의 예상 행 수도 2다. `name="password"`는 후보 설명에 없고 옵션 행은 `01, 서울`이다. 화면 문구는 `info.name`과 `info.rows`를 붙인다.
+- `name="region"`과 `name="kind"`가 같이 있으면 자동 선택자는 `select[name="region"] option`이고 행은 `01, 서울`, `02, 경기`다. 생성 `collect`도 같다. `kind`를 고르면 `pen, 문구`다. `password`는 코드와 후보 설명에 없다. class만 같은 select 둘은 첫 select의 `서울`만 CSV에 남는다.
 
 추가 확인:
 

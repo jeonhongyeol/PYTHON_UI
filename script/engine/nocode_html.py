@@ -201,6 +201,9 @@ def css_path(tag):
         if ident:
             parts.append("#" + escape(str(ident)))
             break
+        if node.name == "select" and safe_name(node):
+            parts.append(f'{node.name}[name="{escape(safe_name(node))}"]')
+            break
         parent = getattr(node, "parent", None)
         siblings = []
         if parent is not None:
@@ -286,7 +289,10 @@ def candidates_for(soup):
 def score_nodes(nodes):
     if len(nodes) == 1 and nodes[0].name == "table":
         return 1000 + len(nodes[0].find_all("tr"))
-    if all(node.name in {"select", "option"} for node in nodes):
+    if all(node.name == "select" for node in nodes):
+        options = sum(len(node.find_all("option")) for node in nodes)
+        return (900 if len(nodes) == 1 else 600) + options
+    if all(node.name == "option" for node in nodes):
         return 800 + len(nodes)
     if all(node.name == "tr" for node in nodes) and len(nodes) >= 2:
         return 700 + len(nodes)
