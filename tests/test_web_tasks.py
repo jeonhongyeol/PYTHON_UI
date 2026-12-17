@@ -77,10 +77,11 @@ class ChatTasks(unittest.TestCase):
         with patch.object(
             self.app.studio, "chat", return_value={"text": "코드"}
         ) as chat:
-            self.ask(
+            result = self.ask(
                 "JSON으로 만드는 파이썬 코드 작성", chat_mode="ai", sample=fragment
             )
-            chat.assert_called_once()
+            chat.assert_not_called()
+            self.assertIn("def extract(html)", result["files"]["extract_html.py"])
 
     def test_html_without_model(self):
         page = """<script>alert(1)</script><style>secret</style>
@@ -130,6 +131,49 @@ class ChatTasks(unittest.TestCase):
                     chat_mode=mode,
                 )
                 self.assertEqual(json.loads(result["example"]), ["01"])
+
+    def test_generated_extraction_scripts(self):
+        import subprocess
+
+        script = self.base / "extract_html.py"
+        saved = self.base / "input.html"
+        page = '<a class="entry" data-code="001" href="/detail">시청</a>'
+        fragment = '<option value="01">시청<option value="02">구청'
+        cases = [
+            ("파싱 코드 작성해줘", fragment),
+            ("value 리스트로 추출", fragment),
+            ("딕셔너리로 추출", fragment),
+            ("표 추출 파이썬코드", "<tr><td>시청</td><td>01</td></tr>"),
+            ("표 JSON", "<table><tr><th>시청</th></tr></table>" * 2),
+            ("링크 추출해줘", page),
+            ("href 리스트", page),
+            ("이미지 JSON", '<img alt="시청" src="/a.png">'),
+            ("텍스트 추출", "<style>skip</style><div>시청</div>"),
+            ("CSS: a[class='entry']\n속성: data-code\n추출", page),
+            ("CSS: a\n텍스트 리스트", page),
+            ("속성 추출", page),
+            ("파싱", '<input name="city" value="시청">'),
+        ]
+        with patch.object(self.phi, "run", side_effect=AssertionError):
+            for task, markup in cases:
+                with self.subTest(task=task):
+                    reply = self.ask(task, sample=markup, chat_mode="ai")
+                    code = reply["files"]["extract_html.py"]
+                    self.assertNotIn("시청", code)
+                    script.write_text(code, encoding="utf8")
+                    saved.write_bytes(markup.encode("cp949"))
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-X", "utf8", str(script)],
+                        check=False,
+                        capture_output=True,
+                        encoding="utf8",
+                        timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    decode = (
+                        json.loads if reply["language"] == "json" else ast.literal_eval
+                    )
+                    self.assertEqual(decode(result.stdout), decode(reply["example"]))
 
     def test_html(self):
         self.assertIn("<html", self.ask("HTML 기본 페이지 작성해줘")["example"])

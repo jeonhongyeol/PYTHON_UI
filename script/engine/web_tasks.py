@@ -9,7 +9,7 @@ from app import sql_coach
 from app.chrome_policy import chrome_request
 from app.minimal_edit import restore_endings
 
-from engine.html_extract import REQUEST, extract
+from engine.html_extract import REQUEST, extract, python_file
 from engine.knowledge import check
 from engine.long_input import patch_source
 from engine.team import CODE, DESIGN, LIGHT, Team
@@ -53,7 +53,7 @@ class Options(HTMLParser):
             self.current[1].append(data)
 
 
-def option_result(markup, task):
+def _options(markup):
     parser = Options()
     parser.feed(markup)
     parser.close()
@@ -61,20 +61,36 @@ def option_result(markup, task):
     items = parser.values
     if not items:
         raise ValueError("option 요소가 없습니다.")
+    return items
+
+
+def _unique_options(items):
+    result = {x["value"]: x["text"] for x in items}
+    if len(result) != len(items):
+        raise ValueError("중복 value가 있습니다. 손실 방지를 위해 JSON 배열로 요청하세요.")
+    return result
+
+
+def option_result(markup, task):
+    items = _options(markup)
+    helpers = (Options, _options)
     objects = bool(re.search("json|딕셔너리|객체", task, re.IGNORECASE))
     labels = bool(re.search("텍스트|표시명|이름|라벨|text|label", task, re.IGNORECASE))
     values = bool(re.search("value|값만", task, re.IGNORECASE))
     if re.search("딕셔너리|키값|키로", task):
-        result = {x["value"]: x["text"] for x in items}
-        if len(result) != len(items):
-            raise ValueError(
-                "중복 value가 있습니다. 손실 방지를 위해 JSON 배열로 요청하세요."
-            )
+        result = _unique_options(items)
+        helpers += (_unique_options,)
+        expression = "_unique_options(items)"
     elif labels and values or objects and not (labels or values):
         result = items
+        expression = "items"
     else:
-        result = [x["text" if labels else "value"] for x in items]
+        field = "text" if labels else "value"
+        result = [x[field] for x in items]
+        expression = f"[x[{field!r}] for x in items]"
     return {
+        "files": python_file("items = _options(html)\nreturn " + expression,
+                             helpers=helpers, options=True, as_list=not objects),
         "text": f"option {len(items)}개 · 원본 순서 유지",
         "example": json.dumps(result, ensure_ascii=False, indent=2)
         if objects

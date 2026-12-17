@@ -1,6 +1,6 @@
 # PyNote — 로컬 Windows 코드 도우미
 
-## 모델 없이 HTML 파싱하기
+## 모델 없이 HTML 파싱과 Python 코드 생성하기
 
 채팅에 HTML을 붙여 넣고 다음 줄에 원하는 결과를 적으세요. URL · TXT / HTML 첨부 메뉴에서 파일과 예시 버튼을 선택해도 됩니다. HTML을 첨부하고 질문을 비운 채 보내면 기본 파싱을 시도합니다. 기본 파싱은 표가 있으면 표, 목록이 있으면 목록 등 한 가지 결과를 선택합니다.
 
@@ -19,6 +19,12 @@ CSS: .product a
 속성: data-id
 리스트로 추출해줘
 ```
+
+추출할 때마다 결과와 함께 **Python 추출 코드**가 표시됩니다. **Python 코드 복사**로 기존 프로젝트에 붙여 넣거나 **extract_html.py 저장**으로 내려받으세요. PyNote가 제안한 파일을 자동 실행하거나 기존 업무 코드를 변경하지 않습니다.
+
+- PyCharm에서 실행하려면 원본 HTML을 스크립트와 같은 폴더에 `input.html`로 저장하거나 `python extract_html.py page.txt`처럼 경로를 지정하세요. UTF-8과 CP949를 지원합니다.
+- 기존 크롤러에서는 `from extract_html import extract`로 가져온 다음 `rows = extract(response.text)`로 호출하세요. HTML이나 결과값을 코드에 포함하지 않으므로 다른 날짜의 데이터에도 재사용할 수 있습니다.
+- 옵션 전용 코드는 표준 라이브러리를 사용합니다. 일반 HTML 파싱에는 PyCharm이 사용하는 Python 환경에 `beautifulsoup4`가 필요합니다.
 
 정적 HTML만 읽습니다. URL에 접속하거나 JavaScript를 실행하지 않으며 상대 주소를 그대로 유지합니다. 표의 병합 셀을 펼치지 않습니다. 원하는 값이 스크립트 실행 후에만 나타나면 개발자 도구의 Elements에서 실제 요소를 복사하세요. Python 코드가 필요하면 **파싱 코드 작성해줘**라고 요청하세요.
 

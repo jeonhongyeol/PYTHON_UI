@@ -1394,8 +1394,22 @@ function drawThread(forceBottom=false){
       figure.append(img,link); box.append(figure);
     }
     if(msg.journalStatus)box.append(node("small",msg.journalStatus,"aiLabel"));
+    const extractor=msg.files?.["extract_html.py"];
+    if(typeof extractor==="string"){
+      const part=node("details","","htmlExtractor");
+      part.open=true;
+      const copy=node("button","Python 코드 복사");
+      const save=node("button","extract_html.py 저장");
+      copy.type=save.type="button";
+      copy.onclick=async()=>{try{await navigator.clipboard.writeText(extractor);copy.textContent="복사 완료";}catch(e){notice(e.message);}};
+      save.onclick=()=>downloadFile("extract_html.py",extractor,"text/plain;charset=utf-8");
+      part.append(node("summary","Python 추출 코드"),copy,save,
+        node("p","같은 폴더에 input.html을 두고 실행하거나 extract(response.text)를 호출하세요."),
+        node("pre",extractor));
+      box.append(part,node("strong","추출 결과"));
+    }
     if(msg.example){
-      const copy=node("button","복사");
+      const copy=node("button",extractor?"결과 복사":"복사");
       copy.onclick=async()=>{await navigator.clipboard.writeText(msg.example);copy.textContent="복사 완료";};
       box.append(copy);
       if(msg.language&&["html","sql","json","python"].includes(msg.language)){
@@ -1412,6 +1426,7 @@ function drawThread(forceBottom=false){
       box.append(link);
     }
     for(const [path,source] of Object.entries(msg.files||{})){
+      if(path==="extract_html.py")continue;
       const part=node("details","");
       const save=node("button","파일 받기");
       save.type="button";
