@@ -170,12 +170,15 @@ let sessions=[],session;
 function redraw(){
   const talking=!!session.messages.length;
   $("chat").classList.toggle("talking",talking);
-  $("welcome").hidden=$("suggestions").hidden=talking;
+  $("welcome").hidden=true;
+  $("suggestions").hidden=true;
   $("messages").hidden=!talking;
   $("messages").replaceChildren();
   for(const msg of session.messages){
-    const bubble=node("div",msg.text,"bubble "+msg.role);
-    if(msg.example) bubble.append(node("pre",msg.example));
+    const bubble=node("div","","bubble "+msg.role);
+    if(msg.role==="bot") bubble.append(chatAnswer(msg.text||""));
+    else bubble.append(node("div",msg.text||"","msg"));
+    if(msg.example) bubble.append(codeAnswerPanel(msg.example,msg.language||"python"));
     for(const [path,source] of Object.entries(msg.files||{})){
       const details=node("details","","generated");
       details.open=path.endsWith(".json");
@@ -198,7 +201,7 @@ function redraw(){
         };
         details.append(open);
       }
-      details.append(node("pre",source));
+      details.append(codeAnswerPanel(source,path.split(".").pop()));
       bubble.append(details);
     }
     for(const hit of msg.hits||[]) bubble.append(hitCard(hit));
@@ -560,6 +563,7 @@ $("studioPlan").oninput=()=>{
   studioRevision++;
   $("collectSave").disabled=true;
   $("previewStats").textContent=$("studioOut").textContent="";
+  $("studioCodePreview").replaceChildren();
 };
 $("monthReset").onclick=()=>{
   $("monthKey").value=$("monthFrom").value=$("monthTo").value="";
@@ -580,6 +584,7 @@ $("studioPlan").onsubmit=async e=>{
   if(seq!==studioRevision)return;
   $("previewStats").textContent="생성 코드의 처리 조건과 정적 검사\n"+JSON.stringify([result.plan,result.stats],null,2);
   $("studioOut").textContent=result.code;
+  $("studioCodePreview").replaceChildren(codeAnswerPanel(result.code,"python"));
   $("collectSave").disabled=false;
   $("caseName").value=question;
   $("caseText").value=result.code;
@@ -951,7 +956,7 @@ function markTab(){
   $("tabName").textContent=fileClipped?name+" · 앞부분만":openPath&&!fileEditable?name+" · 읽기 전용":editorDirty?name+" · 수정됨":name;
   $("openFull").hidden=!/\.py$/i.test(openPath)||fileEditable||(!fileClipped&&!diskRevision);
   $("saveFile").disabled=!openPath||!fileEditable||fileClipped||!editorDirty;
-  $("welcome").hidden=!!openPath;
+  $("welcome").hidden=true;
   $("tabName").title=name;
   questionBar();
   drawTabs();
@@ -1206,50 +1211,42 @@ function formatChatPreview(text){
   // Never run the prose formatter inside a code block.
   return text.split(/(\x60\x60\x60)/).map((part,i)=>i%4===0?formatChatProse(part):part).join("");
 }
-function chatAnswer(text){
+function codeAnswerPanel(source,language="python"){
+  const code=String(source||"");
+  // Use the shared display without interpreting code as HTML or markdown.
+  return makeCodePanel(code,language,true);
+}
+function makeCodePanel(source,language="python",closed=true){
+  const panel=node("div","","chatCode");
+  const header=node("div","","chatCodeHeader");
+  header.append(node("small",language||"코드"));
+  const copy=node("button",closed?"복사":"미완성 코드");copy.type="button";copy.disabled=!closed;
+  copy.onclick=async()=>{if(!closed)return;try{await navigator.clipboard.writeText(source);copy.textContent="복사 완료";}catch(e){notice(e.message);}};
+  header.append(copy);
+  const pre=node("pre",source);
+  const aliases={python:"Python",py:"Python",json:"JSON",javascript:"JavaScript",js:"JavaScript",typescript:"JavaScript",ts:"JavaScript",sql:"SQL",html:"HTML",xml:"HTML",css:"CSS",csv:"CSV"};
+  const lang=aliases[String(language).toLowerCase()];
+  if(lang){try{renderSyntax(source,lang,pre);}catch{pre.textContent=source;}}
+  panel.append(header,pre);
+  if(!closed){panel.classList.add("incompleteCode");panel.append(node("div","미완성 답변 · 복사 및 적용 보류","codeDiagnostic error"));}
+  if(closed&&["Python","JSON"].includes(lang)&&source.length<=160000){
+    const status=node("div","독립 코드 문법 검사 중…","codeDiagnostic");panel.append(status);
+    api("syntax-check",{path:lang==="Python"?"reply.py":"reply.json",code:source}).then(result=>{
+      const e=result.errors?.[0];
+      if(e){status.classList.add("error");status.textContent=e.line+"행 · "+e.message+" (독립 코드 기준)";}
+      else status.textContent="문법 오류 없음 · 실행 미검증";
+    }).catch(()=>{status.textContent="문법 검사 미완료";});
+  }
+  return panel;
+}
+function chatAnswer(text,incomplete=false){
   const content=node("div","","msg");
   // Render fenced code with DOM text nodes only; model HTML is never executed.
   const pattern=/```([^\n`]*)\r?\n([\s\S]*?)(```|$)/g;
   let last=0;
   for(const match of text.matchAll(pattern)){
     if(match.index>last)content.append(node("div",formatChatProse(text.slice(last,match.index)),"chatProse"));
-    const panel=node("div","","chatCode");
-    const header=node("div","","chatCodeHeader");
-    header.append(node("small",match[1].trim()||"코드"));
-    const copy=node("button","복사");
-    copy.type="button";
-    const closed=match[3]==="```";
-    if(!closed){copy.disabled=true;copy.textContent="미완성 코드";}
-    copy.onclick=async()=>{
-      if(!closed)return;
-      try{await navigator.clipboard.writeText(match[2]);copy.textContent="복사 완료";}
-      catch(error){notice(error.message);}
-    };
-    header.append(copy);
-    const code=node("pre",match[2]);
-    const aliases={python:"Python",py:"Python",json:"JSON",javascript:"JavaScript",js:"JavaScript",typescript:"JavaScript",ts:"JavaScript",sql:"SQL",html:"HTML",xml:"HTML",css:"CSS",csv:"CSV"};
-    const language=aliases[match[1].trim().toLowerCase()];
-    if(language){try{renderSyntax(match[2],language,code);}catch{code.textContent=match[2];}}
-    panel.append(header,code);
-    if(!closed){
-      panel.classList.add("incompleteCode");
-      panel.append(node("div","코드 블록이 끝나지 않았습니다. 완성된 코드로 사용하지 마세요.","codeDiagnostic error"));
-    }
-    if(["Python","JSON"].includes(language)&&match[2].length<=160000){
-      const status=node("div","독립 코드 문법 검사 중…","codeDiagnostic");
-      panel.append(status);
-      api("syntax-check",{path:language==="Python"?"reply.py":"reply.json",code:match[2]}).then(result=>{
-        const errors=result.errors||[];
-        const e=errors[0];
-        if(e){
-          renderSyntax(match[2],language,code,errors);
-          status.classList.add("error");
-          status.textContent=e.line+"행 · "+e.message+" (독립 코드 기준)";
-          status.title=e.detail;
-        }else status.textContent=closed?"문법 오류 없음 · 실행 미검증":"미완성 코드 · 사용 전 재생성 필요";
-      }).catch(()=>{status.textContent="문법 검사 미완료";});
-    }
-    content.append(panel);
+    content.append(makeCodePanel(match[2],match[1].trim(),match[3]==="```"&&!incomplete));
     last=match.index+match[0].length;
   }
   if(last<text.length)content.append(node("div",formatChatProse(text.slice(last)),"chatProse"));
@@ -1379,8 +1376,9 @@ function drawThread(forceBottom=false){
       if(Number.isFinite(m.tokens_s))stats.push(m.tokens_s.toFixed(1)+" 토큰/초");
       if(stats.length)box.append(node("small",stats.join(" · "),"aiLabel"));
       if(msg.sourceStatus)box.append(node("small",msg.sourceStatus,"aiLabel"));
-      box.append(chatAnswer(msg.text));
-    }else box.append(node("div", msg.text, "msg"));
+      box.append(chatAnswer(msg.text,msg.metrics?.finish_reason==="length"));
+    }else if(msg.role==="bot")box.append(chatAnswer(msg.text||""));
+    else box.append(node("div",msg.text,"msg"));
     for(const question of msg.guideQuestions||[]){
       const ask=node("button",question); ask.type="button";
       ask.onclick=()=>{$("prompt").value=question; $("prompt").focus();};
@@ -1405,7 +1403,7 @@ function drawThread(forceBottom=false){
       save.onclick=()=>downloadFile("extract_html.py",extractor,"text/plain;charset=utf-8");
       part.append(node("summary","Python 추출 코드"),copy,save,
         node("p","같은 폴더에 input.html을 두고 실행하거나 extract(response.text)를 호출하세요."),
-        node("pre",extractor));
+        codeAnswerPanel(extractor,"python"));
       box.append(part,node("strong","추출 결과"));
     }
     if(msg.example){
@@ -1417,7 +1415,7 @@ function drawThread(forceBottom=false){
         save.onclick=()=>downloadFile("draft."+(msg.language==="python"?"py":msg.language),msg.example,"text/plain;charset=utf-8");
         box.append(save);
       }
-      box.append(node("pre", msg.example));
+      box.append(codeAnswerPanel(msg.example,msg.language||"python"));
     }
     if(msg.example && (msg.example.includes("das_common")||msg.example.includes("bot."))){
       const link=node("a","das_common.py 받기");
@@ -1431,7 +1429,7 @@ function drawThread(forceBottom=false){
       const save=node("button","파일 받기");
       save.type="button";
       save.onclick=()=>downloadFile(path.split("/").pop(),source,"text/plain;charset=utf-8");
-      part.append(node("summary",path),save,node("pre",source));
+      part.append(node("summary",path),save,codeAnswerPanel(source,path.split(".").pop()));
       box.append(part);
     }
     if(msg.diff) box.append(diffNode(msg.diff,msg.merge?{target:msg.merge.target,after:!!msg.applied,expected:msg.applied?msg.merge.merged:msg.merge.base}:{}));
