@@ -274,11 +274,20 @@ def route(studio, body):
     if (
         not attachment
         and "<" not in q
+        and not re.search(r"json|[\[{]", q, re.I)
         and not re.search(
             "html|sql|쿼리|테이블|조인|집계|에서|삽입|추가|웹페이지", q, re.IGNORECASE
         )
     ):
         return None
+    from engine.sample_fragment import split_sample, guidance, observed_keys
+    fragment_task, fragment, kind, partial = split_sample(q, attachment)
+    if kind == "JSON" and partial:
+        if studio.phi.available():
+            return studio.chat(fragment_task + "\n" + guidance(kind, partial), sample=fragment)
+        keys = observed_keys(fragment)
+        check(str(keys))
+        return {"text": "JSON 일부 표본입니다. 전체 유효성 및 배열 경로는 미확인입니다. 관찰된 키 후보: " + ", ".join(keys) + "\n구체적인 파싱 코드 작성은 로컬 모델 또는 완전한 응답 표본이 필요합니다.", "local": True}
     task, page = page_parts(q, attachment)
     prior = (body.get("_past") or {}).get("code", "")
     if (
