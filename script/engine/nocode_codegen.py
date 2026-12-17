@@ -97,7 +97,33 @@ def file_day(base_day, shift):
     origin = base_day or date.today()
     if shift == -1:
         return origin - timedelta(days=1)
+    if shift == "prev-month":
+        return date(origin.year, origin.month, 1) - timedelta(days=1)
     return origin
+
+
+def file_note(base_day, shift):
+    if base_day and shift == "prev-month":
+        end = file_day(base_day, shift).strftime("%Y%m%d")
+        return f"파일명의 날짜는 업무 기준일 {base_day.strftime('%Y%m%d')}의 전월 말일 {end}입니다. 실행 시점의 오늘은 run_day입니다."
+    if base_day and shift == -1:
+        end = file_day(base_day, shift).strftime("%Y%m%d")
+        return f"파일명의 날짜는 업무 기준일 {base_day.strftime('%Y%m%d')}의 어제 {end}입니다. 실행 시점의 오늘은 run_day입니다."
+    if base_day:
+        return f"파일명의 날짜는 업무 기준일 {base_day.strftime('%Y%m%d')}입니다. 실행 시점의 오늘은 run_day입니다."
+    if shift == -1:
+        return "파일명의 날짜는 실행일의 어제입니다. 실행 시점의 오늘은 run_day입니다."
+    if shift == "prev-month":
+        return "파일명의 날짜는 실행일의 전월 말일입니다. 실행 시점의 오늘은 run_day입니다."
+    return "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다."
+
+
+def day_line(shift, source):
+    if shift == -1:
+        return f"day = ({source} - timedelta(days=1)).strftime(DATE_FORMAT)\n"
+    if shift == "prev-month":
+        return f"day = (date({source}.year, {source}.month, 1) - timedelta(days=1)).strftime(DATE_FORMAT)\n"
+    return f"day = {source}.strftime(DATE_FORMAT)\n"
 
 
 def example_name(template, job, base_day=None, shift=0):
@@ -117,7 +143,7 @@ def filename_code(template):
 
 def header(date_format, job, template, base_day=None, shift=0):
     lines = [
-        "from datetime import date, timedelta\n\n" if shift == -1 else "from datetime import date\n\n",
+        "from datetime import date, timedelta\n\n" if shift in (-1, "prev-month") else "from datetime import date\n\n",
         f"DATE_FORMAT = {date_format!r}\n",
         f"job = {job!r}\n",
     ]
@@ -125,14 +151,11 @@ def header(date_format, job, template, base_day=None, shift=0):
         lines.append("day = date.today().strftime(DATE_FORMAT)\n")
     elif base_day is None:
         lines.append("run_day = date.today()\n")
-        lines.append("day = (run_day - timedelta(days=1)).strftime(DATE_FORMAT)\n")
+        lines.append(day_line(shift, "run_day"))
     else:
         lines.append("run_day = date.today()\n")
         lines.append(f"base_day = date({base_day.year}, {base_day.month}, {base_day.day})\n")
-        if shift == -1:
-            lines.append("day = (base_day - timedelta(days=1)).strftime(DATE_FORMAT)\n")
-        else:
-            lines.append("day = base_day.strftime(DATE_FORMAT)\n")
+        lines.append(day_line(shift, "base_day"))
     lines.append(f"file_nm = {filename_code(template)}\n")
     return "".join(lines)
 
@@ -159,7 +182,9 @@ def clean_day_shift(raw):
         return 0
     if raw in (-1, "-1", "yesterday"):
         return -1
-    raise ValueError("파일명 날짜는 기준일 또는 어제만 고릅니다.")
+    if raw in ("prev-month", "month-end"):
+        return "prev-month"
+    raise ValueError("파일명 날짜는 기준일, 어제, 전월 말일만 고릅니다.")
 
 
 PANDAS = {"numeric", "dedupe", "sort", "fill", "dates", "flatten", "keep", "count", "rename", "strip", "replace", "split"}
@@ -1303,15 +1328,7 @@ def build(body, db_path=""):
         planned = resolved_steps(columns, spec["steps_pandas"], numbers, dates, spec["rows"])
     spec["planned"] = planned
     notes = [
-        (
-            f"파일명의 날짜는 업무 기준일 {spec['base_day'].strftime('%Y%m%d')}의 어제 {file_day(spec['base_day'], -1).strftime('%Y%m%d')}입니다. 실행 시점의 오늘은 run_day입니다."
-            if spec["base_day"] and spec["day_shift"] == -1 else
-            f"파일명의 날짜는 업무 기준일 {spec['base_day'].strftime('%Y%m%d')}입니다. 실행 시점의 오늘은 run_day입니다."
-            if spec["base_day"] else
-            "파일명의 날짜는 실행일의 어제입니다. 실행 시점의 오늘은 run_day입니다."
-            if spec["day_shift"] == -1 else
-            "날짜와 파일명은 실행 시점의 오늘 날짜로 만듭니다."
-        ),
+        file_note(spec["base_day"], spec["day_shift"]),
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
         f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'], spec['day_shift'])}",
     ]
