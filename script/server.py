@@ -553,6 +553,22 @@ class Workspace:
         if not isinstance(code, str) or len(code.encode()) > LIMIT:
             raise ValueError("별도 코드 파일은 2 MB 이하로 입력하세요.")
         if action == "ask" and body.get("chat_mode") == "ai":
+            from engine.sample_fragment import split_sample, guidance
+            task, fragment, kind, partial = split_sample(question, body.get("sample", ""))
+            if kind and fragment:
+                body = {**body, "sample": fragment}
+                question = task
+                if kind == "JSON":
+                    question += "\n" + guidance(kind, partial)
+                elif kind == "HTML/XML":
+                    # Preserve fast deterministic extraction for HTML fragments.
+                    from engine.web_tasks import parse_html
+                    if body.get("source_scope") in (None, "", "none") and not body.get("focus") and not body.get("mentions") and body.get("code_intent") != "edit":
+                        parsed = parse_html(task, fragment)
+                        if parsed:
+                            parsed["text"] += " · 제공된 표본 범위 기준 (전체 페이지 미확인)"
+                            return parsed
+                    question += "\n" + guidance(kind, partial)
             from engine.journal import safe
             from engine.long_input import cost
             history = body.get("conversation", [])
