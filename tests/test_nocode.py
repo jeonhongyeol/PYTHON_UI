@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, audit, build as build_job, colliding_names, common_calls, early_function_calls, merge_sources, similar, unbound_names
+from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, merge_sources, similar, unbound_names
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -2997,6 +2997,41 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("pandas_sum", click["code"])
         compile(code, "indent.py", "exec")
         compile(click["code"], "valid.py", "exec")
+
+    def test_assembled_job_keeps_required_arguments_without_inventing_one(self):
+        click = build_job({
+            "role": "VALID",
+            "steps": [{"call": "click_element", "by": "id", "identifier": "go"}],
+        })
+        code = click["code"]
+        self.assertEqual(call_argument_faults(code), [])
+        self.assertIn("common.click_element(By.ID, 'go')", code)
+        self.assertIn("das_common(target_url, down_path, headless=True, removefile=False)", code)
+        self.assertNotIn("api_key", code)
+        self.assertNotIn("headers", code)
+        self.assertNotIn("pandas_sum", code)
+        saved = build_job({"role": "VALID", "steps": [{"call": "file_save"}]})
+        self.assertEqual(call_argument_faults(saved["code"]), [])
+        self.assertIn("common.file_save(file_nm=file_nm, down_path=down_path)", saved["code"])
+        self.assertNotIn("extension=", saved["code"])
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+        })
+        self.assertEqual(call_argument_faults(job["code"]), [])
+        self.assertIn("requests.request(METHOD, URL, timeout=(3, 20)", job["code"])
+        self.assertNotIn("headers", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        with self.assertRaises(ValueError) as raised:
+            build_job({
+                "role": "VALID",
+                "steps": [{"call": "click_element", "identifier": "go"}],
+            })
+        self.assertIn("필수 인자", str(raised.exception))
+        self.assertIn("by", str(raised.exception))
+        self.assertNotIn("by=", str(raised.exception))
+        self.assertNotIn("pandas_sum", str(raised.exception))
 
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar

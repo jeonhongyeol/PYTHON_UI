@@ -1012,6 +1012,9 @@ def valid_script(spec, steps):
     expected = [step["call"] for step in steps]
     if actual != expected:
         raise ValueError("호출 순서가 다릅니다: " + ", ".join(actual))
+    faults = call_argument_faults(source)
+    if faults:
+        raise ValueError("필수 인자가 빠졌거나 없는 인자입니다: " + ", ".join(faults))
     return source
 
 
@@ -1471,6 +1474,72 @@ def align_function_indent(source):
     return code
 
 
+REQUEST_CALLS = {
+    "request": (["method", "url"], ["params", "data", "json", "timeout", "stream"]),
+    "get": (["url"], ["params", "data", "json", "timeout", "stream"]),
+    "post": (["url"], ["params", "data", "json", "timeout", "stream"]),
+}
+
+
+def call_argument_faults(source):
+    """Calls missing a required argument, or passing an argument the function does not have."""
+    if not isinstance(source, str) or not source.strip():
+        return []
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    rows = None
+    faults = []
+
+    def spec_for(owner, name):
+        nonlocal rows
+        if isinstance(owner, ast.Name) and owner.id == "requests" and name in REQUEST_CALLS:
+            required, optional = REQUEST_CALLS[name]
+            return required, optional
+        if isinstance(owner, ast.Name) and owner.id in {"common", "das_common"}:
+            if rows is None:
+                rows = assert_contract()
+            spec = rows.get(name)
+            if spec is None:
+                return None
+            if owner.id == "common" and spec["static"]:
+                return None
+            if owner.id == "das_common" and not spec["static"]:
+                return None
+            return spec["required"], spec["optional"]
+        return None
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name) and node.func.id == "das_common":
+            if rows is None:
+                rows = assert_contract()
+            required, optional = rows["__init__"]["required"], rows["__init__"]["optional"]
+            name = "das_common"
+        elif isinstance(node.func, ast.Attribute):
+            found = spec_for(node.func.value, node.func.attr)
+            if found is None:
+                if isinstance(node.func.value, ast.Name) and node.func.value.id in {"common", "das_common", "requests"}:
+                    if node.func.attr != "pandas_sum" and node.func.attr not in faults:
+                        faults.append(node.func.attr)
+                continue
+            required, optional = found
+            name = node.func.attr
+        else:
+            continue
+        if name == "pandas_sum":
+            continue
+        known = set(required) | set(optional)
+        keywords = [word.arg for word in node.keywords if word.arg is not None]
+        covered = set(required[: len(node.args)]) | set(keywords)
+        if any(arg not in known for arg in keywords) or any(arg not in covered for arg in required):
+            if name not in faults:
+                faults.append(name)
+    return faults
+
+
 def dedupe_imports(source):
     """Keep a repeated import once. Leave a single nested import where it is."""
     try:
@@ -1648,6 +1717,9 @@ def py_script(spec, source_kind):
     early = early_function_calls(source)
     if early:
         raise ValueError("정의보다 앞선 호출입니다: " + ", ".join(early))
+    faults = call_argument_faults(source)
+    if faults:
+        raise ValueError("필수 인자가 빠졌거나 없는 인자입니다: " + ", ".join(faults))
     return source
 
 
