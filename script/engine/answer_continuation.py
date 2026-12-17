@@ -39,8 +39,10 @@ def continue_reply(runtime, model, system, prompt, error, trace):
         runtime.chat_partial = combined
         runtime.chat_metrics = {**runtime.chat_metrics, "finish_reason": "length",
                                 "continuation_parts": parts, "continuation_incomplete": True}
-        return ResponseLimitError(model, runtime.stage, runtime.context, None,
-                                  error.output_limit, partial=combined)
+        exc = ResponseLimitError(model, runtime.stage, runtime.context, None,
+                                 error.output_limit, partial=combined)
+        exc.continuation_failed = True
+        return exc
     parts = 1
     generated_total = runtime.chat_metrics.get("generated_tokens")
     while parts < MAX_PARTS and len(combined) < MAX_CHARS:
