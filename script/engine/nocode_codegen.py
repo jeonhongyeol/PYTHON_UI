@@ -996,7 +996,7 @@ def valid_script(spec, steps):
         + "\nif __name__ == '__main__':\n    main()\n"
     )
     audit(source, "VALID")
-    return source
+    return dedupe_imports(source)
 
 
 def parameter_map(names):
@@ -1046,6 +1046,107 @@ def learned_request(db_path, method):
     call = "get" if method == "GET" else "post"
     kept = [name for name in ("params", "json", "data", "timeout", "stream") if name in names or name == ("params" if method == "GET" else "json")]
     return f"    response = requests.{call}(URL, {', '.join(arguments)})\n    response.raise_for_status()\n", kept
+
+
+def dedupe_imports(source):
+    """Keep a repeated import once. Leave a single nested import where it is."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    nodes = []
+
+    def walk(node):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.Import, ast.ImportFrom)):
+                nodes.append(child)
+            else:
+                walk(child)
+
+    walk(tree)
+    if not nodes:
+        return source
+    counts = {}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.level:
+            continue
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                counts[alias.name] = counts.get(alias.name, 0) + 1
+        else:
+            counts[node.module or ""] = counts.get(node.module or "", 0) + 1
+
+    def can_hoist(module):
+        root = (module or "").split(".", 1)[0]
+        if not root or root == "pandas_sum" or contains_secret(root):
+            return False
+        if counts.get(module, 0) < 2:
+            return False
+        try:
+            __import__(root)
+        except Exception:
+            return False
+        return True
+
+    order = []
+    plain_seen = set()
+    from_names = {}
+    drop = set()
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.level:
+            continue
+        if isinstance(node, ast.Import):
+            hoisted = [alias for alias in node.names if can_hoist(alias.name)]
+            if not hoisted:
+                continue
+            if len(hoisted) == len(node.names):
+                drop.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+            for alias in hoisted:
+                if alias.name == "pandas_sum" or contains_secret(alias.name):
+                    continue
+                key = (alias.name, alias.asname)
+                if key in plain_seen:
+                    continue
+                plain_seen.add(key)
+                order.append(("import", alias.name, alias.asname))
+            continue
+        module = node.module or ""
+        if not can_hoist(module) or contains_secret(module):
+            continue
+        drop.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+        if module not in from_names:
+            from_names[module] = []
+            order.append(("from", module))
+        have = {name for name, _alias in from_names[module]}
+        for alias in node.names:
+            if not alias.name or alias.name in have or contains_secret(alias.name):
+                continue
+            from_names[module].append((alias.name, alias.asname))
+            have.add(alias.name)
+    if not drop:
+        return source
+    rendered = []
+    for kind, first, *rest in [(item[0], item[1], *item[2:]) for item in order]:
+        if kind == "import":
+            rendered.append("import " + first + (f" as {rest[0]}" if rest and rest[0] else ""))
+        else:
+            names = ", ".join(name + (f" as {alias}" if alias else "") for name, alias in from_names[first])
+            if names:
+                rendered.append(f"from {first} import {names}")
+    if not rendered:
+        return source
+    lines = source.splitlines()
+    kept = [line for number, line in enumerate(lines, 1) if number not in drop]
+    insert_at = header_end(tree, lines)
+    insert_at -= sum(1 for number in range(1, insert_at + 1) if number in drop)
+    if insert_at < len(kept) and kept[insert_at].strip():
+        rendered.append("")
+    kept[insert_at:insert_at] = rendered
+    code = "\n".join(kept)
+    if source.endswith("\n"):
+        code += "\n"
+    compile(code, "imports.py", "exec")
+    return code
 
 
 def py_script(spec, source_kind):
@@ -1112,7 +1213,7 @@ def py_script(spec, source_kind):
         + "\nif __name__ == '__main__':\n    main()\n"
     )
     audit(source, "PY")
-    return source
+    return dedupe_imports(source)
 
 
 def source_evidence(sources):

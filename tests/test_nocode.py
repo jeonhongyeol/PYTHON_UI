@@ -2797,6 +2797,41 @@ class PageTests(unittest.TestCase):
         self.assertNotIn('agency:"kosis"', script)
         self.assertNotIn("agency:'kosis'", script)
 
+    def test_assembled_job_keeps_each_import_once(self):
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "params": ["startDt"],
+            "pandas": ["numeric", "dates"],
+            "columns": ["name", "price", "day"],
+            "sample_rows": [["연필", "1000", "20240229"]],
+            "json_code": "\ndef collect(text):\n    import json\n    import pandas as pd\n    return pd.DataFrame()\n",
+        })
+        code = job["code"]
+        self.assertEqual(code.count("import pandas as pd"), 1)
+        self.assertEqual(code.count("import json"), 1)
+        self.assertEqual(code.count("import requests"), 1)
+        self.assertEqual(sum(line.strip() == "import re" for line in code.splitlines()), 1)
+        self.assertEqual(code.count("from pathlib import Path"), 1)
+        self.assertEqual(code.count("from datetime import"), 1)
+        imported = code.split("from datetime import", 1)[1].splitlines()[0]
+        self.assertIn("date", imported)
+        self.assertIn("datetime", imported)
+        self.assertNotIn("timedelta", code)
+        self.assertNotIn("import os", code)
+        self.assertNotIn("import selenium", code)
+        self.assertNotIn("pandas_sum", code)
+        self.assertNotIn(".sum(", code)
+        compile(code, "job.py", "exec")
+        html_job = build_job({
+            "role": "PY",
+            "source": "html",
+            "html_code": "\ndef collect(html):\n    import pandas as pd\n    return pd.DataFrame([['연필']], columns=['name'])\n",
+        })
+        self.assertNotIn("import requests", html_job["code"])
+        self.assertEqual(html_job["code"].count("import pandas as pd"), 1)
+        self.assertNotIn("import os", html_job["code"])
+
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar
 
