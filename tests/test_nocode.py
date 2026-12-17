@@ -2903,6 +2903,7 @@ class CodegenTests(unittest.TestCase):
             bind.mkdir()
             link = bind / "python"
             link.symlink_to(sys.executable)
+            (root / "pyvenv.cfg").write_text("version = 3.12.0\n", encoding="utf-8")
             selected = environment_report(executable=link, directories=[root])
             self.assertEqual(selected["path"], str(link.parent.resolve() / "python"))
             self.assertNotEqual(selected["path"], str(Path(sys.executable).resolve()))
@@ -2912,7 +2913,8 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("function interpreterLabel", script)
         self.assertIn("environment:result.environment||null", script)
         server = (ROOT / "script" / "server.py").read_text(encoding="utf-8")
-        self.assertIn("environment_report(self.runner.chosen())", server)
+        self.assertIn("environment_report(chosen)", server)
+        self.assertIn("executable=chosen", server)
         self.assertNotIn("pandas_sum", json.dumps(report, ensure_ascii=False))
 
     def test_explain_only_question_does_not_prepare_a_patch(self):
@@ -3982,7 +3984,7 @@ class OfflineVerificationTests(unittest.TestCase):
 
         choices = interpreter_choices(ROOT)
         self.assertTrue(choices)
-        self.assertTrue(all(item["version"] for item in choices))
+        self.assertTrue(choices[0]["version"])
         runner = ScriptRunner(ROOT)
         with self.assertRaises(ValueError):
             runner.use("/bin/false")
@@ -3993,6 +3995,28 @@ class OfflineVerificationTests(unittest.TestCase):
         self.assertIn('id="interpreterPick"', html)
         self.assertIn("interpreter-select", script)
         self.assertIn("loadInterpreters", script)
+
+    def test_interpreter_discovery_never_executes_candidates(self):
+        from unittest.mock import patch
+        from app import ide_runtime as runtime
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = root / ".venv"
+            executable = env / "bin" / "python"
+            executable.parent.mkdir(parents=True)
+            executable.write_text("not an executable", encoding="utf-8")
+            (env / "pyvenv.cfg").write_text("version = 3.12.1\n", encoding="utf-8")
+            with patch.object(runtime.subprocess, "run", side_effect=AssertionError("unexpected execution")):
+                options = runtime.interpreter_choices(root)
+                selected = next(item for item in options if item["path"] == str(executable))
+                self.assertEqual(selected["version"], "3.12.1")
+                self.assertEqual(runtime.environment_report(executable)["version"], "3.12.1")
+                self.assertEqual(runtime.import_diagnostics("import missing_package_for_test\n", root, "a.py", executable), [])
+                runner = runtime.ScriptRunner(root)
+                runner.use(str(executable))
+                runner.done = False
+                with self.assertRaises(ValueError):
+                    runner.use(runtime.interpreter())
 
     def test_chrome_loads_the_main_controls(self):
         import shutil

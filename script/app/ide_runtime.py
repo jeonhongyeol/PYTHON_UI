@@ -35,7 +35,7 @@ def interpreter_choices(root):
     rows = []
     seen = set()
     candidates = [Path(current)]
-    base = Path(root)
+    base = Path(root).absolute()
     for folder in (".venv", "venv"):
         for name in ("bin/python", "bin/python3", "Scripts/python.exe"):
             candidates.append(base / folder / name)
@@ -43,13 +43,20 @@ def interpreter_choices(root):
         try:
             if not path.is_file():
                 continue
+            if path != Path(current):
+                from engine.project_guide import safe_path
+                safe_path(base, path.parent.relative_to(base))
+                cfg = path.parent.parent / "pyvenv.cfg"
+                safe_path(base, cfg.relative_to(base))
+                if not cfg.is_file():
+                    continue
             shown = interpreter_path(path)
-        except OSError:
+        except (OSError, ValueError, RuntimeError):
             continue
         if shown in seen:
             continue
         seen.add(shown)
-        version = ".".join(str(part) for part in sys.version_info[:3]) if shown == current else probe_version(shown)
+        version = ".".join(str(part) for part in sys.version_info[:3]) if shown == current else configured_version(shown)
         rows.append({"path": shown, "version": version})
     return rows
 
@@ -58,6 +65,19 @@ WATCHED_PACKAGES = ("pandas", "requests", "beautifulsoup4", "lxml")
 _PACKAGE_NAME = re.compile(r"(?im)^Name:\s*([A-Za-z0-9_.-]+)\s*$")
 _PACKAGE_VERSION = re.compile(r"(?im)^Version:\s*([A-Za-z0-9_.+-]+)\s*$")
 _PY_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+
+
+def configured_version(executable):
+    """Read venv metadata, never execute a discovered executable."""
+    path = Path(interpreter_path(executable)).parent.parent / "pyvenv.cfg"
+    try:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size > 65536:
+            return ""
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    match = re.search(r"(?mi)^version\s*=\s*(\d+\.\d+\.\d+)\s*$", text)
+    return match.group(1) if match else ""
 
 
 def site_folders(executable):
@@ -143,7 +163,7 @@ def environment_report(executable=None, directories=None):
     if executable is None or path == interpreter():
         version = ".".join(str(part) for part in sys.version_info[:3])
     else:
-        version = probe_version(path)
+        version = configured_version(path)
     return {"path": path, "version": version, "packages": packages, "auto_install": False}
 
 WINDOWS_MODULES = {"winreg", "msvcrt", "winsound", "nt", "_winapi"}
@@ -175,10 +195,17 @@ def optional_import(tree, node):
     return False
 
 
-def import_diagnostics(source, root, relative):
+def import_diagnostics(source, root, relative, executable=None):
     tree = ast.parse(source)
     folder = (Path(root) / relative).parent
-    search = list(dict.fromkeys([str(folder), str(root), *sys.path]))
+    alternate = bool(executable and interpreter_path(executable) != interpreter())
+    if alternate:
+        # Do not execute the target interpreter or import its packages. Its
+        # stdlib, .pth files and editable installs may differ; absence is uncertain.
+        paths = [str(item) for item in site_folders(executable)]
+    else:
+        paths = list(sys.path)
+    search = list(dict.fromkeys([str(folder), *paths]))
     lines = source.split("\n")
     lines = [line + "\n" for line in lines[:-1]] + [lines[-1]]
     offsets = [0]
@@ -216,7 +243,7 @@ def import_diagnostics(source, root, relative):
         if optional_import(tree, node):
             continue
         for name in modules:
-            if exists(name) is not False:
+            if alternate or exists(name) is not False:
                 continue
             line = lines[node.lineno-1]
             prefix = line.encode("utf8")[:node.col_offset].decode("utf8")
@@ -411,10 +438,13 @@ class ScriptRunner:
         return self.selected or interpreter()
 
     def use(self, path):
-        if not isinstance(path, str) or path not in {item["path"] for item in interpreter_choices(self.root)}:
-            raise ValueError("프로젝트에서 찾은 Python만 선택할 수 있습니다.")
-        self.selected = path
-        return path
+        with self.lock:
+            if not self.done:
+                raise ValueError("실행 중에는 Python 환경을 변경할 수 없습니다.")
+            if not isinstance(path, str) or path not in {item["path"] for item in interpreter_choices(self.root)}:
+                raise ValueError("프로젝트에서 찾은 Python만 선택할 수 있습니다.")
+            self.selected = path
+            return path
 
     def start(self, path):
         import psutil
@@ -426,9 +456,13 @@ class ScriptRunner:
             if psutil.virtual_memory().available <= 512*1024**2:
                 raise ValueError("실행할 시스템 메모리가 부족합니다.")
             env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-            process = subprocess.Popen([self.chosen(), "-u", str(file)], cwd=str(file.parent),
+            selected = self.chosen()
+            if selected not in {item["path"] for item in interpreter_choices(self.root)}:
+                raise ValueError("Python 실행 환경이 변경되었습니다. 다시 선택하세요.")
+            process = subprocess.Popen([selected, "-u", str(file)], cwd=str(file.parent),
                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, shell=False)
+            self.run_interpreter = selected
             self.process, self.token, self.path = process, secrets.token_hex(12), path
             self.output, self.exit_code, self.reason = "", None, ""
             self.started, self.done = time.monotonic(), False
@@ -497,7 +531,7 @@ class ScriptRunner:
                 return {"active": False, "running": False, "interpreter": self.chosen()}
             payload = {"active": True, "run_id":self.token,"path":self.path,"output":self.output,
                     "running":not self.done,"exit_code":self.exit_code,"reason":self.reason,
-                    "interpreter":self.chosen(),"seconds":round(time.monotonic()-self.started,1) if not self.done else self.elapsed,
+                    "interpreter":getattr(self, "run_interpreter", self.chosen()),"seconds":round(time.monotonic()-self.started,1) if not self.done else self.elapsed,
                     "truncated":self.truncated}
             if self.done and self.exit_code not in (0, None) and not self.reason:
                 from engine.error_codes import ERRORS

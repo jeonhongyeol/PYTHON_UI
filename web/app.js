@@ -948,7 +948,7 @@ async function runSyntaxCheck(){
     const result=await api("syntax-check",body);
     if(job.serial!==diagnosticSerial||job.path!==openPath||job.text!==editorText()||syntaxComposing)return;
     const errors=Array.isArray(result.errors)?result.errors:[];
-    editorDiagnostic={path:job.path,text:job.text,baseline:job.baseline,errors,fix:result.fix||null,supported:result.supported,diff:result.diff||"",interpreter:result.interpreter||"",environment:result.environment||null,marks:changedLineMarks(result.diff||"")};
+    editorDiagnostic={path:job.path,text:job.text,baseline:job.baseline,errors,fix:result.fix||null,supported:result.supported,diff:result.diff||"",interpreter:result.interpreter||"",environment:result.environment||null,dependencyNote:result.dependency_note||"",marks:changedLineMarks(result.diff||"")};
     renderProblems();
     paintGutter(job.text);
     paintEditor(job.text);
@@ -2136,6 +2136,7 @@ function renderProblems(){
   panel.replaceChildren();
   $("ideInterpreter").textContent=interpreterLabel(current||lastRun);
   if(!current){panel.append(node("small","현재 파일 검사 대기 중"));return;}
+  if(current.dependencyNote)panel.append(node("small",current.dependencyNote));
   if(!current.errors.length){panel.append(node("small",current.supported?"정적 검사 통과 · 실제 실행 결과는 별도 확인":"이 파일 형식은 정적 검사 대상이 아닙니다."));return;}
   for(const e of current.errors){
     const label=e.severity==="warning"?"경고":"확정 오류";
@@ -2148,8 +2149,10 @@ function renderProblems(){
 $("interpreterPick").onchange=async()=>{
   try{
     const data=await api("interpreter-select",{path:$("interpreterPick").value});
+    editorDiagnostic=null;
+    scheduleSyntaxCheck(editorText());
     $("ideInterpreter").textContent="Python: "+(data.selected||"");
-  }catch(error){notice(error.message);}
+  }catch(error){notice(error.message);loadInterpreters();}
 };
 $("showProblems").onclick=()=>showIdeConsole("problems");
 $("checkProject").onclick=async()=>{
