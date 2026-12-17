@@ -2767,9 +2767,10 @@ class CodegenTests(unittest.TestCase):
         self.assertTrue(kept.endswith("b"))
         runner = ScriptRunner(ROOT)
         quiet = runner.status()
+        self.assertFalse(quiet["active"])
         self.assertNotIn("read_error", quiet)
-        self.assertFalse(quiet["truncated"])
-        self.assertEqual(quiet["output"], "")
+        self.assertNotIn("output", quiet)
+        runner.token = "kept"
         runner.output = "남음"
         runner.read_error = "파이프 읽기에 실패했습니다."
         runner.truncated = False
@@ -2782,6 +2783,37 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("data.read_error", script)
         self.assertIn("출력이 잘렸습니다", script)
         self.assertNotIn("pandas_sum", script[script.find("function renderRun"):script.find("function renderRun") + 700])
+
+    def test_refresh_restores_only_a_real_run(self):
+        from app.ide_runtime import ScriptRunner
+
+        runner = ScriptRunner(ROOT)
+        idle = runner.status()
+        self.assertEqual(idle, {"active": False, "interpreter": idle["interpreter"]})
+        self.assertNotIn("output", idle)
+        self.assertNotIn("exit_code", idle)
+        self.assertNotIn("path", idle)
+        runner.token = "live"
+        runner.path = "job.py"
+        runner.output = "남음"
+        runner.done = False
+        live = runner.status()
+        self.assertTrue(live["active"])
+        self.assertTrue(live["running"])
+        self.assertEqual(live["path"], "job.py")
+        self.assertEqual(live["output"], "남음")
+        runner.done = True
+        runner.exit_code = 0
+        runner.elapsed = 1.2
+        finished = runner.status()
+        self.assertTrue(finished["active"])
+        self.assertFalse(finished["running"])
+        self.assertEqual(finished["exit_code"], 0)
+        self.assertEqual(finished["output"], "남음")
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("async function restoreRun()", script)
+        self.assertIn("if(!data.active)return;", script)
+        self.assertNotIn("pandas_sum", script[script.find("async function restoreRun"):script.find("async function restoreRun") + 500])
 
     def test_builders_do_not_load_a_model(self):
         import engine.nocode_codegen

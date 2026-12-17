@@ -2151,6 +2151,7 @@ $("checkCode").onclick=()=>{
   runSyntaxCheck();
 };
 function renderRun(data){
+  if(!data?.active)return;
   lastRun=data;
   const extra=data.read_error?data.read_error:(data.truncated?"출력이 잘렸습니다":"");
   $("runState").textContent=[data.path||"",data.running?"실행 중":data.reason||("종료 코드 "+(data.exit_code??"-")),extra].filter(Boolean).join(" · ");
@@ -2164,8 +2165,16 @@ function renderRun(data){
 }
 async function pollRun(){
   clearTimeout(runPoll);
-  try{const data=await api("run-status");renderRun(data);if(data.running)runPoll=setTimeout(pollRun,750);}
+  try{const data=await api("run-status");if(!data.active)return;renderRun(data);if(data.running)runPoll=setTimeout(pollRun,750);}
   catch(error){notice(error.message);}
+}
+async function restoreRun(){
+  try{
+    const data=await api("run-status");
+    if(!data.active)return;
+    renderRun(data);
+    if(data.running){showIdeConsole("output");pollRun();}
+  }catch(error){notice(error.message);}
 }
 $("runPython").onclick=async()=>{
   if(runStarting)return;
@@ -3026,6 +3035,7 @@ newChat();
 newAgentChat();
 lineNumbers(editorText());
 refresh().then(()=>loadTree(true)).catch(()=>{$("state").textContent="연결 실패";notice("Python 서버 상태를 확인하세요.");});
+restoreRun();
 
 let kvSerial=0, kvRunning=false, kvEnvironment=null;
 function displayKv(data){
