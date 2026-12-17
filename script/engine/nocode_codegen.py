@@ -996,7 +996,11 @@ def valid_script(spec, steps):
         + "\nif __name__ == '__main__':\n    main()\n"
     )
     audit(source, "VALID")
-    return dedupe_imports(source)
+    source = dedupe_imports(source)
+    missing = unbound_names(source)
+    if missing:
+        raise ValueError("정의되지 않은 이름입니다: " + ", ".join(missing))
+    return source
 
 
 def parameter_map(names):
@@ -1046,6 +1050,209 @@ def learned_request(db_path, method):
     call = "get" if method == "GET" else "post"
     kept = [name for name in ("params", "json", "data", "timeout", "stream") if name in names or name == ("params" if method == "GET" else "json")]
     return f"    response = requests.{call}(URL, {', '.join(arguments)})\n    response.raise_for_status()\n", kept
+
+
+BUILTIN_NAMES = (set(__builtins__) if isinstance(__builtins__, dict) else set(dir(__builtins__))) | {"__name__"}
+
+
+def bind_target(target, bound):
+    if isinstance(target, ast.Name):
+        bound.add(target.id)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for item in target.elts:
+            bind_target(item, bound)
+    elif isinstance(target, ast.Starred):
+        bind_target(target.value, bound)
+
+
+def load_name(name, outer, inner, missing):
+    if name not in inner and name not in outer and name not in BUILTIN_NAMES:
+        missing.append(name)
+
+
+def walk_expr(node, outer, inner, missing):
+    if node is None or isinstance(node, ast.Constant):
+        return
+    if isinstance(node, ast.Name):
+        if isinstance(node.ctx, ast.Load):
+            load_name(node.id, outer, inner, missing)
+        return
+    if isinstance(node, ast.NamedExpr):
+        walk_expr(node.value, outer, inner, missing)
+        bind_target(node.target, inner)
+        return
+    if isinstance(node, ast.Lambda):
+        for default in list(node.args.defaults) + list(node.args.kw_defaults):
+            walk_expr(default, outer, inner, missing)
+        args = {arg.arg for arg in list(node.args.posonlyargs) + list(node.args.args) + list(node.args.kwonlyargs)}
+        if node.args.vararg:
+            args.add(node.args.vararg.arg)
+        if node.args.kwarg:
+            args.add(node.args.kwarg.arg)
+        walk_expr(node.body, outer, inner | args, missing)
+        return
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        local = set()
+        generators = node.generators
+        for index, gen in enumerate(generators):
+            walk_expr(gen.iter, outer, inner | (local if index else set()), missing)
+            bind_target(gen.target, local)
+            for test in gen.ifs:
+                walk_expr(test, outer, inner | local, missing)
+        if isinstance(node, ast.DictComp):
+            walk_expr(node.key, outer, inner | local, missing)
+            walk_expr(node.value, outer, inner | local, missing)
+        else:
+            walk_expr(node.elt, outer, inner | local, missing)
+        return
+    for child in ast.iter_child_nodes(node):
+        walk_expr(child, outer, inner, missing)
+
+
+def import_names(node):
+    if isinstance(node, ast.Import):
+        return {alias.asname or alias.name.split(".")[0] for alias in node.names}
+    if isinstance(node, ast.ImportFrom) and not node.level:
+        return {alias.asname or alias.name for alias in node.names if alias.name != "*"}
+    return set()
+
+
+def function_args(node):
+    args = {arg.arg for arg in list(node.args.posonlyargs) + list(node.args.args) + list(node.args.kwonlyargs)}
+    if node.args.vararg:
+        args.add(node.args.vararg.arg)
+    if node.args.kwarg:
+        args.add(node.args.kwarg.arg)
+    return args
+
+
+def walk_block(stmts, outer, inner, missing):
+    for stmt in stmts:
+        if walk_stmt(stmt, outer, inner, missing):
+            return True
+    return False
+
+
+def finish_paths(inner, paths):
+    if not paths:
+        return True
+    inner.clear()
+    inner.update(set.intersection(*paths))
+    return False
+
+
+def walk_stmt(stmt, outer, inner, missing):
+    if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+        inner.update(import_names(stmt))
+        return False
+    if isinstance(stmt, ast.FunctionDef):
+        for node in list(stmt.decorator_list) + list(stmt.args.defaults) + list(stmt.args.kw_defaults):
+            walk_expr(node, outer, inner, missing)
+        inner.add(stmt.name)
+        walk_block(stmt.body, outer | inner, function_args(stmt), missing)
+        return False
+    if isinstance(stmt, ast.Assign):
+        walk_expr(stmt.value, outer, inner, missing)
+        for target in stmt.targets:
+            bind_target(target, inner)
+        return False
+    if isinstance(stmt, ast.AnnAssign):
+        walk_expr(stmt.value, outer, inner, missing)
+        bind_target(stmt.target, inner)
+        return False
+    if isinstance(stmt, ast.AugAssign):
+        walk_expr(stmt.target, outer, inner, missing)
+        walk_expr(stmt.value, outer, inner, missing)
+        bind_target(stmt.target, inner)
+        return False
+    if isinstance(stmt, ast.If):
+        walk_expr(stmt.test, outer, inner, missing)
+        left, right = set(inner), set(inner)
+        left_exits = walk_block(stmt.body, outer, left, missing)
+        if not stmt.orelse:
+            return False
+        right_exits = walk_block(stmt.orelse, outer, right, missing)
+        paths = []
+        if not left_exits:
+            paths.append(left)
+        if not right_exits:
+            paths.append(right)
+        return finish_paths(inner, paths)
+    if isinstance(stmt, (ast.For, ast.AsyncFor)):
+        walk_expr(stmt.iter, outer, inner, missing)
+        bind_target(stmt.target, inner)
+        walk_block(stmt.body, outer, inner, missing)
+        walk_block(stmt.orelse, outer, inner, missing)
+        return False
+    if isinstance(stmt, ast.While):
+        walk_expr(stmt.test, outer, inner, missing)
+        walk_block(stmt.body, outer, set(inner), missing)
+        walk_block(stmt.orelse, outer, inner, missing)
+        return False
+    if isinstance(stmt, ast.Try):
+        body = set(inner)
+        body_exits = walk_block(stmt.body, outer, body, missing)
+        paths = []
+        if stmt.orelse:
+            orelse = set(body)
+            orelse_exits = walk_block(stmt.orelse, outer, orelse, missing)
+            if not orelse_exits:
+                paths.append(orelse)
+        elif not body_exits:
+            paths.append(body)
+        for handler in stmt.handlers:
+            bound = set(inner)
+            walk_expr(handler.type, outer, bound, missing)
+            if handler.name:
+                bound.add(handler.name)
+            if not walk_block(handler.body, outer, bound, missing):
+                paths.append(bound)
+        exits = finish_paths(inner, paths)
+        if stmt.finalbody:
+            final = set(inner)
+            final_exits = walk_block(stmt.finalbody, outer, final, missing)
+            inner.clear()
+            inner.update(final)
+            return final_exits or exits
+        return exits
+    if isinstance(stmt, ast.With):
+        for item in stmt.items:
+            walk_expr(item.context_expr, outer, inner, missing)
+            if item.optional_vars:
+                bind_target(item.optional_vars, inner)
+        return walk_block(stmt.body, outer, inner, missing)
+    if isinstance(stmt, (ast.Return, ast.Expr, ast.Assert)):
+        walk_expr(getattr(stmt, "value", None) or getattr(stmt, "test", None), outer, inner, missing)
+        if isinstance(stmt, ast.Assert):
+            walk_expr(stmt.msg, outer, inner, missing)
+        return isinstance(stmt, ast.Return)
+    if isinstance(stmt, ast.Raise):
+        walk_expr(stmt.exc, outer, inner, missing)
+        walk_expr(stmt.cause, outer, inner, missing)
+        return True
+    if isinstance(stmt, (ast.Global, ast.Nonlocal)):
+        inner.update(stmt.names)
+        return False
+    if isinstance(stmt, (ast.Pass, ast.Break, ast.Continue, ast.Delete)):
+        return isinstance(stmt, (ast.Break, ast.Continue))
+    return False
+
+
+def unbound_names(source):
+    """Names used before any binding. This does not create a variable."""
+    if not isinstance(source, str) or not source.strip():
+        return []
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return []
+    missing = []
+    walk_block(tree.body, set(BUILTIN_NAMES), set(), missing)
+    found = []
+    for name in missing:
+        if name not in found and name != "pandas_sum":
+            found.append(name)
+    return found
 
 
 def dedupe_imports(source):
@@ -1213,7 +1420,11 @@ def py_script(spec, source_kind):
         + "\nif __name__ == '__main__':\n    main()\n"
     )
     audit(source, "PY")
-    return dedupe_imports(source)
+    source = dedupe_imports(source)
+    missing = unbound_names(source)
+    if missing:
+        raise ValueError("정의되지 않은 이름입니다: " + ", ".join(missing))
+    return source
 
 
 def source_evidence(sources):

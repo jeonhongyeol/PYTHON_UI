@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, audit, build as build_job, merge_sources, similar
+from engine.nocode_codegen import assert_contract, audit, build as build_job, merge_sources, similar, unbound_names
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -2831,6 +2831,38 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("import requests", html_job["code"])
         self.assertEqual(html_job["code"].count("import pandas as pd"), 1)
         self.assertNotIn("import os", html_job["code"])
+
+    def test_assembled_job_rejects_an_undefined_name_without_creating_it(self):
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "params": ["startDt"],
+            "pandas": ["dates"],
+            "columns": ["name", "day"],
+            "sample_rows": [["연필", "20240229"]],
+            "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+        })
+        self.assertEqual(unbound_names(job["code"]), [])
+        self.assertNotIn("missing_frame", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        with self.assertRaises(ValueError) as raised:
+            build_job({
+                "role": "PY",
+                "method": "GET",
+                "json_code": "\ndef collect(text):\n    return missing_frame\n",
+            })
+        self.assertIn("missing_frame", str(raised.exception))
+        self.assertNotIn("=", str(raised.exception))
+        self.assertNotIn("pandas_sum", str(raised.exception))
+        valid = build_job({
+            "role": "VALID",
+            "steps": [{"call": "file_save"}],
+            "columns": ["name"],
+            "sample_rows": [["연필"]],
+        })
+        self.assertEqual(unbound_names(valid["code"]), [])
+        self.assertNotIn("missing_frame", valid["code"])
+        self.assertNotIn("pandas_sum", valid["code"])
 
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar
