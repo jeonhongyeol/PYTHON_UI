@@ -84,7 +84,7 @@
       <div id="commentList"></div>
     </dialog>
     <div id="editorHints" hidden></div>
-    <div id="welcome">
+    <div id="welcome" hidden>
       <div><img src="icon.svg" width="44" height="44" alt="">
         <h2>프로젝트에서 시작하기</h2>
         <button id="startOpen">파일 열기 <kbd>Ctrl P</kbd></button>
@@ -235,7 +235,7 @@
         <button class="send solid" aria-label="질문 전송"><i data-i="up"></i></button>
       </div>
     </form>
-    <div id="suggestions">
+    <div id="suggestions" hidden>
       <button data-ask="클릭 함수는 어디서 호출해?"><i data-i="search"></i><b>함수 찾기</b><span>클릭 함수는 어디서 호출해?</span></button>
       <button data-ask="API 요청 코드를 설명해줘"><i data-i="code"></i><b>코드 설명</b><span>API 요청 코드를 설명해줘</span></button>
       <button data-ask="기관=예시기관 작업명=sales 입수 파싱 코드 작성해줘 대기 15초 재시도 2회 경로=data.items 컬럼=id,name"><i data-i="check"></i><b>입수·파싱 생성</b><span>C30 / P30 코드 미리보기</span></button>
@@ -395,7 +395,7 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <textarea id="studioAsk" rows="2" required placeholder="가격 1만원 이상 내림차순 정렬"></textarea>
       <div class="row"><button class="solid">Python 코드 작성</button><button type="button" id="studioDemo">예제 채우기</button>
       <button type="button" id="collectSave" disabled>collect.py 저장</button></div>
-      <pre id="previewStats"></pre><pre id="studioOut"></pre>
+      <pre id="previewStats"></pre><pre id="studioOut" hidden></pre><div id="studioCodePreview"></div>
     </form>
     <form id="studioPatch" class="panel" hidden>
       <label>UTF-8 Python 파일<input id="pyInput" type="file" accept=".py"></label>
