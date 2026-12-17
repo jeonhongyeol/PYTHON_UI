@@ -101,6 +101,30 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_thead_and_tbody_share_column_names(self):
+        html = (
+            "<table><thead><tr><th>상품명</th><th>가격</th></tr></thead>"
+            "<tbody><tr><td>연필</td><td>1000</td></tr></tbody>"
+            "<tbody><tr><td>노트</td><td>5000</td></tr></tbody></table>"
+        )
+        result = build_html(html)
+        self.assertEqual(result["columns"], ["상품명", "가격"])
+        self.assertEqual(result["rows"], [["연필", "1000"], ["노트", "5000"]])
+        self.assertTrue(any("thead와 tbody" in note for note in result["notes"]))
+        frame = execute(result["code"])["collect"](html)
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"], ["노트", "5000"]])
+        grouped = (
+            "<table><thead><tr><th colspan=\"2\">그룹</th></tr><tr><th>상품명</th><th>가격</th></tr></thead>"
+            "<tbody><tr><td>연필</td><td>1000</td></tr><tr><th>소계</th><th></th></tr></tbody></table>"
+        )
+        layered = build_html(grouped)
+        self.assertEqual(layered["columns"], ["상품명", "가격"])
+        self.assertEqual(layered["rows"], [["연필", "1000"]])
+        self.assertTrue(any("thead와 tbody" in note for note in layered["notes"]))
+        self.assertTrue(any("마지막 머리글" in note for note in layered["notes"]))
+        frame = execute(layered["code"])["collect"](grouped)
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"]])
+
     def test_empty_cells_stay_blank_and_are_noted(self):
         html = "<table><tr><th>상품명</th><th>가격</th></tr><tr><td>연필</td><td></td></tr><tr><td>노트</td><td>5000</td></tr></table>"
         result = build_html(html)

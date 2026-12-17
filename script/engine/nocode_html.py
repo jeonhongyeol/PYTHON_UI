@@ -205,6 +205,14 @@ def read_html_tables(nodes):
     return columns, rows, stopped
 
 
+def uses_sections(table):
+    if getattr(table, "name", None) != "table":
+        return False
+    head = any(tag.find_parent("table") is table for tag in table.find_all("thead"))
+    body = any(tag.find_parent("table") is table for tag in table.find_all("tbody"))
+    return head and body
+
+
 def safe_cell(value):
     value = str(value)
     return "'" + value if value.lstrip().startswith(("=", "+", "-", "@")) and not re.fullmatch(r"-?\d+(?:\.\d+)?", value) else value
@@ -432,6 +440,17 @@ def read_nodes(nodes, mode, fields):
                 notes.append("헤더가 다른 표는 제외하고 첫 표만 사용했습니다.")
             if any(not cell for row in rows for cell in row):
                 notes.append("빈 셀은 빈 칸으로 두었습니다.")
+            seen = None
+            for table in nodes:
+                header = table.find("tr")
+                names = tuple(cell.get_text(" ", strip=True) for cell in header.find_all(["th", "td"], recursive=False)) if header else ()
+                if seen is None:
+                    seen = names
+                elif names != seen:
+                    break
+                if uses_sections(table):
+                    notes.append("thead와 tbody를 한 표로 읽었습니다.")
+                    break
         else:
             for table in nodes:
                 current, body, extra = grid(table)
@@ -441,6 +460,8 @@ def read_nodes(nodes, mode, fields):
                 elif current != columns:
                     notes.append("헤더가 다른 표는 제외하고 첫 표만 사용했습니다.")
                     break
+                if uses_sections(table):
+                    notes.append("thead와 tbody를 한 표로 읽었습니다.")
                 rows.extend(body)
         fields = column_fields(columns)
     elif mode == "rows":
