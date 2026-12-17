@@ -575,3 +575,17 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 .folderContextMenu{position:fixed;z-index:10000;min-width:190px;max-width:calc(100vw - 8px);padding:4px;background:var(--panel,#252b35);border:1px solid #536174;border-radius:6px;box-shadow:0 5px 18px #0008}
 .folderContextMenu button{display:block;width:100%;padding:8px 12px;border:0;border-radius:4px;background:transparent;color:#e2e8f0;text-align:left;font-size:12px;cursor:pointer;white-space:normal}
 .folderContextMenu button:hover,.folderContextMenu button:focus-visible{background:#344c64;outline:1px solid #68d9bb;outline-offset:-1px}
+
+/* Main IDE answer contrast: prose, code and diagnostics are separate. */
+#thread .bubble.user{background:#263e56;border:1px solid #405e7c;border-radius:9px;padding:10px 12px;color:#e5edf8}
+#thread .bubble.bot{background:transparent;color:#dce5ef;padding:6px 2px}
+#thread .chatCode{background:#161b22;border:1px solid #43566f;border-left:3px solid #68a9e0;border-radius:7px;margin:10px 0}
+#thread .chatCodeHeader{background:#27384b;color:#a9d5ff;padding:6px 9px}
+#thread .chatCodeHeader small{font-weight:650;color:#a9d5ff}
+#thread .chatCode pre{background:#161b22;color:#dce5ef;white-space:pre;overflow-x:auto;overflow-wrap:normal;word-break:normal;font-family:Consolas,"Cascadia Code",monospace}
+#thread .chatCode pre span{white-space:inherit;overflow-wrap:normal}
+.chatErrorPanel{display:flex;flex-direction:column;gap:5px;background:#34252b;border:1px solid #80505a;border-left:3px solid #ff929c;border-radius:6px;padding:9px;margin:7px 0;color:#ffd2d6;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.5}
+.chatErrorPanel strong{color:#ff9ca6;font-size:13px}
+.chatErrorPanel small,.chatErrorPanel .errorHint{color:#dec2c9}
+.chatErrorPanel button{align-self:flex-start;border:1px solid #80505a;border-radius:4px;padding:4px 8px;color:#ffd2d6;background:#49323b}
+.chatErrorPanel button:hover{background:#62424c}
