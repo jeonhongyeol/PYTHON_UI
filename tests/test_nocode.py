@@ -93,6 +93,23 @@ class HtmlTests(unittest.TestCase):
         merged = build_html('<table id="t"><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>2</td></tr></table>')
         self.assertEqual(merged["rows"], [["A", "1"], ["A", "2"]])
         self.assertTrue(any("병합" in note for note in merged["notes"]))
+        layered = build_html(
+            '<table><tr><th colspan="2">그룹</th></tr><tr><th>상품명</th><th>가격</th></tr>'
+            '<tr><td>연필</td><td>1000</td></tr><tr><th>합계</th><th></th></tr></table>'
+        )
+        self.assertEqual(layered["columns"], ["상품명", "가격"])
+        self.assertEqual(layered["rows"], [["연필", "1000"]])
+        self.assertTrue(any("마지막 머리글" in note for note in layered["notes"]))
+        self.assertTrue(any("데이터 사이" in note for note in layered["notes"]))
+        frame = execute(layered["code"])["collect"](
+            '<html><body><table><tr><th colspan="2">그룹</th></tr><tr><th>상품명</th><th>가격</th></tr>'
+            '<tr><td>연필</td><td>1000</td></tr></table></body></html>'
+        )
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"]])
+        values_only = build_html('<select id="category"><option value="01">서울</option>', columns=["value"])
+        self.assertEqual(values_only["columns"], ["value"])
+        self.assertEqual(values_only["rows"], [["01"]])
+        self.assertIn("COLUMNS = ['value']", values_only["code"])
 
     def test_json_sample_asks_for_the_json_parser(self):
         with self.assertRaises(ValueError) as caught:

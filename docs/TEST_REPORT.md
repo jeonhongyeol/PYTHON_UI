@@ -11,7 +11,12 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 26건 통과, 약 1.5초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 26건 통과, 약 1.1초.
+
+추가 확인:
+
+- `columns=["value"]`이면 코드의 `COLUMNS`는 `['value']`이고 행은 `01`만 남는다.
+- 두 줄 머리글과 중간의 머리글 행은 마지막 열 이름 `상품명, 가격`과 데이터 `연필, 1000`만 남긴다. 생성 `collect`도 같다.
 
 추가 확인:
 

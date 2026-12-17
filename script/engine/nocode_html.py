@@ -26,6 +26,27 @@ def load_soup(html):
         return BeautifulSoup(html, "html.parser")
 
 
+def split_headers(parsed):
+    """Use the last leading header row. Do not keep later header rows as data."""
+    notes = []
+    header_rows, body_rows = [], []
+    seen_data = False
+    skipped_header = False
+    for is_header, values in parsed:
+        if is_header and not seen_data:
+            header_rows.append(values)
+        elif is_header:
+            skipped_header = True
+        else:
+            seen_data = True
+            body_rows.append(values)
+    if len(header_rows) > 1:
+        notes.append("머리글이 여러 줄이라 마지막 머리글을 열 이름으로 사용했습니다.")
+    if skipped_header:
+        notes.append("데이터 사이의 머리글 행은 빼 두었습니다.")
+    return (header_rows[-1] if header_rows else None), body_rows, notes
+
+
 def grid(table):
     """Expand rowspan and colspan. Only direct rows of this table are read."""
     pending = {}
@@ -74,8 +95,9 @@ def grid(table):
         notes.append("병합 셀은 같은 값으로 펼쳤습니다.")
     if any(len(values) != width for _, values in parsed):
         notes.append("열 개수가 다른 행은 빈 칸으로 맞췄습니다.")
-    header_row = parsed[0][1] if parsed[0][0] else None
-    body = [values + [""] * (width - len(values)) for _, values in parsed[1 if header_row is not None else 0:]]
+    header_row, body_rows, header_notes = split_headers(parsed)
+    notes.extend(header_notes)
+    body = [values + [""] * (width - len(values)) for values in body_rows]
     raw = (header_row or []) + [""] * (width - len(header_row or []))
     if header_row is None:
         raw = [f"column_{i + 1}" for i in range(width)]
@@ -104,8 +126,9 @@ def row_table(nodes):
     notes = []
     if any(len(values) != width for _, values in parsed):
         notes.append("열 개수가 다른 행은 빈 칸으로 맞췄습니다.")
-    header_row = parsed[0][1] if parsed[0][0] else None
-    body = [values + [""] * (width - len(values)) for _, values in parsed[1 if header_row is not None else 0:]]
+    header_row, body_rows, header_notes = split_headers(parsed)
+    notes.extend(header_notes)
+    body = [values + [""] * (width - len(values)) for values in body_rows]
     columns = header_row if header_row is not None else [f"column_{i + 1}" for i in range(width)]
     columns = [(name or f"column_{i + 1}").strip() for i, name in enumerate(columns)]
     return columns, body, notes
@@ -525,7 +548,7 @@ def option_code(selector, columns):
 def render_code(selector, mode, fields, columns, join="", on=""):
     helpers = [dedent(getsource(load_soup)), dedent(getsource(safe_cell))]
     if mode == "table":
-        helpers.insert(1, dedent(getsource(grid)))
+        helpers.insert(1, dedent(getsource(split_headers)) + "\n" + dedent(getsource(grid)))
         body = (
             "    columns = None\n"
             "    rows = []\n"
@@ -542,7 +565,7 @@ def render_code(selector, mode, fields, columns, join="", on=""):
             "    rows = [[row[i] for i in index] for row in rows]\n"
         )
     elif mode == "rows":
-        helpers.insert(1, dedent(getsource(row_table)))
+        helpers.insert(1, dedent(getsource(split_headers)) + "\n" + dedent(getsource(row_table)))
         body = (
             "    columns, rows, _notes = row_table(nodes)\n"
             "    index = [columns.index(name) for name in COLUMNS]\n"
@@ -602,6 +625,8 @@ def render_code(selector, mode, fields, columns, join="", on=""):
             "import csv\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
             f"MAX_HTML = {MAX_HTML}\nSELECTOR = {selector!r}\nJOIN = {join!r}\nON = {on!r}\nCOLUMNS = {columns!r}\n\n"
             + dedent(getsource(load_soup))
+            + "\n"
+            + dedent(getsource(split_headers))
             + "\n"
             + dedent(getsource(grid))
             + "\n"
