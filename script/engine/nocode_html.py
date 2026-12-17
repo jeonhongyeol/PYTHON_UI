@@ -17,15 +17,22 @@ DATA_NAME = re.compile(r"data-[a-z0-9_-]{1,40}\Z", re.I)
 DATA_SECRET = re.compile(r"token|key|password|secret|cookie|auth", re.I)
 
 
+def read_soup(html):
+    """Parse the document the caller passes, without a size cap."""
+    if not isinstance(html, str):
+        raise ValueError("HTML 원문을 입력하세요.")
+    try:
+        return BeautifulSoup(html, "lxml")
+    except Exception:
+        return BeautifulSoup(html, "html.parser")
+
+
 def load_soup(html):
     if not isinstance(html, str):
         raise ValueError("HTML 원문을 입력하세요.")
     if len(html.encode("utf-8")) > MAX_HTML:
         raise ValueError("HTML 표본은 2MB 이하로 입력하세요.")
-    try:
-        return BeautifulSoup(html, "lxml")
-    except Exception:
-        return BeautifulSoup(html, "html.parser")
+    return read_soup(html)
 
 
 def split_headers(parsed):
@@ -789,7 +796,7 @@ def table_html_code(selector, columns):
 
 
 def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
-    helpers = [dedent(getsource(load_soup)), dedent(getsource(safe_cell))]
+    helpers = [dedent(getsource(read_soup)), dedent(getsource(safe_cell))]
     if mode == "table" and reader == "read_html" and not join:
         return table_html_code(selector, columns)
     if mode == "table":
@@ -834,11 +841,11 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
     source = (
         '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
         "import csv\nimport re\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
-        f"MAX_HTML = {MAX_HTML}\nSELECTOR = {selector!r}\nCOLUMNS = {columns!r}\n"
+        f"SELECTOR = {selector!r}\nCOLUMNS = {columns!r}\n"
         f"FIELDS = {fields!r}\n\n"
         + "\n".join(helpers)
         + "\ndef collect(html):\n"
-        + "    soup = load_soup(html)\n"
+        + "    soup = read_soup(html)\n"
         + "    nodes = soup.select(SELECTOR)\n"
         + "    if not nodes:\n"
         + "        raise ValueError('선택자와 일치하는 요소가 없습니다.')\n"
@@ -863,8 +870,8 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
         source = (
             '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
             "import csv\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
-            f"MAX_HTML = {MAX_HTML}\nSELECTOR = {selector!r}\nJOIN = {join!r}\nON = {on!r}\nCOLUMNS = {columns!r}\n\n"
-            + dedent(getsource(load_soup))
+            f"SELECTOR = {selector!r}\nJOIN = {join!r}\nON = {on!r}\nCOLUMNS = {columns!r}\n\n"
+            + dedent(getsource(read_soup))
             + "\n"
             + dedent(getsource(split_headers))
             + "\n"
@@ -876,7 +883,7 @@ def render_code(selector, mode, fields, columns, join="", on="", reader="grid"):
             + "\n"
             + dedent(getsource(combine_tables))
             + "\ndef collect(html):\n"
-            + "    soup = load_soup(html)\n"
+            + "    soup = read_soup(html)\n"
             + "    left_columns, left_rows = table_rows(soup, SELECTOR)\n"
             + "    right_columns, right_rows = table_rows(soup, JOIN)\n"
             + "    _columns, rows = combine_tables(left_columns, left_rows, right_columns, right_rows, ON)\n"
@@ -948,6 +955,7 @@ def build(html, selector="", mode="auto", fields=None, columns=None, join="", on
     if len(stream.getvalue().encode("utf-8")) > 4_000_000:
         raise ValueError("CSV 결과가 4MB를 초과합니다. 추출 범위를 좁혀 주세요.")
     result.update(code=source, csv=stream.getvalue(), count=len(result["rows"]), kind="html", join=other_selector, on=key)
+    result["notes"].append("표본은 2MB까지입니다. 생성 코드는 그 제한 없이 전체 문서를 읽습니다.")
     if result["count"] > 200:
         result["notes"].append("미리보기는 200행까지입니다. CSV와 생성 코드는 전체 행을 유지합니다.")
     result["rows"] = result["rows"][:200]

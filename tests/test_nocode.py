@@ -101,6 +101,28 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_sample_limit_stays_out_of_generated_code(self):
+        html = '<table><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>2</td></tr></table>'
+        result = build_html(html)
+        self.assertEqual(result["rows"], [["A", "1"], ["A", "2"]])
+        self.assertNotIn("MAX_HTML", result["code"])
+        self.assertNotIn("2MB", result["code"])
+        self.assertNotIn("def load_soup", result["code"])
+        self.assertIn("def read_soup", result["code"])
+        self.assertTrue(any("2MB" in note and "전체 문서" in note for note in result["notes"]))
+        oversized = html + "<!--" + ("x" * 2_100_000) + "-->"
+        with self.assertRaises(ValueError) as caught:
+            build_html(oversized)
+        self.assertIn("2MB", str(caught.exception))
+        frame = execute(result["code"])["collect"](oversized)
+        self.assertEqual(frame.values.tolist(), [["A", "1"], ["A", "2"]])
+        first = build_html(SHOP)
+        second = next(item for item in first["candidates"] if item != first["selector"] and "table" in item)
+        joined = build_html(SHOP, first["selector"], "auto", None, None, second, "상품명")
+        self.assertNotIn("MAX_HTML", joined["code"])
+        loose = build_html("<tr><th>상품명</th><th>가격<tr><td>연필</td><td>1000")
+        self.assertNotIn("MAX_HTML", loose["code"])
+
     def test_preview_keeps_two_hundred_rows_and_csv_keeps_all(self):
         body = "".join(f"<tr><td>항목{i}</td><td>{i}</td></tr>" for i in range(201))
         html = "<table><tr><th>이름</th><th>번호</th></tr>" + body + "</table>"
