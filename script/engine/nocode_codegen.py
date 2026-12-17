@@ -997,6 +997,7 @@ def valid_script(spec, steps):
     )
     audit(source, "VALID")
     source = dedupe_imports(source)
+    source = drop_unused_imports(source)
     missing = unbound_names(source)
     if missing:
         raise ValueError("정의되지 않은 이름입니다: " + ", ".join(missing))
@@ -1310,6 +1311,47 @@ def colliding_names(source):
     return dupes
 
 
+def drop_unused_imports(source):
+    """Drop imported names the script never uses. Do not add a package."""
+    if not isinstance(source, str) or not source.strip():
+        return source
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    used = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+    nodes = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    if not nodes:
+        return source
+    lines = source.splitlines()
+    for node in sorted(nodes, key=lambda item: item.lineno, reverse=True):
+        if isinstance(node, ast.ImportFrom) and any(alias.name == "*" for alias in node.names):
+            continue
+        secret_module = isinstance(node, ast.ImportFrom) and bool(node.module) and contains_secret(node.module)
+        parts = []
+        if not secret_module:
+            for alias in node.names:
+                bound = alias.asname or (alias.name.split(".")[0] if isinstance(node, ast.Import) else alias.name)
+                if bound in used and bound != "pandas_sum" and not contains_secret(alias.name):
+                    parts.append(alias.name + (f" as {alias.asname}" if alias.asname else ""))
+        if isinstance(node, ast.Import):
+            replacement = ["import " + ", ".join(parts)] if parts else []
+        elif parts and (node.module or node.level):
+            module = "." * node.level + (node.module or "")
+            replacement = [f"from {module} import {', '.join(parts)}"]
+        else:
+            replacement = []
+        start = node.lineno - 1
+        end = node.end_lineno or node.lineno
+        indent = lines[start][:len(lines[start]) - len(lines[start].lstrip())]
+        lines[start:end] = [indent + line for line in replacement]
+    code = "\n".join(lines)
+    if source.endswith("\n"):
+        code += "\n"
+    compile(code, "imports.py", "exec")
+    return code
+
+
 def dedupe_imports(source):
     """Keep a repeated import once. Leave a single nested import where it is."""
     try:
@@ -1476,6 +1518,7 @@ def py_script(spec, source_kind):
     )
     audit(source, "PY")
     source = dedupe_imports(source)
+    source = drop_unused_imports(source)
     missing = unbound_names(source)
     if missing:
         raise ValueError("정의되지 않은 이름입니다: " + ", ".join(missing))

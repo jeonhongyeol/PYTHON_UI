@@ -2901,6 +2901,40 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("transform_2", valid["code"])
         self.assertNotIn("pandas_sum", valid["code"])
 
+    def test_assembled_job_drops_unused_packages_without_adding_one(self):
+        saved = build_job({"role": "VALID", "steps": [{"call": "file_save"}]})
+        code = saved["code"]
+        self.assertNotIn("selenium", code)
+        self.assertNotIn("pathlib", code)
+        self.assertNotIn("import os", code)
+        self.assertNotIn("import pandas", code)
+        self.assertNotIn("pandas_sum", code)
+        self.assertIn("from das_common import das_common", code)
+        self.assertIn("from datetime import date", code)
+        compile(code, "valid.py", "exec")
+        click = build_job({
+            "role": "VALID",
+            "steps": [{"call": "click_element", "by": "id", "identifier": "go"}],
+        })
+        self.assertIn("from selenium.webdriver.common.by import By", click["code"])
+        self.assertNotIn("pathlib", click["code"])
+        self.assertNotIn("import selenium", click["code"])
+        self.assertNotIn("import os", click["code"])
+        self.assertNotIn("pandas_sum", click["code"])
+        dated = build_job({
+            "role": "VALID",
+            "steps": [{"call": "file_save"}],
+            "pandas": ["dates"],
+            "columns": ["day"],
+            "sample_rows": [["20240229"]],
+        })
+        self.assertIn("from pathlib import Path", dated["code"])
+        self.assertIn("import pandas as pd", dated["code"])
+        self.assertNotIn("selenium", dated["code"])
+        self.assertNotIn("import os", dated["code"])
+        self.assertNotIn("pandas_sum", dated["code"])
+        compile(dated["code"], "dated.py", "exec")
+
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar
 
