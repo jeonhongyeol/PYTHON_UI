@@ -2421,6 +2421,65 @@ class CodegenTests(unittest.TestCase):
         self.assertNotIn("secret.invalid", posted["code"])
         compile(job["code"], "job.py", "exec")
 
+    def test_learned_request_exception_keeps_handler_text_out(self):
+        clean = (
+            "def fetch():\n"
+            "    try:\n"
+            "        response = requests.get(url, params=params)\n"
+            "        response.raise_for_status()\n"
+            "    except requests.RequestException:\n"
+            "        print('agency-only-marker')\n"
+            "        raise\n"
+        )
+        secret = (
+            "def fetch():\n"
+            "    try:\n"
+            "        requests.get('https://secret.invalid')\n"
+            "    except requests.RequestException:\n"
+            "        print(password)\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "project.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "body:sample:fetch", 2, 2, json.dumps(clean), json.dumps(["A/a.py:2"])),
+                )
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "body:sample:hidden", 2, 2, json.dumps(secret), json.dumps(["B/b.py:3"])),
+                )
+            job = build_job({
+                "role": "PY",
+                "method": "GET",
+                "params": ["startDt"],
+                "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+            }, path)
+            only_secret = Path(folder) / "secret.db"
+            with sqlite3.connect(only_secret) as db:
+                db.execute("CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)")
+                db.execute(
+                    "INSERT INTO common_recipes VALUES(?,?,?,?,?,?)",
+                    ("PY", "body:sample:hidden", 2, 2, json.dumps(secret), json.dumps(["B/b.py:3"])),
+                )
+            blocked = build_job({
+                "role": "PY",
+                "method": "GET",
+                "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+            }, only_secret)
+        code = job["code"]
+        self.assertIn("try:", code)
+        self.assertIn("except requests.RequestException:", code)
+        self.assertIn("raise", code)
+        self.assertNotIn("agency-only-marker", code)
+        self.assertNotIn("secret.invalid", code)
+        self.assertNotIn("password", code)
+        self.assertTrue(any("처리 본문은 복사하지 않고" in note for note in job["notes"]))
+        self.assertNotIn("except requests.RequestException:", blocked["code"])
+        compile(code, "guard.py", "exec")
+        self.assertNotIn("pandas_sum", code)
+
     def test_py_code_reads_mock_status_and_json_only(self):
         collect = (
             "\ndef collect(text):\n"

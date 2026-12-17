@@ -1189,6 +1189,68 @@ def learned_request(db_path, method):
     return f"    response = requests.{call}(URL, {', '.join(arguments)})\n    response.raise_for_status()\n", kept
 
 
+def _handler_names(node):
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, ast.Attribute):
+        parts = []
+        current = node
+        while isinstance(current, ast.Attribute):
+            parts.append(current.attr)
+            current = current.value
+        if isinstance(current, ast.Name):
+            parts.append(current.id)
+        return {".".join(reversed(parts)), parts[0] if parts else ""}
+    if isinstance(node, ast.Tuple):
+        names = set()
+        for item in node.elts:
+            names.update(_handler_names(item))
+        return names
+    return set()
+
+
+def _calls_requests(statements):
+    for statement in statements:
+        for node in ast.walk(statement):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            owner = node.func.value
+            if isinstance(owner, ast.Name) and owner.id == "requests" and node.func.attr in {"get", "post", "request"}:
+                return True
+    return False
+
+
+def learned_request_guard(db_path):
+    """True when a clean learned body catches requests errors. Handler text is not copied."""
+    if not db_path or not Path(db_path).is_file():
+        return False
+    try:
+        from app.common_patterns import catalogue
+        items = catalogue(db_path, "PY")
+    except (sqlite3.Error, OSError, ValueError, json.JSONDecodeError):
+        return False
+    errors = {"RequestException", "requests.RequestException", "requests.exceptions.RequestException"}
+    for item in items:
+        if not item.get("body"):
+            continue
+        code = item.get("direct") or ""
+        if not isinstance(code, str) or contains_secret(code) or re.search(r"https?://", code):
+            continue
+        try:
+            tree = ast.parse(code)
+        except SyntaxError:
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Try) and _calls_requests(node.body) and any(errors & _handler_names(handler.type) for handler in node.handlers):
+                return True
+    return False
+
+
+def wrap_request_guard(call):
+    body = [("    " + line) if line.strip() else line for line in call.splitlines()]
+    return "    try:\n" + "\n".join(body) + "\n    except requests.RequestException:\n        raise\n"
+
+
 BUILTIN_NAMES = (set(__builtins__) if isinstance(__builtins__, dict) else set(dir(__builtins__))) | {"__name__"}
 
 
@@ -1935,6 +1997,8 @@ def py_script(spec, source_kind):
                 "    response = requests.request(METHOD, URL, timeout=(3, 20), **{keyword: payload})\n"
                 "    response.raise_for_status()\n"
             )
+            if spec.get("request_guard"):
+                call = wrap_request_guard(call)
             json_store = (
                 "    save_new_csv(frame, Path('crawled') / (file_nm + '.csv'), '')\n"
                 if fresh else
@@ -2707,6 +2771,9 @@ def _assemble(body, db_path=""):
             if call:
                 spec["learned_request"] = (call, _used)
                 notes.append("학습된 requests 호출 형식을 사용했습니다. 헤더, 쿠키, 주소 값은 복사하지 않았습니다.")
+            if learned_request_guard(db_path):
+                spec["request_guard"] = True
+                notes.append("학습된 요청 예외 처리를 반영했습니다. 처리 본문은 복사하지 않고 예외를 다시 발생시킵니다.")
             if spec.get("day_repeat") in {"daily", "monthly"}:
                 notes.append("날짜별 요청 반복을 생성 코드에 넣었습니다. 실제 기관에는 접속하지 않습니다.")
         code = py_script(spec, spec["source"])
