@@ -13,7 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
-from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, foreign_role, merge_sources, similar, unbound_names
+from engine.nocode_codegen import assert_contract, audit, build as build_job, call_argument_faults, colliding_names, common_calls, early_function_calls, final_compile, foreign_role, merge_sources, similar, unbound_names
 from engine.nocode_html import build as build_html
 from engine.nocode_json import build as build_json, repair_json
 
@@ -3065,6 +3065,28 @@ class PageTests(unittest.TestCase):
         with self.assertRaises(ValueError) as unknown:
             audit("x = 1\n", "ETL")
         self.assertEqual(str(unknown.exception), "없는 역할입니다: ETL")
+
+    def test_assembled_job_compiles_at_the_end_without_inventing_code(self):
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "json_code": "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n",
+        })
+        self.assertIs(final_compile(job["code"]), job["code"])
+        compile(job["code"], "py.py", "exec")
+        click = build_job({
+            "role": "VALID",
+            "steps": [{"call": "click_element", "by": "id", "identifier": "go"}],
+        })
+        self.assertIs(final_compile(click["code"]), click["code"])
+        compile(click["code"], "valid.py", "exec")
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn("pandas_sum", click["code"])
+        with self.assertRaises(ValueError) as raised:
+            final_compile("def collect(\n")
+        self.assertEqual(str(raised.exception), "최종 compile에 실패했습니다.")
+        self.assertNotIn("def ", str(raised.exception))
+        self.assertNotIn("pandas_sum", str(raised.exception))
 
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar

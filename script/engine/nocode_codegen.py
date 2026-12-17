@@ -1021,7 +1021,7 @@ def valid_script(spec, steps):
     mixed = foreign_role(source, "VALID")
     if mixed:
         raise ValueError("역할이 섞입니다: " + ", ".join(mixed))
-    return source
+    return final_compile(source)
 
 
 def parameter_map(names):
@@ -1590,6 +1590,17 @@ def foreign_role(source, role):
     return found
 
 
+def final_compile(source):
+    """Compile assembled code. A failure raises and leaves the source unchanged."""
+    if not isinstance(source, str):
+        raise ValueError("최종 compile에 실패했습니다.")
+    try:
+        compile(source, "assembled.py", "exec")
+    except (SyntaxError, ValueError, TypeError):
+        raise ValueError("최종 compile에 실패했습니다.")
+    return source
+
+
 def dedupe_imports(source):
     """Keep a repeated import once. Leave a single nested import where it is."""
     try:
@@ -1773,7 +1784,7 @@ def py_script(spec, source_kind):
     mixed = foreign_role(source, "PY")
     if mixed:
         raise ValueError("역할이 섞입니다: " + ", ".join(mixed))
-    return source
+    return final_compile(source)
 
 
 def source_evidence(sources):
