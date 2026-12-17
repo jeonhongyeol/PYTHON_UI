@@ -58,7 +58,7 @@ class SyntaxDiagnosticTests(unittest.TestCase):
         self.assertEqual(diagnostics("print(datetime.now())", "test.py", names=True)["fix"]["imports"], ["from datetime import datetime"])
         self.assertEqual(diagnostics("print(datetime.date.today())", "test.py", names=True)["fix"]["imports"], ["import datetime"])
 
-    def test_code_output_limit_retry_once(self):
+    def test_code_output_limit_continues_at_exact_boundary(self):
         base = Path(self.enterContext(tempfile.TemporaryDirectory()))
         studio = Studio(base)
         partial = "\x60\x60\x60python\nprint("
@@ -70,14 +70,19 @@ class SyntaxDiagnosticTests(unittest.TestCase):
         ):
             result = studio.chat("Python 코드를 작성해 주세요.")
             self.assertEqual(run.call_count, 2)
-            self.assertEqual(run.call_args_list[0].kwargs["limit"], 1024)
-            self.assertGreater(run.call_args_list[1].kwargs["limit"], 1024)
-            self.assertIn("print(1)", result["text"])
+            self.assertIsNone(run.call_args_list[0].kwargs["limit"])
+            self.assertIsNone(run.call_args_list[1].kwargs["limit"])
+            import json
+            continuation = json.loads(run.call_args_list[1].args[1])["continuation"]
+            self.assertEqual(continuation["anchor"], partial)
+            self.assertEqual(result["text"], partial + "1)\n\x60\x60\x60")
         error.available_output = 1024
         with (
             patch.object(studio.phi, "available", return_value=["phi4-mini"]),
             patch.object(studio.phi, "run", side_effect=error) as run,
         ):
             result = studio.chat("Python 코드를 작성해 주세요.")
-            run.assert_called_once()
+            self.assertEqual(run.call_count, 3)  # initial call, continuation, exact-boundary retry
             self.assertIn("답변 일부", result["text"])
+            self.assertTrue(result["text"].endswith(partial))
+            self.assertTrue(result["metrics"]["continuation_incomplete"])

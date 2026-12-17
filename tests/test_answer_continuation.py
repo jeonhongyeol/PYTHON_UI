@@ -7,7 +7,7 @@ from threading import Event
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 from engine.answer_continuation import append_part, continue_reply
-from engine.phi import ResponseLimitError
+from engine.phi import InputContextError, ResponseLimitError
 
 class AnswerContinuationTests(unittest.TestCase):
     def error(self, text):
@@ -45,6 +45,23 @@ class AnswerContinuationTests(unittest.TestCase):
             continue_reply(runtime, "test", "system", '{"request":"test"}', self.error("original"), [])
         self.assertEqual(caught.exception.partial, "original")
         self.assertTrue(runtime.chat_metrics["continuation_incomplete"])
+
+    def test_context_retry_retains_user_sample(self):
+        runtime = self.runtime()
+        sample = '{"items":[{"code":"01"}]}'
+        calls = []
+        def run(system, prompt, **kwargs):
+            payload = json.loads(prompt)
+            calls.append(payload)
+            self.assertEqual(payload["sample"], sample)
+            if len(calls) == 1:
+                raise InputContextError("context limit")
+            return payload["continuation"]["anchor"] + " end"
+        runtime.run.side_effect = run
+        prompt = json.dumps({"request": "test", "sample": sample, "references": ["optional"]})
+        self.assertEqual(continue_reply(runtime, "test", "system", prompt, self.error("begin"), []), "begin end")
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("references", calls[1])
 
     def test_cancel_does_not_continue(self):
         runtime = self.runtime()

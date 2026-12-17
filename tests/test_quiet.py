@@ -163,9 +163,8 @@ class QuietTests(unittest.TestCase):
             normal = w.handle("ask", {"chat_mode": "ai", "question": "안녕하세요"})
             self.assertTrue(normal["record_id"])
 
-    def test_fast_chat_one_call_korean_comments_and_bounded_input(self):
+    def test_fast_chat_one_call_korean_comments_and_lossless_input(self):
         import json
-        from engine.long_input import cost
         from engine.studio import Studio
         studio = Studio(self.base)
         source = "# unrelated line\n" * 1200 + "def collect_price():\n    return 42\n"
@@ -177,11 +176,10 @@ class QuietTests(unittest.TestCase):
                                  style="fast", model="lfm3-1.7b")
             run.assert_called_once()
             self.assertEqual(run.call_args.kwargs["model"], "lfm3-1.7b")
-            self.assertEqual(run.call_args.kwargs["limit"], 384)
+            self.assertIsNone(run.call_args.kwargs["limit"])  # runtime uses actual context budget
             self.assertIn("주석과 docstring은 기본적으로 한국어", run.call_args.args[0])
-            self.assertLessEqual(cost(json.loads(run.call_args.args[1])), 3200)
-            self.assertIn("def collect_price", run.call_args.args[1])
-            self.assertIn("일부를 발췌", result["text"])
+            self.assertEqual(json.loads(run.call_args.args[1])["source"], source)
+            self.assertEqual(result["text"], "설명입니다.")
 
     def test_chat_workflow_retains_warm_model(self):
         engine = Phi(self.base)
