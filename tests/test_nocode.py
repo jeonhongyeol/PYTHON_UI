@@ -1336,6 +1336,74 @@ class CodegenTests(unittest.TestCase):
         self.assertEqual(frame["day"].tolist(), ["2024-02-29", "", "", "", "01", "", "2024-02-03"])
         self.assertEqual(frame["code"].tolist(), ["01", "02", "03", "04", "05", "06", "07"])
 
+    def test_year_month_filename_keeps_leap_day_as_february(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "job": "sample",
+            "filename": "{job}_{day}",
+            "date_format": "%Y%m",
+            "base_day": "2024-02-29",
+            "json_code": source,
+        })
+        self.assertEqual(job["filename"], "sample_202402")
+        self.assertIn("DATE_FORMAT = '%Y%m'", job["code"])
+        self.assertIn("day = base_day.strftime(DATE_FORMAT)", job["code"])
+        self.assertIn("base_day = date(2024, 2, 29)", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        self.assertTrue(any("20240229는 202402" in note and "run_day" in note for note in job["notes"]))
+        self.assertTrue(any("예시 파일명 · sample_202402" in note for note in job["notes"]))
+        namespace = execute(job["code"])
+        self.assertEqual(namespace["base_day"].isoformat(), "2024-02-29")
+        self.assertEqual(namespace["day"], "202402")
+        self.assertEqual(namespace["file_nm"], "sample_202402")
+        self.assertNotEqual(namespace["day"], "20240229")
+        self.assertNotEqual(namespace["run_day"], namespace["base_day"])
+        yesterday = build_job({
+            "role": "PY",
+            "job": "sample",
+            "date_format": "%Y%m",
+            "base_day": "2024-03-01",
+            "day_shift": "-1",
+            "json_code": source,
+        })
+        yesterday_ns = execute(yesterday["code"])
+        self.assertEqual(yesterday["filename"], "sample_202402")
+        self.assertEqual(yesterday_ns["day"], "202402")
+        self.assertEqual(yesterday_ns["file_nm"], "sample_202402")
+        common = build_job({
+            "role": "PY",
+            "job": "sample",
+            "date_format": "%Y%m",
+            "base_day": "2023-02-28",
+            "json_code": source,
+        })
+        self.assertEqual(execute(common["code"])["file_nm"], "sample_202302")
+        january = build_job({
+            "role": "PY",
+            "job": "sample",
+            "filename": "{day}_{job}",
+            "date_format": "%Y%m",
+            "base_day": "2024-01-01",
+            "json_code": source,
+        })
+        self.assertEqual(execute(january["code"])["file_nm"], "202401_sample")
+        december = build_job({
+            "role": "PY",
+            "job": "sample",
+            "date_format": "%Y%m",
+            "base_day": "2024-12-31",
+            "json_code": source,
+        })
+        self.assertEqual(execute(december["code"])["file_nm"], "sample_202412")
+        with self.assertRaises(ValueError):
+            build_job({"role": "PY", "date_format": "YYYYMM", "json_code": source})
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        select = html.split('id="nocodeDate"', 1)[1].split("</select>", 1)[0]
+        self.assertIn("YYYYMM", select)
+        self.assertNotIn("nocodeDate", html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0])
+
     def test_monthly_names_include_leap_february(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         job = build_job({

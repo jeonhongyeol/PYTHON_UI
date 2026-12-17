@@ -252,9 +252,25 @@ def query_note(base_day, query_range):
     return "조회 기간은 실행일이 속한 달의 1일부터 말일까지입니다. 실행 시점의 오늘은 run_day입니다."
 
 
-def example_name(template, job, base_day=None, shift=0):
-    stamp = file_day(base_day, shift).strftime("%Y%m%d")
+def example_name(template, job, base_day=None, shift=0, date_format="%Y%m%d"):
+    if date_format not in DATE_FORMATS:
+        raise ValueError("날짜 형식을 확인하세요.")
+    stamp = file_day(base_day, shift).strftime(date_format)
     return template.format(job=job, day=stamp)
+
+
+def format_note(base_day, shift, date_format):
+    if date_format != "%Y%m":
+        return ""
+    stamp = file_day(base_day, shift).strftime("%Y%m")
+    if base_day and base_day.month == 2 and base_day.day == 29:
+        return (
+            f"파일명에는 연월만 씁니다. 윤년 {base_day.strftime('%Y%m%d')}는 {stamp}로 남습니다. "
+            "실행 시점의 오늘은 run_day입니다."
+        )
+    if base_day:
+        return f"파일명에는 연월 {stamp}만 씁니다. 실행 시점의 오늘은 run_day입니다."
+    return f"파일명에는 실행일의 연월 {stamp}만 씁니다. 실행 시점의 오늘은 run_day입니다."
 
 
 def filename_code(template):
@@ -1523,8 +1539,9 @@ def build(body, db_path=""):
         *([query_note(spec["base_day"], spec["query_range"])] if spec["query_range"] else []),
         *([daily_note(spec["base_day"], spec["day_repeat"])] if spec["day_repeat"] == "daily" else []),
         *([monthly_note(spec["base_day"], spec["day_repeat"])] if spec["day_repeat"] == "monthly" else []),
+        *([format_note(spec["base_day"], spec["day_shift"], spec["date_format"])] if spec["date_format"] == "%Y%m" else []),
         "인증정보와 기관별 고유 요청 값은 복사하지 않았습니다.",
-        f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'], spec['day_shift'])}",
+        f"예시 파일명 · {example_name(spec['filename'], spec['job'], spec['base_day'], spec['day_shift'], spec['date_format'])}",
     ]
     lost = blanked_date_count(columns, spec["rows"], planned)
     if lost:
@@ -1575,7 +1592,7 @@ def build(body, db_path=""):
         "similar": similar(db_path, spec["role"], spec["question"]),
         "code": code,
         "csv": csv_value,
-        "filename": example_name(spec["filename"], spec["job"], spec["base_day"], spec["day_shift"]),
+        "filename": example_name(spec["filename"], spec["job"], spec["base_day"], spec["day_shift"], spec["date_format"]),
     }
 
 
