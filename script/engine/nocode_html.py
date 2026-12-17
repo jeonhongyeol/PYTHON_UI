@@ -383,6 +383,8 @@ def field_value(child, attribute):
         return ""
     if attribute == "text":
         return child.get_text(" ", strip=True)
+    if re.search(r"token|key|password|secret|cookie|auth", attribute, re.I):
+        return ""
     value = child.get(attribute, "")
     if isinstance(value, list):
         value = " ".join(str(item) for item in value)
@@ -457,6 +459,8 @@ def check_fields(fields):
             raise ValueError("컬럼 설정을 확인하세요.")
         if not field["name"].strip() or not ATTR.fullmatch(field["attribute"]):
             raise ValueError("컬럼명과 속성을 확인하세요.")
+        if DATA_SECRET.search(field["attribute"]):
+            raise ValueError("인증 속성은 추출하지 않습니다.")
     names = [field["name"].strip() for field in fields]
     if len(set(names)) != len(names):
         raise ValueError("컬럼명이 중복됩니다.")
@@ -516,15 +520,26 @@ def read_nodes(nodes, mode, fields):
         rows = [[option.get("value", option.get_text(" ", strip=True)), option.get_text(" ", strip=True)] for option in options]
         fields = column_fields(columns)
     else:
+        supplied = fields is not None
         fields = check_fields(fields or suggest_fields(nodes))
         columns = [field["name"] for field in fields]
         rows = []
+        missing = False
         for node in nodes:
             row = []
             for field in fields:
-                child = node.select_one(field["selector"]) if field["selector"] else node
+                try:
+                    child = node.select_one(field["selector"]) if field["selector"] else node
+                except SelectorSyntaxError:
+                    raise ValueError("하위 CSS 선택자를 확인하세요.") from None
+                if field["selector"] and child is None:
+                    missing = True
                 row.append(field_value(child, field["attribute"]))
             rows.append(row)
+        if supplied:
+            notes.append("지정한 하위 CSS 열만 남겼습니다.")
+        if missing:
+            notes.append("없는 하위 요소는 빈 칸입니다.")
     if not columns or len(rows) * len(columns) > MAX_CELLS:
         raise ValueError("표본 추출 결과가 없거나 너무 큽니다. 선택 범위를 좁혀 주세요.")
     return columns, rows, fields, list(dict.fromkeys(notes))

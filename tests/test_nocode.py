@@ -312,6 +312,44 @@ class HtmlTests(unittest.TestCase):
             build_html('{"items":[{"name":"연필","price":"1000"}]}')
         self.assertIn("JSON 파싱", str(caught.exception))
 
+    def test_child_css_keeps_only_the_named_columns(self):
+        html = (
+            '<div class="item"><span class="name">연필</span><a class="go" href="/pencil">보기</a><span class="memo">비밀메모</span></div>'
+            '<div class="item"><span class="name">노트</span><span class="memo">다른메모</span></div>'
+        )
+        fields = [
+            {"name": "상품", "selector": "span.name", "attribute": "text"},
+            {"name": "주소", "selector": "a.go", "attribute": "href"},
+        ]
+        result = build_html(html, "div.item", "elements", fields)
+        self.assertEqual(result["columns"], ["상품", "주소"])
+        self.assertEqual(result["rows"], [["연필", "/pencil"], ["노트", ""]])
+        self.assertNotIn("비밀메모", result["csv"])
+        self.assertNotIn("memo", result["code"])
+        self.assertIn("span.name", result["code"])
+        self.assertIn("a.go", result["code"])
+        self.assertTrue(any("하위 CSS" in note for note in result["notes"]))
+        self.assertTrue(any("없는 하위 요소는 빈 칸" in note for note in result["notes"]))
+        namespace = execute(result["code"])
+        full = "<html><body>" + html + "</body></html>"
+        self.assertEqual(namespace["collect"](full).values.tolist(), [["연필", "/pencil"], ["노트", ""]])
+        tag = namespace["BeautifulSoup"]('<span data-token="hidden">연필</span>', "lxml").span
+        self.assertEqual(namespace["field_value"](tag, "data-token"), "")
+        self.assertEqual(namespace["field_value"](tag, "text"), "연필")
+        with self.assertRaises(ValueError) as duplicate:
+            build_html(html, "div.item", "elements", [fields[0], {**fields[1], "name": "상품"}])
+        self.assertIn("중복", str(duplicate.exception))
+        with self.assertRaises(ValueError) as broken:
+            build_html(html, "div.item", "elements", [{"name": "코드", "selector": "span[", "attribute": "text"}])
+        self.assertIn("하위 CSS", str(broken.exception))
+        with self.assertRaises(ValueError) as secret:
+            build_html(html, "div.item", "elements", [{"name": "값", "selector": "span.name", "attribute": "data-token"}])
+        self.assertIn("인증", str(secret.exception))
+        script = '<div class="item"><a class="go" href="javascript:alert(1)">보기</a></div>'
+        blank = build_html(script, "div.item", "elements", [{"name": "주소", "selector": "a.go", "attribute": "href"}])
+        self.assertEqual(blank["rows"], [[""]])
+        self.assertNotIn("alert", blank["csv"])
+
     def test_formula_text_stays_in_preview_and_is_quoted_only_in_csv(self):
         html = (
             "<table><tr><th>이름</th><th>값</th></tr>"
