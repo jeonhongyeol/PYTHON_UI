@@ -2973,6 +2973,31 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("click_element", py)
         self.assertNotIn("pandas_sum", py)
 
+    def test_assembled_job_aligns_function_indent_without_a_new_block(self):
+        job = build_job({
+            "role": "PY",
+            "method": "GET",
+            "json_code": "\ndef collect(text):\n  import pandas as pd\n  return pd.DataFrame()\n",
+        })
+        code = job["code"]
+        collect = code.split("def collect", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("\n    import pandas as pd\n", collect)
+        self.assertIn("\n    return pd.DataFrame()\n", collect)
+        self.assertNotIn("\n  import", code)
+        self.assertNotIn("if True", code)
+        self.assertNotIn("pandas_sum", code)
+        self.assertIn("\n    frame = transform(collect(", code)
+        click = build_job({
+            "role": "VALID",
+            "steps": [{"call": "click_element", "by": "id", "identifier": "go"}],
+        })
+        self.assertIn("\n    with das_common(", click["code"])
+        self.assertIn("\n        run(common)\n", click["code"])
+        self.assertNotIn("if True", click["code"])
+        self.assertNotIn("pandas_sum", click["code"])
+        compile(code, "indent.py", "exec")
+        compile(click["code"], "valid.py", "exec")
+
     def test_merge_pattern_sets_a_key_name_without_secrets(self):
         from engine.nocode_codegen import builtin_similar
 

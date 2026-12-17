@@ -998,6 +998,7 @@ def valid_script(spec, steps):
     audit(source, "VALID")
     source = dedupe_imports(source)
     source = drop_unused_imports(source)
+    source = align_function_indent(source)
     missing = unbound_names(source)
     if missing:
         raise ValueError("정의되지 않은 이름입니다: " + ", ".join(missing))
@@ -1412,6 +1413,64 @@ def common_calls(source):
     return names
 
 
+def align_function_indent(source):
+    """Use four spaces in function bodies. Do not add a block."""
+    if not isinstance(source, str) or not source.strip():
+        return source
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    lines = source.splitlines()
+    functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
+    for node in sorted(functions, key=lambda item: item.lineno, reverse=True):
+        segment = lines[node.lineno:node.end_lineno]
+        widths = []
+        tabs = False
+        for line in segment:
+            if not line.strip():
+                continue
+            width = 0
+            for char in line:
+                if char == " ":
+                    width += 1
+                elif char == "\t":
+                    width += 4
+                    tabs = True
+                else:
+                    break
+            widths.append(width)
+        if not widths or (not tabs and all(width % 4 == 0 for width in widths)):
+            continue
+        unit = min(widths) or 4
+        rewritten = []
+        for line in segment:
+            if not line.strip():
+                rewritten.append("")
+                continue
+            width = 0
+            index = 0
+            for char in line:
+                if char == " ":
+                    width += 1
+                elif char == "\t":
+                    width += 4
+                else:
+                    break
+                index += 1
+            if unit and width % unit == 0:
+                level = width // unit
+            else:
+                level = max(1, (width + 3) // 4)
+            rewritten.append("    " * max(level, 1) + line[index:])
+        lines[node.lineno:node.end_lineno] = rewritten
+    code = "\n".join(lines)
+    if source.endswith("\n"):
+        code += "\n"
+    compile(code, "indent.py", "exec")
+    return code
+
+
 def dedupe_imports(source):
     """Keep a repeated import once. Leave a single nested import where it is."""
     try:
@@ -1579,6 +1638,7 @@ def py_script(spec, source_kind):
     audit(source, "PY")
     source = dedupe_imports(source)
     source = drop_unused_imports(source)
+    source = align_function_indent(source)
     missing = unbound_names(source)
     if missing:
         raise ValueError("정의되지 않은 이름입니다: " + ", ".join(missing))
