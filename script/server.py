@@ -492,6 +492,13 @@ class Workspace:
             if warning:
                 data["startup_warning"] = (warning + " " + data["startup_warning"]).strip()
             return data
+        if action == "nocode-html":
+            from engine.nocode_html import build
+            from soupsieve import SelectorSyntaxError
+            try:
+                return build(body.get("html", ""), body.get("selector", ""), body.get("mode", "auto"), body.get("fields"))
+            except SelectorSyntaxError as exc:
+                raise ValueError("CSS 선택자 문법을 확인하세요.") from exc
         if action == "common-recipes":
             from app.common_patterns import catalogue, library
             role = body.get("role", "PY")
