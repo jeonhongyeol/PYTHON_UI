@@ -91,6 +91,8 @@ class Workspace:
         self.model_note = "대기" if local_url else "미설치"
         self.studio.model = self.model_note
         self.lock = threading.Lock()
+        from app.ide_runtime import ScriptRunner
+        self.runner = ScriptRunner(self.root)
         self.busy = False
         self.error = ""
         self.count = 0
@@ -374,6 +376,8 @@ class Workspace:
             return self.journal.update(body)
         if action not in {"ask", "edit", "engine-edit"}:
             return self._handle(action, body)
+        if self.runner.status()["running"]:
+            raise ValueError("다른 실행 작업이 진행 중입니다. 실행을 중지하거나 완료 후 질문하세요.")
         started = time.monotonic()
         if action=="ask" and body.get("editor_revision") is not None:
             focus = body.get("focus")
@@ -513,12 +517,42 @@ class Workspace:
             from app.syntax_diagnostics import diagnostics
             code = body.get("code")
             result = diagnostics(code, body.get("path"), names=body.get("names") is True)
+            if body.get("dependencies") is True and str(body.get("path", "")).lower().endswith(".py") and not any(e.get("kind") != "unresolved" for e in result["errors"]):
+                from app.ide_runtime import import_diagnostics, interpreter
+                from app.project import editor_file
+                editor_file(self.root, body["path"])
+                result["errors"].extend(import_diagnostics(code, self.root, body["path"]))
+                result["interpreter"] = interpreter()
+                result["dependencies_checked"] = True
             baseline = body.get("baseline")
             if baseline is not None:
                 if not isinstance(baseline, str) or len(baseline.encode("utf-8")) > LIMIT:
                     raise ValueError("변경점 기준 원문이 너무 큽니다.")
                 result["diff"] = unified(baseline, code) if baseline != code else ""
             return result
+        if action == "run-status":
+            return self.runner.status()
+        if action == "run-stop":
+            return self.runner.stop()
+        if action == "run-python":
+            if body.get("confirmed") is not True:
+                raise ValueError("실행 확인이 필요합니다.")
+            path = body.get("path")
+            data = self.view(path, full=True)
+            if not data.get("editable") or data.get("clipped") or data.get("revision") != body.get("revision"):
+                raise ValueError("실행할 파일을 먼저 저장하고 최신 원본을 확인하세요.")
+            from app.edit_rules import syntax_error
+            error = syntax_error(data["code"])
+            if error:
+                raise error
+            phi = self.studio.phi
+            if not phi.gate.acquire(False):
+                raise ValueError("AI 작업이 진행 중입니다. 완료 후 실행하세요.")
+            try:
+                phi.close(switching=True)
+                return self.runner.start(path)
+            finally:
+                phi.gate.release()
         if action == "view":
             if body.get("search") is True:
                 from app.project import editor_preview, PREVIEW
@@ -1148,6 +1182,7 @@ def main():
         try:
             server.serve_forever()
         finally:
+            workspace.runner.stop("PyNote 종료")
             workspace.stop_auto_learning()
             workspace.studio.phi.close()
 
