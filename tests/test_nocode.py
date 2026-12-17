@@ -1336,6 +1336,124 @@ class CodegenTests(unittest.TestCase):
         self.assertEqual(frame["day"].tolist(), ["2024-02-29", "", "", "", "01", "", "2024-02-03"])
         self.assertEqual(frame["code"].tolist(), ["01", "02", "03", "04", "05", "06", "07"])
 
+    def test_daily_names_cover_every_day_of_a_leap_february(self):
+        source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
+        job = build_job({
+            "role": "PY",
+            "job": "sample",
+            "filename": "{job}_{day}",
+            "date_format": "%Y%m%d",
+            "base_day": "2024-02-10",
+            "day_repeat": "daily",
+            "params": ["startDt", "endDt"],
+            "json_code": source,
+        })
+        self.assertEqual(job["filename"], "sample_20240210")
+        self.assertIn("(period_end - period_start).days + 1", job["code"])
+        self.assertIn("'startDt': start_day", job["code"])
+        self.assertIn("'endDt': end_day", job["code"])
+        self.assertNotIn("pandas_sum", job["code"])
+        self.assertNotIn(".sum(", job["code"])
+        self.assertTrue(any("하루씩 29개" in note and "20240229" in note and "run_day" in note for note in job["notes"]))
+        namespace = execute(job["code"])
+        self.assertEqual(namespace["days"][0], "20240201")
+        self.assertEqual(namespace["days"][-1], "20240229")
+        self.assertEqual(len(namespace["days"]), 29)
+        self.assertEqual(len(set(namespace["days"])), 29)
+        self.assertIn("20240229", namespace["days"])
+        self.assertEqual(namespace["file_names"][0], "sample_20240201")
+        self.assertEqual(namespace["file_names"][-1], "sample_20240229")
+        self.assertEqual(namespace["file_nm"], "sample_20240210")
+        self.assertEqual(namespace["start_day"], "20240201")
+        self.assertEqual(namespace["end_day"], "20240229")
+        self.assertNotEqual(namespace["run_day"], namespace["base_day"])
+        leap_day = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2024-02-29",
+            "day_repeat": "하루씩",
+            "json_code": source,
+        })
+        self.assertEqual(len(execute(leap_day["code"])["days"]), 29)
+        common = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2023-02-10",
+            "day_repeat": "daily",
+            "json_code": source,
+        })
+        common_days = execute(common["code"])["days"]
+        self.assertEqual(common_days[0], "20230201")
+        self.assertEqual(common_days[-1], "20230228")
+        self.assertEqual(len(common_days), 28)
+        self.assertNotIn("20230229", common_days)
+        january = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2024-01-15",
+            "day_repeat": "daily",
+            "json_code": source,
+        })
+        january_days = execute(january["code"])["days"]
+        self.assertEqual(january_days[0], "20240101")
+        self.assertEqual(january_days[-1], "20240131")
+        self.assertEqual(len(january_days), 31)
+        april = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2024-04-01",
+            "day_repeat": "daily",
+            "json_code": source,
+        })
+        self.assertEqual(len(execute(april["code"])["days"]), 30)
+        self.assertEqual(execute(april["code"])["file_names"][-1], "sample_20240430")
+        december = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2024-12-31",
+            "day_repeat": "daily",
+            "json_code": source,
+        })
+        december_ns = execute(december["code"])
+        self.assertEqual(december_ns["days"][0], "20241201")
+        self.assertEqual(december_ns["days"][-1], "20241231")
+        self.assertEqual(len(december_ns["days"]), 31)
+        earlier = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2020-02-01",
+            "day_repeat": "daily",
+            "json_code": source,
+        })
+        self.assertEqual(execute(earlier["code"])["days"][-1], "20200229")
+        dashed = build_job({
+            "role": "PY",
+            "job": "sample",
+            "filename": "{day}_{job}",
+            "date_format": "%Y-%m-%d",
+            "base_day": "2024-02-10",
+            "day_repeat": "daily",
+            "json_code": source,
+        })
+        dashed_ns = execute(dashed["code"])
+        self.assertEqual(dashed_ns["days"][0], "2024-02-01")
+        self.assertEqual(dashed_ns["days"][-1], "2024-02-29")
+        self.assertEqual(dashed_ns["file_names"][0], "2024-02-01_sample")
+        self.assertEqual(len(dashed_ns["file_names"]), 29)
+        plain = build_job({
+            "role": "PY",
+            "job": "sample",
+            "base_day": "2024-02-10",
+            "json_code": source,
+        })
+        self.assertNotIn("file_names", plain["code"])
+        with self.assertRaises(ValueError):
+            build_job({"role": "PY", "day_repeat": "weekly", "json_code": source})
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        select = html.split('id="nocodeDayRepeat"', 1)[1].split("</select>", 1)[0]
+        self.assertIn("하루씩", select)
+        self.assertNotIn("nocodeDayRepeat", html.split('id="nocodePandasAdvanced"', 1)[1].split("</details>", 1)[0])
+
     def test_query_month_of_a_leap_february_ends_on_february_29(self):
         source = "\ndef collect(text):\n    import pandas as pd\n    return pd.DataFrame()\n"
         job = build_job({
@@ -2267,7 +2385,7 @@ class PageTests(unittest.TestCase):
             "nocodeFill", "nocodeDates", "nocodeSortColumn", "nocodeSortOrder", "nocodeFlattenColumn",
             "nocodeCountColumn", "nocodeKeepColumn", "nocodeKeepText", "nocodeStripColumn",
             "nocodeReplaceColumn", "nocodeReplaceOld", "nocodeReplaceNew",
-            "nocodeSplitColumn", "nocodeSplitSep", "nocodeBaseDay", "nocodeDayShift", "nocodeQueryRange",
+            "nocodeSplitColumn", "nocodeSplitSep", "nocodeBaseDay", "nocodeDayShift", "nocodeQueryRange", "nocodeDayRepeat",
             "nocodeRenameFrom", "nocodeRenameTo",
         ):
             self.assertIn(f'id="{element_id}"', html)
@@ -2285,6 +2403,7 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("nocodeBaseDay", extra)
         self.assertNotIn("nocodeDayShift", extra)
         self.assertNotIn("nocodeQueryRange", extra)
+        self.assertNotIn("nocodeDayRepeat", extra)
         self.assertIn("nocodeMergeOn", script)
         self.assertIn("function nocodeCsvName()", script)
         self.assertIn("candidate_info", script)
