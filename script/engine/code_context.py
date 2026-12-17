@@ -4,6 +4,8 @@ import re
 
 from engine.long_input import cost
 
+from app.source_parse import parse_source
+
 
 def selection_bounds(base, selected, selection):
     """Translate browser UTF-16 offsets to Python string positions."""
@@ -37,7 +39,7 @@ def selection_context(source, bounds, budget=1800):
     chosen = set()
     names = set(re.findall(r"\b[A-Za-z_][A-Za-z_0-9]*\b", source[lo:hi]))
     try:
-        tree = ast.parse(source)
+        tree = parse_source(source)
     except (SyntaxError, ValueError):
         tree = None
     owner = None

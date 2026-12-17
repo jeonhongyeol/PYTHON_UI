@@ -4,6 +4,8 @@ import ast
 import re
 from textwrap import dedent
 
+from app.source_parse import parse_source
+
 METHODS = {"get", "post", "put", "patch", "delete", "head", "options"}
 TOPIC = re.compile(
     r"api|입수|수집|요청|응답|requests|\b(?:get|post|put|patch|delete)\b", re.IGNORECASE
@@ -61,7 +63,7 @@ def signatures(tree, *, values=False):
 
 def parse_calls(source):
     try:
-        return signatures(ast.parse(dedent(source)))
+        return signatures(parse_source(dedent(source)))
     except (SyntaxError, ValueError, RecursionError):
         return []
 

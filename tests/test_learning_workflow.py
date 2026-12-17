@@ -35,6 +35,31 @@ class LearningWorkflow(unittest.TestCase):
             )
         )
 
+    def test_regex_scan_preserves_source_and_syntax_errors(self):
+        import warnings
+
+        from app.source_parse import check_source, parse_source
+
+        original = r'pattern = "\d+\w+\[\.\/"'
+        self.source.write_text(original)
+        with warnings.catch_warnings(record=True) as seen:
+            self.app.start({}, background=False)
+            self.app.source_index.sync("DEMO/job.py", original, persist=True)
+            self.assertFalse(self.app.error)
+            self.assertFalse(
+                [w for w in seen if "invalid escape sequence" in str(w.message)]
+            )
+            warnings.warn_explicit("unrelated", SyntaxWarning, "<PyNote-source>", 1)
+            self.assertIn("unrelated", [str(w.message) for w in seen])
+        self.assertEqual(self.source.read_text(), original)
+        self.assertEqual(
+            parse_source(original).body[0].value.value, original.split('"')[1]
+        )
+        with self.assertRaises(SyntaxError):
+            check_source("return 1")
+        with self.assertRaises(SyntaxError):
+            parse_source("def broken(")
+
     def test_auto_reuse_remove_and_forget(self):
         worker = AutoLearning(self.app)
         worker.tick()

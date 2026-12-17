@@ -13,6 +13,8 @@ from app.crawl_review import dotted
 from engine.journal import safe
 from engine.knowledge import check
 
+from app.source_parse import parse_source
+
 CALENDAR = re.compile(
     r"오늘|어제|금일|전일|당일|날짜|일자|생성일|수정일|today|strftime|mtime|birthtime|\bday\b",
     re.IGNORECASE,
@@ -103,7 +105,7 @@ def call_rows(tree):
 
 def example(source, line, name):
     """Only copy the matched expression and its actual import, never a whole function."""
-    tree = ast.parse(source)
+    tree = parse_source(source)
     matches = [
         n for n in ast.walk(tree) if isinstance(n, ast.Call) and n.lineno == line
     ]

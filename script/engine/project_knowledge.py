@@ -12,6 +12,8 @@ from engine.project_guide import safe_path, ALIASES
 from engine.learning_domain import code_reference
 from app.project import SKIP, HEAVY, linked
 
+from app.source_parse import parse_source
+
 ROLES = ("PY", "VALID", "GUIDE", "CHECKLIST", "DL")
 METHODS = (
     ("API/HTTP 요청", r"\b(?:requests|httpx|urllib|openapi)\b"),
@@ -101,7 +103,7 @@ class ProjectKnowledge:
                             result.append((relative, json.loads(cached[0])))
                             continue
                     with tokenize.open(path) as stream:
-                        tree = ast.parse(stream.read())
+                        tree = parse_source(stream.read())
                     hits = []
                     for n in ast.walk(tree):
                         if isinstance(n, ast.Call):

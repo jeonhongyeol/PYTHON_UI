@@ -8,6 +8,8 @@ import tokenize
 
 from app.crawl_review import Program
 
+from app.source_parse import check_source, parse_source
+
 EXAMPLES = (
     "빠진 콜론과 괄호를 고쳐줘",
     "변수명 data를 sales로 바꿔줘",
@@ -31,7 +33,7 @@ FILTER = "Python 파일 (*.py)"
 def syntax_error(source):
     try:
         # ast.parse만으로는 함수 밖의 return 같은 오류를 잡을 수 없다.
-        compile(source, "<편집기>", "exec", dont_inherit=True)
+        check_source(source)
     except SyntaxError as exc:
         return exc
     except (ValueError, RecursionError, OverflowError) as exc:
@@ -130,7 +132,7 @@ def change_csv(source, options):
     data = source.encode()
     starts = [0] + [m.end() for m in re.finditer(b"\n", data)]
     edits = []
-    for call in ast.walk(ast.parse(source)):
+    for call in ast.walk(parse_source(source)):
         if not isinstance(call, ast.Call):
             continue
         name = getattr(call.func, "attr", getattr(call.func, "id", None))

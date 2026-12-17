@@ -24,7 +24,8 @@ from app.layout import explain_projects
 from app.local_model import LocalModel
 from app.minimal_edit import restore_endings
 from engine.team import eligible
-from engine.web_tasks import route as web_task
+from app.source_parse import configure_source_warnings
+from engine.web_tasks import convert_options, page_parts, route as web_task
 from engine.journal import FOLLOW, Journal
 from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
@@ -58,6 +59,7 @@ def options(body):
 class Workspace:
     def __init__(self, root, state, output=None, local_url="", local_model="phi4-mini",
                  model_dir=None, web_dir=None):
+        configure_source_warnings()
         self.root = Path(root).resolve()
         self.web_dir = Path(web_dir) if web_dir else WEB
         self.state_dir = None
@@ -653,6 +655,15 @@ class Workspace:
                     surroundings.extend(item for item in related
                                         if item["path"] not in explicit and code_reference(item["path"]) and safe(item["code"]))
             edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
+            if (intent != "edit" and not body.get("merge_request") and not attached
+                    and not indexed_status and not body.get("console")):
+                markup = sample
+                if scope in ("selection", "file") and not sample and focus.lower().endswith((".html", ".htm", ".txt")):
+                    markup = code
+                if markup or (not code and "<" in question):
+                    options = convert_options(*page_parts(question, markup))
+                    if options:
+                        return options
             if body.get("auto_related", True) is True:
                 project_context = self.project_knowledge.context(question, focus, min(1600, self.studio.phi.context // 2), include_guide=False)
                 if project_context and safe(project_context):

@@ -1,5 +1,9 @@
 # PyNote — 로컬 Windows 코드 도우미
 
+## HTML 일부를 JSON 또는 리스트로 변환하기
+
+AI 채팅에 `<option>` 조각을 붙여 넣고 다음 줄에 **JSON으로 만들어줘** 또는 **value 리스트로 만들어줘**를 입력하세요. TXT 표본 첨부도 가능합니다. 마지막 닫는 태그가 없어도 원래 순서와 중복을 유지합니다. 변환은 로컬 HTML 파서가 처리합니다. Python 코드를 요청할 때는 **파이썬 코드 작성**을 명시하세요.
+
 ## Qwen3.5 9B 기본 모델로 시작하기
 
 PyNote를 종료하고 설치 폴더의 Anaconda Prompt에서 최초 한 번 `python autostart.py qwen35`를 실행합니다. 인터넷 연결이 필요합니다. Windows CPU 실행기와 Unsloth Q4_K_M 텍스트 모델(5.68 GB)만 준비합니다. 모델 파일을 미리 받은 경우 `Model\Qwen3.5-9B-Q4_K_M.gguf`에 두면 파일 크기와 SHA-256을 검사합니다. 설치가 성공하면 다음 실행부터 `python autostart.py`로 오프라인 시작합니다.

@@ -11,6 +11,8 @@ from collections import OrderedDict
 
 from engine.long_input import cost
 
+from app.source_parse import parse_source
+
 
 class SourceIndex:
     """Persist symbol metadata for verified saved revisions, never draft source."""
@@ -39,7 +41,7 @@ class SourceIndex:
     def analyze(source):
         definitions, imports, bindings, assignments, headers = [], [], [], [], {}
         try:
-            tree = ast.parse(source)
+            tree = parse_source(source)
         except (SyntaxError, ValueError, RecursionError):
             tree = None
         if tree:

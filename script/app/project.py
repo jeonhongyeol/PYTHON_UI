@@ -21,6 +21,8 @@ from app.layout import classify_projects
 from app.minimal_edit import restore_endings
 from app import common_patterns
 
+from app.source_parse import check_source
+
 SKIP = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv", "node_modules",
         ".tox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages"}
 HEAVY = {"model", "models", "weights", "gguf"}
@@ -518,7 +520,7 @@ class Symbols(ast.NodeVisitor):
 
 def analyze(raw, recipes=None):
     source = decode(raw)
-    compile(source, "<프로젝트>", "exec", dont_inherit=True)
+    check_source(source)
     program = Program(source)
     if recipes is not None:
         recipes.update(common_patterns.collect(program))

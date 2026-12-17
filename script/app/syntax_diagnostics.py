@@ -6,6 +6,8 @@ from pathlib import PurePosixPath
 
 from app.edit_rules import syntax_error, LIMIT
 
+from app.source_parse import parse_source
+
 
 def diagnostics(source, path, *, names=False):
     if not isinstance(source, str) or len(source.encode("utf-8")) > LIMIT:
@@ -86,7 +88,7 @@ IMPORTS = {
 def name_diagnostics(source):
     """Conservative unresolved-global check; no source execution or dependency install."""
     from engine.code_validator import undefined
-    tree = ast.parse(source)
+    tree = parse_source(source)
     result = {"supported": True, "errors": [], "fix": None}
     if any(isinstance(n, ast.ImportFrom) and any(a.name == "*" for a in n.names)
            for n in ast.walk(tree)):

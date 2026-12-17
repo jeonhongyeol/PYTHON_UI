@@ -44,6 +44,33 @@ class ChatTasks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.ask("value 키로 딕셔너리", sample=OPTIONS)
 
+    def test_ai_html_fragment(self):
+        fragment = r'<option value="\d+">서울 &amp; 경기<option value="\w">부산'
+        expected = [
+            {"value": r"\d+", "text": "서울 & 경기"},
+            {"value": r"\w", "text": "부산"},
+        ]
+        with patch.object(self.app.studio, "chat", side_effect=AssertionError):
+            for q, context in [
+                ("JSON으로 만들어줘\n" + fragment, {}),
+                ("JSON으로 만들어줘", {"sample": fragment}),
+                (
+                    "JSON으로 만들어줘",
+                    {"source_scope": "file", "focus": "html.txt", "code": fragment},
+                ),
+                (fragment + "</option> JSON으로 만들어줘", {}),
+                (fragment + "\nJSON으로 만들어줘", {}),
+            ]:
+                result = self.ask(q, chat_mode="ai", **context)
+                self.assertEqual(json.loads(result["example"]), expected)
+        with patch.object(
+            self.app.studio, "chat", return_value={"text": "코드"}
+        ) as chat:
+            self.ask(
+                "JSON으로 만드는 파이썬 코드 작성", chat_mode="ai", sample=fragment
+            )
+            chat.assert_called_once()
+
     def test_html(self):
         self.assertIn("<html", self.ask("HTML 기본 페이지 작성해줘")["example"])
         original = "<p>  내용 </p>\r\n"

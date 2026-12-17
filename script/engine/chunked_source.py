@@ -13,6 +13,8 @@ from engine.code_context import selection_context
 from engine.file_merge import collect_changes, finalize_changes
 from engine.phi import InputContextError, ResponseLimitError
 
+from app.source_parse import parse_source
+
 
 def boundaries(source):
     ends = [0, *(m.end() for m in re.finditer("\n", source))]
@@ -20,7 +22,7 @@ def boundaries(source):
         ends.append(len(source))
     preferred = []
     try:
-        tree = ast.parse(source)
+        tree = parse_source(source)
     except (SyntaxError, ValueError, RecursionError):
         return ends, preferred
     for node in ast.walk(tree):

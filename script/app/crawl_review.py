@@ -3,6 +3,8 @@ import ast
 import re
 from dataclasses import dataclass
 
+from app.source_parse import parse_source
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -23,7 +25,7 @@ def dotted(node):
 
 class Program:
     def __init__(self, source):
-        self.tree = ast.parse(source)
+        self.tree = parse_source(source)
         self.data = source.encode()
         self.starts = [0] + [m.end() for m in re.finditer(b"\n", self.data)]
         self.aliases = {}

@@ -84,12 +84,33 @@ def option_result(markup, task):
     }
 
 
+def convert_options(task, page):
+    if not page or not OPTION.search(page):
+        return None
+    task = URL.sub("", task)
+    if not OUTPUT.search(task) or re.search(
+        r"크롤|수집|파싱\s*코드|코드\s*작성|파이썬\s*코드|python\s*code|스크립트|셀리늄|셀레니움|selenium|수정|변경",
+        task, re.IGNORECASE,
+    ):
+        return None
+    return option_result(page, task)
+
+
 def page_parts(question, attachment):
     if attachment:
         return question, attachment
     first = TAG.search(question)
     if not first:
         return question, ""
+    # A pasted fragment can end in option text without a closing tag.
+    prefix = question[:first.start()].strip()
+    if OPTION.search(question, first.start()):
+        fragment = question[first.start():].rstrip()
+        if OUTPUT.search(prefix):
+            return prefix, fragment.removesuffix("```")
+        markup, newline, instruction = fragment.rpartition("\n")
+        if newline and ">" not in instruction and OUTPUT.search(instruction):
+            return (prefix + " " + instruction).strip(), markup.rstrip().removesuffix("```")
     last = question.rfind(">") + 1
     if last <= first.start():
         return question, ""
@@ -253,13 +274,9 @@ def route(studio, body):
         and TAG.match(prior.lstrip())
     ):
         page = prior
-    if (
-        page
-        and OPTION.search(page)
-        and OUTPUT.search(task)
-        and not re.search("크롤|수집|파싱 코드|코드 작성|코드작성", task)
-    ):
-        return option_result(page, URL.sub("", task))
+    options = convert_options(task, page)
+    if options:
+        return options
     if (
         not page
         and len(q) < 4096

@@ -6,6 +6,8 @@ import re
 from copy import deepcopy
 from textwrap import dedent
 
+from app.source_parse import parse_source
+
 
 class Mask(ast.NodeTransformer):
     def __init__(self):
@@ -91,7 +93,7 @@ def blocks(tree, calls):
                 code = ast.unparse(masked)
                 if len(code) > 420 or "pynote_common" in code:
                     continue
-                ast.parse(code)
+                parse_source(code)
                 names = {}
                 for n in ast.walk(masked):
                     if isinstance(n, ast.Name) and not n.id.startswith("sample_value_"):
@@ -107,8 +109,8 @@ def adapt(code, source):
     if not source.strip():
         return code
     try:
-        tree = ast.parse(code)
-        current = ast.parse(dedent(source))
+        tree = parse_source(code)
+        current = parse_source(dedent(source))
 
         def anchors(t):
             return [

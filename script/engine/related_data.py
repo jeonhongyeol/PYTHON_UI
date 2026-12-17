@@ -13,6 +13,8 @@ from app.project import HEAVY, SKIP, editor_decode, editor_file, linked
 from engine.journal import safe
 from engine.long_input import cost
 
+from app.source_parse import parse_source
+
 EXTENSIONS = {".csv", ".tsv", ".json"}
 PRIVATE = re.compile(
     r"passw|passwd|secret|token|auth|cookie|session|credential|signature|private|"
@@ -24,7 +26,7 @@ MAX_BYTES = 512 * 1024
 
 def paths(source, first, last):
     """Follow only statically resolvable expressions and prior local assignments."""
-    tree = ast.parse(source)
+    tree = parse_source(source)
     functions = (ast.FunctionDef, ast.AsyncFunctionDef)
     owners = [
         n

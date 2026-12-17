@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from app.crawl_review import Program, dotted
 from app.project import TERMS, Hit
 
+from app.source_parse import parse_source
+
 CALL_TARGET = re.compile(r"(?<![\w.])([^\W\d]\w*(?:\.[^\W\d]\w*)*)\(")
 PY_PATH = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)*[\w.-]+\.py(?![a-zA-Z0-9_])")
 
@@ -70,7 +72,7 @@ def request_imports(source):
     if "requests" not in source:
         return {}
     try:
-        tree = ast.parse(source.rstrip() + ("_" if source.rstrip().endswith(".") else ""))
+        tree = parse_source(source.rstrip() + ("_" if source.rstrip().endswith(".") else ""))
     except (SyntaxError, ValueError, RecursionError):
         return {}
     bound = {}
