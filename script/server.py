@@ -496,7 +496,7 @@ class Workspace:
             from engine.nocode_html import build
             from soupsieve import SelectorSyntaxError
             try:
-                return build(body.get("html", ""), body.get("selector", ""), body.get("mode", "auto"), body.get("fields"), body.get("columns"))
+                return build(body.get("html", ""), body.get("selector", ""), body.get("mode", "auto"), body.get("fields"), body.get("columns"), body.get("join") or "", body.get("on") or "")
             except SelectorSyntaxError as exc:
                 raise ValueError("CSS 선택자 문법을 확인하세요.") from exc
         if action == "nocode-json":

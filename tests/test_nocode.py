@@ -36,6 +36,23 @@ class HtmlTests(unittest.TestCase):
         other = build_html(SHOP, second)
         self.assertEqual(other["rows"], [["연필", "23"], ["노트", "12"]])
 
+    def test_two_tables_merge_on_a_shared_column(self):
+        first = build_html(SHOP)
+        second = next(item for item in first["candidates"] if item != first["selector"] and "table" in item)
+        merged = build_html(SHOP, first["selector"], "auto", None, None, second, "상품명")
+        self.assertEqual(merged["columns"], ["상품명", "가격", "재고"])
+        self.assertEqual(merged["rows"], [["연필", "1000", "23"], ["노트", "5000", "12"]])
+        frame = execute(merged["code"])["collect"](SHOP)
+        self.assertEqual(frame.values.tolist(), [["연필", "1000", "23"], ["노트", "5000", "12"]])
+        stacked = build_html(SHOP, first["selector"], "auto", None, None, second)
+        self.assertEqual(len(stacked["rows"]), 4)
+        secret = "<table id=\"secret\"><tr><th>상품명</th><th>api_key</th></tr><tr><td>연필</td><td>hidden</td></tr></table>"
+        hidden = build_html(SHOP + secret, first["selector"], "auto", None, None, "#secret")
+        self.assertNotIn("hidden", hidden["csv"])
+        self.assertNotIn("api_key", hidden["columns"])
+        with self.assertRaises(ValueError):
+            build_html(SHOP, first["selector"], "auto", None, None, first["selector"])
+
     def test_fragment_recommends_child_columns_and_runs_on_a_full_document(self):
         fragment = '<div class="item"><span class="name">연필</span><span class="price">1000</div><div class="item"><span class="name">노트</span><span class="price">5000'
         result = build_html(fragment)

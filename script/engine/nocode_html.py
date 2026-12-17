@@ -378,7 +378,76 @@ def parse(html, selector="", mode="auto", fields=None):
     }
 
 
-def render_code(selector, mode, fields, columns):
+def table_rows(soup, selector):
+    nodes = soup.select(selector)
+    if not nodes:
+        raise ValueError("선택자와 일치하는 요소가 없습니다.")
+    columns = None
+    rows = []
+    for table in nodes:
+        if table.name != "table":
+            raise ValueError("표 모드에서는 table 요소를 선택하세요.")
+        current, body, _notes = grid(table)
+        if columns is None:
+            columns = current
+        elif current != columns:
+            break
+        rows.extend(body)
+    return columns, rows
+
+
+def combine_tables(left_columns, left_rows, right_columns, right_rows, key):
+    import re
+
+    secret = re.compile(r"api[_-]?key|password|token|secret|cookie", re.I)
+    left_columns = [name for name in left_columns if not secret.search(name)]
+    right_columns = [name for name in right_columns if not secret.search(name)]
+
+    def records(cols, rows):
+        found = []
+        for row in rows:
+            values = list(row) + [""] * max(0, len(cols) - len(row))
+            found.append(dict(zip(cols, values)))
+        return found
+
+    columns = list(left_columns)
+    for name in right_columns:
+        if name not in columns:
+            columns.append(name)
+    left = records(left_columns, left_rows)
+    right = records(right_columns, right_rows)
+    if key:
+        index = {}
+        for row in right:
+            value = str(row.get(key, "")).strip()
+            if not value:
+                continue
+            if value in index:
+                raise ValueError("맞출 열에 같은 값이 두 번 있습니다.")
+            index[value] = row
+        if not index or not any(str(row.get(key, "")).strip() for row in left):
+            raise ValueError("맞출 열이 양쪽 표에 없습니다.")
+        seen = set()
+        merged = []
+        for row in left:
+            value = str(row.get(key, "")).strip()
+            if value:
+                if value in seen:
+                    raise ValueError("맞출 열에 같은 값이 두 번 있습니다.")
+                seen.add(value)
+            item = dict(row)
+            match = index.get(value, {})
+            for name, cell in match.items():
+                if name not in item or item[name] == "":
+                    item[name] = cell
+            merged.append(item)
+        left = merged
+    else:
+        left = left + right
+    return columns, [[str(row.get(name, "")) for name in columns] for row in left]
+
+
+def render_code(selector, mode, fields, columns, join="", on=""):
     helpers = [dedent(getsource(load_soup)), dedent(getsource(safe_cell))]
     if mode == "table":
         helpers.insert(1, dedent(getsource(grid)))
@@ -459,6 +528,38 @@ def render_code(selector, mode, fields, columns):
         + "        writer.writerows([safe_cell(value) for value in row] for row in df.itertuples(index=False, name=None))\n"
         + "    print(df)\n"
     )
+    if join:
+        if mode != "table":
+            raise ValueError("표만 이어 붙일 수 있습니다.")
+        source = (
+            '"""PyNote HTML 파싱. 네트워크 접속과 AI 모델을 사용하지 않습니다."""\n'
+            "import csv\nfrom pathlib import Path\nfrom bs4 import BeautifulSoup\n\n"
+            f"MAX_HTML = {MAX_HTML}\nSELECTOR = {selector!r}\nJOIN = {join!r}\nON = {on!r}\nCOLUMNS = {columns!r}\n\n"
+            + dedent(getsource(load_soup))
+            + "\n"
+            + dedent(getsource(grid))
+            + "\n"
+            + dedent(getsource(table_rows))
+            + "\n"
+            + dedent(getsource(combine_tables))
+            + "\ndef collect(html):\n"
+            + "    soup = load_soup(html)\n"
+            + "    left_columns, left_rows = table_rows(soup, SELECTOR)\n"
+            + "    right_columns, right_rows = table_rows(soup, JOIN)\n"
+            + "    _columns, rows = combine_tables(left_columns, left_rows, right_columns, right_rows, ON)\n"
+            + "    index = [_columns.index(name) for name in COLUMNS]\n"
+            + "    rows = [[row[i] for i in index] for row in rows]\n"
+            + "    import pandas as pd\n"
+            + "    return pd.DataFrame(rows, columns=COLUMNS)\n\n"
+            + "if __name__ == '__main__':\n"
+            + "    import sys\n"
+            + "    path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('input.html')\n"
+            + "    try:\n        html = path.read_text(encoding='utf-8-sig')\n"
+            + "    except UnicodeDecodeError:\n        html = path.read_text(encoding='cp949')\n"
+            + "    df = collect(html)\n"
+            + "    df.to_csv('result.csv', index=False, encoding='utf-8-sig')\n"
+            + "    print(df)\n"
+        )
     compile(source, "parse_html.py", "exec")
     return source
 
@@ -478,15 +579,36 @@ def limit_columns(result, columns):
     return result
 
 
-def build(html, selector="", mode="auto", fields=None, columns=None):
-    result = limit_columns(parse(html, selector, mode, fields), columns)
+def build(html, selector="", mode="auto", fields=None, columns=None, join="", on=""):
+    result = parse(html, selector, mode, fields)
+    key = on.strip() if isinstance(on, str) else ""
+    other_selector = ""
+    if isinstance(join, str) and join.strip():
+        other = parse(html, join.strip(), "auto", None)
+        if result["mode"] != "table" or other["mode"] != "table":
+            raise ValueError("표만 이어 붙일 수 있습니다.")
+        if other["selector"] == result["selector"]:
+            raise ValueError("같은 표는 이어 붙일 수 없습니다.")
+        combined, rows = combine_tables(result["columns"], result["rows"], other["columns"], other["rows"], key)
+        result["columns"] = combined
+        result["rows"] = rows
+        other_selector = other["selector"]
+        result["notes"].append(
+            f"{key} 값이 같은 행을 맞춥니다." if key else "두 표를 이어 붙입니다. 한쪽에만 있는 값은 빈 칸입니다."
+        )
+    elif key:
+        raise ValueError("맞출 열을 쓰려면 이어 붙일 위치를 고르세요.")
+    result = limit_columns(result, columns)
+    if other_selector:
+        result["suggestions"] = [{"name": name, "selector": "", "attribute": "text"} for name in result["columns"]]
+        result["fields"] = list(result["suggestions"])
     stream = io.StringIO(newline="")
     writer = csv.writer(stream, lineterminator="\n")
     writer.writerow([safe_cell(value) for value in result["columns"]])
     writer.writerows([safe_cell(value) for value in row] for row in result["rows"])
-    source = render_code(result["selector"], result["mode"], result["fields"], result["columns"])
+    source = render_code(result["selector"], result["mode"], result["fields"], result["columns"], other_selector, key)
     if len(stream.getvalue().encode("utf-8")) > 4_000_000:
         raise ValueError("CSV 결과가 4MB를 초과합니다. 추출 범위를 좁혀 주세요.")
-    result.update(code=source, csv=stream.getvalue(), count=len(result["rows"]), kind="html")
+    result.update(code=source, csv=stream.getvalue(), count=len(result["rows"]), kind="html", join=other_selector, on=key)
     result["rows"] = result["rows"][:200]
     return result

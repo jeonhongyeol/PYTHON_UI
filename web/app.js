@@ -3208,7 +3208,7 @@ function showNocode(result){
   if(result.method)$("nocodeMethod").value=result.method;
   if(result.url)$("nocodeUrl").value=result.url;
   if(Array.isArray(result.params))$("nocodeParams").value=result.params.join(", ");
-  if(result.kind==="json"){
+  if(result.kind==="json"||result.kind==="html"){
     const join=$("nocodeJoin");
     const others=(result.candidates||[]).filter(value=>value&&value!==result.selector);
     if(result.join&&result.join!==result.selector&&!others.includes(result.join))others.push(result.join);
@@ -3308,14 +3308,14 @@ async function runNocode(auto){
   $("nocodeAnalyze").disabled=$("nocodePreview").disabled=true;
   $("nocodeStatus").textContent=kind==="json"?"로컬 JSON 분석 중…":"로컬 HTML 분석 중…";
   try{
-    if(kind==="json"&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value){
-      $("nocodeStatus").textContent="맞출 열을 쓰려면 이어 붙일 경로를 고르세요.";
+    if((kind==="json"||kind==="html")&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value){
+      $("nocodeStatus").textContent="맞출 열을 쓰려면 이어 붙일 위치를 고르세요.";
       nocodeBusy=false;
       $("nocodeAnalyze").disabled=$("nocodePreview").disabled=false;
       return;
     }
     const payload={html:text,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null,columns};
-    if(kind==="json"&&$("nocodeJoin").value){
+    if((kind==="json"||kind==="html")&&$("nocodeJoin").value){
       payload.join=$("nocodeJoin").value;
       const on=$("nocodeMergeOn").value.trim();
       if(on)payload.on=on;
@@ -3406,8 +3406,8 @@ $("nocodeAssemble").onclick=async()=>{
     const columns=nocodeColumns();
     if(kind!=="valid"&&$("nocodeHtml").value.trim()){
       const payload={html:$("nocodeHtml").value,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,columns:$("nocodeColumns").querySelector("input")?columns:null};
-      if(kind==="json"&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value)throw new Error("맞출 열을 쓰려면 이어 붙일 경로를 고르세요.");
-      if(kind==="json"&&$("nocodeJoin").value){
+      if((kind==="json"||kind==="html")&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value)throw new Error("맞출 열을 쓰려면 이어 붙일 위치를 고르세요.");
+      if((kind==="json"||kind==="html")&&$("nocodeJoin").value){
         payload.join=$("nocodeJoin").value;
         const on=$("nocodeMergeOn").value.trim();
         if(on)payload.on=on;
