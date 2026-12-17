@@ -604,6 +604,27 @@ class JsonTests(unittest.TestCase):
             build_json(text, "payload[3]")
         self.assertIn("배열 위치", str(raised.exception))
 
+    def test_json_column_order_follows_the_request(self):
+        text = '{"items":[{"name":"연필","code":"01","price":"1000"},{"name":"노트","code":"02","price":"5000"}]}'
+        result = build_json(text, columns=["price", "name"])
+        self.assertEqual(result["columns"], ["price", "name"])
+        self.assertEqual(result["rows"], [["1000", "연필"], ["5000", "노트"]])
+        self.assertEqual(result["csv"].splitlines()[0], "price,name")
+        self.assertNotIn("code", result["csv"])
+        self.assertIn("COLUMNS = ['price', 'name']", result["code"])
+        self.assertTrue(any("요청한 순서" in note for note in result["notes"]))
+        frame = execute(result["code"])["collect"](text)
+        self.assertEqual(list(frame.columns), ["price", "name"])
+        self.assertEqual(frame.values.tolist(), [["1000", "연필"], ["5000", "노트"]])
+        with self.assertRaises(ValueError) as missing:
+            build_json(text, columns=["price", "없는열"])
+        self.assertIn("컬럼", str(missing.exception))
+        secret = '{"items":[{"name":"연필","api_key":"hidden","price":"1000"}]}'
+        with self.assertRaises(ValueError) as hidden:
+            build_json(secret, columns=["api_key", "name"])
+        self.assertIn("인증", str(hidden.exception))
+        self.assertNotIn("hidden", build_json(secret)["csv"])
+
     def test_root_array_and_selected_columns(self):
         result = build_json('[{"id":"A","value":1},{"id":"B","value":2}]', columns=["id"])
         self.assertEqual(result["selector"], "$")

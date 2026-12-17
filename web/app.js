@@ -3181,11 +3181,19 @@ function showNocode(result){
     if(result.selector)$("nocodeSelector").value=result.selector;
     const selected=new Set(result.columns||[]);
     const suggestions=result.suggestions?.length?result.suggestions:(result.columns||[]).map(name=>({name}));
-    $("nocodeColumns").replaceChildren(...suggestions.map(item=>{
+    const known=new Map(suggestions.map(item=>[item.name,item]));
+    const ordered=[
+      ...(result.columns||[]).filter(name=>known.has(name)).map(name=>known.get(name)),
+      ...suggestions.filter(item=>!selected.has(item.name)),
+    ];
+    $("nocodeColumns").replaceChildren(...ordered.map(item=>{
       const label=document.createElement("label");
       const input=document.createElement("input");
       input.type="checkbox";input.dataset.name=item.name;input.checked=!item.secret&&selected.has(item.name);
-      label.append(input,document.createTextNode(item.name+(item.secret?" · 제외":"")));
+      const up=document.createElement("button");
+      up.type="button";up.textContent="위로";up.setAttribute("aria-label",item.name+" 위로");
+      up.onclick=()=>{const prev=label.previousElementSibling;if(prev)label.parentElement.insertBefore(label,prev);invalidateNocode(true);};
+      label.append(input,document.createTextNode(item.name+(item.secret?" · 제외":"")),up);
       input.onchange=()=>invalidateNocode(true);
       return label;
     }));

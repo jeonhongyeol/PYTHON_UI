@@ -785,14 +785,17 @@ def build(text, selector="", columns=None, join="", on=""):
             available.append(name)
     if not available:
         raise ValueError("배열 안에서 객체 필드를 찾지 못했습니다.")
+    supplied = isinstance(columns, list)
     if columns is None:
         columns = [name for name in available if not SECRET_KEY.fullmatch(leaf_key(name))]
-    elif not isinstance(columns, list) or not columns or any(name not in available or SECRET_KEY.fullmatch(leaf_key(name)) for name in columns):
+    elif not columns or any(name not in available or SECRET_KEY.fullmatch(leaf_key(name)) for name in columns):
         raise ValueError("결과 컬럼을 확인하세요. 인증 필드는 자동으로 넣지 않습니다.")
     if extra:
         notes.append(f"{path or '$'} {len(records)}행과 {other} {len(extra)}행을 이어 붙입니다. 한쪽에만 있는 값은 빈 칸입니다.")
     if len(set(columns)) != len(columns):
         raise ValueError("컬럼명이 중복됩니다.")
+    if supplied:
+        notes.append("고른 열만, 요청한 순서로 남겼습니다.")
     raw_rows = normalize_rows(records, columns) + normalize_rows(extra, columns)
     if len(raw_rows) * len(columns) > MAX_CELLS:
         raise ValueError("표본 추출 결과가 너무 큽니다. 배열 경로를 좁혀 주세요.")
