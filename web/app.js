@@ -673,7 +673,74 @@ function editorLanguage(path){
   const ext=path.toLowerCase().split(".").pop();
   return ({py:"Python",pyw:"Python",pyi:"Python",json:"JSON",ipynb:"JSON",js:"JavaScript",ts:"JavaScript",jsx:"JavaScript",tsx:"JavaScript",sql:"SQL",html:"HTML",htm:"HTML",xml:"HTML",css:"CSS",csv:"CSV",tsv:"TSV"})[ext]||"일반 텍스트";
 }
+// Rainbow CSV: preserve every character and track logical records, not physical lines.
+function csvColumnTokens(text, delimiter){
+  const tokens=[];
+  let column=0,start=0,quoted=false,fieldStart=true;
+  const emit=(end,kind)=>{if(end>start)tokens.push({text:text.slice(start,end),kind});start=end;};
+  const color=()=> "csv-"+(column%10);
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(quoted){
+      if(ch==='"'){
+        if(text[i+1]==='"'){i++;continue;}
+        quoted=false;
+      }
+      continue;
+    }
+    if(ch==='"'&&fieldStart){quoted=true;fieldStart=false;continue;}
+    if(ch===delimiter){
+      emit(i,color());emit(i+1,"csv-separator");column++;fieldStart=true;continue;
+    }
+    if(ch==="\r"||ch==="\n"){
+      emit(i,color());
+      if(ch==="\r"&&text[i+1]==="\n")i++;
+      emit(i+1,"");column=0;fieldStart=true;continue;
+    }
+    if(ch==="\ufeff"&&i===0)continue;
+    fieldStart=false;
+  }
+  emit(text.length,color());
+  return tokens;
+}
+function csvDelimiter(text,language){
+  if(language==="TSV")return "\t";
+  // Infer common CSV dialects from consistent field counts in complete records.
+  // Ignore separators inside quoted values; fall back to comma if ambiguous.
+  const candidates=[",",";","\t","|"];
+  let best=",",score=0;
+  for(const delimiter of candidates){
+    const counts=[];let quoted=false,fields=1,atStart=true,hasData=false;
+    for(let i=0;i<text.length&&i<65536&&counts.length<20;i++){
+      const ch=text[i];
+      if(quoted){
+        if(ch==='"'){if(text[i+1]==='"')i++;else quoted=false;}
+        continue;
+      }
+      if(ch==='"'&&atStart){quoted=true;atStart=false;hasData=true;continue;}
+      if(ch===delimiter){fields++;atStart=true;hasData=true;continue;}
+      if(ch==="\r"||ch==="\n"){
+        if(ch==="\r"&&text[i+1]==="\n")i++;
+        if(hasData)counts.push(fields);
+        fields=1;atStart=true;hasData=false;continue;
+      }
+      if(ch==="\ufeff"&&i===0)continue;
+      atStart=false;hasData=true;
+    }
+    if(!quoted&&hasData&&text.length<=65536&&counts.length<20)counts.push(fields);
+    if(!counts.length)continue;
+    const modes=new Map();
+    for(const n of counts)if(n>1)modes.set(n,(modes.get(n)||0)+1);
+    for(const [n,freq] of modes){
+      if(freq!==counts.length)continue;
+      const rank=freq*100+Math.min(n,99);
+      if(rank>score){score=rank;best=delimiter;}
+    }
+  }
+  return best;
+}
 function syntaxTokens(text, language){
+  if(language==="CSV"||language==="TSV")return csvColumnTokens(text,csvDelimiter(text,language));
   const id=String.raw`[\p{ID_Start}_$][\p{ID_Continue}$]*`;
   const number=String.raw`(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?[\d_]+)?[jJn]?)`;
   const quoted=String.raw`"(?:\\[^\n]|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\[^\n]|[^'\\\n])*(?:'|(?=\n)|$)`;
@@ -903,7 +970,7 @@ function paintEditor(text){
   if(!enabled)highlight.replaceChildren();
   view.classList.toggle("syntax-on",enabled);
   paint.hidden=!enabled;
-  $("editorLanguage").textContent=language+(enabled?" · 문법 강조":openPath&&language!=="일반 텍스트"&&text&&!syntaxComposing?" · 일반 표시":"");
+  $("editorLanguage").textContent=language+(enabled?(["CSV","TSV"].includes(language)?" · Rainbow CSV · 열 색상":" · 문법 강조"):openPath&&language!=="일반 텍스트"&&text&&!syntaxComposing?" · 일반 표시":"");
   syncCodeScroll();
   updateEditorPosition();
 }
@@ -1250,7 +1317,7 @@ function makeCodePanel(source,language="",closed=true,checkStandalone=true){
   copy.onclick=async()=>{if(!closed)return;try{await navigator.clipboard.writeText(source);copy.textContent="복사 완료";}catch(e){notice(e.message);}};
   header.append(copy);
   const pre=node("pre",source);
-  const aliases={python:"Python",py:"Python",json:"JSON",javascript:"JavaScript",js:"JavaScript",typescript:"JavaScript",ts:"JavaScript",sql:"SQL",html:"HTML",xml:"HTML",css:"CSS",csv:"CSV"};
+  const aliases={python:"Python",py:"Python",json:"JSON",javascript:"JavaScript",js:"JavaScript",typescript:"JavaScript",ts:"JavaScript",sql:"SQL",html:"HTML",xml:"HTML",css:"CSS",csv:"CSV",tsv:"TSV"};
   const lang=aliases[String(language).toLowerCase()];
   if(lang){try{renderSyntax(source,lang,pre);}catch{pre.textContent=source;}}
   panel.append(header,pre);
