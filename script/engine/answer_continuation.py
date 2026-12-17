@@ -1,0 +1,78 @@
+"""Bounded continuation of plain-text/code replies; structured patches use chunked_source."""
+import json
+import re
+
+from engine.phi import InputContextError, ResponseLimitError
+
+MAX_PARTS = 8
+MAX_CHARS = 160_000
+
+def append_part(previous, fragment, anchor):
+    """Only join at an exact repeated boundary; never guess missing code."""
+    if not anchor or not previous.endswith(anchor):
+        raise ValueError("이어쓰기 기준점 불일치")
+    if not fragment.startswith(anchor):
+        raise ValueError("이어쓰기 응답의 기준점 불일치")
+    suffix = fragment[len(anchor):]
+    if not suffix.strip():
+        raise ValueError("이어쓰기 진행 없음")
+    return previous + suffix
+
+def continue_reply(runtime, model, system, prompt, error, trace):
+    """Preserve the original request, use a bounded tail, and keep RAM guards."""
+    combined = error.partial
+    if not combined.strip():
+        raise error
+    try:
+        original = json.loads(str(prompt))
+    except (ValueError, TypeError):
+        raise error
+    if not isinstance(original, dict):
+        raise error
+    # Keep explicit source, question and common-function guidance; discard only
+    # optional past conversation. Never substitute a summary for explicit code.
+    payload = {k: v for k, v in original.items()
+               if k not in {"conversation", "examples", "history_reference", "previous_report"}}
+    def incomplete():
+        runtime.chat_partial = combined
+        runtime.chat_metrics = {**runtime.chat_metrics, "finish_reason": "length",
+                                "continuation_parts": parts, "continuation_incomplete": True}
+        return ResponseLimitError(model, runtime.stage, runtime.context, None,
+                                  error.output_limit, partial=combined)
+    parts = 1
+    while parts < MAX_PARTS and len(combined) < MAX_CHARS:
+        if runtime.cancel.is_set():
+            raise ValueError("이어쓰기를 중지했습니다. 원본은 유지됩니다.")
+        anchor = combined[-min(100, len(combined)):]
+        tail = combined[-min(700, max(180, runtime.context // 3)):]
+        continuation = {**payload, "continuation": {"tail": tail, "anchor": anchor,
+            "instruction": "응답 첫 글자부터 anchor 문자열을 정확히 반복하고 바로 뒤부터 이어서 작성. 앞부분 재작성, 설명 추가, 새 코드 블록 시작 금지. 들여쓰기와 줄바꿈 유지."}}
+        guidance = system + "\ncontinuation은 직전 답변의 끝이다. anchor를 문자 그대로 출력한 다음 남은 답변만 이어 쓴다. 답변 완료 시 정상 종료한다."
+        runtime.chat_phase = f"답변 이어쓰기 {parts+1}/{MAX_PARTS}"
+        trace.append(f"출력 분할 · {parts+1}차 이어쓰기")
+        limited = False
+        try:
+            fragment = runtime.run(guidance, json.dumps(continuation, ensure_ascii=False, separators=(",", ":")), model=model, limit=None)
+        except ResponseLimitError as exc:
+            fragment = exc.partial
+            limited = True
+        except InputContextError:
+            raise incomplete()
+        try:
+            merged = append_part(combined, fragment, anchor)
+        except ValueError:
+            raise incomplete()
+        if len(merged) > MAX_CHARS:
+            raise incomplete()
+        combined = merged
+        parts += 1
+        runtime.chat_partial = combined
+        if not limited:
+            # Unclosed fenced code is never described as complete.
+            if len(re.findall(r"(?m)^[ \t]*\x60\x60\x60", combined)) % 2:
+                raise incomplete()
+            runtime.chat_metrics = {**runtime.chat_metrics, "finish_reason": "stop",
+                                    "continuation_parts": parts}
+            trace.append(f"출력 분할 {parts}개 · 답변 병합 완료")
+            return combined
+    raise incomplete()
