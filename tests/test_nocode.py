@@ -101,6 +101,21 @@ class HtmlTests(unittest.TestCase):
         self.assertEqual(spanned["reader"], "grid")
         self.assertNotIn("read_html", spanned["code"])
 
+    def test_headerless_table_uses_column_names_and_says_so(self):
+        html = "<table><tr><td>연필</td><td>1000</td></tr><tr><td>노트</td><td>5000</td></tr></table>"
+        result = build_html(html)
+        self.assertEqual(result["columns"], ["column_1", "column_2"])
+        self.assertEqual(result["rows"], [["연필", "1000"], ["노트", "5000"]])
+        self.assertTrue(any("머리글이 없어" in note and "column_1" in note for note in result["notes"]))
+        self.assertEqual(result["reader"], "grid")
+        frame = execute(result["code"])["collect"](html)
+        self.assertEqual(list(frame.columns), ["column_1", "column_2"])
+        self.assertEqual(frame.values.tolist(), [["연필", "1000"], ["노트", "5000"]])
+        loose = build_html("<tr><td>연필</td><td>1000<tr><td>노트</td><td>5000")
+        self.assertEqual(loose["columns"], ["column_1", "column_2"])
+        self.assertEqual(loose["rows"], [["연필", "1000"], ["노트", "5000"]])
+        self.assertTrue(any("머리글이 없어" in note for note in loose["notes"]))
+
     def test_multiple_selects_keep_one_id_or_name(self):
         html = (
             '<select class="box" name="region"><option value="01">서울</option><option value="02">경기</option></select>'

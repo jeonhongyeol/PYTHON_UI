@@ -103,6 +103,7 @@ def grid(table):
     raw = (header_row or []) + [""] * (width - len(header_row or []))
     if header_row is None:
         raw = [f"column_{i + 1}" for i in range(width)]
+        notes.append("머리글이 없어 column_1 형식으로 열 이름을 붙였습니다.")
     columns, seen = [], set()
     for i, name in enumerate(raw):
         name = (name or f"column_{i + 1}").strip() or f"column_{i + 1}"
@@ -131,6 +132,8 @@ def row_table(nodes):
     header_row, body_rows, header_notes = split_headers(parsed)
     notes.extend(header_notes)
     body = [values + [""] * (width - len(values)) for values in body_rows]
+    if header_row is None:
+        notes.append("머리글이 없어 column_1 형식으로 열 이름을 붙였습니다.")
     columns = header_row if header_row is not None else [f"column_{i + 1}" for i in range(width)]
     columns = [(name or f"column_{i + 1}").strip() for i, name in enumerate(columns)]
     return columns, body, notes
