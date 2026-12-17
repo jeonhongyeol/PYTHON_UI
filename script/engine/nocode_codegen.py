@@ -2703,6 +2703,26 @@ def contract_note(name, spec):
     return f"{name} {spec['line']}행 필수 {required} 선택 {optional}"
 
 
+def learning_basis(db_path, method, used_call, used_guard):
+    """Name the learned request shape that entered the generated file."""
+    evidence = []
+    parts = []
+    if used_call and db_path and Path(db_path).is_file() and method in {"GET", "POST"}:
+        try:
+            from app.common_patterns import catalogue
+            items = catalogue(db_path, "PY")
+        except (sqlite3.Error, OSError, ValueError, json.JSONDecodeError):
+            items = []
+        key = "requests.get" if method == "GET" else "requests.post"
+        row = next((item for item in items if item.get("key") == key), None)
+        if row and not contains_secret(row.get("direct") or "") and not re.search(r"https?://", row.get("direct") or ""):
+            evidence = source_evidence(row.get("sources") or [])
+            parts.append("requests")
+    if used_guard:
+        parts.append("exception")
+    return {"applied": "learned" if parts else "template", "parts": parts, "evidence": evidence}
+
+
 def build(body, db_path="", root=None):
     token = CONTRACT_ROOT.set(Path(root) if root else None)
     try:
@@ -2781,6 +2801,17 @@ def _assemble(body, db_path=""):
             if spec.get("day_repeat") in {"daily", "monthly"}:
                 notes.append("날짜별 요청 반복을 생성 코드에 넣었습니다. 실제 기관에는 접속하지 않습니다.")
         code = py_script(spec, spec["source"])
+        basis = learning_basis(
+            db_path,
+            spec.get("method", ""),
+            bool(spec.get("learned_request")),
+            bool(spec.get("request_guard")),
+        )
+    if spec["role"] == "VALID":
+        basis = {"applied": "template", "parts": ["das_common"], "evidence": []}
+    if basis["evidence"]:
+        item = basis["evidence"][0]
+        notes.append(f"학습 근거 {item['file']}:{item['line']}")
     rows = []
     csv_value = ""
     if frame is not None:
@@ -2802,6 +2833,7 @@ def _assemble(body, db_path=""):
         "count": len(rows),
         "suggestions": [{"name": name, "selector": "", "attribute": "text"} for name in columns],
         "notes": notes,
+        "learning": basis,
         "similar": similar(db_path, spec["role"], spec["question"]),
         "code": code,
         "csv": csv_value,

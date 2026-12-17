@@ -29,6 +29,31 @@ def interpreter():
     return interpreter_path(sys.executable)
 
 
+def interpreter_choices(root):
+    """Current Python and project virtualenvs. Packages are not imported."""
+    current = interpreter()
+    rows = []
+    seen = set()
+    candidates = [Path(current)]
+    base = Path(root)
+    for folder in (".venv", "venv"):
+        for name in ("bin/python", "bin/python3", "Scripts/python.exe"):
+            candidates.append(base / folder / name)
+    for path in candidates:
+        try:
+            if not path.is_file():
+                continue
+            shown = interpreter_path(path)
+        except OSError:
+            continue
+        if shown in seen:
+            continue
+        seen.add(shown)
+        version = ".".join(str(part) for part in sys.version_info[:3]) if shown == current else probe_version(shown)
+        rows.append({"path": shown, "version": version})
+    return rows
+
+
 WATCHED_PACKAGES = ("pandas", "requests", "beautifulsoup4", "lxml")
 _PACKAGE_NAME = re.compile(r"(?im)^Name:\s*([A-Za-z0-9_.-]+)\s*$")
 _PACKAGE_VERSION = re.compile(r"(?im)^Version:\s*([A-Za-z0-9_.+-]+)\s*$")
@@ -380,6 +405,16 @@ class ScriptRunner:
         self.truncated = False
         self.read_error = ""
         self.elapsed = 0
+        self.selected = ""
+
+    def chosen(self):
+        return self.selected or interpreter()
+
+    def use(self, path):
+        if not isinstance(path, str) or path not in {item["path"] for item in interpreter_choices(self.root)}:
+            raise ValueError("프로젝트에서 찾은 Python만 선택할 수 있습니다.")
+        self.selected = path
+        return path
 
     def start(self, path):
         import psutil
@@ -391,7 +426,7 @@ class ScriptRunner:
             if psutil.virtual_memory().available <= 512*1024**2:
                 raise ValueError("실행할 시스템 메모리가 부족합니다.")
             env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
-            process = subprocess.Popen([interpreter(), "-u", str(file)], cwd=str(file.parent),
+            process = subprocess.Popen([self.chosen(), "-u", str(file)], cwd=str(file.parent),
                 env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, shell=False)
             self.process, self.token, self.path = process, secrets.token_hex(12), path
@@ -459,10 +494,10 @@ class ScriptRunner:
     def status(self):
         with self.lock:
             if not self.token:
-                return {"active": False, "running": False, "interpreter": interpreter()}
+                return {"active": False, "running": False, "interpreter": self.chosen()}
             payload = {"active": True, "run_id":self.token,"path":self.path,"output":self.output,
                     "running":not self.done,"exit_code":self.exit_code,"reason":self.reason,
-                    "interpreter":interpreter(),"seconds":round(time.monotonic()-self.started,1) if not self.done else self.elapsed,
+                    "interpreter":self.chosen(),"seconds":round(time.monotonic()-self.started,1) if not self.done else self.elapsed,
                     "truncated":self.truncated}
             if self.done and self.exit_code not in (0, None) and not self.reason:
                 from engine.error_codes import ERRORS

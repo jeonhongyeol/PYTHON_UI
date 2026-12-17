@@ -11,7 +11,13 @@ node --check web/app.js
 PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 ```
 
-결과: JavaScript 문법 확인 통과. `tests.test_nocode` 109건 통과, 약 6.1초.
+결과: JavaScript 문법 확인 통과. `tests.test_nocode` 112건 통과, 약 7.1초.
+
+```text
+PYTHONPATH=script python3 -m unittest discover -s tests -q
+```
+
+결과: 423건 실행, 실패 36, 오류 30, 건너뜀 5, 약 18.9초. 새 코드가 만든 같은 크기 해시 무효화 실패는 파일 시각을 바꿔 다시 통과했다. 남은 실패는 PySide6가 없는 모듈, 여유 메모리를 측정하지 못하는 모델 전환, 색인 전 Python 열기, BeautifulSoup가 없는 생성 스크립트 실행이다.
 
 추가 확인:
 
@@ -113,4 +119,10 @@ PYTHONPATH=script python3 -m unittest tests.test_nocode -q
 - JSON 객체 표본을 HTML 파서에 넣으면 `JSON 파싱`이 들어 있는 `ValueError`가 난다.
 - 페이지 원문에 `HTML 표 → CSV`, `입수·검증 코드`, `nocodeCsvName`이 있다.
 
-확인하지 않은 것: 브라우저 클릭, 실제 기관, 실제 Chrome, 로컬 GGUF, 사용자 PC의 학습 DB, `/das` 학습 원본. `tests.test_team`의 모델 전환은 이 환경에서 여유 메모리를 측정하지 못하면 실패한다.
+이번 추가 확인:
+
+- 학습 `requests.get`의 `timeout`은 생성 코드에 있고 근거는 `PY/sample.py:12`다. 학습 DB가 없으면 `learning.applied`는 `template`이다.
+- RAM 100MiB와 Windows 커밋 100MiB는 GGUF 시작 전에 거절된다. 최대 RSS는 `memory_manager.PeakRss`가 측정한다.
+- `/usr/bin/google-chrome-stable --headless=new --dump-dom`이 로컬 페이지에서 `interpreterPick` 옵션, `localGgufNote`, `nocodePreview`를 확인했다.
+
+확인하지 않은 것: 실제 기관 화면, 로컬 GGUF 추론, 사용자 PC의 학습 DB, `/das` 학습 원본. `tests.test_team`의 모델 전환은 이 환경에서 여유 메모리를 측정하지 못하면 실패한다.

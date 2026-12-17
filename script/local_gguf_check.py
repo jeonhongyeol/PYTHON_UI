@@ -51,6 +51,19 @@ def offline_env():
     return env
 
 
+def guard_memory(model_bytes, mem=None):
+    """Refuse a local GGUF start when the existing RAM or commit guard trips."""
+    from engine.memory_manager import snapshot
+    from engine.phi import check_budget, pressure_reason
+
+    reading = snapshot() if mem is None else mem
+    reason = pressure_reason(reading)
+    if reason:
+        raise ValueError(reason)
+    check_budget(reading, int(model_bytes), 512)
+    return reading
+
+
 def quality_score(prompt, text):
     if "준비 완료" not in str(prompt):
         return None
@@ -58,19 +71,8 @@ def quality_score(prompt, text):
 
 
 def process_rss(pid):
-    if not isinstance(pid, int) or pid <= 0:
-        return None
-    try:
-        import psutil
-        return int(psutil.Process(pid).memory_info().rss)
-    except Exception:
-        status = Path(f"/proc/{pid}/status")
-        if not status.is_file():
-            return None
-        for line in status.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.startswith("VmHWM:"):
-                return int(line.split()[1]) * 1024
-    return None
+    from engine.memory_manager import process_rss as read_rss
+    return read_rss(pid)
 
 
 def tail_text(chunks):
@@ -136,6 +138,7 @@ def run_local(model, binary, prompt):
         raise FileNotFoundError("GGUF 파일이 없습니다.")
     if binary is None or not Path(binary).is_file():
         raise FileNotFoundError("llama-server가 없습니다.")
+    guard_memory(path.stat().st_size)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -152,8 +155,10 @@ def run_local(model, binary, prompt):
         stderr=subprocess.PIPE,
         env=offline_env(),
     )
+    from engine.memory_manager import PeakRss
     reader = threading.Thread(target=lambda: notes.extend(child.stderr), daemon=True)
     reader.start()
+    peak = PeakRss(child.pid)
 
     def detail():
         reader.join(0.5)
@@ -175,10 +180,12 @@ def run_local(model, binary, prompt):
             reason = detail()
             raise RuntimeError("llama-server 연결에 실패했습니다." + (f" {reason}" if reason else ""))
         measured = read_completion(base, key, prompt, timeout=120, pid=child.pid)
+        measured["max_rss_bytes"] = peak.close()
         measured["gguf_started"] = True
         measured["model"] = path.name
         return measured
     finally:
+        peak.close()
         if child.poll() is None:
             child.terminate()
             try:

@@ -1,4 +1,5 @@
 import hashlib
+import os
 import sys
 import tempfile
 import unittest
@@ -362,4 +363,6 @@ class QuietTests(unittest.TestCase):
                 self.assertTrue(loader.verified_file(path, row))
             read.assert_called_once()
         path.write_bytes(b"bad")
+        stamp = path.stat().st_mtime_ns + 1
+        os.utime(path, ns=(stamp, stamp))
         self.assertFalse(loader.verified_file(path, row))

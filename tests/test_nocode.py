@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from pathlib import Path
@@ -2911,7 +2912,7 @@ class CodegenTests(unittest.TestCase):
         self.assertIn("function interpreterLabel", script)
         self.assertIn("environment:result.environment||null", script)
         server = (ROOT / "script" / "server.py").read_text(encoding="utf-8")
-        self.assertIn("environment_report()", server)
+        self.assertIn("environment_report(self.runner.chosen())", server)
         self.assertNotIn("pandas_sum", json.dumps(report, ensure_ascii=False))
 
     def test_explain_only_question_does_not_prepare_a_patch(self):
@@ -3902,6 +3903,20 @@ class OfflineVerificationTests(unittest.TestCase):
         self.assertEqual(local_gguf_check.quality_score("한 줄로 준비 완료라고만 답하세요.", "다른 말"), 0)
         self.assertIsNone(local_gguf_check.quality_score("확인", "준비 완료"))
         self.assertIsNone(local_gguf_check.process_rss(None))
+        from engine.memory_manager import PeakRss
+        from engine.phi import pressure_reason
+        low_ram = {"available": 100 * 1024 ** 2, "rss": 0, "total": 16 * 1024 ** 3, "commit_available": None}
+        low_commit = {"available": 8 * 1024 ** 3, "rss": 0, "total": 16 * 1024 ** 3, "commit_available": 100 * 1024 ** 2}
+        self.assertIn("RAM", pressure_reason(low_ram))
+        self.assertIn("커밋", pressure_reason(low_commit))
+        with self.assertRaises(ValueError):
+            local_gguf_check.guard_memory(1024, low_ram)
+        with self.assertRaises(ValueError):
+            local_gguf_check.guard_memory(1024, low_commit)
+        peak = PeakRss(os.getpid(), interval=0.01)
+        time.sleep(0.03)
+        measured_rss = peak.close()
+        self.assertTrue(measured_rss is None or measured_rss > 0)
         self.assertEqual(local_gguf_check.tail_text([b"llama failed"]), "llama failed")
 
         class Handler(BaseHTTPRequestHandler):
@@ -3930,6 +3945,89 @@ class OfflineVerificationTests(unittest.TestCase):
         self.assertIsNone(measured["quality"])
         self.assertIsNone(measured["max_rss_bytes"])
         self.assertNotIn("pandas_sum", json.dumps(measured))
+
+    def test_learned_request_enters_generated_code_with_its_source(self):
+        database = None
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "learn.db"
+            with sqlite3.connect(database) as connection:
+                connection.execute(
+                    "CREATE TABLE common_recipes(role TEXT, api TEXT, agencies INTEGER, files INTEGER, options TEXT, sources TEXT)"
+                )
+                connection.execute(
+                    "INSERT INTO common_recipes VALUES (?,?,?,?,?,?)",
+                    ("PY", "requests.get", 2, 2, json.dumps(["timeout"]), json.dumps(["PY/sample.py:12"])),
+                )
+            parsed = build_json('{"items":[{"name":"연필"}]}')
+            body = {
+                "role": "PY", "method": "GET", "params": ["startDt"],
+                "columns": parsed["columns"], "sample_rows": parsed["rows"],
+                "json_code": parsed["code"], "question": "get 입수",
+            }
+            job = build_job(body, db_path=str(database))
+        self.assertEqual(job["learning"]["applied"], "learned")
+        self.assertIn("requests", job["learning"]["parts"])
+        evidence = job["learning"]["evidence"][0]
+        self.assertEqual(evidence["file"], "PY/sample.py")
+        self.assertEqual(evidence["line"], 12)
+        self.assertIn("timeout=(3, 20)", job["code"])
+        self.assertIn("학습 근거 PY/sample.py:12", "\n".join(job["notes"]))
+        self.assertNotIn("pandas_sum", job["code"])
+        plain = build_job(body)
+        self.assertEqual(plain["learning"]["applied"], "template")
+        self.assertEqual(plain["learning"]["evidence"], [])
+
+    def test_interpreter_choice_stays_inside_the_project(self):
+        from app.ide_runtime import ScriptRunner, interpreter_choices
+
+        choices = interpreter_choices(ROOT)
+        self.assertTrue(choices)
+        self.assertTrue(all(item["version"] for item in choices))
+        runner = ScriptRunner(ROOT)
+        with self.assertRaises(ValueError):
+            runner.use("/bin/false")
+        runner.use(choices[0]["path"])
+        self.assertEqual(runner.status()["interpreter"], choices[0]["path"])
+        script = (ROOT / "web" / "app.js").read_text(encoding="utf-8")
+        html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="interpreterPick"', html)
+        self.assertIn("interpreter-select", script)
+        self.assertIn("loadInterpreters", script)
+
+    def test_chrome_loads_the_main_controls(self):
+        import shutil
+        from http.server import ThreadingHTTPServer
+        from threading import Thread
+        from server import Handler, Workspace
+
+        chrome = "/usr/bin/google-chrome-stable"
+        if not Path(chrome).is_file():
+            chrome = shutil.which("google-chrome") or shutil.which("chromium") or ""
+        if not chrome:
+            self.skipTest("브라우저 없음")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "proj"
+            root.mkdir()
+            profile = Path(folder) / "chrome"
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            server.workspace = Workspace(root, Path(folder) / "state")
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_address[1]}/"
+                result = subprocess.run(
+                    [chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
+                     f"--user-data-dir={profile}", "--virtual-time-budget=2500", "--timeout=8000", "--dump-dom", url],
+                    capture_output=True, text=True, timeout=25,
+                )
+            finally:
+                server.shutdown()
+                server.server_close()
+        self.assertEqual(result.returncode, 0, result.stderr[-400:])
+        self.assertIn('id="interpreterPick"', result.stdout)
+        self.assertIn('id="localGgufNote"', result.stdout)
+        self.assertIn('id="nocodePreview"', result.stdout)
+        self.assertIn("<option", result.stdout[result.stdout.find('id="interpreterPick"'):result.stdout.find('id="interpreterPick"') + 800])
 
 
 if __name__ == "__main__":

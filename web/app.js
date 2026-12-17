@@ -141,6 +141,7 @@ async function refresh(){
     $("csv").checked=s.include_csv;
     $("limit").value=s.max_bytes/1000;
     initialized=true;
+    loadInterpreters();
   }
   for(const id of ["json","csv","limit","start","forget"]) $(id).disabled=data.busy;
   const projects=s.projects||[];
@@ -2098,8 +2099,24 @@ $("editorDiagnostic").onclick=()=>{
   jumpProblem(items.find(item=>item.severity!=="warning")||items[0]);
 };
 let lastRun=null,runPoll=null,runStarting=false;
+async function loadInterpreters(){
+  const pick=$("interpreterPick");
+  if(!pick)return;
+  try{
+    const data=await api("interpreters");
+    const items=Array.isArray(data.items)?data.items:[];
+    pick.replaceChildren(...items.map(item=>{
+      const option=document.createElement("option");
+      option.value=item.path;
+      option.textContent=(item.version?item.version+" · ":"")+item.path;
+      option.selected=item.path===data.selected;
+      return option;
+    }));
+  }catch(error){notice(error.message);}
+}
 function showIdeConsole(tab){
   $("ideConsole").hidden=false;
+  loadInterpreters();
   $("problemList").hidden=tab!=="problems";
   $("runOutput").hidden=tab!=="output";
   $("runLocations").hidden=tab!=="output"||!$("runLocations").childElementCount;
@@ -2128,6 +2145,12 @@ function renderProblems(){
     panel.append(button);
   }
 }
+$("interpreterPick").onchange=async()=>{
+  try{
+    const data=await api("interpreter-select",{path:$("interpreterPick").value});
+    $("ideInterpreter").textContent="Python: "+(data.selected||"");
+  }catch(error){notice(error.message);}
+};
 $("showProblems").onclick=()=>showIdeConsole("problems");
 $("checkProject").onclick=async()=>{
   showIdeConsole("problems");

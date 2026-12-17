@@ -541,8 +541,8 @@ class Workspace:
                 from app.project import editor_file
                 editor_file(self.root, body["path"])
                 result["errors"].extend(import_diagnostics(code, self.root, body["path"]))
-                result["interpreter"] = interpreter()
-                result["environment"] = environment_report()
+                result["interpreter"] = self.runner.chosen()
+                result["environment"] = environment_report(self.runner.chosen())
                 result["dependencies_checked"] = True
             baseline = body.get("baseline")
             if baseline is not None:
@@ -553,6 +553,13 @@ class Workspace:
         if action == "project-syntax":
             from app.syntax_diagnostics import project_syntax
             return project_syntax(self.root)
+        if action == "interpreters":
+            from app.ide_runtime import interpreter_choices
+            return {"items": interpreter_choices(self.root), "selected": self.runner.chosen()}
+        if action == "interpreter-select":
+            path = self.runner.use(body.get("path") or "")
+            from app.ide_runtime import environment_report
+            return {"selected": path, "environment": environment_report(path)}
         if action == "run-status":
             return self.runner.status()
         if action == "run-stop":
