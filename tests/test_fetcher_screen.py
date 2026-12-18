@@ -445,6 +445,43 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(rows[0]["Food Price Index"], "64.4")
         self.assertEqual((rows[1]["Date"], rows[1]["Dairy"]), ("2026-11", "119.7"))
 
+    def test_dated_block_skips_a_key_value_preamble(self):
+        view = screen({"phase": "open", "url": "https://agency.example/cpi", "html": '<a href="/cpi.csv">csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        body = (
+            '"Title","CPI annual rate"\n'
+            '"Unit","%"\n'
+            '"Important notes",\n'
+            '"1989","5.2"\n'
+            '"1990","7.0"\n'
+            '"1991","7.5"\n'
+            '"1992","4.2"\n'
+        )
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["period"], row["value"]) for row in rows],
+                         [("1989", "5.2"), ("1990", "7.0"), ("1991", "7.5"), ("1992", "4.2")])
+
+    def test_dated_block_keeps_the_series_header_above_it(self):
+        view = screen({"phase": "open", "url": "https://agency.example/rates", "html": '<a href="/rates.csv">csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "rates", "save_path": "crawled", "period_mode": "current"})
+        body = (
+            "Money market rates\n"
+            "Title,Cash Rate\n"
+            "Frequency,Monthly\n"
+            "Series ID,FIRMMCRT\n"
+            "31/01/2024,4.35\n"
+            "29/02/2024,4.35\n"
+            "31/03/2024,4.35\n"
+        )
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "rates.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(list(rows[0]), ["Series ID", "FIRMMCRT"])
+        self.assertEqual(rows[0]["FIRMMCRT"], "4.35")
+        self.assertEqual(rows[-1]["Series ID"], "31/03/2024")
+
     def test_html_only_table_with_grouped_headers_and_footnotes(self):
         html = """
         <div><table><tr><td>other</td></tr></table></div>
@@ -698,7 +735,7 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("#   series: 대출 종류", made["code"])
         self.assertIn("#   B: 자동차대출", made["code"])
         self.assertNotIn("import pandas", made["code"])
-        self.assertLess(len(made["code"].splitlines()), 110)
+        self.assertLess(len(made["code"].splitlines()), 140)
         self.assertEqual(self._run(made["code"], "date,rate\n2025-01-01,4.250"), [{"series": "B"}])
         with Path(self.folder, "crawled", "sample.csv").open(encoding="utf-8-sig", newline="") as handle:
             self.assertEqual(list(csv.DictReader(handle)), [{"date": "2025-01-01", "rate": "4.250", "ITEM": "B"}])

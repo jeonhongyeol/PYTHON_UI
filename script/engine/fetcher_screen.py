@@ -1811,11 +1811,37 @@ grid = [row for row in csv.reader(StringIO(text), dialect) if any(str(cell).stri
 while (len(grid) > 2 and sum(bool(str(cell).strip()) for cell in grid[0]) == 1
        and max(sum(bool(str(cell).strip()) for cell in row) for row in grid[1:3]) > 1):
     grid.pop(0)
-if not grid:
+is_period = lambda text: 4 <= len(text) <= 20 and (
+    (text[:4].isdigit() and sum(ch.isalpha() for ch in text) <= 9
+     and (sum(ch.isdigit() for ch in text[4:]) == 0 or any(ch in " -/Qq" for ch in text[4:])))
+    or (sum(ch.isdigit() for ch in text) >= 6 and sum(ch.isalpha() for ch in text) <= 9
+        and any(ch in "/- " for ch in text)))
+start = None
+best = None
+for index, row in enumerate(grid):
+    token = next((str(cell).strip().replace(" ", "").replace(",", "").rstrip("%") for cell in row[1:] if str(cell).strip()), "")
+    if is_period(str(row[0]).strip()) and any(ch.isdigit() for ch in token) and all(ch.isdigit() or ch in "+-." for ch in token):
+        start = index if start is None else start
+    elif start is not None:
+        best = (start, index) if best is None or index - start > best[1] - best[0] else best
+        start = None
+if start is not None and (best is None or len(grid) - start > best[1] - best[0]):
+    best = (start, len(grid))
+if best and best[1] - best[0] >= 3 and best[0] > 0:
+    header_row = grid[best[0] - 1]
+    body = grid[best[0]:best[1]]
+    width = max(len(row) for row in body)
+    if sum(bool(str(cell).strip()) for cell in header_row) < 2 or is_period(str(header_row[0]).strip()):
+        headers = ["period"] + ["value" if i == 1 else f"value{i}" for i in range(1, width)]
+    else:
+        headers = list(header_row) + [""] * (width - len(header_row))
+    records = [row[:width] + [""] * (width - len(row)) for row in body]
+elif not grid:
     raise ValueError("CSV 응답이 비어 있습니다.")
-headers, *records = grid
-width = max(map(len, grid))
-headers.extend([""] * (width - len(headers)))
+else:
+    headers, *records = grid
+    width = max(map(len, grid))
+    headers.extend([""] * (width - len(headers)))
 while (len(headers) > 1 and not str(headers[-1]).strip()
        and all(len(row) < len(headers) or not str(row[len(headers) - 1]).strip() for row in records)):
     headers.pop()
