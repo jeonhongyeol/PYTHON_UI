@@ -15,7 +15,7 @@ from engine.knowledge import Knowledge
 from engine.memory_manager import snapshot
 from engine.model_manager import Hub
 from engine.patch import Versions, describe, propose
-from engine.model_profiles import QWEN35_ID
+from engine.model_profiles import QWEN35_ID, download_catalog
 from engine.phi import DEFAULTS, GIB, OPTIONS, Phi, model_budget, validated
 from engine.pipeline import product_rows
 from engine.planner import plan_request, read_sample, render
@@ -486,6 +486,7 @@ class Studio:
                                f"{needed / GIB:.2f} GiB로 로딩이 보류됩니다. 더 작은 모델을 선택하세요.").strip()
             return {"values": self.phi.settings, "options": OPTIONS, "defaults": self.performance_defaults,
                     "kv_model": QWEN35_ID if qwen else "phi4-mini",
+                    "catalog": download_catalog(self.phi.folder),
                     "ram": snapshot(), "peak": self.phi.peak, "warning": warning}
         if action == "engine-status":
             return self.status()

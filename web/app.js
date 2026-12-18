@@ -3225,6 +3225,16 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
     $("perfFields").append(field);
   }
   $("perfError").textContent=data.warning;
+  const catalog=data.catalog||[];
+  $("perfModels").replaceChildren(...catalog.map(item=>{
+    const row=document.createElement("li");
+    row.className=item.installed?"installed":"missing";
+    row.append(node("strong",item.installed?"설치됨":"미설치"),node("span",item.name),node("small",item.in_settings?"성능 설정":"추가 다운로드"));
+    return row;
+  }));
+  $("perfModelGuide").textContent=catalog.some(item=>!item.in_settings)
+    ?"성능 설정에 없는 모델은 상단 모델 다운로드에서 추가로 받습니다. 설치됨과 미설치는 Model 폴더의 파일 크기로 구분합니다."
+    :"설치됨과 미설치는 Model 폴더의 파일 크기로 구분합니다.";
   $("perfFocus").onclick=()=>{
     const gib=1073741824;
     const free=data.ram.available||0,total=data.ram.total||0;

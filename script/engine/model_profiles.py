@@ -1,5 +1,6 @@
 """Default local models and extra registrations. URLs are built only from an allowlisted repository id."""
 import re
+from pathlib import Path
 
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 FILE = re.compile(r"^[A-Za-z0-9_.-]+\.gguf$")
@@ -81,6 +82,47 @@ MINISTRAL = {
     "official": True, "architecture": "mistral3",
     "llama": "Ministral 3 지원 llama.cpp 필요. 실제 로딩을 확인하세요.",
 }
+
+
+PERFORMANCE_IDS = {"phi4-mini", QWEN35_ID}
+_ARTICLE = re.compile(
+    r'<article data-file="([^"]+)" data-bytes="(\d+)"><strong class="badge">[^<]*</strong>'
+)
+
+
+def installed_file(folder, filename, size):
+    path = Path(folder) / filename
+    try:
+        return path.is_file() and not path.is_symlink() and path.stat().st_size == size
+    except OSError:
+        return False
+
+
+def download_catalog(folder):
+    rows = []
+    for row in defaults() + optional():
+        rows.append({
+            "id": row["id"],
+            "name": row["name"],
+            "filename": row["filename"],
+            "bytes": row["bytes"],
+            "installed": installed_file(folder, row["filename"], row["bytes"]),
+            "in_settings": row["id"] in PERFORMANCE_IDS,
+        })
+    return rows
+
+
+def annotate_download_html(html, folder):
+    def repl(match):
+        filename, size = match.group(1), int(match.group(2))
+        installed = installed_file(folder, filename, size)
+        label = "설치됨" if installed else "미설치"
+        kind = "installed" if installed else "missing"
+        return (
+            f'<article class="{kind}" data-file="{filename}" data-bytes="{size}">'
+            f'<strong class="badge">{label}</strong>'
+        )
+    return _ARTICLE.sub(repl, html)
 
 
 def optional():

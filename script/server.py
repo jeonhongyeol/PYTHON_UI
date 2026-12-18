@@ -31,6 +31,7 @@ from engine.journal import FOLLOW, Journal
 from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
 from app.site_layout import prepare
+from engine.model_profiles import annotate_download_html
 from engine.studio import Studio
 from engine.learning_domain import code_reference
 from app.chrome_policy import valid_path, chrome_request, preference, example
@@ -1102,7 +1103,12 @@ class Handler(BaseHTTPRequestHandler):
         if guide:
             source = HOME / "Model" / guide[0]
             if source.is_file():
-                return self.respond(200, source.read_bytes(), guide[1])
+                data = source.read_bytes()
+                if guide[0] == "download.html":
+                    folder = getattr(getattr(self.server, "workspace", None), "studio", None)
+                    folder = folder.phi.folder if folder is not None else HOME / "Model"
+                    data = annotate_download_html(data.decode("utf-8"), folder).encode("utf-8")
+                return self.respond(200, data, guide[1])
         asset = ASSETS.get(urlsplit(self.path).path)
         if asset and (root / asset[0]).is_file():
             return self.respond(200, (root / asset[0]).read_bytes(), asset[1])
