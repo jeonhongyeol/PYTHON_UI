@@ -399,20 +399,15 @@ class Phi:
                 binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
             else:
                 binary = shutil.which("llama-server")
-                if not binary:
-                    raise ValueError("Linux용 llama-server를 설치하고 PATH에 추가하세요. Windows 실행기는 Linux에서 사용할 수 없습니다.")
             row = getattr(self.override, "row", None) or self.profiles[self.current]
             model = (
                 Path(row["path"]) if "path" in row else self.folder / row["filename"]
             )
-            if (
-                not binary
-                or not model.is_file()
-                or model.stat().st_size != row["bytes"]
-            ):
-                raise ValueError(
-                    f"{self.current} 실행 파일 또는 GGUF를 찾지 못했습니다. Model 폴더와 llama-server를 확인하세요."
-                )
+            if not model.is_file() or model.stat().st_size != row["bytes"]:
+                raise ValueError(f"{self.current} 미설치 또는 GGUF 크기 불일치. Model 폴더를 확인하세요.")
+            if not binary:
+                instruction = "install_windows.bat를 실행하세요." if os.name == "nt" else "Linux용 llama-server를 설치하고 PATH에 추가하세요."
+                raise ValueError(f"llama-server 미설치. {instruction}")
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)
             if self.current in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID):

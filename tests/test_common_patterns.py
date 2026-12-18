@@ -40,10 +40,13 @@ class Patterns(unittest.TestCase):
             "    return len(rows)\n"
         )
         path = "PY/agency/job.py"
-        self.write(path, source)
-        result = self.app.handle("common-function-source", {"path": path, "line": 3})
-        self.assertEqual((result["name"], result["start"], result["end"]), ("C30_observation", 2, 6))
-        self.assertEqual(result["code"], source.split("\n", 1)[1])
+        file = self.write(path, source)
+        for newline in ("\n", "\r\n"):
+            original = source.replace("\n", newline)
+            file.write_bytes(original.encode("utf-8"))
+            result = self.app.handle("common-function-source", {"path": path, "line": 3})
+            self.assertEqual((result["name"], result["start"], result["end"]), ("C30_observation", 2, 6))
+            self.assertEqual(result["code"], original.split(newline, 1)[1])
 
     def test_agencies_not_folders_and_role_separation(self):
         for i in range(6):
