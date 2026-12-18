@@ -196,15 +196,18 @@ def _view(html, url):
         tag.extract()
     form, fields = _form(soup, url, html)
     downloads = _downloads(soup, url)
-    if not downloads and html.lstrip()[:1] in "{[":
+    if not downloads and html.lstrip()[:1] in {"{", "["}:
         downloads = [{"label": "응답 파일", "url": url, "method": "GET", "params": {}}]
+    api = _json_link(soup, url)
     tables = _tables(soup)
     period = _period(fields, html)
     products = _products(fields, downloads, period)
     title = _title(soup, html)
     menus = _menus(html, url) or _navigation(soup, url)
     notes = []
-    if downloads:
+    if api:
+        notes.append("데이터 API 주소를 찾았습니다. 화면의 옵션과 전체 기간을 이 요청으로 받습니다.")
+    elif downloads:
         notes.append("파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
     elif tables:
         notes.append("결과 표를 찾았습니다. 조회 요청의 표를 CSV로 저장합니다.")
@@ -222,6 +225,7 @@ def _view(html, url):
         "more_menus": menus if form else [],
         "request": {"method": form[0], "action": form[1], "fields": fields} if form else None,
         "downloads": downloads,
+        "api": api,
         "tables": tables,
         "period": period,
         "products": products,
@@ -514,6 +518,31 @@ def _label(form, element):
     return element.get("name") or ""
 
 
+def _json_link(soup, url):
+    host = (urlsplit(url).hostname or "").lower()
+    for link in soup.find_all("a", href=True):
+        href = link["href"].strip()
+        if href.lower().startswith("javascript") or href.startswith("#"):
+            continue
+        absolute = urljoin(url, href)
+        parts = urlsplit(absolute)
+        if (parts.hostname or "").lower() != host:
+            continue
+        if not ((parts.path or "").lower().endswith(".json") or "format=json" in (parts.query or "").lower()):
+            continue
+        params = {}
+        for key, value in parse_qsl(parts.query, keep_blank_values=False):
+            if NAME.fullmatch(key) and not contains_secret(key) and not contains_secret(value) and len(value) <= 300:
+                params[key] = value
+        clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        try:
+            _page_url(clean)
+        except ValueError:
+            continue
+        return {"url": clean, "method": "GET", "params": params}
+    return None
+
+
 def _downloads(soup, url):
     found = []
     for link in soup.find_all("a", href=True):
@@ -584,10 +613,22 @@ def _table_rows(table):
     return [row for row in rows if any(row)]
 
 
+def _measure_cells(rows):
+    score = 0
+    for row in rows[1:]:
+        for cell in row:
+            token = str(cell).strip().replace(" ", "").replace(",", "")
+            if token.endswith("%"):
+                token = token[:-1]
+            if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", token or ""):
+                score += 1
+    return score
+
+
 def _tables(soup):
     found = []
-    for index, table in enumerate(soup.find_all("table")):
-        rows = [row[:12] for row in _table_rows(table)[:8]]
+    for table in soup.find_all("table"):
+        rows = _table_rows(table)
         if len(rows) < 2:
             continue
         tag_id = table.get("id") or ""
@@ -600,10 +641,16 @@ def _tables(soup):
                     break
                 chain.append(f"{tag.name}:nth-of-type({len(tag.find_previous_siblings(tag.name)) + 1})")
             selector = " > ".join(reversed(chain))
-        found.append({"selector": selector, "headers": rows[0], "rows": rows[1:6], "count": len(rows) - 1})
-        if len(found) >= 4:
-            break
-    return found
+        preview = [row[:12] for row in rows[:8]]
+        found.append({
+            "selector": selector,
+            "headers": preview[0],
+            "rows": preview[1:6],
+            "count": len(rows) - 1,
+            "score": _measure_cells(rows),
+        })
+    found.sort(key=lambda item: (item["score"], item["count"]), reverse=True)
+    return [{key: value for key, value in item.items() if key != "score"} for item in found[:4]]
 
 
 def _limits_text(html, url):
@@ -1566,13 +1613,24 @@ else:
         soup = BeautifulSoup(text, "html.parser")
         picked = [tag for tag in soup.select(SELECTOR) if tag.name == "table"] if SELECTOR else []
         best = []
+        best_score = (-1, -1)
         tables = soup.find_all("table")
         if SELECTOR and not picked and len(tables) != 1:
             raise ValueError("선택한 표를 찾지 못했습니다. 화면에서 표를 다시 선택하세요.")
         for table in picked or tables:
     # TABLE_GRID
-            if len(rows) > len(best):
+            score = 0
+            for row in rows[1:]:
+                for cell in row:
+                    token = str(cell).strip().replace(" ", "").replace(",", "")
+                    if token.endswith("%"):
+                        token = token[:-1]
+                    if re.fullmatch(r"[+-]?\\d+(?:\\.\\d+)?", token or ""):
+                        score += 1
+            rank = (score, len(rows))
+            if rank > best_score:
                 best = rows
+                best_score = rank
         if len(best) < 2:
             raise ValueError("저장할 표가 없습니다.")
         headers, *records = best

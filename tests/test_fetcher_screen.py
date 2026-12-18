@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
 from engine.fetcher_plan import plan
-from engine.fetcher_screen import screen
+from engine.fetcher_screen import _view, screen
 
 
 PAGE = """
@@ -525,6 +525,32 @@ class FetcherScreenTests(unittest.TestCase):
         made = screen({"phase":"screen","screen":view,"save_path":"crawled"})
         with self.assertRaisesRegex(ValueError, "여러 페이지"):
             self._run(made["code"], '[{"page":1,"pages":2},[{"price":1}]]')
+
+    def test_json_link_beats_the_workbook_and_numbers_beat_a_longer_note(self):
+        html = """
+        <a href="/prices.json?format=json">json</a>
+        <a href="/prices.xlsx">excel</a>
+        <table id="notes"><tr><th>안내</th></tr><tr><td>설명</td></tr><tr><td>주석</td></tr><tr><td>각주</td></tr></table>
+        <table id="cpi"><tr><th>품목</th><th>지수</th></tr><tr><td>쌀</td><td>112.4</td></tr></table>
+        """
+        found = screen({"phase": "open", "url": "https://stats.example/cpi", "html": html})
+        self.assertEqual(found["api"]["url"], "https://stats.example/prices.json")
+        self.assertEqual(found["tables"][0]["selector"], "#cpi")
+        made = screen({"phase": "screen", "screen": found, "job": "cpi", "save_path": "crawled_api"})
+        self.assertEqual(made["kind"], "api")
+        self.assertIn("https://stats.example/prices.json", made["code"])
+        bare = html.replace('<a href="/prices.json?format=json">json</a>', "")
+        filed = screen({"phase": "screen", "screen": screen({"phase": "open", "url": "https://stats.example/cpi", "html": bare}), "job": "cpi", "save_path": "crawled_num"})
+        self.assertEqual(filed["kind"], "file")
+        self._run(filed["code"], bare)
+        with open(os.path.join(self.folder, "crawled_num", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["지수"], "112.4")
+
+    def test_blank_markup_is_not_a_download(self):
+        found = _view("   ", "https://stats.example/empty")
+        self.assertIsNone(found["api"])
+        self.assertEqual(found["downloads"], [])
 
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):
