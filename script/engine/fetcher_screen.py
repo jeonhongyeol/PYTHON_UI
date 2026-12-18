@@ -1818,14 +1818,22 @@ is_period = lambda text: 4 <= len(text) <= 20 and (
         and any(ch in "/- " for ch in text)))
 start = None
 best = None
+saw = False
 for index, row in enumerate(grid):
-    token = next((str(cell).strip().replace(" ", "").replace(",", "").rstrip("%") for cell in row[1:] if str(cell).strip()), "")
-    if is_period(str(row[0]).strip()) and any(ch.isdigit() for ch in token) and all(ch.isdigit() or ch in "+-." for ch in token):
-        start = index if start is None else start
+    numeric = any(
+        (token := str(cell).strip().replace(" ", "").replace(",", "").rstrip("%"))
+        and any(ch.isdigit() for ch in token) and all(ch.isdigit() or ch in "+-." for ch in token)
+        for cell in row[1:])
+    if is_period(str(row[0]).strip()):
+        if start is None:
+            start = index
+            saw = False
+        saw = saw or numeric
     elif start is not None:
-        best = (start, index) if best is None or index - start > best[1] - best[0] else best
+        if saw and (best is None or index - start > best[1] - best[0]):
+            best = (start, index)
         start = None
-if start is not None and (best is None or len(grid) - start > best[1] - best[0]):
+if start is not None and saw and (best is None or len(grid) - start > best[1] - best[0]):
     best = (start, len(grid))
 if best and best[1] - best[0] >= 3 and best[0] > 0:
     header_row = grid[best[0] - 1]

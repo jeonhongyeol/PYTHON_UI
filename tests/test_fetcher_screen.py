@@ -482,6 +482,29 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(rows[0]["FIRMMCRT"], "4.35")
         self.assertEqual(rows[-1]["Series ID"], "31/03/2024")
 
+    def test_blank_value_inside_a_dated_run_stays_in_the_series(self):
+        view = screen({"phase": "open", "url": "https://agency.example/rates", "html": '<a href="/rates.csv">csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "snb", "save_path": "crawled", "period_mode": "current"})
+        body = (
+            '"CubeId";"snboffzisa"\n'
+            '"Date";"D0";"Value"\n'
+            '"2000-01";"LZ";\n'
+            '"2000-01";"UG";"1.25"\n'
+            '"2000-02";"LZ";\n'
+            '"2000-02";"UG";"1.75"\n'
+            '"2000-03";"UG";"2.00"\n'
+        )
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "snb.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Date"], row["D0"], row["Value"]) for row in rows], [
+            ("2000-01", "LZ", ""),
+            ("2000-01", "UG", "1.25"),
+            ("2000-02", "LZ", ""),
+            ("2000-02", "UG", "1.75"),
+            ("2000-03", "UG", "2.00"),
+        ])
+
     def test_html_only_table_with_grouped_headers_and_footnotes(self):
         html = """
         <div><table><tr><td>other</td></tr></table></div>
