@@ -1392,6 +1392,21 @@ class FetcherScreenTests(unittest.TestCase):
             ("2026-12-18", "EUR", "1", "USD", "1.1715"),
         ])
 
+    def test_nested_currency_list_keeps_the_rate_and_parent_date(self):
+        body = ('[{"date":"2026-12-18T00:00:00.000Z","currencies":['
+                '{"code":"USD","quantity":1,"rate":2.5857,"diff":-0.0004,"date":"2026-12-17T17:01:09.828Z"},'
+                '{"code":"AUD","quantity":1,"rate":1.6600,"diff":0.0049,"date":"2026-12-17T17:01:09.828Z"}]}]')
+        view = {"url": "https://stats.example/fx", "api": {
+            "url": "https://stats.example/fx", "method": "GET", "params": {}, "media": "application/json"}}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["code"], row["rate"], row["diff"], row["date"], row["date_"]) for row in rows], [
+            ("USD", "2.5857", "-0.0004", "2026-12-17T17:01:09.828Z", "2026-12-18T00:00:00.000Z"),
+            ("AUD", "1.6600", "0.0049", "2026-12-17T17:01:09.828Z", "2026-12-18T00:00:00.000Z"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 
