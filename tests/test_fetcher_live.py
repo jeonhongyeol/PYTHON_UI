@@ -95,10 +95,10 @@ class LiveAcquireTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("PYNOTE_LIVE") == "1", "공개 라이브 검사는 명시적으로 실행합니다.")
 class PublicStatisticsTests(unittest.TestCase):
-    def execute(self, view, reference, *, job, selector="", mode="one", download=0):
+    def execute(self, view, reference, *, job, selector="", mode="one", download=0, source_mode="auto"):
         made = screen({
             "phase": "screen", "screen": view, "job": job, "selector": selector,
-            "period_mode": "current", "save_mode": mode, "download": download,
+            "period_mode": "current", "save_mode": mode, "download": download, "source_mode": source_mode,
         })
         seen = []
         original = requests.request
@@ -278,6 +278,25 @@ class PublicStatisticsTests(unittest.TestCase):
                          job="gistemp", mode=mode, download=index)
         with self.assertRaisesRegex(ValueError, "항목"):
             screen({"phase": "screen", "screen": view, "save_mode": "item"})
+
+    def test_bank_of_korea_rate_history(self):
+        url = "https://www.bok.or.kr/portal/singl/baseRate/list.do?dataSeCd=01&menuNo=200643"
+        view = screen({"phase": "open", "url": url})
+        table = next(t for t in view["tables"] if "기준금리" in t["headers"])
+
+        def original(response):
+            soup = BeautifulSoup(response.content, "html.parser")
+            rate_table = next(t for t in soup.select("table") if "기준금리" in t.get_text())
+            columns = ["변경일자", "변경일자_", "기준금리"]
+            rows = []
+            for row in rate_table.select("tbody tr"):
+                cells = [cell.get_text(strip=True) for cell in row.select("td")]
+                if any(cells):
+                    rows.append(dict(zip(columns, cells, strict=True)))
+            self.assertGreater(len(rows), 10)
+            return columns, rows
+
+        self.execute(view, original, job="bok_rate", selector=table["selector"], source_mode="html")
 
     def test_bls_html_only(self):
         url = "https://www.bls.gov/news.release/cpi.t01.htm"

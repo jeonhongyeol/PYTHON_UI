@@ -90,6 +90,9 @@ def _read_view(url, method, fields):
     is_api = _api_media(content_type)
     is_file = attachment or content_type in {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel"}
     view = _view("" if is_api or is_file else html, final)
+    if html and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api")):
+        if re.search(r"오류가 발생했습니다|잠시 후에 다시 시도", html):
+            raise ValueError("기관이 오류 안내 화면을 반환했습니다. 잠시 후 다시 조회하세요.")
     if view["period"]["units"] and not view["period"]["spans"]:
         # Some forms document their range limits in a same-origin script.
         limits = _limits_text(html, final)
@@ -210,7 +213,11 @@ def _fetch(url, method, fields):
         raise ValueError("화면을 불러오지 못했습니다.") from exc
     if len(blob) > MAX_HTML:
         raise ValueError("화면이 너무 깁니다.")
-    return blob.decode(charset, "replace"), final, content_type, attachment
+    try:
+        text = blob.decode(charset)
+    except (LookupError, UnicodeDecodeError):
+        text = blob.decode("cp949", "replace")
+    return text, final, content_type, attachment
 
 
 def _fields(value):

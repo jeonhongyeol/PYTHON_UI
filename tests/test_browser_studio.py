@@ -27,6 +27,8 @@ class BrowserTests(unittest.TestCase):
         page = """
         <title>Prices</title>
         <form action="/prices">
+          <label>Bank<select name="bank"><option value="01">Bank 1</option>
+          <option value="02">Bank 2</option></select></label>
           <label>Series<select name="series"><option value="A">Oil</option>
           <option value="B">Gas</option></select></label>
         </form>
@@ -45,6 +47,11 @@ class BrowserTests(unittest.TestCase):
         def fixture(workspace, action, body):
             if action == "nocode-fetcher" and body.get("phase") == "open":
                 return screen({**body, "html": page})
+            if action == "nocode-fetcher" and body.get("phase") == "query":
+                updated = page.replace('value="02"', 'value="02" selected')
+                updated = updated.replace('value="B">Gas', 'value="C">Fixed loan')
+                updated = updated.replace("?series=A", "?bank=02&amp;series=A")
+                return screen({"phase": "open", "url": body["url"], "html": updated})
             return original(workspace, action, body)
 
         self.enterContext(patch.object(Workspace, "_handle", fixture))
@@ -65,7 +72,11 @@ class BrowserTests(unittest.TestCase):
         find("#fetcherUrl").send_keys("https://agency.example/prices")
         find("#fetcherGoBtn").click()
         wait.until(lambda _: find("#fetcherExtractBtn").is_enabled())
-        Select(find('[data-name="series"]')).select_by_value("B")
+        Select(find('[data-name="bank"]')).select_by_value("02")
+        find("#fetcherQueryBtn").click()
+        wait.until(lambda b: b.find_elements("css selector", '[data-name="series"] option[value="C"]'))
+        self.assertFalse(browser.find_elements("css selector", '[data-name="series"] option[value="B"]'))
+        Select(find('[data-name="series"]')).select_by_value("C")
         self.assertEqual(find("#fetcherAllItems").text, "선택 항목만")
         Select(find("#fetcherDownloadChoice")).select_by_index(1)
         find("#fetcherExtractBtn").click()
@@ -85,10 +96,10 @@ class BrowserTests(unittest.TestCase):
             exec(code, {"__name__": "__main__"})
         request.assert_called_once()
         self.assertEqual(request.call_args.args, ("GET", "https://agency.example/daily.csv"))
-        self.assertEqual(request.call_args.kwargs["params"], {"series": "B"})
+        self.assertEqual(request.call_args.kwargs["params"], {"bank": "02", "series": "C"})
         output, = (base / "crawled").glob("*.csv")
         records = list(csv.DictReader(io.StringIO(output.read_text(encoding="utf-8-sig"))))
-        self.assertEqual(records, [{"Date": "2025-01-02", "Price": "1.250", "ITEM": "B"}])
+        self.assertEqual(records, [{"Date": "2025-01-02", "Price": "1.250", "ITEM": "02"}])
 
     def test_shared_reply_code(self):
         from selenium import webdriver

@@ -448,7 +448,12 @@ async function fetcherLoad(body, preserveForm=false){
   try{
     const result = await api("nocode-fetcher", body);
     if(serial !== fetcherLoadSerial) return;
-    if(preserveForm && previous?.request && (!result.request || !result.period?.field)){
+    // 주기가 없는 금융 공시도 조회 후 새 상품 목록을 반환할 수 있습니다.
+    const priorNames = new Set(previous?.request?.fields.map(field => field.name));
+    const hasUpdatedForm = result.request?.fields.some(field =>
+      field.kind !== "hidden" && priorNames.has(field.name)
+    );
+    if(preserveForm && previous?.request && !hasUpdatedForm){
       result.request={...previous.request, fields:previous.request.fields.map(field=>({
         ...field, value:Object.hasOwn(body.fields,field.name)?body.fields[field.name]:field.kind==="check"?[]:field.value
       }))};
