@@ -63,6 +63,22 @@ class Recovery(unittest.TestCase):
             self.assertIn("ruff==0.15.0", pip.call_args.args)
             self.assertNotIn("requirements-dev.txt", pip.call_args.args)
 
+    def test_missing_package_has_short_diagnostic(self):
+        from importlib.metadata import PackageNotFoundError
+        from windows_check import check_packages
+
+        with patch("importlib.metadata.version", side_effect=PackageNotFoundError("beautifulsoup4")):
+            with self.assertRaisesRegex(SystemExit, "설치 정보 없음 · beautifulsoup4"):
+                check_packages()
+
+    def test_pip_matches_startup_user_site(self):
+        with patch.dict(os.environ, {"PYTHONNOUSERSITE": "0"}), patch(
+            "autostart.subprocess.run", return_value=Mock(returncode=0)
+        ) as run:
+            self.assertTrue(autostart.pip("install", "--dry-run"))
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["env"]["PYTHONNOUSERSITE"], "1")
+
     def test_package_version(self):
         from windows_check import check_packages
 

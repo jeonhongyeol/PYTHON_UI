@@ -54,6 +54,7 @@ def pip(*args):
     # Run pip in a child only. Do not bootstrap pip into the selected Conda env.
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
+    env["PYTHONNOUSERSITE"] = "1"  # Match smoke() and launch() during dependency resolution.
     if subprocess.run(
         [*PY, "-c", "import pip"], env=env, capture_output=True, check=False, timeout=15
     ).returncode:
@@ -105,7 +106,7 @@ def required_packages(local):
 def dependencies(offline=False):
     if smoke(DEPS):
         return
-    log("편집기 진단 실패. 프로그램 전용 패키지 복구를 시작합니다.")
+    log("시작 검사 미통과 · 프로그램 전용 패키지 자동 복구를 시작합니다.")
     WHEELS.mkdir(exist_ok=True)
     for local in (True, False):
         if not local and offline:
@@ -168,7 +169,7 @@ def publish(candidate):
         if previous:
             previous.rename(DEPS)
         raise
-    log("패키지 복구와 자체 검사 완료")
+    log(f"패키지 복구와 자체 검사 완료 · {DEPS}")
 
 
 def assets(mode):
