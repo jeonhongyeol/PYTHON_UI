@@ -1068,6 +1068,24 @@ class FetcherScreenTests(unittest.TestCase):
             ("06.01.2026", "13.895", "20.670"),
         ])
 
+    def test_tab_table_keeps_periods_when_the_first_field_has_commas(self):
+        body = (
+            "freq,geo\\TIME_PERIOD\t2024-01 \t2024-02 \t2024-03 \t2025-12 \n"
+            "M,EA\t2.8 \t2.6 \t2.4 \t2.0 \n"
+            "M,DE\t3.1 \t2.7 \t2.3 \t2.0 \n"
+        )
+        self.assertEqual(csv.Sniffer().sniff(body, delimiters=",;\t|").delimiter, ",")
+        view = {"url": "https://stats.example/hicp.tsv", "api": {"url": "https://stats.example/hicp.tsv", "method": "GET", "params": {}, "media": "text/tab-separated-values"}}
+        made = screen({"phase": "screen", "screen": view, "job": "hicp", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "hicp.csv"), encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual([cell.strip() for cell in rows[0]], ["freq,geo\\TIME_PERIOD", "2024-01", "2024-02", "2024-03", "2025-12"])
+        self.assertEqual([[cell.strip() for cell in row] for row in rows[1:]], [
+            ["M,EA", "2.8", "2.6", "2.4", "2.0"],
+            ["M,DE", "3.1", "2.7", "2.3", "2.0"],
+        ])
+
     def test_shift_jis_rate_file_keeps_the_japanese_header(self):
         body = "月,円\n2020/01,1.25\n2020/02,1.50\n2020/03,0.10\n".encode("cp932")
         with self.assertRaises(UnicodeDecodeError):
