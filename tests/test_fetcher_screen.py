@@ -1260,6 +1260,26 @@ class FetcherScreenTests(unittest.TestCase):
             ("EUR", "55.10", "55.20", "2026-12-18"),
         ])
 
+    def test_nested_xml_rate_list_keeps_each_currency(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<exchangerates refcur="DKK" refamt="1">
+  <dailyrates id="2026-12-18">
+    <currency code="AUD" desc="Australian dollars" rate="451.75"/>
+    <currency code="GBP" desc="Pounds sterling" rate="893.70"/>
+  </dailyrates>
+</exchangerates>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["code"], row["rate"], row["id"], row["refcur"]) for row in rows], [
+            ("AUD", "451.75", "2026-12-18", "DKK"),
+            ("GBP", "893.70", "2026-12-18", "DKK"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 

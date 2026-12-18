@@ -2290,24 +2290,32 @@ else:
     elif text.lstrip().startswith("<?xml"):
         import xml.etree.ElementTree as ET
         root = ET.fromstring(text)
-        groups = {}
-        for child in list(root):
-            groups.setdefault(child.tag, []).append(child)
-        groups = {tag: nodes for tag, nodes in groups.items() if len(nodes) >= 2}
-        if not groups:
+        grouped = {}
+        parents = {}
+        pending = [root]
+        while pending:
+            parent = pending.pop(0)
+            children = list(parent)
+            for child in children:
+                grouped.setdefault(child.tag, []).append(child)
+                parents[id(child)] = parent
+            pending.extend(children)
+        grouped = {tag: nodes for tag, nodes in grouped.items() if len(nodes) >= 2}
+        if not grouped:
             raise ValueError("XML에서 반복되는 항목을 찾지 못했습니다.")
-        nodes = max(groups.values(), key=len)
+        nodes = max(grouped.values(), key=len)
         fields = []
         seen = set()
         for node in nodes:
-            for key in list(node.attrib) + [item.tag for item in list(node)]:
+            keys = list(node.attrib) + [item.tag for item in list(node)]
+            cursor = parents.get(id(node))
+            while cursor is not None:
+                keys.extend(cursor.attrib)
+                cursor = parents.get(id(cursor))
+            for key in keys:
                 if key not in seen:
                     seen.add(key)
                     fields.append(key)
-        for key in root.attrib:
-            if key not in seen:
-                seen.add(key)
-                fields.append(key)
         records = []
         for node in nodes:
             record = {name: "" for name in fields}
@@ -2315,9 +2323,12 @@ else:
                 record[key] = value
             for item in list(node):
                 record[item.tag] = (item.text or "").strip()
-            for key, value in root.attrib.items():
-                if not record.get(key):
-                    record[key] = value
+            cursor = parents.get(id(node))
+            while cursor is not None:
+                for key, value in cursor.attrib.items():
+                    if not record.get(key):
+                        record[key] = value
+                cursor = parents.get(id(cursor))
             records.append(record)
     elif not text.startswith("<"):
     # CSV_GRID
