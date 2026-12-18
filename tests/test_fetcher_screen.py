@@ -6,6 +6,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
@@ -487,6 +488,35 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertGreater(len(url), 500)
         found = screen({"phase": "open", "url": url, "html": "<table><tr><th>값</th></tr><tr><td>1</td></tr></table>"})
         self.assertEqual(found["url"], url)
+
+    def test_screen_confirms_advertised_api_before_file_and_table(self):
+        url = "https://agency.example/page"
+        endpoint = "https://agency.example/data?series=A&series=B"
+        html = """
+        <link rel="alternate" type="application/json" href="/data?series=A&amp;series=B">
+        <a href="/export.csv">CSV</a>
+        <table><tr><th>Value</th></tr><tr><td>8</td></tr></table>
+        """
+        with patch("engine.fetcher_screen._fetch", side_effect=[
+            (html, url, "text/html", False),
+            ("", endpoint, "application/json", False),
+        ]) as fetch:
+            view = screen({"phase": "open", "url": url})
+        fetch.assert_called_with(endpoint, "GET", None)
+        made = screen({"phase": "screen", "screen": view, "save_path": "crawled"})
+        self.assertEqual(made["kind"], "api")
+        self.assertEqual(self._run(made["code"], '{"records":[{"price":{"v":"12.30"}}]}'),
+                         [{"series": ["A", "B"]}])
+        result = Path(self.folder, "crawled", "sample.csv")
+        with result.open(encoding="utf-8-sig", newline="") as handle:
+            self.assertEqual(list(csv.DictReader(handle)), [{"price": "12.30"}])
+
+        with patch("engine.fetcher_screen._fetch", side_effect=[
+            (html, url, "text/html", False),
+            ("<html>not data</html>", endpoint, "text/html", False),
+        ]):
+            view = screen({"phase": "open", "url": url})
+        self.assertEqual(screen({"phase": "screen", "screen": view})["kind"], "file")
 
     def test_verified_api_precedes_download_and_table(self):
         html = '<a href="/export.csv">CSV</a><table><tr><th>Value</th></tr><tr><td>8</td></tr></table>'

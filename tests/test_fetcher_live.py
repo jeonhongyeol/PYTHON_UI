@@ -204,6 +204,22 @@ class PublicStatisticsTests(unittest.TestCase):
         self.assertTrue(view["api"])
         self.execute(view, self.csv_origin, job="ecb_usd")
 
+    def test_bank_of_canada_full_daily_exchange_rates(self):
+        url = "https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json"
+        view = screen({"phase": "open", "url": url})
+        self.assertTrue(view["api"])
+
+        def original(response):
+            rows = response.json()["observations"]
+            columns = list(dict.fromkeys(name for row in rows for name in row))
+            records = [
+                {key: row.get(key, {}).get("v", "") if key != "d" else row["d"] for key in columns}
+                for row in rows
+            ]
+            return columns, records
+
+        self.execute(view, original, job="boc_fx")
+
     def test_eia_crude_oil_workbook_download(self):
         from io import BytesIO
         import pandas as pd

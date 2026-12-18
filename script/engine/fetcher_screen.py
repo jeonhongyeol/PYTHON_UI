@@ -87,7 +87,7 @@ def _page_url(url):
 
 def _read_view(url, method, fields):
     html, final, content_type, attachment = _fetch(url, method, fields)
-    is_api = content_type in {"text/csv", "application/csv", "application/json"} or content_type.endswith("+json")
+    is_api = _api_media(content_type)
     is_file = attachment or content_type in {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel"}
     view = _view("" if is_api or is_file else html, final)
     if view["period"]["units"] and not view["period"]["spans"]:
@@ -95,28 +95,79 @@ def _read_view(url, method, fields):
         limits = _limits_text(html, final)
         view["period"]["spans"] = _period(view["request"]["fields"], limits)["spans"]
     if is_file or is_api:
-        endpoint = final
-        params = fields or {}
-        if method == "GET":
-            parts = urlsplit(final)
-            params = {}
-            for key, value in parse_qsl(parts.query, keep_blank_values=True):
-                if key not in params:
-                    params[key] = value
-                else:
-                    old = params[key]
-                    params[key] = [*old, value] if isinstance(old, list) else [old, value]
-            endpoint = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
-        result = {"url": endpoint, "method": method, "params": _fields(params)}
-        if is_file and not (is_api and params):
+        result = _response_request(final, method, fields)
+        if is_file and not (_json_media(content_type) or is_api and result["params"]):
             view["downloads"] = [{"label": "응답 파일", **result}]
         else:
-            view["api"] = result
-            view["notes"].insert(0, "공개 API 응답을 확인했습니다. 이 요청을 우선 사용합니다.")
+            _set_api(view, result)
+    elif html:
+        hinted = view.pop("api", None)
+        candidate = _advertised_api(html, final)
+        if not candidate and hinted:
+            query = urlencode(hinted["params"], doseq=True)
+            candidate = hinted["url"] + ("?" + query if query else "")
+        if candidate:
+            try:
+                _, endpoint, media, _ = _fetch(candidate, "GET", None)
+                if _api_media(media) and _origin(endpoint) == _origin(final):
+                    _set_api(view, _response_request(endpoint, "GET", None))
+                else:
+                    view["notes"].append("화면에 표시된 주소에서 API 응답을 확인하지 못했습니다.")
+            except ValueError:
+                view["notes"].append("화면에 표시된 API를 확인하지 못했습니다.")
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
     return view
+
+
+def _api_media(media):
+    return media in {"text/csv", "application/csv"} or _json_media(media)
+
+
+def _json_media(media):
+    return media == "application/json" or media.endswith("+json")
+
+
+def _origin(url):
+    parts = urlsplit(url)
+    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+
+
+def _advertised_api(html, base):
+    from bs4 import BeautifulSoup
+
+    endpoints = set()
+    for link in BeautifulSoup(html, "html.parser").select("link[rel~=alternate][type][href], a[rel~=alternate][type][href]"):
+        if not _api_media(link["type"].partition(";")[0].strip().lower()):
+            continue
+        try:
+            candidate = _page_url(urljoin(base, link["href"]))
+            if _origin(candidate) == _origin(base):
+                endpoints.add(candidate)
+        except ValueError:
+            continue
+    return next(iter(endpoints)) if len(endpoints) == 1 else None
+
+
+def _response_request(url, method, fields):
+    params = fields or {}
+    if method == "GET":
+        parts = urlsplit(url)
+        params = {}
+        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+            if key not in params:
+                params[key] = value
+            else:
+                old = params[key]
+                params[key] = [*old, value] if isinstance(old, list) else [old, value]
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+    return {"url": url, "method": method, "params": _fields(params)}
+
+
+def _set_api(view, request):
+    view["api"] = request
+    view["notes"].insert(0, "공개 API 응답을 확인했습니다. 이 요청을 우선 사용합니다.")
 
 
 def _fetch(url, method, fields):
@@ -206,7 +257,7 @@ def _view(html, url):
     menus = _menus(html, url) or _navigation(soup, url)
     notes = []
     if api:
-        notes.append("데이터 API 주소를 찾았습니다. 화면의 옵션과 전체 기간을 이 요청으로 받습니다.")
+        notes.append("HTML에서 JSON 주소 후보를 찾았습니다. 실제 응답과 조회 범위를 확인하세요.")
     elif downloads:
         notes.append("파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
     elif tables:
@@ -519,28 +570,24 @@ def _label(form, element):
 
 
 def _json_link(soup, url):
-    host = (urlsplit(url).hostname or "").lower()
+    endpoints = {}
     for link in soup.find_all("a", href=True):
         href = link["href"].strip()
-        if href.lower().startswith("javascript") or href.startswith("#"):
+        if not href or href.startswith("#"):
             continue
-        absolute = urljoin(url, href)
-        parts = urlsplit(absolute)
-        if (parts.hostname or "").lower() != host:
-            continue
-        if not ((parts.path or "").lower().endswith(".json") or "format=json" in (parts.query or "").lower()):
-            continue
-        params = {}
-        for key, value in parse_qsl(parts.query, keep_blank_values=False):
-            if NAME.fullmatch(key) and not contains_secret(key) and not contains_secret(value) and len(value) <= 300:
-                params[key] = value
-        clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         try:
-            _page_url(clean)
+            absolute = _page_url(urljoin(url, href))
+            parts = urlsplit(absolute)
+            if _origin(absolute) != _origin(url):
+                continue
+            query = parse_qsl(parts.query, keep_blank_values=True)
+            if not (parts.path.lower().endswith(".json") or
+                    any(key.lower() == "format" and value.lower() == "json" for key, value in query)):
+                continue
+            endpoints[absolute] = _response_request(absolute, "GET", None)
         except ValueError:
             continue
-        return {"url": clean, "method": "GET", "params": params}
-    return None
+    return next(iter(endpoints.values())) if len(endpoints) == 1 else None
 
 
 def _downloads(soup, url):
@@ -1592,8 +1639,13 @@ else:
         for row in document:
             record = {}
             for key, value in row.items():
-                while isinstance(value, dict) and "value" in value:
-                    value = value.get("value")
+                while isinstance(value, dict):
+                    if "value" in value:
+                        value = value["value"]
+                    elif set(value) == {"v"}:
+                        value = value["v"]
+                    else:
+                        break
                 if value is None:
                     text = ""
                 elif isinstance(value, (dict, list)):
