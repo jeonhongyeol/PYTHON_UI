@@ -463,6 +463,16 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual([(row["period"], row["value"]) for row in rows],
                          [("1989", "5.2"), ("1990", "7.0"), ("1991", "7.5"), ("1992", "4.2")])
 
+    def test_sdmx_month_code_stays_in_the_dated_block(self):
+        view = screen({"phase": "open", "url": "https://agency.example/prices", "html": '<a href="/prices.csv">csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "prices", "save_path": "crawled", "period_mode": "current"})
+        body = "Commodity prices\n1960M01,1.63\n1960M02,1.64\n1960M03,1.65\n"
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "prices.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["period"], row["value"]) for row in rows],
+                         [("1960M01", "1.63"), ("1960M02", "1.64"), ("1960M03", "1.65")])
+
     def test_dated_block_keeps_the_series_header_above_it(self):
         view = screen({"phase": "open", "url": "https://agency.example/rates", "html": '<a href="/rates.csv">csv</a>'})
         made = screen({"phase": "screen", "screen": view, "job": "rates", "save_path": "crawled", "period_mode": "current"})
@@ -675,6 +685,42 @@ class FetcherScreenTests(unittest.TestCase):
         rows = namespace["records"]
         self.assertEqual(rows[0]["Date"], "1987-05-15")
         self.assertEqual(rows[0]["Price"], "18.58")
+
+    def test_workbook_without_a_date_header_uses_the_largest_price_sheet(self):
+        import openpyxl
+        from io import BytesIO
+
+        book = openpyxl.Workbook()
+        cover = book.active
+        cover.title = "Cover"
+        cover["A1"] = "World Bank Commodity Price Data"
+        prices = book.create_sheet("Monthly Prices")
+        prices["A1"] = "World Bank Commodity Price Data"
+        prices["A5"] = ""
+        prices["B5"] = "Crude oil, Brent"
+        prices["B6"] = "($/bbl)"
+        prices["A7"] = "1960M01"
+        prices["B7"] = 1.63
+        prices["A8"] = "1960M02"
+        prices["B8"] = 1.64
+        prices["A9"] = "1960M03"
+        prices["B9"] = 1.65
+        notes = book.create_sheet("Notes")
+        notes["A1"] = "Updated on January 03, 2025"
+        blob = BytesIO()
+        book.save(blob)
+        found = screen({"phase": "open", "url": "https://stats.example/pink", "html": '<a href="/pink.xlsx">excel</a>'})
+        made = screen({"phase": "screen", "screen": found, "job": "pink", "save_path": "crawled_xls", "period_mode": "current"})
+        source = made["code"]
+        marker = source.find("content = response.content")
+        start = source.rfind("\n", 0, marker) + 1
+        chunk = source[start:source.find("if is_html and", marker)]
+        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1, "collected": [], "widened": False}
+        exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
+        rows = namespace["records"]
+        self.assertEqual(rows[0]["period"], "1960M01")
+        self.assertEqual(rows[0]["Crude oil, Brent ($/bbl)"], "1.63")
+        self.assertEqual(rows[2]["period"], "1960M03")
 
     def test_long_query_url_is_opened_from_html(self):
         url = "https://stats.example/view?" + "&".join(f"k{i}={i}" for i in range(80))

@@ -1820,14 +1820,15 @@ _CSV_GRID = '''try:
 except csv.Error:
     dialect = "excel"
 grid = [row for row in csv.reader(StringIO(text), dialect) if any(str(cell).strip() for cell in row)]
-while (len(grid) > 2 and sum(bool(str(cell).strip()) for cell in grid[0]) == 1
-       and max(sum(bool(str(cell).strip()) for cell in row) for row in grid[1:3]) > 1):
-    grid.pop(0)
-is_period = lambda text: 4 <= len(text) <= 20 and (
+is_period = lambda text: 4 <= len(text) <= 20 and all(ch.isalnum() or ch in " -/" for ch in text) and (
     (text[:4].isdigit() and sum(ch.isalpha() for ch in text) <= 9
-     and (sum(ch.isdigit() for ch in text[4:]) == 0 or any(ch in " -/Qq" for ch in text[4:])))
+     and (sum(ch.isdigit() for ch in text[4:]) == 0 or any(ch in " -/QqMm" for ch in text[4:])))
     or (sum(ch.isdigit() for ch in text) >= 6 and sum(ch.isalpha() for ch in text) <= 9
         and any(ch in "/- " for ch in text)))
+while (len(grid) > 2 and sum(bool(str(cell).strip()) for cell in grid[0]) == 1
+       and max(sum(bool(str(cell).strip()) for cell in row) for row in grid[1:3]) > 1
+       and not is_period(str(grid[1][0]).strip())):
+    grid.pop(0)
 start = None
 best = None
 saw = False
@@ -1921,9 +1922,69 @@ if text is None and (content.startswith(b"PK\\x03\\x04") or content.startswith(b
                     break
         if len(matches) > 1:
             raise ValueError("날짜 기준이 있는 Excel 시트가 여러 개입니다. 시트를 확인하세요.")
-        sheet, header = matches[0] if matches else (workbook.sheet_names[0], 0)
-        records = pd.read_excel(workbook, sheet_name=sheet, header=header,
-                                dtype=str, keep_default_na=False).to_dict("records")
+        if matches:
+            sheet, header = matches[0]
+            records = pd.read_excel(workbook, sheet_name=sheet, header=header,
+                                    dtype=str, keep_default_na=False).to_dict("records")
+        else:
+            scored = []
+            for sheet in workbook.sheet_names:
+                frame = pd.read_excel(workbook, sheet_name=sheet, header=None,
+                                      dtype=str, keep_default_na=False)
+                if frame.empty or frame.shape[1] == 0:
+                    continue
+                period_rows = []
+                numeric = 0
+                for index, value in enumerate(frame.iloc[:, 0].tolist()):
+                    token = str(value).strip()
+                    period = (
+                        4 <= len(token) <= 20 and all(ch.isalnum() or ch in " -/" for ch in token)
+                        and token[:4].isdigit() and sum(ch.isalpha() for ch in token) <= 9
+                        and (sum(ch.isdigit() for ch in token[4:]) == 0
+                             or any(ch in " -/QqMm" for ch in token[4:]))
+                    )
+                    if not period:
+                        continue
+                    period_rows.append(index)
+                    for cell in frame.iloc[index, 1:].tolist():
+                        piece = str(cell).strip().replace(" ", "").replace(",", "").rstrip("%")
+                        if piece and any(ch.isdigit() for ch in piece) and all(ch.isdigit() or ch in "+-." for ch in piece):
+                            numeric += 1
+                if len(period_rows) >= 3:
+                    scored.append((len(period_rows), numeric, period_rows[0], frame))
+            if not scored:
+                records = pd.read_excel(workbook, sheet_name=workbook.sheet_names[0], header=0,
+                                        dtype=str, keep_default_na=False).to_dict("records")
+            else:
+                scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                _, _, start, frame = scored[0]
+                labels = [str(cell).strip() for cell in frame.iloc[start - 1].tolist()] if start else []
+                names = [str(cell).strip() for cell in frame.iloc[start - 2].tolist()] if start >= 2 else []
+                headers = []
+                seen = set()
+                for index in range(frame.shape[1]):
+                    label = labels[index] if index < len(labels) else ""
+                    name = names[index] if index < len(names) else ""
+                    unit = (not label) or (
+                        len(label) <= 16 and any(ch in "$/()" for ch in label)
+                        and sum(ch.isalpha() for ch in label) <= 6
+                    )
+                    if index == 0 and not label and not name:
+                        header = "period"
+                    elif name and unit and label:
+                        header = name + " " + label
+                    else:
+                        header = label or name or f"value{index}"
+                    while header in seen:
+                        header += "_"
+                    seen.add(header)
+                    headers.append(header)
+                records = []
+                for row in frame.iloc[start:].itertuples(index=False, name=None):
+                    record = {}
+                    for index, header in enumerate(headers):
+                        record[header] = "" if index >= len(row) else str(row[index]).strip()
+                    records.append(record)
 else:
     if text is None:
         try:
@@ -1979,9 +2040,9 @@ else:
                             len(node) >= 3
                             and all(not isinstance(item, (dict, list)) for item in node.values())
                             and all(
-                                (key := str(name)) and 4 <= len(key) <= 20 and key[:4].isdigit()
+                                (key := str(name)) and 4 <= len(key) <= 20 and all(ch.isalnum() or ch in " -/" for ch in key) and key[:4].isdigit()
                                 and sum(ch.isalpha() for ch in key) <= 9
-                                and (sum(ch.isdigit() for ch in key[4:]) == 0 or any(ch in " -/Qq" for ch in key[4:]))
+                                and (sum(ch.isdigit() for ch in key[4:]) == 0 or any(ch in " -/QqMm" for ch in key[4:]))
                                 for name in node
                             )
                         )
