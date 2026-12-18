@@ -89,13 +89,9 @@
     </dialog>
     <dialog id="nocodeDialog">
       <div class="nocodeHead"><strong>자동 코드 생성</strong><small>모델 없이 표를 CSV까지 저장 · 실행은 직접</small><button type="button" id="nocodeClose">닫기</button></div>
-      <label>작업<select id="nocodeKind"><option value="html">HTML 표 → CSV</option><option value="json">JSON → CSV</option><option value="job">입수·검증 코드</option></select></label>
-      <label id="nocodePasteLabel" for="nocodeHtml">1. HTML / JSON 붙여넣기</label>
-      <textarea id="nocodeHtml" rows="7" spellcheck="false" placeholder="개발자 도구에서 복사한 HTML 또는 JSON을 붙여넣으세요. 닫는 태그나 괄호가 없어도 됩니다."></textarea>
-      <div class="nocodeRow"><button id="nocodeFromEditor" type="button">현재 코드 가져오기</button><button id="nocodeAnalyze" type="button" class="solid">자동 분석</button></div>
-      <label for="nocodeCandidates">2. 추출 위치 · ID / CLASS / CSS / JSON 경로</label>
-      <select id="nocodeCandidates"><option value="">자동 분석 후 선택</option></select>
-      <div id="nocodeColumns" class="nocodeChecks"></div>
+      <label id="nocodePasteLabel" for="nocodeHtml">HTML 또는 JSON 원문</label>
+      <textarea id="nocodeHtml" rows="7" spellcheck="false" placeholder="HTML 또는 JSON을 붙여 넣으면 파싱 코드와 결과를 보여줍니다."></textarea>
+      <div class="nocodeRow"><button id="nocodeFromEditor" type="button">현재 코드 가져오기</button><button id="nocodeAnalyze" type="button" class="solid">자동 파싱 및 코드 생성</button></div>
       <div id="nocodeJob" hidden>
         <label>구분<select id="nocodeRole"><option value="PY">PY 입수</option><option value="VALID">VALID 검증</option></select></label>
         <label>기관<input id="nocodeAgency" placeholder="근거에 있을 때만" aria-label="기관" spellcheck="false"></label>
@@ -166,7 +162,12 @@
         <div class="nocodeRow"><button type="button" id="nocodeRecommend">유사 코드 추천</button><button type="button" id="nocodeAssemble" class="solid">업무 코드 만들기</button></div>
         <div id="nocodeSimilar"></div>
       </div>
-      <details id="nocodeAdvanced"><summary>고급 설정 · 선택자, 표 연결, 컬럼</summary>
+      <details id="nocodeAdvanced"><summary>추출 결과 조정 및 입수·검증 옵션</summary>
+      <label>작업 방식<select id="nocodeKind"><option value="auto">자동 감지</option><option value="html">HTML 표 → CSV</option><option value="json">JSON → CSV</option><option value="job">입수·검증 코드</option></select></label>
+      <label for="nocodeCandidates">자동으로 고른 추출 위치 · 변경 가능</label>
+      <select id="nocodeCandidates"><option value="">자동 분석 후 선택</option></select>
+      <div id="nocodeColumns" class="nocodeChecks"></div>
+
         <label for="nocodeJoin">이어 붙일 위치</label>
         <select id="nocodeJoin"><option value="">이어 붙이지 않음</option></select>
         <label for="nocodeMergeOn">맞출 열 이름</label>
@@ -174,8 +175,8 @@
         <label>선택자 또는 JSON 경로<input id="nocodeSelector" placeholder="#id, .class, response.items"></label>
         <label>유형<select id="nocodeMode"><option value="auto">자동</option><option value="table">표</option><option value="option">옵션</option><option value="elements">요소별 컬럼</option><option value="rows">행</option></select></label>
         <div id="nocodeFields"></div><button type="button" id="nocodeAddField">컬럼 추가</button>
+      <button type="button" id="nocodePreview">조정한 설정으로 다시 생성</button>
       </details>
-      <button type="button" id="nocodePreview" class="solid">3. 결과 확인</button>
       <p id="nocodeStatus" role="status"></p>
       <div id="nocodeResults"></div>
       <div class="nocodeRow"><button type="button" id="nocodeCsv" disabled>CSV 다운로드</button><button type="button" id="nocodePy" disabled>Python 다운로드</button><button type="button" id="nocodeCopy" disabled>코드 복사</button><button type="button" id="nocodeUse" disabled>편집기에 넣기</button></div>

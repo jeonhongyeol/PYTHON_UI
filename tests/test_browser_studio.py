@@ -648,6 +648,22 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("def extract(html)", panels[-1].text)
         self.assertIn("Python 코드 복사", panels[-1].text)
         self.assertIn("extract_html.py 저장", panels[-1].text)
+        browser.execute_script("""
+            document.getElementById("nocodeOpen").click();
+            const input=document.getElementById("nocodeHtml");
+            input.value='<select><option value="01">서울</option></select>';
+            input.dispatchEvent(new Event("input"));
+        """)
+        wait.until(lambda _: el("nocodeCopy").is_enabled())
+        self.assertIn("서울", el("nocodeResults").text)
+        self.assertFalse(el("nocodeAdvanced").get_property("open"))
+        browser.execute_script("""
+            const input=document.getElementById("nocodeHtml");
+            input.value=JSON.stringify({items:[{name:"연필",price:1000}]});
+            input.dispatchEvent(new Event("input"));
+        """)
+        wait.until(lambda _: el("nocodeCopy").is_enabled() and "연필" in el("nocodeResults").text)
+        el("nocodeClose").click()
         el("openStudio").click()
         el("sampleBody").send_keys('[{"name":"pen","price":1000}]')
         browser.find_element("css selector", "#studioPlan .solid").click()

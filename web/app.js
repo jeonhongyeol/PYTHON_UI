@@ -3409,8 +3409,8 @@ function nocodeJobSnapshot(){
 }
 function nocodeKind(){
   const picked=$("nocodeKind").value;
-  if(picked!=="job")return picked;
-  const text=$("nocodeHtml").value.trim();
+  if(picked!=="job"&&picked!=="auto")return picked;
+  const text=$("nocodeHtml").value.trim().replace(/^```(?:html|json|xml)?[ \t]*\r?\n/i,"").trimStart();
   if(text.startsWith("<"))return "html";
   if(text.startsWith("{")||text.startsWith("[")||text.startsWith("```"))return "json";
   return nocodeResult?.kind==="html"?"html":"json";
@@ -3423,7 +3423,7 @@ function invalidateNocode(keepColumns=false){
   $("nocodeCodeBox").hidden=true;
   $("nocodeCode").textContent="";
   if(!keepColumns)$("nocodeColumns").replaceChildren();
-  $("nocodeStatus").textContent="자동 분석 또는 결과 확인을 눌러 주세요.";
+  $("nocodeStatus").textContent="HTML 또는 JSON을 붙여 넣으세요.";
 }
 function addNocodeField(){
   if($("nocodeFields").children.length>=30)return;
@@ -3715,7 +3715,7 @@ async function placeInEditor(code, merge){
 }
 async function runNocode(auto){
   if(nocodeBusy)return;
-  const text=$("nocodeHtml").value;
+  const text=$("nocodeHtml").value.trim().replace(/^```(?:html|json|xml)?[ \t]*\r?\n|\r?\n```$/gi,"");
   const kind=nocodeKind();
   if(!text.trim()){invalidateNocode();$("nocodeStatus").textContent="HTML 또는 JSON 원문을 붙여넣어 주세요.";return;}
   const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()]))).filter(field=>field.name);
@@ -3759,29 +3759,50 @@ function nocodeSteps(){
 function syncNocodeKind(){
   const job=$("nocodeKind").value==="job";
   $("nocodeJob").hidden=!job;
-  $("nocodePasteLabel").textContent=job?"1. 표본 HTML / JSON 붙여넣기":$("nocodeKind").value==="json"?"1. JSON 붙여넣기":"1. HTML / Element 붙여넣기";
+  $("nocodePasteLabel").textContent=job?"입수·검증용 표본":$("nocodeKind").value==="json"?"JSON 원문":"HTML 또는 JSON 원문";
   const valid=$("nocodeRole").value==="VALID";
   $("nocodePyBox").hidden=valid;
   $("nocodeValidBox").hidden=!valid;
   if(valid&&!$("nocodeSteps").children.length){addNocodeStep("click_element");addNocodeStep("file_save");}
 }
-$("nocodeOpen").onclick=()=>{$("nocodeDialog").showModal();syncNocodeKind();$("nocodeHtml").focus();};
+let nocodeAutoTimer;
+function scheduleNocode(){
+  clearTimeout(nocodeAutoTimer);
+  if($("nocodeKind").value!=="auto"||!$("nocodeHtml").value.trim())return;
+  $("nocodeStatus").textContent="자동으로 추출 위치와 열을 고르는 중…";
+  nocodeAutoTimer=setTimeout(()=>{
+    if(!$("nocodeDialog").open||$("nocodeKind").value!=="auto")return;
+    if(nocodeBusy)scheduleNocode();
+    else runNocode(true);
+  },450);
+}
+$("nocodeOpen").onclick=()=>{
+  $("nocodeDialog").showModal();
+  syncNocodeKind();
+  if(!nocodeResult)scheduleNocode();
+  $("nocodeHtml").focus();
+};
 $("nocodeClose").onclick=()=>$("nocodeDialog").close();
-$("nocodeKind").onchange=syncNocodeKind;
+$("nocodeKind").onchange=()=>{
+  syncNocodeKind();
+  $("nocodeHtml").oninput();
+};
 $("nocodeRole").onchange=()=>{syncNocodeKind();nocodeJobSerial++;};
 $("nocodeHtmlFetch").onchange=()=>nocodeJobSerial++;
 $("nocodeFromEditor").onclick=()=>{
   const v=$("codeview");
   $("nocodeHtml").value=v.value.slice(v.selectionStart,v.selectionEnd)||v.value;
-  $("nocodeSelector").value="";$("nocodeMode").value="auto";
-  invalidateNocode();
+  $("nocodeHtml").oninput();
 };
 $("nocodeHtml").oninput=()=>{
   $("nocodeCandidates").replaceChildren(new Option("자동 분석 후 선택",""));
   $("nocodeJoin").replaceChildren(new Option("이어 붙이지 않음",""));
   $("nocodeMergeOn").value="";
   $("nocodeSelector").value="";
+  $("nocodeMode").value="auto";
+  $("nocodeFields").replaceChildren();
   invalidateNocode();
+  scheduleNocode();
 };
 $("nocodeSelector").oninput=()=>invalidateNocode(true);
 $("nocodeMode").onchange=()=>invalidateNocode(true);
@@ -3802,7 +3823,7 @@ $("nocodeMergeOn").onchange=()=>{
   $("nocodeColumns").replaceChildren();
   runNocode(false);
 };
-$("nocodeAnalyze").onclick=()=>runNocode(true);
+$("nocodeAnalyze").onclick=()=>{clearTimeout(nocodeAutoTimer);runNocode(true);};
 $("nocodePreview").onclick=()=>runNocode(false);
 function nocodeCsvName(){
   const name=String(nocodeResult?.filename||"");
