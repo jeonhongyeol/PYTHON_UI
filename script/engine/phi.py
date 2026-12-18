@@ -394,8 +394,13 @@ class Phi:
             if self.child and self.child.poll() is None:
                 return
             root = Path(__file__).resolve().parents[2]
-            bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
-            binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
+            if os.name == "nt":
+                bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
+                binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
+            else:
+                binary = shutil.which("llama-server")
+                if not binary:
+                    raise ValueError("Linux용 llama-server를 설치하고 PATH에 추가하세요. Windows 실행기는 Linux에서 사용할 수 없습니다.")
             row = getattr(self.override, "row", None) or self.profiles[self.current]
             model = (
                 Path(row["path"]) if "path" in row else self.folder / row["filename"]
@@ -406,7 +411,7 @@ class Phi:
                 or model.stat().st_size != row["bytes"]
             ):
                 raise ValueError(
-                    f"{self.current} 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
+                    f"{self.current} 실행 파일 또는 GGUF를 찾지 못했습니다. Model 폴더와 llama-server를 확인하세요."
                 )
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)

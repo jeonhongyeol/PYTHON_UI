@@ -1,5 +1,26 @@
 # PyNote — 로컬 Windows 코드 도우미
 
+## Linux 서버에서 시작하기
+
+저장소를 서버의 `~/das/PYTHON_UI`로 받거나, Windows에서 쓰던 폴더를 그 위치에 복사합니다. 시작 스크립트는 한 단계 위인 `~/das`를 업무 폴더로 사용합니다. 다른 폴더가 필요하면 실행할 때 `--root /경로`를 전달하세요. 출력 경로는 학습 폴더 밖에 둡니다.
+
+```bash
+cd ~/das/PYTHON_UI
+PYNOTE_PYTHON=python3.13 bash start_linux.sh --install
+bash start_linux.sh
+```
+
+Python 3.13.5 이상 3.13.x 또는 3.14.3 이상 3.14.x와 해당 버전의 `venv`가 필요합니다. 설치는 `.venv-linux`에 한 번만 합니다. 오프라인 설치에는 미리 받은 서버용 휠을 사용해 `bash start_linux.sh --install --no-index --find-links /경로/wheels`를 실행하세요. 필요하면 같은 명령 앞에 `PYNOTE_PYTHON=python3.13`을 지정하세요.
+
+Git은 모델 파일을 포함하지 않습니다. 로컬 AI를 쓰려면 기존 `Model/*.gguf`를 복사하고 서버의 CPU 및 아키텍처에 맞는 llama.cpp의 Linux용 `llama-server`를 PATH에 추가하세요. Windows용 실행 파일과 Python 환경은 복사본에 있어도 Linux 시작 스크립트가 사용하지 않습니다. Linux 설정과 학습 DB는 `.pynote/linux-state`에 생성되며, 업무 코드를 복사하면 새 경로에서 색인을 다시 만듭니다. Windows 대화 기록은 자동으로 이전되지 않습니다.
+
+서버는 루프백에만 열립니다. 다른 PC에서 사용할 때는 해당 PC에서 SSH 터널을 연결하고 브라우저에서 `http://127.0.0.1:8731`을 여세요.
+
+```bash
+ssh -N -L 8731:127.0.0.1:8731 사용자@서버주소
+```
+
+
 ## 선택 코드와 네트워크 오류 확인하기
 
 1. 편집기에서 요청 호출과 예외 처리 부분을 드래그합니다. **질문**을 누르면 선택한 행을 유지한 채 원인만 분석합니다. 한 번 더 누르면 선택 참조를 해제합니다.
