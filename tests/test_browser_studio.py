@@ -12,6 +12,62 @@ from server import Handler, Workspace
 
 @unittest.skipUnless(os.getenv("TEST_CHROME") == "1", "Chrome 통합 검사")
 class BrowserTests(unittest.TestCase):
+    def test_shared_reply_code(self):
+        from selenium import webdriver
+        from selenium.webdriver.support.ui import WebDriverWait
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (base / "source").mkdir()
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.workspace = Workspace(base / "source", base / "state", base / "out")
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        opts = webdriver.ChromeOptions()
+        opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1400,1050")
+        browser = self.enterContext(webdriver.Chrome(options=opts))
+        browser.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(browser, 10)
+        def find(selector):
+            return browser.find_element("css selector", selector)
+        wait.until(lambda _: find("#prompt").is_enabled())
+        question = '<option value="01">서울</option> JSON으로 만들어줘'
+        find("#prompt").send_keys(question)
+        find("#composer .solid").click()
+        wait.until(lambda _: browser.find_elements("css selector","#thread .htmlExtractor .chatCode pre"))
+        source = find("#thread .htmlExtractor pre").get_property("textContent")
+        self.assertIn("def extract(html)", source)
+        find("#openStudio").click()
+        find('nav [data-view="chat"]').click()
+        find("#question").send_keys(question)
+        find("#ask .send").click()
+        wait.until(lambda _: browser.find_elements("css selector","#messages .htmlExtractor .chatCode pre"))
+        self.assertFalse(find("#assistantWelcome").is_displayed())
+        self.assertEqual(find("#messages .user pre").get_property("textContent"), question.split(" JSON")[0])
+        self.assertIn("JSON으로 만들어줘",find("#messages .user .chatProse").text)
+        self.assertEqual(find("#messages .htmlExtractor pre").get_property("textContent"), source)
+        self.assertTrue(find("#messages .htmlExtractor .syntax-keyword"))
+        self.assertIn("편집기로 보내기", find("#messages .htmlExtractor").text)
+        self.assertIn("서울", find("#messages .bot .chatCode:last-child pre").text)
+        answer = "예시입니다.\n```python\ndef run():\n    return '<img src=x>'\n```\n끝"
+        browser.execute_script("""
+            session.messages.push({role:'bot', text:arguments[0]});
+            redraw();
+        """, answer)
+        panel = "#messages .bubble:last-child .chatCode"
+        self.assertEqual(find(panel+" pre").get_property("textContent"),"def run():\n    return '<img src=x>'\n")
+        self.assertFalse(browser.find_elements("css selector",panel+" img"))
+        self.assertEqual(len(browser.find_elements("css selector",panel+" button")),2)
+        self.assertEqual(browser.execute_script("return chatAnswer('import os').querySelector('pre').textContent"),"import os")
+
+        mixed = "예시입니다.\nfrom pathlib import Path\nprint(Path.cwd())\n결과를 확인해 주세요."
+        self.assertEqual(browser.execute_script("return chatAnswer(arguments[0]).querySelector('pre').textContent", mixed),
+                         "from pathlib import Path\nprint(Path.cwd())\n")
+        self.assertTrue(browser.execute_script("return chatAnswer('```py\\nprint(').querySelector('button:last-child').disabled"))
+
+        find("#messages .htmlExtractor > button").click()
+        self.assertEqual(find("#code").get_property("value"),source)
+
     def test_common_module_download(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait
@@ -231,7 +287,7 @@ class BrowserTests(unittest.TestCase):
         el("chatExtrasToggle").click()
         self.assertTrue(el("chatExtras").get_attribute("hidden"))
         self.assertEqual(el("agencyTag").get_attribute("value"), "분류 테스트")
-        el("chatSettingsToggle").click()
+        self.assertEqual(el("chatSettingsToggle").get_attribute("aria-expanded"), "false")
         self.assertTrue(el("chatInputSettings").get_attribute("hidden"))
         from selenium.webdriver.common.keys import Keys
         divider = el("chatResize")
@@ -577,14 +633,14 @@ class BrowserTests(unittest.TestCase):
         wait.until(lambda _: el("collectSave").is_enabled())
         self.assertIn("실행하지 않음", el("previewStats").text)
         self.assertIn("10000", el("previewStats").text)
-        self.assertNotIn("openpyxl", el("studioOut").text)
-        self.assertNotIn("def export", el("studioOut").text)
+        self.assertNotIn("openpyxl", el("studioCodePreview").text)
+        self.assertNotIn("def export", el("studioCodePreview").text)
         el("req").clear()
         el("req").send_keys("https://example.org/items?ym=202301")
         el("studioAsk").clear()
         el("studioAsk").send_keys("2023년 12월부터 2024년 2월까지 월별 CSV 저장")
         browser.find_element("css selector", "#studioPlan .solid").click()
-        wait.until(lambda _: "run_months" in el("studioOut").text)
+        wait.until(lambda _: "run_months" in el("studioCodePreview").text)
         self.assertIn("2023-12", el("previewStats").text)
         el("studioEdit").click()
         el("studioCode").send_keys("def f():\n    total = 2\n    return total")

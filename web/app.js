@@ -181,44 +181,21 @@ function hitCard(hit){
   };
   return item;
 }
+const replyBubbles=new WeakMap();
 let sessions=[],session;
 function redraw(){
   const talking=!!session.messages.length;
   $("chat").classList.toggle("talking",talking);
-  $("welcome").hidden=true;
+  $("assistantWelcome").hidden=talking;
   $("suggestions").hidden=true;
   $("messages").hidden=!talking;
   $("messages").replaceChildren();
   for(const msg of session.messages){
+    if(replyBubbles.has(msg)){$("messages").append(replyBubbles.get(msg));continue;}
     const bubble=node("div","","bubble "+msg.role);
-    if(msg.role==="bot") bubble.append(chatAnswer(msg.text||""));
-    else bubble.append(node("div",msg.text||"","msg"));
-    if(msg.example) bubble.append(codeAnswerPanel(msg.example,msg.language||"python"));
-    for(const [path,source] of Object.entries(msg.files||{})){
-      const details=node("details","","generated");
-      details.open=path.endsWith(".json");
-      const summary=node("summary",path);
-      const copy=node("button","복사");
-      copy.onclick=async()=>{
-        try{await navigator.clipboard.writeText(source);notice("복사했습니다.");}
-        catch{notice("복사하지 못했습니다. 코드 영역을 직접 선택하세요.");}
-      };
-      details.append(summary,copy);
-      if(path.endsWith(".py")){
-        const open=node("button","편집기로 보내기");
-        open.onclick=()=>{
-          if(dirty&&!confirm("저장하지 않은 편집 내용을 바꿀까요?")) return;
-          code.value=source;
-          $("filename").textContent=path.split("/").pop();
-          resetEdit();
-          dirty=true;
-          view("editor");
-        };
-        details.append(open);
-      }
-      details.append(codeAnswerPanel(source,path.split(".").pop()));
-      bubble.append(details);
-    }
+    replyBubbles.set(msg,bubble);
+    bubble.append(chatAnswer(msg.text||"",msg.metrics?.finish_reason==="length",msg.role==="user"));
+    appendReplyFiles(bubble,msg,true);
     for(const hit of msg.hits||[]) bubble.append(hitCard(hit));
     $("messages").append(bubble);
   }
@@ -1308,10 +1285,56 @@ function formatChatPreview(text){
   // Never run the prose formatter inside a code block.
   return text.split(/(\x60\x60\x60)/).map((part,i)=>i%4===0?formatChatProse(part):part).join("");
 }
-function codeAnswerPanel(source,language="python"){
+function appendReplyFiles(box,msg,editor=false){
+    if(msg.metrics?.finish_reason==="length")return;
+    function addEditor(part,path,source){
+      if(editor&&path.endsWith(".py")){
+        const open=node("button","편집기로 보내기");
+        open.onclick=()=>{
+          if(dirty&&!confirm("저장하지 않은 편집 내용을 바꿀까요?")) return;
+          code.value=source;
+          $("filename").textContent=path.split("/").pop();
+          resetEdit();
+          dirty=true;
+          view("editor");
+        };
+        part.append(open);
+      }
+    }
+    const extractor=msg.files?.["extract_html.py"];
+    if(typeof extractor==="string"){
+      const part=node("details","","htmlExtractor");
+      part.open=true;
+      part.append(node("summary","Python 추출 코드"),
+        node("p","같은 폴더에 input.html을 두고 실행하거나 extract(response.text)를 호출하세요."),
+        codeAnswerPanel(extractor,"python",{path:"extract_html.py",copy:"Python 코드 복사",save:"extract_html.py 저장"}));
+      addEditor(part,"extract_html.py",extractor);
+      box.append(part,node("strong","추출 결과"));
+    }
+    if(msg.example){
+      box.append(codeAnswerPanel(msg.example,msg.language||"python",{
+        copy:extractor?"결과 복사":"복사",save:"초안 저장",base:"draft"
+      }));
+    }
+    if(msg.example && (msg.example.includes("das_common")||msg.example.includes("bot."))){
+      const link=node("a","das_common.py 받기");
+      link.href="/das_common.py";
+      link.download="das_common.py";
+      box.append(link);
+    }
+    for(const [path,source] of Object.entries(msg.files||{})){
+      if(path==="extract_html.py")continue;
+      const part=node("details","");
+      part.append(node("summary",path),codeAnswerPanel(source,path.split(".").pop(),{path:path.split("/").pop(),save:"파일 받기"}));
+      part.open=path.endsWith(".json");
+      addEditor(part,path,source);
+      box.append(part);
+    }
+}
+function codeAnswerPanel(source,language="python",actions={}){
   const code=String(source||"");
   // Use the shared display without interpreting code as HTML or markdown.
-  return makeCodePanel(code,language,true);
+  return makeCodePanel(code,language,true,true,actions);
 }
 function inferAnswerLanguage(source,language=""){
   if(language.trim())return language.trim();
@@ -1322,48 +1345,82 @@ function inferAnswerLanguage(source,language=""){
   if(/(?:^|\n)\s*(?:from\s+\w+\s+import|import\s+\w+|def\s+\w+\s*\(|class\s+\w+|[A-Za-z_]\w*\s*=|(?:return|for|if|try)\b)/.test(text))return "python";
   return "text";
 }
-function makeCodePanel(source,language="",closed=true,checkStandalone=true){
+function makeCodePanel(source,language="",closed=true,checkStandalone=true,actions={}){
   const panel=node("div","","chatCode");
   const header=node("div","","chatCodeHeader");
   language=inferAnswerLanguage(source,language);
   header.append(node("small","코드 답변 · "+(language||"TEXT").toUpperCase()));
-  const copy=node("button",closed?"복사":"미완성 코드");copy.type="button";copy.disabled=!closed;
+  const copy=node("button",closed?(actions.copy||"복사"):"미완성 코드");copy.type="button";copy.disabled=!closed;
   copy.onclick=async()=>{if(!closed)return;try{await navigator.clipboard.writeText(source);copy.textContent="복사 완료";}catch(e){notice(e.message);}};
   header.append(copy);
+  if(closed&&checkStandalone){
+    const save=node("button",actions.save||"저장");
+    save.type="button";
+    const ext=language.toLowerCase()==="python"?"py":language.replace(/[^a-z0-9]/gi,"")||"txt";
+    save.onclick=()=>downloadFile(actions.path||(actions.base||"reply")+"."+ext,source,"text/plain;charset=utf-8");
+    header.append(save);
+  }
   const pre=node("pre",source);
   const aliases={python:"Python",py:"Python",json:"JSON",javascript:"JavaScript",js:"JavaScript",typescript:"JavaScript",ts:"JavaScript",sql:"SQL",html:"HTML",xml:"HTML",css:"CSS",csv:"CSV",tsv:"TSV"};
   const lang=aliases[String(language).toLowerCase()];
   if(lang){try{renderSyntax(source,lang,pre);}catch{pre.textContent=source;}}
   panel.append(header,pre);
   if(!closed){panel.classList.add("incompleteCode");panel.append(node("div","미완성 답변 · 복사 및 적용 보류","codeDiagnostic error"));}
-  if(closed&&checkStandalone&&["Python","JSON"].includes(lang)&&source.length<=160000){
+  if(checkStandalone&&["Python","JSON"].includes(lang)&&source.length<=160000){
     const status=node("div","독립 코드 문법 검사 중…","codeDiagnostic");panel.append(status);
     api("syntax-check",{path:lang==="Python"?"reply.py":"reply.json",code:source}).then(result=>{
       const e=result.errors?.[0];
       if(e){status.classList.add("error");status.replaceChildren(errorPanel({code:603,title:"코드 문법 검사",action:"syntax-check",location:e.line+"행",hint:"부분 코드라면 전체 파일에서 검사하세요."},e.message));try{renderSyntax(source,lang,pre,result.errors||[]);}catch{}}
-      else status.textContent="문법 오류 없음 · 실행 미검증";
+      else status.textContent=closed?"문법 오류 없음 · 실행 미검증":"문법상 오류 없음 · 답변 미완성";
     }).catch(error=>{status.replaceChildren(errorPanel(error.info||{code:699,title:"문법 검사 미완료",action:"syntax-check"},error.message));});
   }
   return panel;
 }
-function chatAnswer(text,incomplete=false){
+function detectCode(text){
+  const source=text.trimStart();
+  if(/^(?:from [\w.]+ import |import [\w.]+(?:\s|$)|(?:async )?def \w+\s*\(|class \w+\s*[:(]|print\(|[a-zA-Z_]\w*\s*=(?!=))/.test(source))return "python";
+  if(/^(?:SELECT\s+|WITH\s+\w+\s+AS\s*\(|INSERT INTO\s+|UPDATE\s+\S+\s+SET\s+|CREATE TABLE\s+|DELETE FROM\s+)/i.test(source))return "sql";
+  if(/^<(?:!doctype html|[a-z][\w:-]*(?=[\s/>]))/i.test(source))return "html";
+  if(/^[{[]/.test(source)&&source.length<=160000){
+    try{JSON.parse(source);return "json";}catch{}
+  }
+  return "";
+}
+function chatAnswer(text,incomplete=false,user=false){
   const content=node("div","","msg");
-  // Render fenced code with DOM text nodes only; model HTML is never executed.
   const pattern=/```([^\n`]*)\r?\n([\s\S]*?)(```|$)/g;
   let last=0;
+  function plain(value){
+    if(value)content.append(node("div",user?value:formatChatProse(value),"chatProse"));
+  }
+  function prose(value){
+    if(!value)return;
+    // Only infer a language for plain replies. Explicit fences already define boundaries.
+    if(text.includes("```"))return plain(value);
+    let language=detectCode(value);
+    if(!language){
+      const start=value.search(/^(?:from [\w.]+ import |import [\w.]+(?:\s|$)|(?:async )?def \w+\s*\(|class \w+\s*[:(]|print\(|SELECT\s+|<!doctype html|<[a-zA-Z][\w:-]*[ >])/m);
+      if(start<0||!(language=detectCode(value.slice(start))))return plain(value);
+      plain(value.slice(0,start));
+      value=value.slice(start);
+    }
+    let end=value.length;
+    if(language==="html"&&value.includes("</")){
+      const after=value.lastIndexOf(">")+1;
+      if(after&&/^\s+(?:(?:JSON|CSV|Python|리스트))?[가-힣]/i.test(value.slice(after)))end=after;
+    }else if(language==="python"){
+      const after=value.search(/^[가-힣][^\r\n]*(?:주세요|합니다|해줘|됩니다|인가요|주세요\.|합니다\.|됩니다\.|\?)\s*$/m);
+      if(after>0&&!value.includes('"""')&&!value.includes("\x27\x27\x27"))end=after;
+    }
+    content.append(makeCodePanel(value.slice(0,end),language,!incomplete,!user));
+    plain(value.slice(end));
+  }
   for(const match of text.matchAll(pattern)){
-    if(match.index>last)content.append(node("div",formatChatProse(text.slice(last,match.index)),"chatProse"));
-    content.append(makeCodePanel(match[2],match[1].trim(),match[3]==="```"&&!incomplete));
+    prose(text.slice(last,match.index));
+    content.append(makeCodePanel(match[2],match[1].trim(),match[3]==="```"&&!incomplete,!user));
     last=match.index+match[0].length;
   }
-  if(last<text.length){
-    const rest=text.slice(last);
-    // Only recognize a wholly code-like unfenced answer. Mixed prose is not
-    // guessed into executable code.
-    const lang=inferAnswerLanguage(rest);
-    if(last===0&&lang!=="text"&&(/^\s*(?:from\s+\w+\s+import|import\s+\w+|def\s+\w+\s*\(|class\s+\w+|[A-Za-z_]\w*\s*=|<|[\[{]|SELECT\b|WITH\b)/i.test(rest))&&!/^\s*[가-힣][^=\n]*[.!?]\s*$/m.test(rest))content.append(makeCodePanel(rest,lang,!incomplete));
-    else content.append(node("div",formatChatProse(rest),"chatProse"));
-  }
+  prose(text.slice(last));
   return content;
 }
 function recentConversation(){
@@ -1493,8 +1550,8 @@ function drawThread(forceBottom=false){
       if(stats.length)box.append(node("small",stats.join(" · "),"aiLabel"));
       if(msg.sourceStatus)box.append(node("small",msg.sourceStatus,"aiLabel"));
       box.append(chatAnswer(msg.text,msg.metrics?.finish_reason==="length"));
-    }else if(msg.role==="bot")box.append(chatAnswer(msg.text||""));
-    else box.append(node("div",msg.text,"msg"));
+    }else if(msg.role==="bot")box.append(chatAnswer(msg.text||"",msg.metrics?.finish_reason==="length"));
+    else box.append(chatAnswer(msg.text||"",false,true));
     for(const question of msg.guideQuestions||[]){
       const ask=node("button",question); ask.type="button";
       ask.onclick=()=>{$("prompt").value=question; $("prompt").focus();};
@@ -1508,46 +1565,7 @@ function drawThread(forceBottom=false){
       figure.append(img,link); box.append(figure);
     }
     if(msg.journalStatus)box.append(node("small",msg.journalStatus,"aiLabel"));
-    const extractor=msg.files?.["extract_html.py"];
-    if(typeof extractor==="string"){
-      const part=node("details","","htmlExtractor");
-      part.open=true;
-      const copy=node("button","Python 코드 복사");
-      const save=node("button","extract_html.py 저장");
-      copy.type=save.type="button";
-      copy.onclick=async()=>{try{await navigator.clipboard.writeText(extractor);copy.textContent="복사 완료";}catch(e){notice(e.message);}};
-      save.onclick=()=>downloadFile("extract_html.py",extractor,"text/plain;charset=utf-8");
-      part.append(node("summary","Python 추출 코드"),copy,save,
-        node("p","같은 폴더에 input.html을 두고 실행하거나 extract(response.text)를 호출하세요."),
-        codeAnswerPanel(extractor,"python"));
-      box.append(part,node("strong","추출 결과"));
-    }
-    if(msg.example){
-      const copy=node("button",extractor?"결과 복사":"복사");
-      copy.onclick=async()=>{await navigator.clipboard.writeText(msg.example);copy.textContent="복사 완료";};
-      box.append(copy);
-      if(msg.language&&["html","sql","json","python"].includes(msg.language)){
-        const save=node("button","초안 저장");
-        save.onclick=()=>downloadFile("draft."+(msg.language==="python"?"py":msg.language),msg.example,"text/plain;charset=utf-8");
-        box.append(save);
-      }
-      box.append(codeAnswerPanel(msg.example,msg.language||"python"));
-    }
-    if(msg.example && (msg.example.includes("das_common")||msg.example.includes("bot."))){
-      const link=node("a","das_common.py 받기");
-      link.href="/das_common.py";
-      link.download="das_common.py";
-      box.append(link);
-    }
-    for(const [path,source] of Object.entries(msg.files||{})){
-      if(path==="extract_html.py")continue;
-      const part=node("details","");
-      const save=node("button","파일 받기");
-      save.type="button";
-      save.onclick=()=>downloadFile(path.split("/").pop(),source,"text/plain;charset=utf-8");
-      part.append(node("summary",path),save,codeAnswerPanel(source,path.split(".").pop()));
-      box.append(part);
-    }
+    appendReplyFiles(box,msg);
     if(msg.manualCandidates?.length){
       const section=node("div","","manualReview");
       section.append(node("strong","수동 병합용 수정 코드 · 자동 적용 안 함"),node("small","원본 위치 또는 문법 검증을 통과하지 못했습니다. 받은 수정 코드와 당시 원문을 복사해 직접 맞추세요.","aiLabel"));
@@ -2634,7 +2652,8 @@ function chatHeightBounds(){
   const title=$("chatpane").querySelector(".chat-title").offsetHeight;
   const available=pane-title-chatResizeHandle.offsetHeight-$("questionBar").offsetHeight-90;
   const max=Math.max(0,Math.min(available,pane-($("questionBar").hidden?150:178)));
-  const minimum=$("teamProgress").hidden?116:152;
+  const minimum=112+["questionModes","questionScopeStatus","chatQuickBar","teamProgress"]
+    .reduce((height,id)=>height+$(id).offsetHeight,0)+($("chatInputSettings").hidden?0:72);
   return {min:Math.min(minimum,max),max};
 }
 function syncChatHeightAria(){

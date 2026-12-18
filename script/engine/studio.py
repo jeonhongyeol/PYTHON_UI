@@ -97,9 +97,17 @@ class Studio:
             team = Team(self.phi, question, past)
             if past and not source and not "```" in question:
                 source = past.get("code", "")
-            result = team.answer(
-                source, self.knowledge.lookup(question, self.catalogue)
-            )
+            from engine.phi import ResponseLimitError
+            try:
+                result = team.answer(
+                    source, self.knowledge.lookup(question, self.catalogue)
+                )
+            except ResponseLimitError as exc:
+                if not getattr(exc, "continuation_failed", False) or not exc.partial.strip():
+                    raise
+                return {"text": "미완성 답변 · 이어쓰기 기준을 확인할 수 없어 중단했습니다.\n" + exc.partial,
+                        "focus": None, "local": True, "trace": team.trace,
+                        "metrics": {**self.phi.chat_metrics, "finish_reason": "length"}}
             content = result.get("example") or result["text"]
             reviewed = LocalModel.review(question, content)
             if "모델 초안을 보류" in reviewed["text"]:

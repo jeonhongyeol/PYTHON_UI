@@ -287,7 +287,10 @@ class Team:
         try:
             reply = self.runtime.run(system, prompt, model=model, limit=limit)
         except ResponseLimitError as exc:
-            if role.startswith("AI 채팅") and not isinstance(chunk, dict):
+            if role in {"A 요청 해석", "B Python 설계", "E 고급 분석", "E 실패 분석"} and not self.runtime.cancel.is_set():
+                self.trace.append(role + " · 출력 한도로 보조 메모 생략")
+                return ""
+            if (role.startswith("AI 채팅") or role in {"D 코드·주석", "A 한국어 답변", "E 분석"}) and not isinstance(chunk, dict):
                 from engine.answer_continuation import continue_reply
                 reply = continue_reply(self.runtime, model, system, prompt, exc, self.trace)
             else:

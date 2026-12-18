@@ -540,14 +540,19 @@ class Workspace:
             if body.get("dependencies") is True and str(body.get("path", "")).lower().endswith(".py") and not any(e.get("kind") != "unresolved" for e in result["errors"]):
                 from app.ide_runtime import environment_report, import_diagnostics, interpreter
                 from app.project import editor_file
-                editor_file(self.root, body["path"])
-                chosen = self.runner.chosen()
-                result["errors"].extend(import_diagnostics(code, self.root, body["path"], executable=chosen))
-                result["interpreter"] = chosen
-                result["environment"] = environment_report(chosen)
-                result["dependencies_checked"] = chosen == interpreter()
-                if not result["dependencies_checked"]:
-                    result["dependency_note"] = "선택 환경은 실행하지 않고 패키지 메타데이터만 확인합니다. import 성공 여부는 미검증입니다."
+                try:
+                    editor_file(self.root, body["path"])
+                except FileNotFoundError:
+                    result["dependencies_checked"] = False
+                    result["dependency_note"] = "파일이 디스크에 없어 편집 중인 코드만 검사했습니다."
+                else:
+                    chosen = self.runner.chosen()
+                    result["errors"].extend(import_diagnostics(code, self.root, body["path"], executable=chosen))
+                    result["interpreter"] = chosen
+                    result["environment"] = environment_report(chosen)
+                    result["dependencies_checked"] = chosen == interpreter()
+                    if not result["dependencies_checked"]:
+                        result["dependency_note"] = "선택 환경은 실행하지 않고 패키지 메타데이터만 확인합니다. import 성공 여부는 미검증입니다."
             baseline = body.get("baseline")
             if baseline is not None:
                 if not isinstance(baseline, str) or len(baseline.encode("utf-8")) > LIMIT:

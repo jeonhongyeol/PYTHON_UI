@@ -108,11 +108,11 @@ header strong{font-size:16px}
 main{min-width:0}
 section{margin:0 auto;max-width:876px;padding:48px 36px}
 #chat{display:flex;flex-direction:column;min-height:calc(100dvh - 75px);max-width:858px;padding-top:clamp(55px,13vh,170px);padding-bottom:26px}
-#welcome{text-align:center;margin-bottom:33px;word-break:keep-all;text-wrap:balance}
+#assistantWelcome{text-align:center;margin-bottom:33px;word-break:keep-all;text-wrap:balance}
 .hero{width:116px;margin-bottom:13px}
 h1,h2,p{margin:0}
 h1{letter-spacing:-1.45px;font-size:29px;line-height:1.45}
-#welcome h1{font-size:clamp(25px,2.6vw,34px);font-weight:750}
+#assistantWelcome h1{font-size:clamp(25px,2.6vw,34px);font-weight:750}
 p{color:var(--muted);margin:10px 0 0;letter-spacing:-.3px}
 #ask{padding:20px 19px 15px 23px;background:white;border:1px solid #bfcec8;box-shadow:0 6px 22px #1848310c,0 2px 4px #193b3106;border-radius:21px}
 #ask:focus-within{border-color:var(--green)}
@@ -190,7 +190,7 @@ body{grid-template-columns:212px minmax(0,1fr)}aside{padding:20px 10px}section{p
 @media(max-width:740px){
 body{display:block}aside{display:none;position:fixed;width:252px;box-shadow:8px 0 26px #17312c20}aside.show{display:flex}
 header{padding:0 12px;height:60px}#menu{display:flex}#chat,#chat.talking{min-height:calc(100dvh - 60px);height:auto;padding-top:32px}#chat.talking{height:calc(100dvh - 60px)}
-section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome p{font-size:14px}
+section{padding:22px 15px}.hero{width:84px}#assistantWelcome{margin-bottom:24px}#assistantWelcome p{font-size:14px}
 #ask{padding:14px}#suggestions{grid-template-columns:1fr;margin:14px 0 25px}
 #suggestions button{display:flex;justify-content:start;padding:10px}#suggestions span{margin-left:auto;font-size:12px}
 .panel{padding:15px}.row{gap:6px}.row button{font-size:13px;padding:10px}.privacy{font-size:11px}#panes{flex-direction:column}#panes textarea{flex:none;height:33vh}
@@ -289,10 +289,10 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #chatMode{flex:1;min-width:0;background:#252526;color:#ddd;border:1px solid #555;border-radius:5px;padding:4px}
 #thread .aiLabel{display:block;color:#a5b6c4;font-size:11px;margin:2px 0 8px}
 #thread .chatProse{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
-#thread .chatCode{margin:10px 0;border:1px solid #3b4046;border-radius:7px;overflow:hidden;background:#16181b}
-#thread .chatCodeHeader{display:flex;align-items:center;justify-content:space-between;background:#292d32;padding:4px 8px}
-#thread .chatCodeHeader button{padding:3px 8px;color:#ddd}
-#thread .chatCode pre{margin:0;padding:10px;border-radius:0;white-space:pre;overflow:auto;overflow-wrap:normal;background:#16181b;color:#e0e7ed}
+:is(#messages,#thread) .chatCode{margin:10px 0;border:1px solid #3b4046;border-radius:7px;overflow:hidden;background:#16181b}
+:is(#messages,#thread) .chatCodeHeader{display:flex;align-items:center;justify-content:space-between;background:#292d32;padding:4px 8px}
+:is(#messages,#thread) .chatCodeHeader button{padding:3px 8px;color:#ddd}
+:is(#messages,#thread) .chatCode pre{margin:0;padding:10px;border-radius:0;white-space:pre;overflow:auto;overflow-wrap:normal;background:#16181b;color:#e0e7ed}
 
 /* Visible while a submitted chat request is running, including model loading. */
 #teamProgress:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid #3e5365;border-radius:6px;background:#202b35;color:#c3d9ee;font-size:12px}
@@ -326,7 +326,7 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #codeview::placeholder{color:#858585;opacity:1}
 #codeview:focus-visible{outline:1px solid #527fa8;outline-offset:-1px}
 #editorStatus{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;min-height:24px;padding:3px 12px;background:#252526;color:#bbc5ce;border-top:1px solid #343434;font-size:11px;line-height:1.4;font-variant-numeric:tabular-nums}
-#codeHighlight span,#thread .chatCode pre span{font:inherit;letter-spacing:inherit;word-spacing:inherit}
+#codeHighlight span,:is(#messages,#thread) .chatCode pre span{font:inherit;letter-spacing:inherit;word-spacing:inherit}
 .syntax-keyword{color:#c586c0}
 .syntax-function{color:#dcdcaa}
 .syntax-class{color:#4ec9b0}
@@ -374,16 +374,16 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 /* Korean prose and long code lines wrap visually; copying keeps original source. */
 #thread .msg,#thread .chatProse,#thread .waitingPreview{min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;line-break:strict;line-height:1.7}
 #thread .chatProse{margin:0 0 8px}
-#thread .chatCode,#thread .chatCode pre,#thread pre{min-width:0;max-width:100%}
-#thread .chatCode pre,#thread pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;tab-size:4;line-height:1.6}
-#thread .chatCode pre span{white-space:inherit;overflow-wrap:inherit}
+:is(#messages,#thread) .chatCode,:is(#messages,#thread) .chatCode pre,#thread pre{min-width:0;max-width:100%}
+:is(#messages,#thread) .chatCode pre,#thread pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;tab-size:4;line-height:1.6}
+:is(#messages,#thread) .chatCode pre span{white-space:inherit;overflow-wrap:inherit}
 
 #thread .mergeActions{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:9px;padding-top:8px;border-top:1px solid #3b4046}#thread .mergeActions button{padding:6px 12px;border:1px solid #5c6570;border-radius:5px;color:#e3e8ed}#thread .mergeActions button.solid{background:#0e639c;border-color:#0e639c;color:#fff}#chatInputSettings #autoMerge{flex:0 0 auto;width:15px;height:15px;margin:0}
 
 #chatInputSettings #chatDisplay,#chatInputSettings #codeIntent{flex:1;min-width:0;color-scheme:dark;background:#30343b;color:#f1f3f5;border:1px solid #737b87;border-radius:5px;padding:4px}#chatInputSettings #chatDisplay option,#chatInputSettings #codeIntent option{background:#30343b;color:#f1f3f5}
 
 /* Diagnostics are visual annotations only; never modify the source. */
-#codeHighlight .syntax-error,#thread .chatCode pre .syntax-error{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#ff626e;text-decoration-thickness:1.5px;text-underline-offset:2px}
+#codeHighlight .syntax-error,:is(#messages,#thread) .chatCode pre .syntax-error{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#ff626e;text-decoration-thickness:1.5px;text-underline-offset:2px}
 #codeHighlight .syntax-warn{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#e6b450;text-decoration-thickness:1.5px;text-underline-offset:2px}
 #linenos .errorLine{color:#ff737d;background:#49292e;border-radius:3px;font-weight:600}
 #linenos .warnLine{color:#e6b450;background:#3a3424;border-radius:3px;font-weight:600}
@@ -582,11 +582,11 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 /* Main IDE answer contrast: prose, code and diagnostics are separate. */
 #thread .bubble.user{background:#263e56;border:1px solid #405e7c;border-radius:9px;padding:10px 12px;color:#e5edf8}
 #thread .bubble.bot{background:transparent;color:#dce5ef;padding:6px 2px}
-#thread .chatCode{background:#161b22;border:1px solid #43566f;border-left:3px solid #68a9e0;border-radius:7px;margin:10px 0}
-#thread .chatCodeHeader{background:#27384b;color:#a9d5ff;padding:6px 9px}
-#thread .chatCodeHeader small{font-weight:650;color:#a9d5ff}
-#thread .chatCode pre{background:#161b22;color:#dce5ef;white-space:pre;overflow-x:auto;overflow-wrap:normal;word-break:normal;font-family:Consolas,"Cascadia Code",monospace}
-#thread .chatCode pre span{white-space:inherit;overflow-wrap:normal}
+:is(#messages,#thread) .chatCode{background:#161b22;border:1px solid #43566f;border-left:3px solid #68a9e0;border-radius:7px;margin:10px 0}
+:is(#messages,#thread) .chatCodeHeader{background:#27384b;color:#a9d5ff;padding:6px 9px}
+:is(#messages,#thread) .chatCodeHeader small{font-weight:650;color:#a9d5ff}
+:is(#messages,#thread) .chatCode pre{background:#161b22;color:#dce5ef;white-space:pre;overflow-x:auto;overflow-wrap:normal;word-break:normal;font-family:Consolas,"Cascadia Code",monospace}
+:is(#messages,#thread) .chatCode pre span{white-space:inherit;overflow-wrap:normal}
 .chatErrorPanel{display:flex;flex-direction:column;gap:5px;background:#34252b;border:1px solid #80505a;border-left:3px solid #ff929c;border-radius:6px;padding:9px;margin:7px 0;color:#ffd2d6;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.5}
 .chatErrorPanel strong{color:#ff9ca6;font-size:13px}
 .chatErrorPanel small,.chatErrorPanel .errorHint{color:#dec2c9}
