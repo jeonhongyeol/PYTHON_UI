@@ -2092,10 +2092,13 @@ else:
             size = [int(number) for number in document["size"]]
             choices = []
             for name in names:
-                index = ((document["dimension"].get(name) or {}).get("category") or {}).get("index") or {}
-                ordered = [""] * len(index)
-                for code, pos in index.items():
-                    ordered[int(pos)] = str(code)
+                index = ((document["dimension"].get(name) or {}).get("category") or {}).get("index") or []
+                if isinstance(index, list):
+                    ordered = [str(code) for code in index]
+                else:
+                    ordered = [""] * len(index)
+                    for code, pos in index.items():
+                        ordered[int(pos)] = str(code)
                 choices.append(ordered)
             cells = document["value"]
             pairs = cells.items() if isinstance(cells, dict) else enumerate(cells)

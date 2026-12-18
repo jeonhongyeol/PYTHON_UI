@@ -1128,6 +1128,22 @@ class FetcherScreenTests(unittest.TestCase):
             ("EA", "2024-01", "2.8"), ("EA", "2025-12", "2.0"),
         ])
 
+    def test_json_stat_index_list_keeps_each_period(self):
+        body = ('{"class":"dataset","id":["geo","time"],"size":[2,3],'
+                '"dimension":{"geo":{"category":{"index":["IE","EA"]}},'
+                '"time":{"category":{"index":["2024-01","2024-02","2025-12"]}}},'
+                '"value":[1.2,null,2.0,3.4,3.5,3.6]}')
+        view = {"url": "https://stats.example/cpi", "api": {
+            "url": "https://stats.example/cpi", "method": "GET", "params": {}, "media": "application/json"}}
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["geo"], row["time"], row["value"]) for row in rows], [
+            ("IE", "2024-01", "1.2"), ("IE", "2025-12", "2.0"),
+            ("EA", "2024-01", "3.4"), ("EA", "2024-02", "3.5"), ("EA", "2025-12", "3.6"),
+        ])
+
     def test_xml_rate_list_keeps_each_currency(self):
         body = """<?xml version="1.0" encoding="UTF-8"?>
 <Rates Date="2026-12-18">
