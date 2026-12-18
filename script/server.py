@@ -39,7 +39,8 @@ from app.chrome_policy import valid_path, chrome_request, preference, example
 HOME = Path(__file__).resolve().parent.parent
 WEB = HOME / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
-          "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
+          "/app.js": ("app.js", "text/javascript"), "/fetcher.js": ("fetcher.js", "text/javascript"),
+          "/style.css": ("style.css", "text/css"),
           "/icon.svg": ("icon.svg", "image/svg+xml"), "/config.js": ("config.js", "text/javascript")}
 
 
@@ -507,6 +508,9 @@ class Workspace:
         if action == "nocode-json":
             from engine.nocode_json import build as build_json
             return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
+        if action == "nocode-fetcher":
+            from engine.fetcher_plan import plan as plan_fetcher
+            return plan_fetcher(body)
         if action == "nocode-build":
             from engine.nocode_codegen import build as build_job
             return build_job(body, db_path=str(self.catalogue.db), root=self.root)

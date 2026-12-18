@@ -72,7 +72,7 @@ class LinuxTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(response.read(), b"published-ai")
         server.web_root = Path(__file__).parents[1] / "web"
-        for path, expected in [("/", 200), ("/app.js", 200), ("/server.py", 404)]:
+        for path, expected in [("/", 200), ("/app.js", 200), ("/fetcher.js", 200), ("/server.py", 404)]:
             connection.request("GET", path)
             response = connection.getresponse()
             self.assertEqual(response.status, expected)
