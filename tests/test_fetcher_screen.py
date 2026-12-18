@@ -1013,6 +1013,17 @@ class FetcherScreenTests(unittest.TestCase):
         path = Path(self.folder, "crawled", "sample.csv")
         self.assertEqual(path.read_text(encoding="utf-8-sig").splitlines(), ["공시월", "12월"])
 
+    def test_identical_deep_panels_use_distinct_ancestor_ids(self):
+        panel = "<div>" * 15 + "<table><tr><th>금리</th></tr><tr><td>{}</td></tr></table>" + "</div>" * 15
+        html = f'<section id="a">{panel.format(1)}</section><section id="b">{panel.format(2)}</section>'
+        view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
+        self.assertEqual({table["selector"] for table in view["tables"]}, {"#a table", "#b table"})
+        made = screen({"phase": "screen", "screen": view, "selector": "#b table",
+                       "job": "sample", "save_path": "crawled"})
+        self._run(made["code"], html)
+        path = Path(self.folder, "crawled", "sample.csv")
+        self.assertEqual(path.read_text(encoding="utf-8-sig").splitlines(), ["금리", "2"])
+
     def test_nested_disclosure_table_uses_unique_short_selector(self):
         table = "<table><tr><th>금리</th></tr><tr><td>3.125</td></tr></table>"
         html = "<div>" * 15 + "<article>" + table + "</article>" + "</div>" * 15 + table

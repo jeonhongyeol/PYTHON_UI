@@ -771,6 +771,20 @@ def _tables(soup):
                     if len(matches) == 1 and matches[0] is table:
                         selector = candidate
                         break
+            if len(selector) > 200:
+                for depth, parent in enumerate(table.parents, 1):
+                    anchor = parent.get("id") or ""
+                    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,180}", anchor):
+                        continue
+                    path = " > ".join(reversed(chain[:depth]))
+                    for candidate in (f"#{anchor} table", f"#{anchor} > {path}"):
+                        if len(candidate) <= 200:
+                            matches = soup.select(candidate, limit=2)
+                            if len(matches) == 1 and matches[0] is table:
+                                selector = candidate
+                                break
+                    if len(selector) <= 200:
+                        break
         preview = [row[:12] for row in rows[:8]]
         found.append({
             "selector": selector,
