@@ -35,7 +35,7 @@ TABLE = """
 class FetcherPlanTests(unittest.TestCase):
     def test_wizard_steps_are_in_the_page(self):
         page = Path(__file__).resolve().parents[1].joinpath("web/index.html").read_text(encoding="utf-8")
-        for label in ("1. 요청 입력", "2. 방식", "3. 옵션·저장", "4. 미리보기", "5. 코드", "LOCAL ONLY"):
+        for label in ("1. 요청 입력", "2. 방식", "3. 옵션·저장", "4. 미리보기", "5. 코드", "LOCAL ONLY", "파일 하나", "연도별 파일", "항목별 파일"):
             self.assertIn(label, page)
     def test_curl_and_select_become_one_merged_csv_loop(self):
         found = plan({"request": CURL, "sample": SELECT + '<script>ignored</script>'})

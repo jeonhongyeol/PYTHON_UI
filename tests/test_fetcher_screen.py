@@ -74,6 +74,11 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("../crawled", made["code"])
         self.assertIn("JOBS = [", made["code"])
         self.assertIn("# 조회 조건", made["code"])
+        self.assertIn("#   001: Dubai    id=p1 value=001 key=ProdCd", made["code"])
+        self.assertIn("#   002: Brent    id=p2 value=002 key=ProdCd", made["code"])
+        self.assertIn("#   A: 년", made["code"])
+        self.assertIn("#   W: 주", made["code"])
+        self.assertIn("if __name__ == '__main__':\n    process()", made["code"])
         self.assertNotIn("FIXED =", made["code"])
         self.assertNotIn("ITEM_CODES", made["code"])
 
@@ -139,6 +144,69 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertNotIn("'W'", made["code"])
         self.assertTrue(all(call["ProdCDList"] == "001,002" for call in calls))
         self.assertEqual(len(rows), 9)
+        self.assertIn("if __name__ == '__main__':\n    process()", made["code"])
+
+    def test_save_mode_splits_files_by_year_or_item(self):
+        found = screen({"phase": "open", "url": "https://www.petronet.co.kr/v4/sub.jsp", "html": PAGE})
+        by_year = screen({
+            "phase": "screen", "screen": found, "job": found["job"], "save_path": "crawled_year",
+            "units": ["A", "M", "D"], "products": ["001", "002"], "product_mode": "join",
+            "period_mode": "all", "save_mode": "year", "output": "csv",
+        })
+        self.assertIn("SAVE = 'year'", by_year["code"])
+        self._run(by_year["code"], "<table><tr><th>일</th><th>Dubai</th></tr><tr><td>09일</td><td>84.71</td></tr></table>")
+        folder = self.folder
+        years = {}
+        for name in ("일일국제원유가격_2024.csv", "일일국제원유가격_2025.csv", "일일국제원유가격_2026.csv"):
+            with open(os.path.join(folder, "crawled_year", name), encoding="utf-8-sig") as handle:
+                years[name] = list(csv.DictReader(handle))
+        self.assertEqual({row["year"] for row in years["일일국제원유가격_2024.csv"]}, {"2024"})
+        self.assertEqual(len(years["일일국제원유가격_2024.csv"]), 3)
+        self.assertTrue(all(row["ITEM"] == "001,002" for row in years["일일국제원유가격_2026.csv"]))
+        by_item = screen({
+            "phase": "screen", "screen": found, "job": found["job"], "save_path": "crawled_item",
+            "units": ["D"], "products": ["001", "002"], "product_mode": "join",
+            "period_mode": "current", "save_mode": "item", "output": "csv",
+        })
+        self.assertIn("SAVE = 'item'", by_item["code"])
+        self.assertEqual(by_item["calls"], 2)
+        self._run(by_item["code"], "<table><tr><th>일</th><th>Dubai</th></tr><tr><td>09일</td><td>84.71</td></tr></table>")
+        for code in ("001", "002"):
+            with open(os.path.join(self.folder, "crawled_item", f"일일국제원유가격_{code}.csv"), encoding="utf-8-sig") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual(rows[0]["ITEM"], code)
+            self.assertEqual(rows[0]["Dubai"], "84.71")
+
+    def _run(self, code, html):
+        calls = []
+
+        class Response:
+            content = html.encode()
+            def raise_for_status(self):
+                pass
+
+        def fake(method, url, params=None, data=None, headers=None, timeout=None):
+            calls.append(dict(params or {}))
+            return Response()
+
+        module = types.ModuleType("requests")
+        module.request = fake
+        previous = sys.modules.get("requests")
+        origin = os.getcwd()
+        folder = tempfile.TemporaryDirectory()
+        self.folder = folder.name
+        self.addCleanup(folder.cleanup)
+        try:
+            sys.modules["requests"] = module
+            os.chdir(folder.name)
+            exec(code, {"__name__": "__main__"})
+        finally:
+            os.chdir(origin)
+            if previous is None:
+                sys.modules.pop("requests", None)
+            else:
+                sys.modules["requests"] = previous
+        return calls
 
     def test_period_comes_from_labels_on_any_page(self):
         html = """

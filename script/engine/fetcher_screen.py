@@ -575,6 +575,7 @@ def _meta_option(option, field_name):
 
 def _period(fields, html):
     units = []
+    catalog = []
     unit_field = ""
     skipped_week = False
     for item in fields:
@@ -584,6 +585,7 @@ def _period(fields, html):
         if len(matched) < 2:
             continue
         skipped_week = any(one["freq"] == "W" for one in matched)
+        catalog = list(matched)
         units = [one for one in matched if one["freq"] not in FREQ_SKIP]
         for one in units:
             one["key"] = one["key"] or item["name"]
@@ -623,7 +625,7 @@ def _period(fields, html):
         unit, kind, raw = match.group(1).lower(), match.group(2).lower(), int(match.group(3))
         months = raw if kind == "month" else max(1, raw // 30)
         spans[unit] = max(1, min(12, months))
-    return {"field": unit_field, "units": units, "roles": roles, "edges": edges, "years": years[:MAX_YEARS], "spans": spans, "skipped_week": skipped_week}
+    return {"field": unit_field, "units": units, "catalog": catalog, "roles": roles, "edges": edges, "years": years[:MAX_YEARS], "spans": spans, "skipped_week": skipped_week}
 
 
 def _year_options(options):
@@ -726,6 +728,9 @@ def _generate(body):
     if len(products) > 40:
         raise ValueError("선택한 옵션이 너무 많습니다.")
     product_mode = "each" if body.get("product_mode") == "each" else "join"
+    save_mode = body.get("save_mode") if body.get("save_mode") in {"one", "year", "item"} else "one"
+    if save_mode == "item" and products:
+        product_mode = "each"
     product = found.get("products") if isinstance(found.get("products"), dict) else {}
     list_param = product.get("list_param") if NAME.fullmatch(str(product.get("list_param") or "")) else ""
     product_field = product.get("field") if NAME.fullmatch(str(product.get("field") or "")) else ""
@@ -743,11 +748,11 @@ def _generate(body):
     codelist = _generated_codelist(found.get("codelist"), freq, items)
     product_param = list_param or product_field
     unit_field = period.get("field") or ""
-    jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param)
+    jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, save_mode)
     calls = len(jobs)
     if calls > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
-    source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, found.get("url") or url, codelist, roles)
+    source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, found.get("url") or url, codelist, roles, save_mode, _meta_comments(found))
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -918,7 +923,18 @@ def _period_windows(term, year, spans, edges, roles, unit_field):
     return found
 
 
-def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param):
+def _with_save_year(job, query, roles, save_mode):
+    if save_mode != "year" or job.get("year"):
+        return job
+    for role in ("from_year", "to_year"):
+        name = roles.get(role)
+        if name and query.get(name):
+            job["year"] = str(query[name])
+            break
+    return job
+
+
+def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, save_mode="one"):
     loop_keys = {unit_field, product_param, *(roles.values() if years else ())}
     fixed = {key: value for key, value in params.items() if key not in loop_keys}
     groups = [[code] for code in products] if product_mode == "each" and products else [list(products)]
@@ -935,7 +951,7 @@ def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, 
                     query[unit_field] = term
                 if product_param and group:
                     query[product_param] = item
-                found.append({"freq": code, "item": item, "params": query})
+                found.append(_with_save_year({"freq": code, "item": item, "params": query}, query, roles, save_mode))
                 continue
             for year in years:
                 for window in _period_windows(term, year, spans, edges, roles, unit_field):
@@ -944,7 +960,10 @@ def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, 
                     if product_param and group:
                         query[product_param] = item
                     found.append({"freq": code, "item": item, "year": str(year), "params": query})
-    return found or [{"freq": "", "item": "", "params": {key: value for key, value in params.items() if key}}]
+    if found:
+        return found
+    query = {key: value for key, value in params.items() if key}
+    return [_with_save_year({"freq": "", "item": "", "params": query}, query, roles, save_mode)]
 
 
 def _year_plan(jobs, roles, unit_field, product_param):
@@ -1043,13 +1062,64 @@ def _plan_lines(plan, unit_field, product_param):
     return lines
 
 
-def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, codelist, roles):
+def _meta_comments(found):
+    """화면 옵션의 코드와 보이는 이름을 생성 코드 위 주석으로 만듭니다."""
+    period = found.get("period") if isinstance(found.get("period"), dict) else {}
+    codelist = found.get("codelist") if isinstance(found.get("codelist"), dict) else {}
+    freq_rows = []
+    for item in period.get("catalog") or []:
+        if not isinstance(item, dict) or not item.get("freq"):
+            continue
+        freq_rows.append({
+            "code": item["freq"],
+            "label": item.get("label") or FREQ_LABEL.get(item["freq"], item["freq"]),
+            "id": item.get("id") or "",
+            "value": item.get("value") or "",
+            "key": item.get("key") or period.get("field") or "",
+        })
+    groups = [("FREQ", "주기", freq_rows or codelist.get("FREQ") or [])]
+    for name, rows in codelist.items():
+        if name == "FREQ" or not isinstance(name, str):
+            continue
+        groups.append((name, "항목" if name == "ITEM" else "", rows if isinstance(rows, list) else []))
+    lines = ["# 화면 메타. 코드와 화면에 보이는 이름입니다."]
+    wrote = False
+    for name, title, rows in groups:
+        clean = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            code = str(row.get("code") or "").replace("\n", " ").strip()
+            label = str(row.get("label") or "").replace("\n", " ").strip()
+            if not code or not label or contains_secret(code) or contains_secret(label):
+                continue
+            clean.append(row)
+        if not clean:
+            continue
+        wrote = True
+        lines.append(f"# {name}" + (f" {title}" if title else ""))
+        for row in clean:
+            bits = []
+            for key in ("id", "value", "key"):
+                text = str(row.get(key) or "").replace("\n", " ").strip()
+                if text and not contains_secret(text):
+                    bits.append(f"{key}={text}")
+            extra = ("    " + " ".join(bits)) if bits else ""
+            lines.append(f"#   {row['code']}: {str(row.get('label')).replace(chr(10), ' ').strip()}{extra}")
+    return lines if wrote else []
+
+
+def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, codelist, roles, save_mode="one", meta_lines=None):
     title = str(job).replace('"', "").replace("\n", " ")
     folder = str(save_path).rstrip("/\\")
     out = f"{folder}/{job}.{output}"
     plan = _year_plan(jobs, roles, unit_field, product_param)
     lines = [
-        f'"""{title} 자료를 조회해서 한 파일로 저장합니다."""',
+        f'"""{title} 자료를 조회해서 저장합니다."""',
+    ]
+    if meta_lines:
+        lines += list(meta_lines) + [""]
+    lines += [
         "import csv",
         "import json",
         "from io import BytesIO",
@@ -1067,6 +1137,8 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         f'    "Referer": {(page or url)!r},',
         "}",
         f"OUTPUT = Path({out!r})",
+        "# 저장 방식. one은 한 파일, year는 연도별, item은 항목별로 모읍니다.",
+        f"SAVE = {save_mode!r}",
         "",
     ]
     if codelist:
@@ -1095,7 +1167,8 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         lines += _plan_lines(plan, unit_field, product_param)
         jobs_name = "jobs"
     lines += [
-        "    frames = []",
+        "    # 연도별, 항목별이면 같은 묶음끼리 모읍니다.",
+        "    buckets = {}",
         f"    for job in {jobs_name}:",
         "        # 조건 하나로 파일을 요청합니다.",
         "        response = requests.request(",
@@ -1115,20 +1188,33 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         '            frame["ITEM"] = job["item"]',
         '        if job.get("year"):',
         '            frame["year"] = job["year"]',
-        "        frames.append(frame)",
-        "    # 받은 표를 한 파일로 저장합니다.",
-        "    result = pd.concat(frames, ignore_index=True)",
+        "        if SAVE == 'year':",
+        "            key = str(job.get('year') or '')",
+        "        elif SAVE == 'item':",
+        "            key = str(job.get('item') or '')",
+        "        else:",
+        "            key = ''",
+        "        buckets.setdefault(key, []).append(frame)",
+        "    # 고른 방식으로 crawled 폴더에 저장합니다.",
         "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        "    saved = []",
+        "    for key, frames in buckets.items():",
+        "        result = pd.concat(frames, ignore_index=True)",
+        "        if SAVE == 'one' or not key:",
+        "            path = OUTPUT",
+        "        else:",
+        "            path = OUTPUT.with_name(f'{OUTPUT.stem}_{key}{OUTPUT.suffix}')",
     ]
     if output == "json":
-        lines.append('    OUTPUT.write_text(result.to_json(orient="records", force_ascii=False, indent=2), encoding="utf-8")')
+        lines.append('        path.write_text(result.to_json(orient="records", force_ascii=False, indent=2), encoding="utf-8")')
     else:
-        lines.append('    result.to_csv(OUTPUT, index=False, encoding="utf-8-sig")')
+        lines.append('        result.to_csv(path, index=False, encoding="utf-8-sig")')
     lines += [
-        '    print(f"저장 완료 · {OUTPUT} · {len(result):,}행")',
-        "    return OUTPUT",
+        "        saved.append(path)",
+        '        print(f"저장 완료 · {path} · {len(result):,}행")',
+        "    return saved",
         "",
-        'if __name__ == "__main__":',
+        "if __name__ == '__main__':",
         "    process()",
         "",
     ]

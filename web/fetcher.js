@@ -418,6 +418,7 @@ async function fetcherExtract(){
     products,
     product_mode:$("fetcherProductJoin").getAttribute("aria-pressed") === "true" ? "join" : "each",
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
+    save_mode:$("fetcherSaveYear").getAttribute("aria-pressed") === "true" ? "year" : $("fetcherSaveItem").getAttribute("aria-pressed") === "true" ? "item" : "one",
     output:$("fetcherOutputCsv").getAttribute("aria-pressed") === "true" ? "csv" : "json",
     selector:picked ? picked.dataset.selector : ""
   });
@@ -445,6 +446,15 @@ $("fetcherExtractBtn").onclick = () => fetcherExtract().catch(error => fetcherSt
 $("fetcherPeriodAll").onclick = () => fetcherFlip($("fetcherPeriodAll"), "전체 기간", "현재 기간만");
 $("fetcherProductJoin").onclick = () => fetcherFlip($("fetcherProductJoin"), "옵션 한 번에", "옵션마다");
 $("fetcherOutputCsv").onclick = () => fetcherFlip($("fetcherOutputCsv"), "CSV 저장", "JSON 저장");
+
+function fetcherSaveMode(mode){
+  $("fetcherSaveOne").setAttribute("aria-pressed", mode === "one" ? "true" : "false");
+  $("fetcherSaveYear").setAttribute("aria-pressed", mode === "year" ? "true" : "false");
+  $("fetcherSaveItem").setAttribute("aria-pressed", mode === "item" ? "true" : "false");
+}
+$("fetcherSaveOne").onclick = () => fetcherSaveMode("one");
+$("fetcherSaveYear").onclick = () => fetcherSaveMode("year");
+$("fetcherSaveItem").onclick = () => fetcherSaveMode("item");
 
 let validRecording = false;
 let validActions = [];
