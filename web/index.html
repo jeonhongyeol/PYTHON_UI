@@ -199,6 +199,22 @@
         </nav>
         <div id="fetcherMain">
           <section data-step="1">
+            <h3>화면에서 골라 코드 만들기</h3>
+            <p>주소를 열고, 메뉴와 조회 조건을 클릭한 뒤 추출하면 <code>pross()</code> 안에 조회와 저장이 들어갑니다. 저장 위치만 고칠 수 있습니다.</p>
+            <div class="fetcherGo">
+              <input id="fetcherUrl" spellcheck="false" placeholder="https://www.petronet.co.kr/v4/sub.jsp" aria-label="화면 주소" value="https://www.petronet.co.kr/v4/sub.jsp">
+              <button type="button" id="fetcherGoBtn">이동</button>
+              <button type="button" id="fetcherQueryBtn">조회</button>
+              <button type="button" id="fetcherExtractBtn" class="solid">추출하기</button>
+            </div>
+            <div class="fetcherGo">
+              <label>저장 경로<input id="fetcherOut" value="../crawled" spellcheck="false" aria-label="저장 경로"></label>
+              <button type="button" id="fetcherPeriodAll" aria-pressed="true">전체 기간</button>
+              <button type="button" id="fetcherProductJoin" aria-pressed="true">옵션 한 번에</button>
+              <button type="button" id="fetcherOutputCsv" aria-pressed="true">CSV 저장</button>
+            </div>
+            <div id="fetcherUnits" class="fetcherChecks"></div>
+            <div id="fetcherScreen"></div>
             <h3>F12에서 복사한 요청 또는 파일 본문</h3>
             <p>cURL, 주소, HTML, JSON, XML, CSV를 붙여넣습니다. Excel은 파일로 불러옵니다. 저장은 CSV 하나입니다.</p>
             <label for="fetcherRequest">요청 · HTML · JSON · XML · CSV</label>

@@ -194,6 +194,10 @@ $("fetcherFile").onchange = async () => {
 };
 $("fetcherNext").onclick = async () => {
   try{
+    if(fetcherStep === 5 && fetcherFromScreen){
+      await fetcherExtract();
+      return;
+    }
     if(fetcherStep === 1){
       await fetcherAnalyze();
       fetcherShow(2);
@@ -220,3 +224,189 @@ $("fetcherDownload").onclick = () => {
 $("fetcherUse").onclick = () => {
   if(fetcherCode) placeInEditor(fetcherCode, true);
 };
+
+let fetcherScreen = null;
+let fetcherFromScreen = false;
+
+function fetcherFlip(button, onText, offText){
+  const next = button.getAttribute("aria-pressed") !== "true";
+  button.setAttribute("aria-pressed", next ? "true" : "false");
+  button.textContent = next ? onText : offText;
+}
+
+function fetcherRenderScreen(){
+  const view = fetcherScreen;
+  const root = $("fetcherScreen");
+  const units = $("fetcherUnits");
+  root.replaceChildren();
+  units.replaceChildren();
+  if(!view) return;
+  if(view.job && view.job !== "sample") $("fetcherJob").value = view.job;
+  const period = view.period || {};
+  if((period.units || []).length){
+    units.append(document.createTextNode("가져올 단위"));
+    for(const item of period.units){
+      const label = node("label", "");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = item.value;
+      box.checked = true;
+      label.append(box, document.createTextNode(" " + (item.label || item.value)));
+      units.append(label);
+    }
+  }
+  if(view.title) root.append(node("h4", view.title));
+  const menus = view.menus || [];
+  if(menus.length){
+    const box = node("div", "", "fetcherMenus");
+    for(const menu of menus){
+      const button = node("button", menu.label);
+      button.type = "button";
+      button.onclick = () => fetcherLoad({phase:"query", url:menu.action, method:menu.method, fields:menu.fields}).catch(error => fetcherStatus(error.message));
+      box.append(button);
+    }
+    root.append(box);
+  }
+  const request = view.request;
+  if(request){
+    const form = node("div", "");
+    form.id = "fetcherFields";
+    for(const field of request.fields || []){
+      if(field.kind === "hidden"){
+        const hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.dataset.name = field.name;
+        hidden.dataset.kind = "hidden";
+        hidden.value = field.value || "";
+        form.append(hidden);
+        continue;
+      }
+      const wrap = node("div", "");
+      wrap.append(node("strong", field.label || field.name));
+      if(field.kind === "select"){
+        const select = document.createElement("select");
+        select.dataset.name = field.name;
+        select.dataset.kind = "select";
+        for(const option of field.options || []){
+          const item = new Option(option.label || option.value, option.value);
+          item.selected = option.value === field.value;
+          select.append(item);
+        }
+        wrap.append(select);
+      }else if(field.kind === "radio" || field.kind === "check"){
+        const line = node("div", "", "fetcherChecks");
+        for(const option of field.options || []){
+          const label = node("label", "");
+          const box = document.createElement("input");
+          box.type = field.kind === "radio" ? "radio" : "checkbox";
+          box.name = "screen-" + field.name;
+          box.value = option.value;
+          box.dataset.name = field.name;
+          box.dataset.kind = field.kind;
+          box.checked = field.kind === "check" ? (field.value || []).includes(option.value) : field.value === option.value;
+          label.append(box, document.createTextNode(option.label || option.value));
+          line.append(label);
+        }
+        wrap.append(line);
+      }else{
+        const input = document.createElement("input");
+        input.dataset.name = field.name;
+        input.dataset.kind = "text";
+        input.value = field.value || "";
+        wrap.append(input);
+      }
+      form.append(wrap);
+    }
+    root.append(form);
+  }
+  (view.tables || []).forEach((table, index) => {
+    const button = node("button", `${table.selector} · ${table.count}행`);
+    button.type = "button";
+    button.dataset.table = "1";
+    button.dataset.selector = table.selector;
+    button.setAttribute("aria-pressed", index === 0 ? "true" : "false");
+    button.onclick = () => {
+      for(const item of root.querySelectorAll("[data-table]")) item.setAttribute("aria-pressed", "false");
+      button.setAttribute("aria-pressed", "true");
+    };
+    root.append(button);
+    const grid = document.createElement("table");
+    const head = document.createElement("tr");
+    for(const cell of table.headers || []) head.append(node("th", String(cell)));
+    grid.append(head);
+    for(const row of table.rows || []){
+      const line = document.createElement("tr");
+      for(const cell of row) line.append(node("td", String(cell ?? "")));
+      grid.append(line);
+    }
+    root.append(grid);
+  });
+  if((view.notes || []).length) root.append(node("p", view.notes[0]));
+}
+
+function fetcherFieldValues(){
+  const fields = {};
+  const root = $("fetcherFields");
+  if(!root) return fields;
+  for(const input of root.querySelectorAll("[data-name]")){
+    const name = input.dataset.name;
+    if(input.dataset.kind === "check"){
+      if(!input.checked) continue;
+      fields[name] = fields[name] || [];
+      fields[name].push(input.value);
+    }else if(input.dataset.kind === "radio"){
+      if(input.checked) fields[name] = input.value;
+    }else fields[name] = input.value;
+  }
+  return fields;
+}
+
+async function fetcherLoad(body){
+  fetcherStatus("화면을 불러오는 중…");
+  fetcherScreen = await api("nocode-fetcher", body);
+  fetcherRenderScreen();
+  fetcherStatus((fetcherScreen.notes || [])[0] || "화면을 불러왔습니다.");
+}
+
+async function fetcherExtract(){
+  if(!fetcherScreen) throw new Error("먼저 이동으로 화면을 여세요.");
+  const units = [...$("fetcherUnits").querySelectorAll("input:checked")].map(input => input.value);
+  const products = [...$("fetcherScreen").querySelectorAll("[data-kind=check]:checked")].map(input => input.value);
+  const picked = $("fetcherScreen").querySelector("[data-table][aria-pressed=true]");
+  fetcherStatus("클릭한 조건으로 코드를 만드는 중…");
+  const made = await api("nocode-fetcher", {
+    phase:"screen",
+    screen:fetcherScreen,
+    job:$("fetcherJob").value.trim(),
+    save_path:$("fetcherOut").value.trim(),
+    units,
+    products,
+    product_mode:$("fetcherProductJoin").getAttribute("aria-pressed") === "true" ? "join" : "each",
+    period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
+    output:$("fetcherOutputCsv").getAttribute("aria-pressed") === "true" ? "csv" : "json",
+    selector:picked ? picked.dataset.selector : ""
+  });
+  fetcherFromScreen = true;
+  fetcherCode = made.code;
+  $("fetcherCode").textContent = made.code;
+  $("fetcherLint").textContent = `정적 검사 ${made.lint} · 호출 ${made.calls}건 · ${made.csv_name}`;
+  fetcherPlan = {kind:made.kind === "file" ? "xlsx" : "html", calls:made.calls, notes:made.notes || [], secrets:[], columns:[], rows:[], loops:[], tables:fetcherScreen.tables || []};
+  fetcherPaint();
+  $("fetcherSideKind").textContent = made.kind === "file" ? "파일 받기" : "HTML 표";
+  fetcherShow(5);
+  fetcherStatus(made.csv_name + "로 저장하는 pross()를 만들었습니다.");
+}
+
+$("fetcherGoBtn").onclick = () => fetcherLoad({phase:"open", url:$("fetcherUrl").value.trim()}).catch(error => fetcherStatus(error.message));
+$("fetcherQueryBtn").onclick = () => {
+  const request = fetcherScreen && fetcherScreen.request;
+  if(!request){
+    fetcherStatus("조회할 화면을 먼저 여세요.");
+    return;
+  }
+  fetcherLoad({phase:"query", url:request.action, method:request.method, fields:fetcherFieldValues()}).catch(error => fetcherStatus(error.message));
+};
+$("fetcherExtractBtn").onclick = () => fetcherExtract().catch(error => fetcherStatus(error.message));
+$("fetcherPeriodAll").onclick = () => fetcherFlip($("fetcherPeriodAll"), "전체 기간", "현재 기간만");
+$("fetcherProductJoin").onclick = () => fetcherFlip($("fetcherProductJoin"), "옵션 한 번에", "옵션마다");
+$("fetcherOutputCsv").onclick = () => fetcherFlip($("fetcherOutputCsv"), "CSV 저장", "JSON 저장");

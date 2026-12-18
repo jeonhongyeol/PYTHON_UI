@@ -1,0 +1,113 @@
+import ast
+import csv
+import os
+import sys
+import types
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+
+from engine.fetcher_screen import screen
+
+
+PAGE = """
+<html><head><script>
+const csvNm = "일일국제원유가격(20261217)";
+document.searchTerm.method = 'post';
+document.searchTerm.action = '/v4/sub.jsp';
+if(cont_nm == "w") { if(flag_month > 6){ return false; } }
+</script></head><body>
+<a onclick="javascript:loadMenu('KDFQSTAT', 'KDFQ01', 'KDFQ0100', '03', '03_01', '03_01_01');return false;">일일국제원유가격</a>
+<form name="searchTerm">
+  <input type="radio" name="term" id="term1" value="y"><label for="term1">년</label>
+  <input type="radio" name="term" id="term2" value="q"><label for="term2">분기</label>
+  <input type="radio" name="term" id="term3" value="m"><label for="term3">월</label>
+  <input type="radio" name="term" id="term4" value="w"><label for="term4">주</label>
+  <input type="radio" name="term" id="term5" value="d" checked><label for="term5">일</label>
+  <select name="by"><option>2026</option><option>2025</option><option>2024</option></select>
+  <select name="ay"><option>2026</option><option>2024</option></select>
+  <select name="bm"><option>01</option><option>12</option></select>
+  <select name="am"><option>01</option><option>12</option></select>
+  <select name="bd"><option>01</option><option>31</option></select>
+  <select name="ad"><option>01</option><option>31</option></select>
+  <select name="bq"><option>1</option><option>4</option></select>
+  <select name="aq"><option>1</option><option>4</option></select>
+  <select name="bw"><option>1</option><option>5</option></select>
+  <select name="aw"><option>1</option><option>5</option></select>
+  <input type="checkbox" name="ProdCd" id="p1" value="001" checked><label for="p1">Dubai</label>
+  <input type="checkbox" name="ProdCd" id="p2" value="002" checked><label for="p2">Brent</label>
+</form>
+<a href="/v4/excel/KDFQ0100_x2.jsp?term=d&by=2026&ay=2026&bm=12&am=12&bd=09&ad=17&bq=4&aq=4&bw=1&aw=1&ProdCDList=001,002">엑셀저장</a>
+<table id="csvExportTable0"><tr><th>일</th><th>Dubai</th></tr><tr><td>09일</td><td>84.71</td></tr></table>
+</body></html>
+"""
+
+
+class FetcherScreenTests(unittest.TestCase):
+    def test_page_finds_excel_units_and_menu(self):
+        found = screen({"phase": "open", "url": "https://www.petronet.co.kr/v4/sub.jsp", "html": PAGE})
+        self.assertEqual(found["job"], "일일국제원유가격")
+        self.assertEqual(found["downloads"][0]["url"], "https://www.petronet.co.kr/v4/excel/KDFQ0100_x2.jsp")
+        self.assertEqual([item["value"] for item in found["period"]["units"]], ["y", "q", "m", "w", "d"])
+        self.assertEqual(found["period"]["years"], [2024, 2025, 2026])
+        self.assertEqual(found["period"]["spans"].get("w"), 6)
+        self.assertEqual(found["products"]["list_param"], "ProdCDList")
+        self.assertEqual(found["tables"][0]["selector"], "#csvExportTable0")
+        self.assertIn("일일국제원유가격", found["more_menus"][0]["label"])
+        made = screen({"phase": "screen", "screen": found, "units": ["y"], "period_mode": "current", "products": ["001"]})
+        self.assertIn("def pross():", made["code"])
+        self.assertIn("../crawled", made["code"])
+
+    def test_generated_pross_merges_one_csv_per_year(self):
+        found = screen({"phase": "open", "url": "https://www.petronet.co.kr/v4/sub.jsp", "html": PAGE})
+        made = screen({
+            "phase": "screen",
+            "screen": found,
+            "job": found["job"],
+            "save_path": "crawled_screen",
+            "units": ["d", "w"],
+            "products": ["001", "002"],
+            "product_mode": "join",
+            "period_mode": "all",
+            "output": "csv",
+            "selector": "#missing",
+        })
+        self.assertIn("def pross():", made["code"])
+        self.assertIn('OUT = Path(\'crawled_screen\')', made["code"])
+        self.assertIn("list(range(2024, 2027))", made["code"])
+        self.assertIn("ProdCDList", made["code"])
+        self.assertNotIn("84.71", made["code"])
+        ast.parse(made["code"])
+        calls = []
+
+        class Response:
+            content = "<table><tr><th>일</th><th>Dubai</th></tr><tr><td>09일</td><td>84.71</td></tr></table>".encode()
+            def raise_for_status(self):
+                pass
+
+        def fake(method, url, params=None, data=None, headers=None, timeout=None):
+            calls.append(dict(params or {}))
+            return Response()
+
+        module = types.ModuleType("requests")
+        module.request = fake
+        sys.modules["requests"] = module
+        os.chdir("/tmp")
+        exec(made["code"], {"__name__": "__main__"})
+        with open("/tmp/crawled_screen/일일국제원유가격.csv", encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual({row["year"] for row in rows}, {"2024", "2025", "2026"})
+        self.assertIn("d", {row["term"] for row in rows})
+        self.assertIn("w", {row["term"] for row in rows})
+        self.assertTrue(all(call["ProdCDList"] == "001,002" for call in calls))
+        self.assertTrue(any(call["bm"] == "01" and call["am"] == "06" for call in calls))
+        self.assertGreater(len(rows), 3)
+
+    def test_local_page_is_rejected(self):
+        with self.assertRaises(ValueError):
+            screen({"phase": "open", "url": "http://localhost/admin"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -661,13 +661,14 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 #nocodeStatus{font-size:12px;color:#a8c9dd}
 #nocodeCode{white-space:pre;overflow:auto;max-height:35vh;background:#111923;padding:9px}
 #fetcherOpen{color:#8ec1ff}
-#fetcherDialog{width:min(1180px,96vw);height:min(760px,92vh);display:flex;flex-direction:column;padding:0;background:#fff;color:#0f172a;border:0;border-radius:12px}
+#fetcherDialog{width:min(1180px,96vw);height:min(900px,92vh);display:flex;flex-direction:column;padding:0;background:#fff;color:#0f172a;border:0;border-radius:12px}
 #fetcherDialog::backdrop{background:#0f172a99}
 #fetcherDialog button,#fetcherDialog input,#fetcherDialog textarea,#fetcherDialog select{color:#0f172a}
 #fetcherDialog button{border:1px solid #cbd5e1;background:#fff;padding:6px 12px;border-radius:6px}
 #fetcherDialog button.solid{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
 #fetcherDialog button[aria-current="true"]{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
 #fetcherDialog textarea,#fetcherDialog input,#fetcherDialog select{box-sizing:border-box;width:100%;background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:7px}
+#fetcherDialog input[type=checkbox],#fetcherDialog input[type=radio]{width:auto;padding:0}
 #fetcherDialog textarea,#fetcherCode{font:12px/1.5 Consolas,monospace}
 .fetcherBar,.fetcherFoot{display:flex;align-items:center;gap:10px;padding:0 14px;background:#f8fafc}
 .fetcherBar{height:52px;border-bottom:1px solid #e2e8f0}
@@ -698,6 +699,17 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 #fetcherPreview table{border-collapse:collapse;width:100%;font-size:12px}
 #fetcherPreview th,#fetcherPreview td{border-bottom:1px solid #e2e8f0;padding:5px 7px;text-align:left;white-space:nowrap}
 #fetcherCode{white-space:pre;overflow:auto;max-height:360px;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px}
+.fetcherGo{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
+.fetcherGo input{flex:1;min-width:180px}
+.fetcherGo label{display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap}
+.fetcherGo label input{width:180px;flex:none}
+#fetcherDialog button[aria-pressed="true"]{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+#fetcherScreen{border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin:8px 0;max-height:280px;overflow:auto;background:#fff}
+#fetcherScreen h4{margin:8px 0 4px;font-size:14px}
+#fetcherScreen table{border-collapse:collapse;width:100%;font-size:12px}
+#fetcherScreen th,#fetcherScreen td{border-bottom:1px solid #e2e8f0;padding:4px 6px;text-align:left;white-space:nowrap}
+#fetcherScreen button[aria-pressed="true"]{outline:2px solid #1d4ed8}
+.fetcherMenus{display:flex;flex-wrap:wrap;gap:6px}
 @media (max-width:980px){
   .fetcherFrame{flex-direction:column}
   #fetcherSteps{width:auto;flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid #e2e8f0}
