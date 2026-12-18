@@ -7,7 +7,7 @@ from engine.file_merge import wants_edit
 
 MARKER = "참고 실행 오류 로그 (데이터):"
 LOG = re.compile(r"Traceback \(most recent call last\)|\b[\w.]{0,100}(?:Error|Exception|Timeout):", re.I)
-STATUS = re.compile(r"\b(?:HTTP(?:/\d(?:\.\d)?)?|status(?:_code)?|HTTPError|응답 코드)\s*[:=]?\s*([45]\d\d)\b|\b([45]\d\d)\s+(?:Client Error|Server Error|Too Many Requests|Bad Gateway|Service Unavailable|Gateway Timeout|Forbidden|Unauthorized|Not Found|Internal Server Error)", re.I)
+STATUS = re.compile(r"\b(?:HTTP(?:/\d(?:\.\d)?)?|status(?:_code)?|HTTPError|응답 코드)\s*[:=]?\s*([45]\d\d)(?![0-9A-Za-z_])|\b([45]\d\d)\s+(?:Client Error|Server Error|Too Many Requests|Bad Gateway|Service Unavailable|Gateway Timeout|Forbidden|Unauthorized|Not Found|Internal Server Error)", re.I)
 CAUSES = (
     (r"CERTIFICATE_VERIFY_FAILED|SSLError|인증서 검증 실패", "인증서 검증 또는 TLS 연결 오류", "인증서 체인, PC 시각과 사내 프록시의 신뢰 인증서를 확인하세요. 인증서 검증은 유지하세요."),
     (r"NameResolutionError|getaddrinfo failed|Failed to resolve", "도메인 이름 조회 실패", "호스트 이름과 DNS, 사내망 연결을 확인하세요."),
@@ -136,3 +136,54 @@ def check_only(question):
     if re.search(r"(?:수정|개선|변경|처리|추가|보완|고쳐|바꿔|구현)\s*(?:해|해줘|해주세요|줘|부탁)", task) and not re.search("수정하지|설명만|검토만|분석만", task):
         return False
     return not wants_edit(task) and not re.search(r"코드\s*(?:예시|작성)|예제|비교|번역|리팩|테스트|정규식|샘플|상세|자세|AI로", task, re.I)
+
+
+# A copied response may be a fragment or a JavaScript object, not valid JSON.
+BODY_STATUS = re.compile(
+    r"""(?<!\w)["']?status_?code["']?\s*[:=]\s*["']?([45]\d{2})\b""", re.I
+)
+CAUSE_QUERY = re.compile(r"원인|이유|왜|무슨|뜻|의미|어떤\s*(?:오류|에러)|설명|해결|진단|확인해|뭐야|뭔가|뭔지|에러\s*\?|오류\s*\?", re.I)
+DATA_TASK = re.compile(
+    r"비교|파싱|파서|추출|변환|예제|샘플|정규식|json\.loads|JSON\s*(?:문법|형식|키)|"
+    r"(?:코드|함수|예외\s*처리)\s*(?:를\s*)?(?:작성|생성|수정|만들|보여|구현|짜|추가)|"
+    r"코드로|수정해|고쳐|구현해|만들어", re.I
+)
+
+
+def response_explanation(question, sample=""):
+    """Explain a single reported API failure without guessing the transport status."""
+    if not isinstance(question, str) or not isinstance(sample, str):
+        return None
+    if not CAUSE_QUERY.search(question) or DATA_TASK.search(question):
+        return None
+    text = question + "\n" + sample
+    reported = set(BODY_STATUS.findall(text))
+    http = {a or b for a, b in STATUS.findall(text)}
+    codes = reported | http
+    if not codes and re.search(r"\binternal server error\b", text, re.I):
+        codes.add("500")
+    if not codes:
+        codes.update(re.findall(r"(?<!\w)([45]\d\d)\s*(?:에러|오류)", text))
+    if len(codes) != 1:
+        return None
+    number = codes.pop()
+    if number == "500":
+        explanation = (
+            "500 · 서버 내부 오류\n\n서버가 요청을 처리하던 중 예상하지 못한 문제가 생겼다는 뜻입니다. "
+            "서버 프로그램 예외, 데이터베이스 오류, 연동 서비스 장애 등이 가능한 원인입니다. "
+            "이 응답만으로 정확한 원인을 확정할 수 없습니다."
+        )
+    else:
+        title, tip = diagnosis("HTTP " + number)
+        explanation = f"{title}의 의미\n\n{tip}"
+    if reported:
+        explanation += ("\n\n응답 본문의 statusCode와 실제 HTTP 상태는 다를 수 있습니다. "
+                        "F12 → 네트워크 → 해당 요청 → 헤더에서 상태 코드를 확인하세요. "
+                        "HTTP가 200이어도 본문이 실패를 표시하면 정상 입수로 처리하지 마세요.")
+    if number == "500":
+        explanation += (
+            "\n\n확인 순서\n1. 정상 요청과 URL, 요청 방식, 날짜 범위, 필수 파라미터를 비교하세요."
+            "\n2. 특정 월만 실패하면 해당 기간의 데이터나 조회량을 확인하세요. 모든 기간이 실패하면 서비스 장애 공지를 확인하세요."
+            "\n3. 반복되면 발생 시각과 요청 식별자를 API 담당자에게 전달해 서버 로그 확인을 요청하세요."
+        )
+    return {"text": explanation, "local": True, "network_review": True}

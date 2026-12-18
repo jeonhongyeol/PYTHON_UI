@@ -67,6 +67,28 @@ class NetworkReviewTests(unittest.TestCase):
         self.assertIn("인증 만료", result["text"])
         self.assertTrue(result["network_review"])
 
+    def test_general_question_explains_api_error_before_parsing(self):
+        with patch.object(self.app.studio, "chat") as chat:
+            for question, sample in [
+                ('{"statusCode":500 , message : internal server error} 에러원인은?', ""),
+                ("왜 오류가 나나요?", '{"statusCode":"500","message":"Internal Server Error"}'),
+                ("HTTP 500 원인?", ""), ("500에러에 대한 설명", ""),
+            ]:
+                answer = self.app.handle("ask", dict(chat_mode="ai", source_scope="none",
+                    question=question, sample=sample, chat_model="qwen"))
+                self.assertIn("서버 내부 오류", answer["text"])
+                self.assertIn("서버 로그", answer["text"])
+                self.assertNotIn("example", answer)
+                if sample:
+                    self.assertIn("HTTP가 200", answer["text"])
+            chat.assert_not_called()
+
+    def test_parsing_and_ambiguous_requests_not_intercepted(self):
+        from engine.network_review import response_explanation
+        for task in ("파싱 코드 작성해줘", "JSON 문법 오류 원인은?", "원인 설명과 예외처리 코드 작성", "HTTP 403과 비교해서 이유 설명"):
+            self.assertIsNone(response_explanation(task, '{"statusCode":500}'))
+        self.assertIn("Retry-After", response_explanation('{"status_code":429} 원인?')["text"])
+
     def test_existing_handler(self):
         result = review("HTTP 403", "try:\n    requests.get(url, timeout=5)\nexcept Exception:\n    pass")
         self.assertIn("pass", result)

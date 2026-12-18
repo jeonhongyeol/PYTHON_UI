@@ -31,6 +31,11 @@ class BrowserTests(unittest.TestCase):
         def find(selector):
             return browser.find_element("css selector", selector)
         wait.until(lambda _: find("#prompt").is_enabled())
+        find("#prompt").send_keys('{"statusCode":500 , message : internal server error} 에러원인은?')
+        find("#chatSend").click()
+        wait.until(lambda _: "서버 내부 오류" in find("#thread").text)
+        self.assertFalse(browser.find_elements("css selector", "#thread .bot .chatCode"))
+        find("#agentNew").click()
         self.assertEqual(browser.execute_script("return formatChatProse('Change mode: replace')"), "변경 방식: 교체")
         self.assertEqual(browser.execute_script("return formatChatProse('`change mode`')"), "`change mode`")
         browser.execute_script(r"""

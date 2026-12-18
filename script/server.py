@@ -391,6 +391,15 @@ class Workspace:
         body = dict(body)
         body.pop("_past", None)
         body.pop("_skip_journal", None)
+        # Resolve error intent before sample extraction can recast a response as parsing input.
+        if (action == "ask" and body.get("source_scope") in (None, "", "none")
+                and body.get("code_intent") != "edit"
+                and not any(body.get(k) for k in ("focus", "code", "selection", "editor_base",
+                                                  "console", "merge_request", "mentions", "journal_id"))):
+            from engine.network_review import response_explanation
+            explanation = response_explanation(body.get("question"), body.get("sample", ""))
+            if explanation:
+                return explanation
         # A row-number request with a known file is a scoped editor request,
         # even when the client left the reference mode on "question only".
         if action == "ask" and body.get("chat_mode") == "ai" and not body.get("console"):
