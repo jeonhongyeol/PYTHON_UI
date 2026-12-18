@@ -241,12 +241,16 @@ def _fetch(url, method, fields):
                 blob = b""
             elif content_type == "text/plain":
                 sample = response.read(8192)
-                media = _plain_table(sample)
-                if media:
-                    content_type = media
+                if sample.lstrip()[:1] in {b"{", b"["}:
+                    content_type = "application/json"
                     blob = b""
                 else:
-                    blob = sample + response.read(MAX_HTML + 1 - len(sample))
+                    media = _plain_table(sample)
+                    if media:
+                        content_type = media
+                        blob = b""
+                    else:
+                        blob = sample + response.read(MAX_HTML + 1 - len(sample))
             else:
                 blob = response.read(MAX_HTML + 1)
     except ValueError:
@@ -2149,19 +2153,18 @@ else:
                         for item in node:
                             if isinstance(item, (dict, list)):
                                 pending.append((path, item))
-                if not found:
-                    raise ValueError("중첩 JSON의 배열을 특정할 수 없습니다. F12 표본에서 경로를 선택하세요.")
-                width = max(len([part for part in path if part]) for path, node in found)
-                document = []
-                for path, node in found:
-                    labels = [part for part in path if part]
-                    for period, item in node.items():
-                        row = {}
-                        for index in range(width):
-                            row[f"series{index + 1}"] = labels[index] if index < len(labels) else ""
-                        row["period"] = str(period)
-                        row["value"] = item
-                        document.append(row)
+                if found:
+                    width = max(len([part for part in path if part]) for path, node in found)
+                    document = []
+                    for path, node in found:
+                        labels = [part for part in path if part]
+                        for period, item in node.items():
+                            row = {}
+                            for index in range(width):
+                                row[f"series{index + 1}"] = labels[index] if index < len(labels) else ""
+                            row["period"] = str(period)
+                            row["value"] = item
+                            document.append(row)
             else:
                 document = [document]
         if isinstance(document, list) and document and not all(isinstance(row, dict) for row in document):
@@ -2169,7 +2172,52 @@ else:
             if lists:
                 document = max(lists, key=lambda rows: (len(rows), sum(len(row) for row in rows)))
         if not isinstance(document, list) or not all(isinstance(row, dict) for row in document):
-            raise ValueError("JSON의 데이터 배열을 확인하세요.")
+            matrices = []
+            stack = [document]
+            steps = 0
+            while stack and steps < 4000:
+                steps += 1
+                node = stack.pop()
+                if isinstance(node, dict):
+                    stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
+                elif (isinstance(node, list) and len(node) >= 2 and isinstance(node[0], list) and len(node[0]) >= 2
+                      and all(isinstance(row, list) and len(row) == len(node[0]) and all(not isinstance(cell, (dict, list)) for cell in row) for row in node)):
+                    matrices.append(node)
+                elif isinstance(node, list):
+                    stack.extend(item for item in node if isinstance(item, (dict, list)))
+            if not matrices:
+                raise ValueError("JSON의 데이터 배열을 확인하세요.")
+            matrix = matrices[0]
+            for item in matrices[1:]:
+                if len(item) * len(item[0]) > len(matrix) * len(matrix[0]):
+                    matrix = item
+            width = len(matrix[0])
+            labels = None
+            stack = [document]
+            steps = 0
+            while stack and steps < 4000 and labels is None:
+                steps += 1
+                node = stack.pop()
+                if isinstance(node, dict):
+                    stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
+                elif (isinstance(node, list) and len(node) in {width, width - 1}
+                      and all(isinstance(item, dict) and len(item) == 1 and isinstance(next(iter(item.values())), str) for item in node)):
+                    labels = [str(next(iter(item.values()))).strip() for item in node]
+                elif isinstance(node, list) and not (node and isinstance(node[0], list)):
+                    stack.extend(item for item in node if isinstance(item, (dict, list)))
+            if not labels:
+                labels = ["period"] + [f"value{index}" for index in range(1, width)]
+            elif len(labels) == width - 1:
+                labels = ["period", *labels]
+            seen = set()
+            names = []
+            for index, label in enumerate(labels[:width]):
+                name = label or f"col{index + 1}"
+                while name in seen:
+                    name += "_"
+                seen.add(name)
+                names.append(name)
+            document = [{name: "" if cell is None else str(cell) for name, cell in zip(names, row)} for row in matrix]
 
         records = []
         for row in document:

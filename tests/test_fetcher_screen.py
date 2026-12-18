@@ -1144,6 +1144,45 @@ class FetcherScreenTests(unittest.TestCase):
             ("EA", "2024-01", "3.4"), ("EA", "2024-02", "3.5"), ("EA", "2025-12", "3.6"),
         ])
 
+    def test_plain_json_matrix_uses_the_header_list(self):
+        body = ('{"data":{"rows":[["202401","1.250","2.0"],["202402","1.500","2.5"]],'
+                '"cols":[{"data":"USD"},{"data":" EUR"}]}}')
+
+        class Response:
+            def __init__(self):
+                self.headers = http.client.HTTPMessage()
+                self.headers["Content-Type"] = "text/plain; charset=utf-8"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def geturl(self):
+                return "https://stats.example/fx.json"
+
+            def read(self, n):
+                return body.encode()
+
+        def opener(*args, **kwargs):
+            class Opener:
+                def open(self, request, timeout=None):
+                    return Response()
+            return Opener()
+
+        with patch("urllib.request.build_opener", opener):
+            view = screen({"phase": "open", "url": "https://stats.example/fx.json"})
+        self.assertEqual(view["api"]["media"], "application/json")
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["period"], row["USD"], row["EUR"]) for row in rows], [
+            ("202401", "1.250", "2.0"),
+            ("202402", "1.500", "2.5"),
+        ])
+
     def test_xml_rate_list_keeps_each_currency(self):
         body = """<?xml version="1.0" encoding="UTF-8"?>
 <Rates Date="2026-12-18">
