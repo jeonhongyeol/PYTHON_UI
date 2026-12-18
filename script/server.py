@@ -532,6 +532,25 @@ class Workspace:
         if action == "nocode-merge":
             from engine.nocode_codegen import merge_sources
             return merge_sources(body.get("base", ""), body.get("generated", ""), body.get("selection"), str(body.get("path") or ""))
+        if action == "common-function-source":
+            from app.body_samples import enclosing_function
+            from engine.journal import safe
+            path, line = body.get("path"), body.get("line")
+            if not isinstance(path, str) or type(line) is not int or line < 1:
+                raise ValueError("학습 파일과 행 번호를 확인하세요.")
+            data = self.view(path, full=True) if code_reference(path) and path.lower().endswith(".py") else {}
+            if not data.get("editable") or data.get("clipped") or data.get("note"):
+                raise ValueError("원본 Python 파일을 읽을 수 없습니다.")
+            try:
+                sample = enclosing_function(data["code"], line)
+            except (SyntaxError, ValueError, RecursionError) as exc:
+                raise ValueError("현재 Python 파일의 함수 구조를 읽을 수 없습니다.") from exc
+            if not sample:
+                raise ValueError("해당 행에서 함수를 찾지 못했습니다. 파일이 바뀌었다면 다시 학습하세요.")
+            if len(sample["code"]) > 160000 or not safe(sample["code"]):
+                return {"name": sample["name"], "start": sample["start"], "end": sample["end"],
+                        "notice": "민감한 값이 의심되거나 함수가 너무 깁니다. 표시된 위치에서 원본을 확인하세요."}
+            return sample
         if action == "common-recipes":
             from app.common_patterns import catalogue, library
             role = body.get("role", "PY")

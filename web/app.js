@@ -74,6 +74,29 @@ document.addEventListener("click",e=>{
   if(!aside.contains(e.target)&&!$("menu").contains(e.target)) aside.classList.remove("show");
 });
 let recipeSerial=0, recipeModule="", recipeRevision="";
+function recipeFunctionSource(reference){
+  const match=reference.match(/^(.*):(\d+)$/);
+  const details=node("details","");
+  const summary=node("summary",reference);
+  const result=node("div","");
+  details.append(summary,result);
+  if(!match)return details;
+  const [,path,line]=match;
+  let loaded=false;
+  details.ontoggle=async()=>{
+    if(!details.open||loaded)return;
+    loaded=true;
+    result.textContent="함수 원문을 읽는 중…";
+    try{
+      const data=await api("common-function-source",{path,line:Number(line)});
+      summary.textContent=path+" · "+data.name+"() · "+data.start+"~"+data.end+"행";
+      result.replaceChildren();
+      if(data.code)result.append(makeCodePanel(data.code,"python",true,false));
+      else result.textContent=data.notice;
+    }catch(error){result.textContent=error.message;}
+  };
+  return details;
+}
 async function loadRecipes(){
   const serial=++recipeSerial;
   const fresh=$("newProjectRecipes").checked;
@@ -92,6 +115,15 @@ async function loadRecipes(){
       const box=node("details","");
       box.append(node("summary",item.label+" · "+item.agencies+"개 기관 / "+item.files+"개 파일"));
       box.append(node("small","대표 위치 · "+item.sources.join(" · ")));
+      if(item.body){
+        for(const reference of item.sources)box.append(recipeFunctionSource(reference));
+        box.addEventListener("toggle",()=>{
+          const first=box.querySelector("details");
+          if(box.open&&first&&!box.querySelector("details[open]"))first.open=true;
+        },{once:true});
+        $("recipeList").append(box);
+        continue;
+      }
       for(const [label,code] of [["샘플",item.direct],["신규 모듈 사용",item.example],["함수 정의",item.definition]]){
         if(!code)continue;
         const copy=node("button",label+" 복사");

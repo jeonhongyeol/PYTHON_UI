@@ -30,6 +30,21 @@ class Patterns(unittest.TestCase):
     def rows(self, role="PY"):
         return self.app.handle("common-recipes", {"role": role, "new_project": True})
 
+    def test_learned_line_opens_complete_original_function(self):
+        source = (
+            "# collection\n"
+            "def C30_observation(rows):\n"
+            "    logging.info('starting')\n"
+            "    for row in rows:\n"
+            "        print(row)\n"
+            "    return len(rows)\n"
+        )
+        path = "PY/agency/job.py"
+        self.write(path, source)
+        result = self.app.handle("common-function-source", {"path": path, "line": 3})
+        self.assertEqual((result["name"], result["start"], result["end"]), ("C30_observation", 2, 6))
+        self.assertEqual(result["code"], source.split("\n", 1)[1])
+
     def test_agencies_not_folders_and_role_separation(self):
         for i in range(6):
             self.write(
