@@ -1027,6 +1027,47 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual([(row["year"], row["period"], row["value"]) for row in rows],
                          [("1947", "M01", "21.48"), ("1947", "M02", "21.62")])
 
+    def test_plain_text_pipe_table_keeps_each_rate_column(self):
+        body = "Date|1 AUD|1 USD\n02.01.2026|13.797|20.611\n05.01.2026|13.835|20.742\n06.01.2026|13.895|20.670\n"
+        captured = {}
+
+        class Response:
+            def __init__(self):
+                self.headers = http.client.HTTPMessage()
+                self.headers["Content-Type"] = "text/plain; charset=utf-8"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def geturl(self):
+                return "https://download.example/fx"
+
+            def read(self, n):
+                return body.encode()
+
+        def opener(*args, **kwargs):
+            class Opener:
+                def open(self, request, timeout=None):
+                    captured["headers"] = {key.lower(): value for key, value in request.header_items()}
+                    return Response()
+            return Opener()
+
+        with patch("urllib.request.build_opener", opener):
+            view = screen({"phase": "open", "url": "https://download.example/fx"})
+        self.assertEqual(view["api"]["media"], "text/csv")
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Date"], row["1 AUD"], row["1 USD"]) for row in rows], [
+            ("02.01.2026", "13.797", "20.611"),
+            ("05.01.2026", "13.835", "20.742"),
+            ("06.01.2026", "13.895", "20.670"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 

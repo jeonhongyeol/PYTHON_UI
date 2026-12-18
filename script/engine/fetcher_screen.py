@@ -148,7 +148,7 @@ def _plain_table(sample):
     lines = [line for line in text.splitlines() if line.strip()][:4]
     if len(lines) < 2:
         return None
-    for delimiter, media in (("\t", "text/tab-separated-values"), (";", "text/csv"), (",", "text/csv")):
+    for delimiter, media in (("\t", "text/tab-separated-values"), (";", "text/csv"), (",", "text/csv"), ("|", "text/csv")):
         counts = [line.count(delimiter) for line in lines]
         if min(counts) >= 1 and max(counts) == min(counts):
             return media
@@ -1850,7 +1850,7 @@ def _reader_source():
 
 
 _CSV_GRID = '''try:
-    dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
+    dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t|")
 except csv.Error:
     dialect = "excel"
 grid = [row for row in csv.reader(StringIO(text), dialect) if any(str(cell).strip() for cell in row)]
