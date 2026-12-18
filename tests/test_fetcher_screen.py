@@ -770,6 +770,20 @@ class FetcherScreenTests(unittest.TestCase):
             ("1990-01", "68.09"), ("1990-02", "68.23"), ("1990-03", "68.40"),
         ])
 
+    def test_odata_filter_keeps_the_value_rows(self):
+        url = "https://agency.example/data?$filter=Category%20eq%20%27TOTAL%27"
+        body = '{"odata.metadata":"https://agency.example/$metadata","value":[{"Period":"1996MM01","CPI":68.03},{"Period":"2025JJ00","CPI":134.56}]}'
+        with patch("engine.fetcher_screen._fetch", return_value=("", url, "application/json", False)):
+            view = screen({"phase": "open", "url": url})
+        self.assertEqual(view["api"]["params"]["$filter"], "Category eq 'TOTAL'")
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self.assertEqual(made["kind"], "api")
+        self.assertIn("'$filter'", made["code"])
+        self._run(made["code"], body)
+        with Path(self.folder, "crawled", "cpi.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Period"], row["CPI"]) for row in rows], [("1996MM01", "68.03"), ("2025JJ00", "134.56")])
+
     def test_sdmx_csv_media_keeps_the_time_and_value_columns(self):
         url = "https://agency.example/hicp"
         body = (

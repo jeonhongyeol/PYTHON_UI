@@ -29,6 +29,7 @@ PERIOD_FIELDS = {
     "bd": "from_day", "ad": "to_day",
 }
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,40}\Z")
+QUERY = re.compile(r"\$?[A-Za-z_][A-Za-z0-9_.-]{0,40}\Z")
 JOB = re.compile(r"[A-Za-z가-힣_][A-Za-z0-9가-힣_]{0,40}\Z")
 LOAD_MENU = re.compile(
     r"loadMenu\(\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\)")
@@ -238,7 +239,7 @@ def _fields(value):
         raise ValueError("조회 항목을 확인하세요.")
     cleaned = {}
     for key, item in value.items():
-        if not isinstance(key, str) or not NAME.fullmatch(key) or contains_secret(key):
+        if not isinstance(key, str) or not QUERY.fullmatch(key) or contains_secret(key):
             raise ValueError("조회 항목 이름을 확인하세요.")
         if isinstance(item, list):
             if len(item) > MAX_OPTIONS:
