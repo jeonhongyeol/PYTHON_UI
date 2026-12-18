@@ -221,6 +221,19 @@ class PublicStatisticsTests(unittest.TestCase):
         self.assertTrue(view["api"])
         self.execute(view, self.csv_origin, job="ecb_usd")
 
+    def test_raw_exchange_json_matches_original_bytes(self):
+        from contextlib import chdir
+        url = "https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json"
+        view = screen({"phase": "open", "url": url})
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "output": "json",
+                       "save_path": "crawled"})
+        with tempfile.TemporaryDirectory() as folder, chdir(folder):
+            exec(made["code"], {"__name__": "__main__"})
+            path, = Path("crawled").glob("*.json")
+            original = requests.get(url, timeout=60)
+            original.raise_for_status()
+            self.assertEqual(path.read_bytes(), original.content)
+
     def test_bank_of_canada_full_daily_exchange_rates(self):
         url = "https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json"
         view = screen({"phase": "open", "url": url})

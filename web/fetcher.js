@@ -534,7 +534,15 @@ $("fetcherExtractBtn").onclick = () => fetcherExtract().catch(error => fetcherSt
 $("fetcherPeriodAll").onclick = () => fetcherFlip($("fetcherPeriodAll"), "전체 기간", "현재 기간만");
 $("fetcherAllItems").onclick = () => fetcherFlip($("fetcherAllItems"), "전체 항목", "선택 항목만");
 $("fetcherProductJoin").onclick = () => fetcherFlip($("fetcherProductJoin"), "옵션 한 번에", "옵션마다");
-$("fetcherOutputCsv").onclick = () => fetcherFlip($("fetcherOutputCsv"), "CSV 저장", "JSON 저장");
+$("fetcherOutputCsv").onclick = () => {
+  const button = $("fetcherOutputCsv");
+  fetcherFlip(button, "CSV 저장", "원본 JSON · 요청별 저장");
+  const raw = button.getAttribute("aria-pressed") === "false";
+  for(const id of ["fetcherSaveOne", "fetcherSaveYear", "fetcherSaveItem", "fetcherProductJoin"]){
+    $(id).disabled = raw;
+  }
+  fetcherStatus(raw ? "JSON 응답을 연월_항목_옵션별로 저장합니다. HTML 표는 CSV로 합칩니다." : "CSV 저장 방식을 선택하세요.");
+};
 
 function fetcherSaveMode(mode){
   $("fetcherSaveOne").setAttribute("aria-pressed", mode === "one" ? "true" : "false");

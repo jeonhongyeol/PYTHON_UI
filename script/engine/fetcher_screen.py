@@ -1037,6 +1037,9 @@ def _generate(body):
     save_mode = body.get("save_mode") if body.get("save_mode") in {"one", "year", "item"} else "one"
     if product.get("flags") and not products:
         products = [str(option.get("code")) for option in product.get("options") or [] if option.get("checked")]
+    if output == "json":
+        save_mode = "one"
+        product_mode = "each"
     if save_mode == "item" and not products:
         raise ValueError("항목별 저장에는 적어도 한 항목을 선택하세요.")
     if save_mode == "item":
@@ -1082,14 +1085,18 @@ def _generate(body):
     page = _page_url(found.get("url") or url)
     comments = _request_comments(found, jobs, selector) + _meta_comments(found)
     media = (api or download or {}).get("media")
-    if media in {"text/csv", "application/csv", "text/tab-separated-values"} and output == "csv" and save_mode == "one" and len(jobs) == 1:
+    if output == "json" and ((kind == "html" and found.get("tables")) or (media and not _json_media(media))):
+        output = "csv"
+    if output == "json":
+        source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles)
+    elif media in {"text/csv", "application/csv", "text/tab-separated-values"} and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments)
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
-    filename = f"{job}.{output}"
+    filename = "YYYYMM_항목_옵션.json" if output == "json" else f"{job}.csv"
     notes = list(found.get("notes") or [])
     if body.get("period_mode", "all") == "all" and not years and len(date_sides) < 2:
         notes.append("화면에서 전 시계열 범위를 확인하지 못했습니다. 서버가 반환하는 범위를 검토하세요.")
@@ -1423,6 +1430,118 @@ def _meta_comments(found):
     return lines if wrote else []
 
 
+def _raw_json_source(job, folder, url, method, jobs, page, comments, roles):
+    lines = [f'"""{job} · 조회별 원본 JSON 저장"""', *comments, "",
+             "from datetime import date", "from pathlib import Path",
+             "from tempfile import NamedTemporaryFile", "import re", "import requests", "",
+             f"URL = {url!r}", f"METHOD = {method!r}", f"OUTPUT = Path({folder!r})",
+             f"HEADERS = {{'User-Agent': 'PyNote/1.0', 'Referer': {page!r}}}",
+             f"DATASET = {job!r}", f"ROLES = {roles!r}", "", "def process():",
+             "    JOBS = " + _hang(_pretty([_show_job(item) for item in jobs]), 4),
+             indent(_RAW_JSON.strip(), "    "), "", "if __name__ == '__main__':", "    process()", ""]
+    return "\n".join(lines)
+
+
+_RAW_JSON = r'''
+OUTPUT.mkdir(parents=True, exist_ok=True)
+saved = []
+used = set()
+for job in JOBS:
+    params = job["params"]
+    # 조회 시작 연월을 우선 사용하고, 기간 표시가 없으면 실행 연월을 사용합니다.
+    year = params.get(ROLES.get("from_year")) or job.get("year")
+    month = params.get(ROLES.get("from_month"))
+    period = date.today().strftime("%Y%m")
+    if year and month and str(year).isdigit() and str(month).isdigit():
+        period = date(int(year), int(month), 1).strftime("%Y%m")
+    else:
+        for key, value in params.items():
+            if key.lower() in {"date", "month", "ym", "start", "startdate", "from", "yyyymm", "start_date"}:
+                match = re.fullmatch(r"(\d{4})[-/.]?(0[1-9]|1[0-2])(?:[-/.]?\d{2})?", str(value))
+                if match:
+                    period = "".join(match.groups())
+                    break
+
+    # 파일명은 연월_항목_옵션 순서로 만들고 같은 이름에는 순번을 붙입니다.
+    item = job.get("item") or params.get("item") or params.get("id") or DATASET
+    option = params.get("option") or job.get("freq") or ("all" if item == DATASET else DATASET)
+    parts = [re.sub(r"[^가-힣A-Za-z0-9_-]+", "-", str(v))[:60] for v in (item, option)]
+    stem = f"{period}_{parts[0]}_{parts[1]}"
+    path = OUTPUT / f"{stem}.json"
+    index = 1
+    while path.name.casefold() in used:
+        index += 1
+        path = OUTPUT / f"{stem}_{index}.json"
+    used.add(path.name.casefold())
+
+    # 큰 응답은 메모리에 모으지 않고 임시 파일에 쓴 뒤 교체합니다.
+    with requests.request(METHOD, URL, params=params if METHOD == "GET" else None,
+                          data=params if METHOD == "POST" else None, headers=HEADERS,
+                          timeout=60, stream=True, allow_redirects=False) as response:
+        response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError("전체 JSON 응답을 받지 못했습니다.")
+        temp = None
+        try:
+            with NamedTemporaryFile(dir=OUTPUT, delete=False) as handle:
+                temp = Path(handle.name)
+                for chunk in response.iter_content(1024 * 1024):
+                    handle.write(chunk)
+            with temp.open("rb") as handle:
+                prefix = handle.read(4096).removeprefix(b"\xef\xbb\xbf").lstrip()
+                handle.seek(max(0, temp.stat().st_size - 4096))
+                suffix = handle.read().rstrip()
+            if (prefix[:1], suffix[-1:]) not in {(b"{", b"}"), (b"[", b"]")}:
+                raise ValueError("JSON 응답의 시작과 끝을 확인하세요.")
+            temp.replace(path)
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+    saved.append(path)
+    print(path)
+return saved
+'''
+
+
+_HTML_PAGING = r'''
+# 다음 링크 또는 페이지 번호로 같은 출처의 표를 끝까지 읽습니다.
+if html_headers is None:
+    html_headers = headers
+elif headers != html_headers:
+    raise ValueError("페이지마다 표 열이 달라 수집을 중단했습니다.")
+next_link = soup.select_one('a[rel~="next"][href], link[rel~="next"][href]')
+if not next_link:
+    for link in soup.select("a[href]"):
+        label = (link.get("aria-label") or link.get("title") or link.get_text(strip=True)).casefold()
+        if label in {"다음", "다음 페이지", "next", "next page", "›", "»", ">"}:
+            if "disabled" not in link.get("class", []) and link.get("aria-disabled") != "true":
+                next_link = link
+                break
+if not next_link:
+    for link in soup.select(".pagination a[href], .paging a[href], .pager a[href], nav a[href]"):
+        if link.get_text(strip=True) == str(html_number + 1):
+            next_link = link
+            break
+if next_link:
+    target = urlsplit(urljoin(current_url, next_link["href"]))
+    origin = urlsplit(URL)
+    if (target.scheme, target.netloc) != (origin.scheme, origin.netloc) or target.username or chr(92) in target.geturl():
+        raise ValueError("다음 페이지 주소의 출처를 확인하세요.")
+    pairs = parse_qsl(target.query, keep_blank_values=True)
+    keys = {key for key, value in pairs}
+    if not pairs and target.path == urlsplit(current_url).path:
+        raise ValueError("다음 페이지에 직접 조회할 주소가 없습니다.")
+    if target.path == urlsplit(current_url).path:
+        pairs += [(k, v) for k, v in parse_qsl(urlsplit(current_url).query, keep_blank_values=True) if k not in keys]
+    current_url = urlunsplit((target.scheme, target.netloc, target.path, urlencode(pairs), ""))
+    if current_url in visited or html_number >= 1000:
+        raise ValueError("페이지 반복 또는 1,000페이지 초과로 저장을 중단했습니다.")
+    visited.add(current_url)
+    html_number += 1
+    next_page = html_number
+'''
+
+
 def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode="one", meta_lines=None):
     title = str(job).replace('"', "").replace("\n", " ")
     folder = str(save_path).rstrip("/\\")
@@ -1437,6 +1556,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "import csv",
         "import json",
         "import re",
+        "from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit",
         "from io import BytesIO, StringIO",
         "from pathlib import Path",
         "",
@@ -1474,9 +1594,14 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
     lines += [
         "    # 연도별, 항목별이면 같은 묶음끼리 모읍니다.",
         "    buckets = {}",
+
         f"    for job in {jobs_name}:",
         "        # 조건 하나로 요청합니다. 전체 건수를 알려 주면 한 번에 받고, 아니면 다음 페이지를 잇습니다.",
         "        collected = []",
+        "        current_url = URL",
+        "        html_headers = None",
+        "        html_number = 1",
+        "        visited = set()",
         '        page = job["params"].get("page") or 1',
         "        widened = False",
         "        retry_size = None",
@@ -1489,11 +1614,13 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         '                query.pop("page", None)',
         "                widened = True",
         "                retry_size = None",
+        "            elif html_headers is not None:",
+        "                query = {}",
         "            elif collected:",
         '                query["page"] = str(page)',
         "            response = requests.request(",
-        "                METHOD,",
-        "                URL,",
+        '                "GET" if html_headers is not None else METHOD,',
+        "                current_url,",
         '                params=query if METHOD == "GET" else None,',
         '                data=query if METHOD != "GET" else None,',
         "                headers=HEADERS,",
@@ -1505,7 +1632,15 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "                raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
         "            # 표를 읽고, 주기와 제품이 있으면 열로 붙입니다.",
         indent(_reader_source(), "            "),
-        "            if (collected or widened) and not paged:",
+        "            if is_html and (collected or widened) and html_headers is None:",
+        "                raise ValueError('API 응답이 HTML로 변경됐습니다.')",
+        "            if is_html:",
+        "                current_url = getattr(response, 'url', None) or current_url",
+        "                visited.add(current_url)",
+        indent(_HTML_PAGING.strip(), "                "),
+        "            elif html_headers is not None:",
+        "                raise ValueError('다음 페이지에서 표를 받지 못했습니다.')",
+        "            elif (collected or widened) and not paged:",
         "                raise ValueError('수집 중 페이지 정보가 사라졌습니다.')",
         "            if retry_size:",
         "                continue",
@@ -1514,6 +1649,8 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "                break",
         "            page = next_page",
         "        records = collected",
+        "        if html_number > 1:",
+        "            records = list(dict.fromkeys(map(tuple, records)))",
         '        frame = pd.DataFrame(records, columns=headers).fillna("")',
         '        if frame.empty:',
         "            raise ValueError('저장할 데이터가 없거나 응답 형식이 바뀌었습니다.')",
@@ -1551,10 +1688,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "        else:",
         "            path = OUTPUT.with_name(f'{OUTPUT.stem}_{key}{OUTPUT.suffix}')",
     ]
-    if output == "json":
-        lines.append('        path.write_text(result.to_json(orient="records", force_ascii=False, indent=2), encoding="utf-8")')
-    else:
-        lines.append('        result.to_csv(path, index=False, encoding="utf-8-sig")')
+    lines.append('        result.to_csv(path, index=False, encoding="utf-8-sig")')
     lines += [
         "        saved.append(path)",
         '        print(f"저장 완료 · {path} · {len(result):,}행")',
@@ -1687,7 +1821,8 @@ _GRID_HEADERS = '''if headers is not None:
         seen.add(name)
     records = [row + [""] * (width - len(row)) for row in records]'''
 
-_READER = '''paged = False
+_READER = '''is_html = False
+paged = False
 next_page = None
 retry_size = None
 content = response.content
@@ -1785,6 +1920,7 @@ else:
     elif not text.startswith("<"):
     # CSV_GRID
     else:
+        is_html = True
         soup = BeautifulSoup(text, "html.parser")
         picked = [tag for tag in soup.select(SELECTOR) if tag.name == "table"] if SELECTOR else []
         best = []

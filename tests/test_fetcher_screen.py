@@ -386,6 +386,47 @@ class FetcherScreenTests(unittest.TestCase):
             ])
         self.assertFalse(Path(self.folder, "crawled", "sample.csv").exists())
 
+    def test_html_next_pages_merge_overlapping_rows(self):
+        def table(values, link=""):
+            rows = "".join(f"<tr><td>{value}</td></tr>" for value in values)
+            return f'<table id="rates"><tr><th>Rate</th></tr>{rows}</table>{link}'
+
+        first = table(["1.20", "2.30"], '<a rel="next" href="?page=2">다음</a>')
+        second = table(["2.30", "3.40"], '<div class="paging"><a href="?page=3">3</a></div>')
+        view = screen({"phase": "open", "html": first, "url": "https://agency.example/prices?item=A"})
+        made = screen({"phase": "screen", "screen": view, "selector": "#rates", "save_path": "crawled"})
+        calls = self._run(made["code"], [first, second, table(["3.40", "4.50"])])
+        self.assertEqual(len(calls), 3)
+        with Path(self.folder, "crawled", "sample.csv").open(encoding="utf-8-sig") as handle:
+            self.assertEqual(list(csv.reader(handle)), [["Rate"], ["1.20"], ["2.30"], ["3.40"], ["4.50"]])
+        with self.assertRaisesRegex(ValueError, "페이지 반복"):
+            self._run(made["code"], [first, first])
+        with self.assertRaisesRegex(ValueError, "출처"):
+            self._run(made["code"], first.replace("?page=2", "http://127.0.0.1/private"))
+
+    def test_raw_json_stream_keeps_bytes_and_protects_previous_file(self):
+        from contextlib import chdir
+        from unittest.mock import MagicMock
+
+        view = {"url": "https://agency.example/", "api": {"url": "https://agency.example/data",
+                "params": {"ym": "202503", "item": "loan", "option": "fixed"}}}
+        made = screen({"phase": "screen", "screen": view, "output": "json", "save_path": "crawled"})
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.status_code = 200
+        blob = b'{"nested":{"rate":4.250},"pad":"' + b"x" * 1500000 + b'"}'
+        response.iter_content.return_value = [blob[:10000], blob[10000:]]
+        with tempfile.TemporaryDirectory() as folder, chdir(folder), patch("requests.request", return_value=response) as request:
+            exec(made["code"], {"__name__": "__main__"})
+            self.assertTrue(request.call_args.kwargs["stream"])
+            path = Path("crawled/202503_loan_fixed.json")
+            self.assertEqual(path.read_bytes(), blob)
+            response.iter_content.return_value = [b"<html>error</html>"]
+            with self.assertRaisesRegex(ValueError, "JSON"):
+                exec(made["code"], {"__name__": "__main__"})
+            self.assertEqual(path.read_bytes(), blob)
+            self.assertEqual(list(path.parent.iterdir()), [path])
+
     def test_csv_title_rows_with_trailing_commas_keep_the_numeric_header(self):
         view = screen({"phase": "open", "url": "https://agency.example/food", "html": '<a href="/food.csv">csv</a>'})
         made = screen({"phase": "screen", "screen": view, "job": "food", "save_path": "crawled", "period_mode": "current"})
@@ -550,7 +591,7 @@ class FetcherScreenTests(unittest.TestCase):
         source = made["code"]
         marker = source.find("content = response.content")
         start = source.rfind("\n", 0, marker) + 1
-        chunk = source[start:source.find("if retry_size:", marker)]
+        chunk = source[start:source.find("if is_html and", marker)]
         namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1, "collected": [], "widened": False}
         exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
         rows = namespace["records"]
