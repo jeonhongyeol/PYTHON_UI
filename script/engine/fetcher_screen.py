@@ -1909,9 +1909,9 @@ _CSV_GRID = '''best_delimiter, best_width = ",", 0
 try: best_delimiter = csv.Sniffer().sniff(text[:8192], delimiters=",;\\t|").delimiter
 except csv.Error: pass
 for delimiter in dict.fromkeys((best_delimiter, ",", ";", "\\t", "|")):
-    rows = [row for row in csv.reader(StringIO(text[:8192]), delimiter=delimiter) if any(str(cell).strip() for cell in row)]
-    if len(rows) >= 2 and len(rows[0]) >= 2 and all(len(row) == len(rows[0]) for row in rows) and len(rows[0]) > best_width:
-        best_delimiter, best_width = delimiter, len(rows[0])
+    rows = [row for row in csv.reader(StringIO(text[:8192]), delimiter=delimiter) if any(str(cell).strip() for cell in row) and len(row) >= 2]
+    width = max({len(row) for row in rows}, key=lambda size: (sum(len(row) == size for row in rows), size), default=0)
+    if sum(len(row) == width for row in rows) >= 2 and width > best_width: best_delimiter, best_width = delimiter, width
 grid = [row for row in csv.reader(StringIO(text), delimiter=best_delimiter) if any(str(cell).strip() for cell in row)]
 is_period = lambda text: 4 <= len(text) <= 20 and all(ch.isalnum() or ch in " -/" for ch in text) and (
     (text[:4].isdigit() and sum(ch.isalpha() for ch in text) <= 9

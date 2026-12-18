@@ -880,6 +880,29 @@ class FetcherScreenTests(unittest.TestCase):
             ("1996-01", "70.97"), ("1996-02", "71.10"), ("2026-10", "128.40"),
         ])
 
+    def test_preamble_semicolon_csv_keeps_the_rate_block(self):
+        body = (
+            '"CubeId";"rendoblid"\n'
+            '"PublishingDate";"2025-09-01 14:29"\n'
+            '\n'
+            '"Date";"D0";"Value"\n'
+            '"1988-01-01";"1J";"1.050"\n'
+            '"1988-01-01";"2J";\n'
+            '"2025-07-31";"A";"1.052"\n'
+        )
+        view = {"url": "https://stats.example/yields.csv", "downloads": [{
+            "label": "금리", "url": "https://stats.example/yields.csv", "method": "GET", "params": {}, "media": "text/csv"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "yields", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 155)
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "yields.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Date"], row["D0"], row["Value"]) for row in rows], [
+            ("1988-01-01", "1J", "1.050"),
+            ("1988-01-01", "2J", ""),
+            ("2025-07-31", "A", "1.052"),
+        ])
+
     def test_confirmed_finance_csv_is_short_and_comments_name_the_fields(self):
         html = """
         <form action="/download"><label>대출 종류<select name="series">
