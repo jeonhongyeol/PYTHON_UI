@@ -188,14 +188,19 @@ class FetcherScreenTests(unittest.TestCase):
     def _run(self, code, html):
         calls = []
 
+        sequence = list(html) if isinstance(html, (list, tuple)) else None
+
         class Response:
-            content = html.encode()
+            def __init__(self, body):
+                self.content = body.encode()
+
             def raise_for_status(self):
                 pass
 
         def fake(method, url, params=None, data=None, headers=None, timeout=None, **kwargs):
             calls.append(dict(params or {}))
-            return Response()
+            body = sequence.pop(0) if sequence is not None else html
+            return Response(body)
 
         module = types.ModuleType("requests")
         module.request = fake
@@ -359,6 +364,24 @@ class FetcherScreenTests(unittest.TestCase):
             self._run(made["code"], template.format(name="unrelated"))
         self.assertFalse(Path(self.folder, "crawled", "sample.csv").exists())
 
+    def test_csv_title_rows_with_trailing_commas_keep_the_numeric_header(self):
+        view = screen({"phase": "open", "url": "https://agency.example/food", "html": '<a href="/food.csv">csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "food", "save_path": "crawled", "period_mode": "current"})
+        body = (
+            "FAO Food Price Index,,,,,\n"
+            "2014-2016=100,,,,,\n"
+            "Date,Food Price Index,Meat,Dairy,,\n"
+            ",,,,,\n"
+            "1990-01,64.4,74.3,53.5,,\n"
+            "2026-11,132.0,124.8,119.7,,\n"
+        )
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "food.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(list(rows[0]), ["Date", "Food Price Index", "Meat", "Dairy"])
+        self.assertEqual(rows[0]["Food Price Index"], "64.4")
+        self.assertEqual((rows[1]["Date"], rows[1]["Dairy"]), ("2026-11", "119.7"))
+
     def test_html_only_table_with_grouped_headers_and_footnotes(self):
         html = """
         <div><table><tr><td>other</td></tr></table></div>
@@ -503,9 +526,10 @@ class FetcherScreenTests(unittest.TestCase):
         found = screen({"phase": "open", "url": "https://stats.example/brent", "html": '<a href="/brent.xlsx">excel</a>'})
         made = screen({"phase": "screen", "screen": found, "job": "brent", "save_path": "crawled_xls", "period_mode": "current"})
         source = made["code"]
-        start = source.rfind("\n", 0, source.find("content = response.content")) + 1
-        chunk = source[start:source.find("frame = pd.DataFrame")]
-        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": ""}
+        marker = source.find("content = response.content")
+        start = source.rfind("\n", 0, marker) + 1
+        chunk = source[start:source.find("if retry_size:", marker)]
+        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1}
         exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
         rows = namespace["records"]
         self.assertEqual(rows[0]["Date"], "1987-05-15")
@@ -583,6 +607,34 @@ class FetcherScreenTests(unittest.TestCase):
         made = screen({"phase":"screen","screen":view,"save_path":"crawled"})
         with self.assertRaisesRegex(ValueError, "여러 페이지"):
             self._run(made["code"], '[{"page":1,"pages":2},[{"price":1}]]')
+
+    def test_paged_json_follows_every_page_into_one_file(self):
+        view = {"url":"https://agency.example/", "api":{"url":"https://agency.example/api", "params":{"format":"json","per_page":"1"}}}
+        made = screen({"phase":"screen","screen":view,"save_path":"crawled","job":"prices"})
+        calls = self._run(made["code"], [
+            '[{"page":1,"pages":2,"total":2},[{"date":"2024","value":"1.5"}]]',
+            '[{"page":2,"pages":2,"total":2},[{"date":"2023","value":"1.2"}]]',
+        ])
+        self.assertEqual(calls[0]["page"] if "page" in calls[0] else None, None)
+        self.assertEqual(calls[1]["page"], "2")
+        self.assertEqual(calls[1]["per_page"], "1")
+        with open(os.path.join(self.folder, "crawled", "prices.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["date"], row["value"]) for row in rows], [("2024", "1.5"), ("2023", "1.2")])
+
+    def test_paged_json_retries_once_with_the_full_page_size(self):
+        view = {"url":"https://agency.example/", "api":{"url":"https://agency.example/api", "params":{"format":"json","per_page":"1"}}}
+        made = screen({"phase":"screen","screen":view,"save_path":"crawled","job":"prices"})
+        calls = self._run(made["code"], [
+            '[{"page":1,"pages":2,"per_page":1,"total":2},[{"date":"2024","value":"1.5"}]]',
+            '[{"page":1,"pages":1,"per_page":2,"total":2},[{"date":"2024","value":"1.5"},{"date":"2023","value":"1.2"}]]',
+        ])
+        self.assertEqual(calls[0]["per_page"], "1")
+        self.assertNotIn("page", calls[1])
+        self.assertEqual(calls[1]["per_page"], "2")
+        with open(os.path.join(self.folder, "crawled", "prices.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["date"], row["value"]) for row in rows], [("2024", "1.5"), ("2023", "1.2")])
 
     def test_json_link_beats_the_workbook_and_numbers_beat_a_longer_note(self):
         html = """

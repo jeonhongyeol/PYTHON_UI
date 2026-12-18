@@ -315,5 +315,80 @@ class PublicStatisticsTests(unittest.TestCase):
             screen({"phase": "screen", "screen": view, "save_mode": "item"})
 
 
+    def test_bis_korea_nominal_broad_index(self):
+        url = "https://stats.bis.org/api/v1/data/WS_EER/M.N.B.KR?format=csv"
+        view = screen({"phase": "open", "url": url})
+        self.assertTrue(view["api"])
+        self.execute(view, self.csv_origin, job="bis_kr_eer")
+
+    def test_world_bank_korea_inflation_full_page(self):
+        url = "https://api.worldbank.org/v2/country/KR/indicator/FP.CPI.TOTL.ZG?format=json&per_page=200"
+        view = screen({"phase": "open", "url": url})
+        self.assertEqual(view["api"]["params"].get("per_page"), "200")
+        made = screen({"phase": "screen", "screen": view, "job": "wb_kr_cpi", "period_mode": "current"})
+        seen = []
+        real = requests.request
+
+        def request(method, endpoint, **kwargs):
+            seen.append(kwargs.get("params") or {})
+            return real(method, endpoint, **kwargs)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(requests, "request", side_effect=request):
+            origin = os.getcwd()
+            try:
+                os.chdir(folder)
+                env = {"__name__": "fetcher_test"}
+                exec(made["code"], env)
+                with redirect_stdout(io.StringIO()):
+                    files = env["process"]()
+                with files[0].open(encoding="utf-8-sig", newline="") as handle:
+                    rows = list(csv.DictReader(handle))
+            finally:
+                os.chdir(origin)
+        self.assertEqual([item.get("per_page") for item in seen], ["200"])
+        full = real("GET", view["api"]["url"], params={"format": "json", "per_page": "200"}, timeout=90)
+        full.raise_for_status()
+        meta, data = full.json()
+        self.assertEqual(str(meta["pages"]), "1")
+        expect = [(str(row["date"]), "" if row["value"] is None else str(row["value"])) for row in data]
+        self.assertEqual([(row["date"], row["value"]) for row in rows], expect)
+        self.assertEqual(len(rows), int(meta["total"]))
+        print(f"LIVE wb_kr_cpi: {len(rows)} rows, {rows[0]['date']}={rows[0]['value']}")
+
+    def test_fao_food_price_index_csv(self):
+        page = "https://www.fao.org/worldfoodsituation/foodpricesindex/en/"
+        view = screen({"phase": "open", "url": page})
+        index = next(i for i, item in enumerate(view["downloads"]) if item["url"].endswith("food_price_indices_data.csv"))
+
+        made = screen({"phase": "screen", "screen": view, "job": "fao_ffpi", "period_mode": "current", "download": index})
+        real = requests.request
+        with tempfile.TemporaryDirectory() as folder, patch.object(requests, "request", wraps=real):
+            origin = os.getcwd()
+            try:
+                os.chdir(folder)
+                env = {"__name__": "fetcher_test"}
+                exec(made["code"], env)
+                with redirect_stdout(io.StringIO()):
+                    files = env["process"]()
+                with files[0].open(encoding="utf-8-sig", newline="") as handle:
+                    rows = list(csv.DictReader(handle))
+            finally:
+                os.chdir(origin)
+        direct = real("GET", view["downloads"][index]["url"], headers={"User-Agent": "PyNote/1.0"}, timeout=60)
+        direct.raise_for_status()
+        grid = [row for row in csv.reader(io.StringIO(direct.content.decode("utf-8-sig"))) if any(cell.strip() for cell in row)]
+        while (len(grid) > 2 and sum(bool(cell.strip()) for cell in grid[0]) == 1
+               and max(sum(bool(cell.strip()) for cell in row) for row in grid[1:3]) > 1):
+            grid.pop(0)
+        headers, *records = grid
+        names = [name for name in headers if name.strip()]
+        expect = [{name: row[headers.index(name)] for name in names} for row in records]
+        self.assertEqual([{name: row[name] for name in names} for row in rows], expect)
+        self.assertEqual(rows[0]["Food Price Index"], "64.4")
+        self.assertEqual((rows[-1]["Date"], rows[-1]["Food Price Index"]), ("2026-11", "132.0"))
+        self.assertIn("65.45251348", {value for row in rows for value in row.values()})
+        print(f"LIVE fao_ffpi: {len(rows)} rows, {rows[-1]['Date']} index={rows[-1]['Food Price Index']}")
+
+
 if __name__ == "__main__":
     unittest.main()

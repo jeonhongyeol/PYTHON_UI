@@ -1513,21 +1513,41 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "    # 연도별, 항목별이면 같은 묶음끼리 모읍니다.",
         "    buckets = {}",
         f"    for job in {jobs_name}:",
-        "        # 조건 하나로 파일을 요청합니다.",
-        "        response = requests.request(",
-        "            METHOD,",
-        "            URL,",
-        '            params=job["params"] if METHOD == "GET" else None,',
-        '            data=job["params"] if METHOD != "GET" else None,',
-        "            headers=HEADERS,",
-        "            timeout=60,",
-        "            allow_redirects=False,",
-        "        )",
-        "        response.raise_for_status()",
-        "        if 300 <= getattr(response, 'status_code', 200) < 400:",
-        "            raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
-        "        # 표를 읽고, 주기와 제품이 있으면 열로 붙입니다.",
-        indent(_reader_source(), "        "),
+        "        # 조건 하나로 요청합니다. 전체 건수를 알려 주면 한 번에 받고, 아니면 다음 페이지를 잇습니다.",
+        "        collected = []",
+        '        page = int(job["params"].get("page") or 1)',
+        "        widened = False",
+        "        retry_size = None",
+        "        while True:",
+        '            query = dict(job["params"])',
+        "            if retry_size:",
+        '                query["per_page"] = str(retry_size)',
+        '                query.pop("page", None)',
+        "                widened = True",
+        "                retry_size = None",
+        "            elif collected:",
+        '                query["page"] = str(page)',
+        "            response = requests.request(",
+        "                METHOD,",
+        "                URL,",
+        '                params=query if METHOD == "GET" else None,',
+        '                data=query if METHOD != "GET" else None,',
+        "                headers=HEADERS,",
+        "                timeout=60,",
+        "                allow_redirects=False,",
+        "            )",
+        "            response.raise_for_status()",
+        "            if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "                raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "            # 표를 읽고, 주기와 제품이 있으면 열로 붙입니다.",
+        indent(_reader_source(), "            "),
+        "            if retry_size:",
+        "                continue",
+        "            collected.extend(records)",
+        "            if next_page is None:",
+        "                break",
+        "            page = next_page",
+        "        records = collected",
         '        frame = pd.DataFrame(records, columns=headers).fillna("")',
         '        if frame.empty:',
         "            raise ValueError('저장할 데이터가 없거나 응답 형식이 바뀌었습니다.')",
@@ -1588,7 +1608,9 @@ def _reader_source():
     return _READER.replace("    # TABLE_GRID", indent(grid.rstrip(), "            "))
 
 
-_READER = '''content = response.content
+_READER = '''next_page = None
+retry_size = None
+content = response.content
 headers = None
 if content.startswith(b"PK\\x03\\x04") or content.startswith(b"\\xd0\\xcf\\x11\\xe0"):
     matches = []
@@ -1618,8 +1640,17 @@ else:
         if (isinstance(document, list) and len(document) == 2
                 and isinstance(document[0], dict) and isinstance(document[1], list)
                 and {"page", "pages"}.issubset(document[0])):
-            if str(document[0]["page"]) != "1" or str(document[0]["pages"]) != "1":
+            number = int(document[0]["page"])
+            total = int(document[0]["pages"])
+            size = document[0].get("per_page")
+            count = document[0].get("total")
+            if (not widened and str(size).isdigit() and str(count).isdigit()
+                    and int(size) < int(count) <= 10000):
+                retry_size = int(count)
+            elif number != page or total < number or total > 50:
                 raise ValueError("API가 여러 페이지로 응답했습니다. 전 기간으로 저장하기 전에 페이지 조건을 확인하세요.")
+            elif number < total:
+                next_page = number + 1
             document = document[1]
         if isinstance(document, dict):
             arrays = [value for value in document.values() if isinstance(value, list)
@@ -1661,12 +1692,17 @@ else:
             dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
         except csv.Error:
             dialect = "excel"
-        grid = [row for row in csv.reader(StringIO(text), dialect) if row]
-        while len(grid) > 2 and len(grid[0]) == 1 and len(grid[1]) == len(grid[2]) > 1:
+        grid = [row for row in csv.reader(StringIO(text), dialect) if any(str(cell).strip() for cell in row)]
+        while (len(grid) > 2 and sum(bool(str(cell).strip()) for cell in grid[0]) == 1
+               and max(sum(bool(str(cell).strip()) for cell in row) for row in grid[1:3]) > 1):
             grid.pop(0)
         if not grid:
             raise ValueError("CSV 응답이 비어 있습니다.")
         headers, *records = grid
+        while (len(headers) > 1 and not str(headers[-1]).strip()
+               and all(len(row) < len(headers) or not str(row[len(headers) - 1]).strip() for row in records)):
+            headers.pop()
+        records = [row[:len(headers)] for row in records]
     else:
         soup = BeautifulSoup(text, "html.parser")
         picked = [tag for tag in soup.select(SELECTOR) if tag.name == "table"] if SELECTOR else []
