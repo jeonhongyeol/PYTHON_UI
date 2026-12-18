@@ -49,8 +49,8 @@ class LiveAcquireTests(unittest.TestCase):
             "output": "csv",
         })
         self.assertIn("/v4/excel/KDFQ0100_x2.jsp", made["code"])
-        self.assertIn("'code': 'D'", made["code"])
-        self.assertNotIn("'code': 'W'", made["code"])
+        self.assertIn("'freq': 'D'", made["code"])
+        self.assertNotIn("'freq': 'W'", made["code"])
         self.assertEqual(made["calls"], 1)
         seen = []
         real = requests.request

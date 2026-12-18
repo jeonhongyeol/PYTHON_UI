@@ -72,6 +72,10 @@ class FetcherScreenTests(unittest.TestCase):
         made = screen({"phase": "screen", "screen": found, "units": ["y"], "period_mode": "current", "products": ["001"]})
         self.assertIn("def process():", made["code"])
         self.assertIn("../crawled", made["code"])
+        self.assertIn("JOBS = [", made["code"])
+        self.assertIn("# 조회 조건", made["code"])
+        self.assertNotIn("FIXED =", made["code"])
+        self.assertNotIn("ITEM_CODES", made["code"])
 
     def test_generated_process_merges_one_csv_per_year(self):
         found = screen({"phase": "open", "url": "https://www.petronet.co.kr/v4/sub.jsp", "html": PAGE})
@@ -88,8 +92,11 @@ class FetcherScreenTests(unittest.TestCase):
             "selector": "#missing",
         })
         self.assertIn("def process():", made["code"])
-        self.assertIn('OUT = Path(\'crawled_screen\')', made["code"])
-        self.assertIn("list(range(2024, 2027))", made["code"])
+        self.assertIn('OUTPUT = Path(\'crawled_screen/일일국제원유가격.csv\')', made["code"])
+        self.assertIn("range(2024, 2027)", made["code"])
+        self.assertNotIn("FIXED =", made["code"])
+        self.assertNotIn("EDGES =", made["code"])
+        self.assertNotIn("ROLES =", made["code"])
         self.assertIn("ProdCDList", made["code"])
         self.assertNotIn("84.71", made["code"])
         ast.parse(made["code"])

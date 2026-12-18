@@ -739,12 +739,15 @@ def _generate(body):
     selector = str(body.get("selector") or "")
     if len(selector) > 200:
         raise ValueError("표 선택자를 확인하세요.")
-    calls = _call_count(freq, years, spans, products, product_mode == "each")
+    items = _item_meta(product.get("options") or [], product_field)
+    codelist = _generated_codelist(found.get("codelist"), freq, items)
+    product_param = list_param or product_field
+    unit_field = period.get("field") or ""
+    jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param)
+    calls = len(jobs)
     if calls > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
-    items = _item_meta(product.get("options") or [], product_field)
-    codelist, codes = _generated_codelist(found.get("codelist"), freq, items)
-    source = _source(job, save_path, output, url, method, params, kind, period.get("field") or "", freq, years, spans, edges, roles, products, product_mode, list_param or product_field, selector, found.get("url") or url, items, codelist, codes)
+    source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, found.get("url") or url, codelist, roles)
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -826,12 +829,8 @@ def _code_rows(group):
 
 def _generated_codelist(found, freq, items):
     book = {}
-    codes = {}
     freq_rows = _code_rows(freq)
-    for row, item in zip(freq_rows, freq):
-        row["value"] = str(item.get("param") or row["value"])
     if freq_rows:
-        codes["FREQ"] = freq_rows
         book["FREQ"] = {row["code"]: row["label"] for row in freq_rows}
     item_rows = _code_rows(items)
     if isinstance(found, dict):
@@ -841,7 +840,6 @@ def _generated_codelist(found, freq, items):
                 item_rows.append(row)
                 seen.add(row["code"])
     if item_rows:
-        codes["ITEM"] = item_rows
         book["ITEM"] = {row["code"]: row["label"] for row in item_rows}
     if isinstance(found, dict):
         for name, group in found.items():
@@ -849,24 +847,8 @@ def _generated_codelist(found, freq, items):
                 continue
             rows = [row for row in _code_rows(group) if row["label"] != row["code"]]
             if rows:
-                codes[name] = rows
                 book[name] = {row["code"]: row["label"] for row in rows}
-    return book, codes
-
-
-def _call_count(freq, years, spans, products, each):
-    total = 0
-    rows = freq or [{"param": "", "code": ""}]
-    for item in rows:
-        unit = str(item.get("param") or "").lower()
-        if unit not in UNIT_ORDER:
-            unit = FREQ_UNIT.get(item.get("code"), "")
-        span = spans.get(unit, 12)
-        chunks = 1 if span >= 12 or unit in {"y", "q", ""} else (12 + span - 1) // span
-        total += max(1, len(years)) * chunks
-    if each:
-        total *= max(1, len(products))
-    return max(1, total)
+    return book
 
 
 def _save_path(value):
@@ -881,199 +863,360 @@ def _save_path(value):
     return text
 
 
-def _source(job, save_path, output, url, method, params, kind, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, selector, page, items, codelist, codes):
+def _pretty(value, level=0):
+    pad = " " * (level * 4)
+    inner = " " * ((level + 1) * 4)
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        rows = [f"{inner}{key!r}: {_pretty(item, level + 1)}" for key, item in value.items()]
+        return "{\n" + ",\n".join(rows) + f",\n{pad}}}"
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        if all(not isinstance(item, (dict, list)) for item in value):
+            return "[" + ", ".join(repr(item) for item in value) + "]"
+        rows = [f"{inner}{_pretty(item, level + 1)}" for item in value]
+        return "[\n" + ",\n".join(rows) + f",\n{pad}]"
+    return repr(value)
+
+
+def _hang(text, spaces):
+    pad = " " * spaces
+    lines = text.split("\n")
+    return "\n".join([lines[0]] + [pad + line for line in lines[1:]])
+
+
+def _period_windows(term, year, spans, edges, roles, unit_field):
+    base = {}
+    if unit_field and term:
+        base[unit_field] = term
+    if roles.get("from_year"):
+        base[roles["from_year"]] = str(year)
+    if roles.get("to_year"):
+        base[roles["to_year"]] = str(year)
+    for role, name in roles.items():
+        if role.endswith("year") or name not in edges:
+            continue
+        start, end = edges[name]
+        base[name] = start if role.startswith("from_") else end
+    span = spans.get(term, spans.get(str(term).lower(), 12))
+    month_from = roles.get("from_month")
+    month_to = roles.get("to_month")
+    if not month_from or not month_to or span >= 12 or str(term).lower() in {"y", "q"}:
+        return [base]
+    sample = str(edges.get(month_from, ["01", "12"])[0])
+    found = []
+    start_month = 1
+    while start_month <= 12:
+        end_month = min(12, start_month + span - 1)
+        item = dict(base)
+        item[month_from] = str(start_month).zfill(len(sample))
+        item[month_to] = str(end_month).zfill(len(sample))
+        found.append(item)
+        start_month = end_month + 1
+    return found
+
+
+def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param):
     loop_keys = {unit_field, product_param, *(roles.values() if years else ())}
     fixed = {key: value for key, value in params.items() if key not in loop_keys}
-    year_text = f"list(range({years[0]}, {years[-1] + 1}))" if years and years == list(range(years[0], years[-1] + 1)) else repr(years)
+    groups = [[code] for code in products] if product_mode == "each" and products else [list(products)]
+    rows = freq or [{"code": "", "param": ""}]
+    found = []
+    for one in rows:
+        term = str(one.get("param") or "")
+        code = str(one.get("code") or "")
+        for group in groups:
+            item = ",".join(group)
+            if not years:
+                query = dict(fixed)
+                if unit_field and term:
+                    query[unit_field] = term
+                if product_param and group:
+                    query[product_param] = item
+                found.append({"freq": code, "item": item, "params": query})
+                continue
+            for year in years:
+                for window in _period_windows(term, year, spans, edges, roles, unit_field):
+                    query = dict(fixed)
+                    query.update(window)
+                    if product_param and group:
+                        query[product_param] = item
+                    found.append({"freq": code, "item": item, "year": str(year), "params": query})
+    return found or [{"freq": "", "item": "", "params": {key: value for key, value in params.items() if key}}]
+
+
+def _year_plan(jobs, roles, unit_field, product_param):
+    """연도만 다른 조회는 목록 대신 짧은 반복으로 줄입니다."""
+    if len(jobs) < 2 or any("year" not in job for job in jobs):
+        return None
+    year_keys = {roles.get("from_year"), roles.get("to_year")} - {None, ""}
+    skip = set(year_keys)
+    if unit_field:
+        skip.add(unit_field)
+    if product_param:
+        skip.add(product_param)
+    bases = []
+    freqs = []
+    items = []
+    years = []
+    seen = set()
+    for job in jobs:
+        base = tuple(sorted((key, value) for key, value in job["params"].items() if key not in skip))
+        if base not in bases:
+            bases.append(base)
+        pair = (job["freq"], job["params"].get(unit_field, "") if unit_field else "")
+        if pair not in freqs:
+            freqs.append(pair)
+        if job["item"] not in items:
+            items.append(job["item"])
+        year = int(job["year"])
+        if year not in years:
+            years.append(year)
+        seen.add((pair[0], pair[1], job["item"], year))
+    if len(bases) != 1:
+        return None
+    expected = {(freq, term, item, year) for freq, term in freqs for item in items for year in years}
+    if seen != expected:
+        return None
+    years = sorted(years)
+    if years == list(range(years[0], years[-1] + 1)):
+        year_text = f"range({years[0]}, {years[-1] + 1})"
+    else:
+        year_text = repr(years)
+    return {
+        "year_text": year_text,
+        "base": _ordered(dict(bases[0])),
+        "freqs": freqs,
+        "items": items,
+        "year_from": roles.get("from_year") or "",
+        "year_to": roles.get("to_year") or "",
+    }
+
+
+def _ordered(params):
+    preferred = ("term", "by", "bq", "bm", "bw", "bd", "ay", "aq", "am", "aw", "ad")
+    ordered = {key: params[key] for key in preferred if key in params}
+    ordered.update({key: value for key, value in params.items() if key not in ordered})
+    return ordered
+
+
+def _show_job(job):
+    shown = {}
+    if job.get("freq"):
+        shown["freq"] = job["freq"]
+    if job.get("item"):
+        shown["item"] = job["item"]
+    if job.get("year"):
+        shown["year"] = job["year"]
+    shown["params"] = _ordered(job.get("params") or {})
+    return shown
+
+
+def _plan_lines(plan, unit_field, product_param):
     lines = [
-        '"""PyNote 입수 코드. 화면의 주기 FREQ와 제품 ITEM으로 조회하고 CSV로 저장합니다."""',
-        "from pathlib import Path",
-        "import json",
+        "    # 연도만 바꿔 같은 조건으로 조회합니다.",
+        "    jobs = []",
+        f"    for year in {plan['year_text']}:",
+        f"        for freq, term in {plan['freqs']!r}:",
+    ]
+    indent = "            "
+    if len(plan["items"]) > 1:
+        lines.append(f"            for item in {plan['items']!r}:")
+        indent = "                "
+    base = _hang(_pretty(plan["base"]), len(indent))
+    lines.append(f"{indent}params = {base}")
+    if plan["year_from"]:
+        lines.append(f"{indent}params[{plan['year_from']!r}] = str(year)")
+    if plan["year_to"] and plan["year_to"] != plan["year_from"]:
+        lines.append(f"{indent}params[{plan['year_to']!r}] = str(year)")
+    if unit_field:
+        lines.append(f"{indent}params[{unit_field!r}] = term")
+    if product_param and plan["items"] != [""]:
+        if len(plan["items"]) > 1:
+            lines.append(f"{indent}params[{product_param!r}] = item")
+        else:
+            lines.append(f"{indent}params[{product_param!r}] = {plan['items'][0]!r}")
+    item_text = "item" if len(plan["items"]) > 1 else repr(plan["items"][0])
+    lines.append(f'{indent}jobs.append({{"freq": freq, "item": {item_text}, "year": str(year), "params": params}})')
+    return lines
+
+
+def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, codelist, roles):
+    title = str(job).replace('"', "").replace("\n", " ")
+    folder = str(save_path).rstrip("/\\")
+    out = f"{folder}/{job}.{output}"
+    plan = _year_plan(jobs, roles, unit_field, product_param)
+    lines = [
+        f'"""{title} 자료를 조회해서 한 파일로 저장합니다."""',
         "import csv",
+        "import json",
+        "from io import BytesIO",
+        "from pathlib import Path",
+        "",
+        "import pandas as pd",
         "import requests",
         "from bs4 import BeautifulSoup",
-        f"OUT = Path({save_path!r})",
+        "",
+        "# 파일 주소, 요청 헤더, 저장 위치",
         f"URL = {url!r}",
         f"METHOD = {method!r}",
-        f"PAGE = {page!r}",
-        f"DATASET = {job!r}",
-        f"HEADERS = {{'User-Agent': 'PyNote/1.0', 'Referer': PAGE}}",
-        f"FIXED = {fixed!r}",
-        f"FREQ = {freq!r}",
-        f"YEARS = {year_text}",
-        f"SPANS = {spans!r}",
-        f"EDGES = {edges!r}",
-        f"ROLES = {roles!r}",
-        f"ITEM = {items!r}",
-        f"ITEM_CODES = {products!r}",
-        f"CODELIST = {codelist!r}",
-        f"CODES = {codes!r}",
-        f"UNIT_FIELD = {unit_field!r}",
-        f"PRODUCT_PARAM = {product_param!r}",
+        "HEADERS = {",
+        '    "User-Agent": "PyNote/1.0",',
+        f'    "Referer": {(page or url)!r},',
+        "}",
+        f"OUTPUT = Path({out!r})",
+        "",
+    ]
+    if codelist:
+        lines += [
+            "# 코드와 화면 이름. 주기와 제품 이름을 맞출 때 사용합니다.",
+            f"CODELIST = {_pretty(codelist)}",
+            "",
+        ]
+    lines += [
+        "# 비어 있으면 행이 가장 많은 표를 사용합니다.",
         f"SELECTOR = {selector!r}",
         "",
-        "def _windows(term, year):",
-        "    year = str(year)",
-        "    base = {}",
-        "    if UNIT_FIELD:",
-        "        base[UNIT_FIELD] = term",
-        "    if ROLES.get('from_year'):",
-        "        base[ROLES['from_year']] = year",
-        "    if ROLES.get('to_year'):",
-        "        base[ROLES['to_year']] = year",
-        "    for role, name in ROLES.items():",
-        "        if role.endswith('year') or name not in EDGES:",
-        "            continue",
-        "        start, end = EDGES[name]",
-        "        base[name] = start if role.startswith('from_') else end",
-        "    span = SPANS.get(term, 12)",
-        "    month_from = ROLES.get('from_month')",
-        "    month_to = ROLES.get('to_month')",
-        "    if not month_from or not month_to or span >= 12 or term in {'y', 'q'}:",
-        "        return [base]",
-        "    sample = EDGES.get(month_from, ['01', '12'])[0]",
-        "    found = []",
-        "    start_month = 1",
-        "    while start_month <= 12:",
-        "        end_month = min(12, start_month + span - 1)",
-        "        item = dict(base)",
-        "        item[month_from] = str(start_month).zfill(len(sample))",
-        "        item[month_to] = str(end_month).zfill(len(sample))",
-        "        found.append(item)",
-        "        start_month = end_month + 1",
-        "    return found",
-        "",
-        "def _rows(blob):",
-        "    text = blob.lstrip()",
-        "    if text[:1] in (b'{', b'['):",
-        "        payload = json.loads(blob.decode('utf-8-sig'))",
-        "        rows = payload if isinstance(payload, list) else [payload]",
-        "        return [{key: '' if value is None else str(value) for key, value in row.items()} for row in rows if isinstance(row, dict)]",
-        "    if blob[:2] == b'PK':",
-        "        return _xlsx(blob)",
-        "    if text[:1] == b'<':",
-        "        return _html(blob.decode('utf-8-sig', 'replace'))",
-        "    return list(csv.DictReader(blob.decode('utf-8-sig', 'replace').splitlines()))",
-        "",
-        _html_helper(),
-        "",
-        _xlsx_helper(),
-        "",
-        "def process():",
-        "    OUT.mkdir(parents=True, exist_ok=True)",
-        "    rows = []",
-        "    freqs = FREQ or [{'code': '', 'param': ''}]",
-        "    years = YEARS or [None]",
-        "    groups = ITEM_CODES if PRODUCT_PARAM and ITEM_CODES and " + ("True" if product_mode == "each" else "False") + " else [None]",
-        "    for freq in freqs:",
-        "        for year in years:",
-        "            for window in (_windows(freq['param'], year) if year is not None else [({UNIT_FIELD: freq['param']} if UNIT_FIELD and freq['param'] else {})]):",
-        "                for product in groups:",
-        "                    params = dict(FIXED)",
-        "                    params.update(window)",
-        "                    if PRODUCT_PARAM and ITEM_CODES:",
-        "                        params[PRODUCT_PARAM] = product if product is not None else ','.join(ITEM_CODES)",
-        "                    res = requests.request(METHOD, URL, params=params if METHOD == 'GET' else None, data=params if METHOD == 'POST' else None, headers=HEADERS, timeout=60)",
-        "                    res.raise_for_status()",
-        "                    for item in _rows(res.content):",
-        "                        if freq['code']:",
-        "                            item['FREQ'] = freq['code']",
-        "                        if year is not None:",
-        "                            item['year'] = str(year)",
-        "                        if PRODUCT_PARAM and ITEM_CODES:",
-        "                            item['ITEM'] = product if product is not None else ','.join(ITEM_CODES)",
-        "                        rows.append(item)",
-        f"    path = OUT / {job + '.' + output!r}",
+    ]
+    if plan is None:
+        lines += [
+            "# 조회 조건. freq는 주기, item은 제품, params는 실제 요청값입니다.",
+            f"JOBS = {_pretty([_show_job(item) for item in jobs])}",
+            "",
+        ]
+    lines += [_READER, ""]
+    lines.append("def process():")
+    if plan is None:
+        lines.append("    # 위에 적어 둔 조건으로 하나씩 조회합니다.")
+        jobs_name = "JOBS"
+    else:
+        lines += _plan_lines(plan, unit_field, product_param)
+        jobs_name = "jobs"
+    lines += [
+        "    frames = []",
+        f"    for job in {jobs_name}:",
+        "        # 조건 하나로 파일을 요청합니다.",
+        "        response = requests.request(",
+        "            METHOD,",
+        "            URL,",
+        '            params=job["params"] if METHOD == "GET" else None,',
+        '            data=job["params"] if METHOD != "GET" else None,',
+        "            headers=HEADERS,",
+        "            timeout=60,",
+        "        )",
+        "        response.raise_for_status()",
+        "        # 표를 읽고, 주기와 제품이 있으면 열로 붙입니다.",
+        '        frame = pd.DataFrame(read_table(response.content)).fillna("")',
+        '        if job.get("freq"):',
+        '            frame["FREQ"] = job["freq"]',
+        '        if job.get("item"):',
+        '            frame["ITEM"] = job["item"]',
+        '        if job.get("year"):',
+        '            frame["year"] = job["year"]',
+        "        frames.append(frame)",
+        "    # 받은 표를 한 파일로 저장합니다.",
+        "    result = pd.concat(frames, ignore_index=True)",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
     ]
     if output == "json":
-        lines.append("    path.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding='utf-8')")
+        lines.append('    OUTPUT.write_text(result.to_json(orient="records", force_ascii=False, indent=2), encoding="utf-8")')
     else:
-        lines += [
-            "    columns = list(dict.fromkeys(key for row in rows for key in row))",
-            "    with path.open('w', encoding='utf-8-sig', newline='') as handle:",
-            "        writer = csv.DictWriter(handle, fieldnames=columns, extrasaction='ignore', lineterminator='\\n')",
-            "        writer.writeheader()",
-            "        writer.writerows(rows)",
+        lines.append('    result.to_csv(OUTPUT, index=False, encoding="utf-8-sig")')
+    lines += [
+        '    print(f"저장 완료 · {OUTPUT} · {len(result):,}행")',
+        "    return OUTPUT",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+_READER = '''def read_table(content):
+    """응답을 표로 읽습니다. HTML이면 가장 큰 표를 고르고, 합쳐진 칸은 열에 맞춥니다."""
+    if not content or not content.strip():
+        raise ValueError("응답이 비어 있습니다.")
+    # 엑셀 xlsx 파일
+    if content[:2] == b"PK":
+        frame = pd.read_excel(BytesIO(content), dtype=str)
+        return frame.fillna("").to_dict("records")
+    text = content.decode("utf-8-sig", "replace").strip()
+    # JSON
+    if text[:1] in "{[":
+        payload = json.loads(text)
+        rows = payload if isinstance(payload, list) else [payload]
+        return [
+            {key: "" if value is None else str(value) for key, value in row.items()}
+            for row in rows if isinstance(row, dict)
         ]
-    lines += ["    print(path, len(rows))", "    return path", "", "if __name__ == '__main__':", "    process()", ""]
-    return "\n".join(lines) + "\n"
-
-
-def _html_helper():
-    return '''def _html(text):
-    soup = BeautifulSoup(text, 'html.parser')
-    tables = soup.select(SELECTOR) if SELECTOR else []
-    if not tables:
-        tables = soup.find_all('table')
+    # CSV 텍스트
+    if not text.startswith("<"):
+        return list(csv.DictReader(text.splitlines()))
+    soup = BeautifulSoup(text, "html.parser")
+    # 지정한 표가 없으면 행이 가장 많은 표를 사용합니다.
+    picked = soup.select(SELECTOR) if SELECTOR else []
+    tables = picked or soup.find_all("table")
     best = []
     for table in tables:
-        rows = []
-        carry = {}
-        for tr in table.find_all('tr'):
-            if tr.find_parent('table') is not table:
-                continue
-            row = []
-            column = 0
-            cells = [cell for cell in tr.find_all(['th', 'td']) if cell.find_parent('tr') is tr]
-            index = 0
-            while index < len(cells) or column in carry:
-                while column in carry:
-                    value, left = carry.pop(column)
-                    row.append(value)
-                    if left > 1:
-                        carry[column] = (value, left - 1)
-                    column += 1
-                if index >= len(cells):
-                    break
-                cell = cells[index]
-                index += 1
-                value = cell.get_text(' ', strip=True)
-                width = int(cell.get('colspan') or 1) if str(cell.get('colspan') or 1).isdigit() else 1
-                height = int(cell.get('rowspan') or 1) if str(cell.get('rowspan') or 1).isdigit() else 1
-                width = max(1, width)
-                height = max(1, height)
-                for offset in range(width):
-                    row.append(value if offset == 0 else '')
-                    if height > 1:
-                        carry[column] = (value if offset == 0 else '', height - 1)
-                    column += 1
-            if any(row):
-                rows.append(row)
+        rows = expand_table(table)
         if len(rows) > len(best):
             best = rows
     if len(best) < 2:
-        raise ValueError('저장할 표가 없습니다.')
-    headers = best[0]
-    return [{headers[index] if index < len(headers) else f'col{index + 1}': cells[index] if index < len(cells) else '' for index in range(max(len(headers), len(cells)))} for cells in best[1:]]'''
+        raise ValueError("저장할 표가 없습니다.")
+    headers = [str(cell) for cell in best[0]]
+    found = []
+    for cells in best[1:]:
+        width = max(len(headers), len(cells))
+        found.append({
+            headers[index] if index < len(headers) else f"col{index + 1}": cells[index] if index < len(cells) else ""
+            for index in range(width)
+        })
+    return found
 
 
-def _xlsx_helper():
-    return '''def _xlsx(blob):
-    import io, zipfile
-    from xml.etree import ElementTree as ET
-    ns = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
-    book = zipfile.ZipFile(io.BytesIO(blob))
-    strings = []
-    if 'xl/sharedStrings.xml' in book.namelist():
-        root = ET.fromstring(book.read('xl/sharedStrings.xml'))
-        for item in root.findall('m:si', ns):
-            strings.append(''.join(node.text or '' for node in item.iter('{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t')))
-    sheet = next(name for name in book.namelist() if name.startswith('xl/worksheets/sheet'))
-    root = ET.fromstring(book.read(sheet))
-    grid = []
-    for row in root.findall('m:sheetData/m:row', ns):
-        values = []
-        for cell in row.findall('m:c', ns):
-            node = cell.find('m:v', ns)
-            text = ''
-            if node is not None and node.text:
-                text = strings[int(node.text)] if cell.get('t') == 's' and node.text.isdigit() else node.text
-            values.append(text)
-        if any(values):
-            grid.append(values)
-    headers = grid[0]
-    return [dict(zip(headers, item + [''] * (len(headers) - len(item)))) for item in grid[1:]]'''
-
+def expand_table(table):
+    """합쳐진 칸(colspan, rowspan)을 풀어 값이 자기 열 아래에 오게 합니다."""
+    carry = {}
+    rows = []
+    for tr in table.find_all("tr"):
+        if tr.find_parent("table") is not table:
+            continue
+        row = []
+        column = 0
+        pending = dict(carry)
+        carry = {}
+        cells = tr.find_all(["th", "td"], recursive=False)
+        for cell in cells:
+            while column in pending:
+                value, height = pending.pop(column)
+                row.append(value)
+                if height > 1:
+                    carry[column] = (value, height - 1)
+                column += 1
+            value = cell.get_text(" ", strip=True)
+            try:
+                width = max(1, int(cell.get("colspan") or 1))
+                height = max(1, int(cell.get("rowspan") or 1))
+            except ValueError:
+                width, height = 1, 1
+            for offset in range(width):
+                text = value if offset == 0 else ""
+                row.append(text)
+                if height > 1:
+                    carry[column] = (text, height - 1)
+                column += 1
+        while column in pending:
+            value, height = pending.pop(column)
+            row.append(value)
+            if height > 1:
+                carry[column] = (value, height - 1)
+            column += 1
+        if any(row):
+            rows.append(row)
+    return rows'''
 
 BY = {"id": "By.ID", "name": "By.NAME", "css": "By.CSS_SELECTOR", "xpath": "By.XPATH", "class": "By.CLASS_NAME"}
 
