@@ -1,5 +1,14 @@
 # PyNote — 로컬 Windows 코드 도우미
 
+## 같은 Apache에서 /PYNOTE/ 열기
+
+기존 `http://서버IP:8080/SITE_GUIDE/`와 같은 Apache VirtualHost에 [deploy/pynote-apache.conf](deploy/pynote-apache.conf)의 설정을 추가하면 `http://서버IP:8080/PYNOTE/`로 접속할 수 있습니다.
+
+1. 기존 PyNote를 종료한 뒤 `cd /das/PYTHON_UI`에서 `bash start_linux.sh --background --apache-socket`을 실행합니다.
+2. `deploy/pynote-apache.conf`의 `Require ip`를 Apache가 확인하는 접속 PC의 실제 IP로 바꿉니다. 편집과 서버 측 Python 실행을 허용하는 도구이므로 기존 인증 정책으로 보호하는 경우에만 그 정책으로 대체하세요.
+3. 기존 Apache 설정에 반영합니다. Apache가 Docker에서 실행 중이라면 컨테이너 안에도 같은 `/das` 경로가 보여야 합니다. Apache 작업 프로세스에는 `.pynote/linux-test/apache.sock`에 접근할 수 있는 그룹 권한과 상위 폴더 탐색 권한이 필요합니다. 소켓 권한은 0660이며 상위 폴더에 설정된 세트그룹 ID를 따를 수 있습니다.
+4. Apache 설정 검사(`apachectl -t`)를 통과하면 기존 운영 방식으로 Apache 설정을 다시 읽게 합니다. Windows 브라우저에서 `http://서버IP:8080/PYNOTE/`를 엽니다.
+
 ## Linux 서버에서 테스트하기
 
 기존 설치 폴더와 Python 환경을 사용합니다.

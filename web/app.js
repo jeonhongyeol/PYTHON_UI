@@ -28,7 +28,9 @@ function notice(text){
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>$("toast").hidden=true,4800);
 }
+const webPrefix=location.pathname.startsWith("/PYNOTE/")?"/PYNOTE":"";
 function apiBase(){
+  if(webPrefix)return webPrefix;
   const local=location.hostname==="127.0.0.1"||location.hostname==="localhost";
   if(location.protocol.startsWith("http")&&local) return "";
   const port=String(window.PYNOTE_PORT||8731);
@@ -566,7 +568,7 @@ $("routePick").onclick=async()=>{
   $("routeReason").textContent=`${result.choice} · ${result.reasons.join(" ")}`;
 };
 $("routeRelease").onclick=async()=>{await api("engine-release"); await showWeights();};
-for(const id of ["weightLight","weightAll","weightOne"])$(id).onclick=()=>window.open("/model-download.html","_blank","noopener,noreferrer");
+for(const id of ["weightLight","weightAll","weightOne"])$(id).onclick=()=>window.open(webPrefix+"/model-download.html","_blank","noopener,noreferrer");
 $("weightStop").onclick=async()=>{await api("engine-download-cancel",{id:$("routeModel").value}); showWeights();};
 $("weightDelete").onclick=async()=>{
   if(!confirm("선택한 모델 파일을 삭제할까요? 다시 설치하려면 수동 다운로드가 필요합니다."))return;
@@ -1395,7 +1397,7 @@ function appendReplyFiles(box,msg,editor=false){
     }
     if(msg.example && (msg.example.includes("das_common")||msg.example.includes("bot."))){
       const link=node("a","das_common.py 받기");
-      link.href="/das_common.py";
+      link.href=webPrefix+"/das_common.py";
       link.download="das_common.py";
       box.append(link);
     }
@@ -1649,8 +1651,8 @@ function drawThread(forceBottom=false){
     for(const item of msg.guideImages||[]){
       if(typeof item.url!=="string"||!item.url.startsWith("/guide-image/"))continue;
       const figure=node("figure","");
-      const img=node("img",""); img.src=item.url; img.alt=item.label; img.loading="lazy"; img.style.maxWidth="100%";
-      const link=node("a",item.label); link.href=item.url; link.target="_blank"; link.rel="noopener noreferrer";
+      const img=node("img",""); img.src=webPrefix+item.url; img.alt=item.label; img.loading="lazy"; img.style.maxWidth="100%";
+      const link=node("a",item.label); link.href=webPrefix+item.url; link.target="_blank"; link.rel="noopener noreferrer";
       figure.append(img,link); box.append(figure);
     }
     if(msg.journalStatus)box.append(node("small",msg.journalStatus,"aiLabel"));
@@ -3329,7 +3331,7 @@ const perfLabels={
   reserve:["최소 여유 메모리"," GiB"],limit:["앱 메모리 중지 기준"," GiB"],
   context:["컨텍스트"," 토큰"]
 };
-$("modelDownloads").onclick=()=>window.open("/model-download.html","_blank","noopener,noreferrer");
+$("modelDownloads").onclick=()=>window.open(webPrefix+"/model-download.html","_blank","noopener,noreferrer");
 $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
   const data=await api("engine-performance");
   const gib=value=>Number.isFinite(value)?(value/1073741824).toFixed(2)+" GiB":"미측정";

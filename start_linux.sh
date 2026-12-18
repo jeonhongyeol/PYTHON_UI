@@ -43,7 +43,7 @@ mode="${1:-}"
 if [[ "$mode" == "--install" || "$mode" == "--background" ]]; then shift; fi
 for arg in "$@"; do
     case "$arg" in
-        --port=*|--port|--no-auto-learn) ;;
+        --port=*|--port|--no-auto-learn|--apache-socket) ;;
         *[!0-9]*)
             printf '지원하지 않는 실행 옵션 · %s\n' "$arg" >&2
             exit 2 ;;

@@ -10,6 +10,7 @@ import sqlite3
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
 import socket
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -1237,6 +1238,24 @@ def bind_server(port, auto_port=False):
         return ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 
 
+@contextmanager
+def bind_apache_socket(path, port):
+    """Only the local Apache worker group can connect to this socket."""
+    from socketserver import ThreadingMixIn, UnixStreamServer
+
+    class UnixHTTPServer(ThreadingMixIn, UnixStreamServer):
+        daemon_threads = True
+        server_port = port
+        server_name = "localhost"
+
+    with UnixHTTPServer(str(path), Handler) as server:
+        try:
+            path.chmod(0o660)
+            yield server
+        finally:
+            path.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description="PyNote · 로컬 프로젝트 학습")
     if os.name == "nt" and Path("D:/das").is_dir():
@@ -1251,6 +1270,7 @@ def main():
     parser.add_argument("--state", type=Path, default=Path.home() / ".local/share/pynote")
     parser.add_argument("--port", type=int, default=8731)
     parser.add_argument("--auto-port", action="store_true")
+    parser.add_argument("--apache-socket", action="store_true", help="Linux Apache용 Unix 소켓")
     parser.add_argument("--scan", action="store_true", help="서버 시작 시 분석")
     parser.add_argument("--no-auto-learn", action="store_true", help="자동 원본 학습 끄기")
     parser.add_argument("--scan-only", action="store_true", help="색인만 갱신하고 종료")
@@ -1265,7 +1285,15 @@ def main():
     os.umask(0o077)
     # Runtime is always local-only. Downloads are a separate manual installation step.
     from app.offline import enforce_offline
-    enforce_offline()
+    apache_socket = None
+    if args.apache_socket:
+        if os.name != "posix" or args.browser or args.auto_port or args.scan_only:
+            parser.error("Apache 소켓은 Linux에서 고정 경로로 실행하세요.")
+        managed = HOME / ".pynote" / "linux-test"
+        if managed.resolve() != managed or args.state.resolve() != managed / "state":
+            parser.error("Apache 소켓은 start_linux.sh --background --apache-socket으로 시작하세요.")
+        apache_socket = managed / "apache.sock"
+    enforce_offline(str(apache_socket) if apache_socket else None)
     os.environ['PYNOTE_AUTO_DOWNLOAD'] = '0'
     layout = None
     if not args.scan_only:
@@ -1284,7 +1312,8 @@ def main():
             parser.error(workspace.error)
         print(json.dumps(workspace.stats, ensure_ascii=False))
         return
-    with bind_server(args.port, args.auto_port) as server:
+    listener = bind_apache_socket(apache_socket, args.port) if apache_socket else bind_server(args.port, args.auto_port)
+    with listener as server:
         if server.server_port != args.port:
             print(f"포트 {args.port} 사용 중 · {server.server_port}로 자동 변경", flush=True)
             args.port = server.server_port
@@ -1298,7 +1327,8 @@ def main():
             import webbrowser
             webbrowser.open(f"http://127.0.0.1:{args.port}")
         report = workspace.diagnose()
-        print(f"PyNote http://127.0.0.1:{args.port} · {workspace.root} · v{report['version']}", flush=True)
+        address = str(apache_socket) if apache_socket else f"http://127.0.0.1:{args.port}"
+        print(f"PyNote {address} · {workspace.root} · v{report['version']}", flush=True)
         print(f"오프라인 {report['program_mb']}MB · 모델 {layout.model}", flush=True)
         if not report["ok"]:
             print(report["text"], flush=True)
