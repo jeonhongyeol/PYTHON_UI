@@ -1068,6 +1068,19 @@ class FetcherScreenTests(unittest.TestCase):
             ("06.01.2026", "13.895", "20.670"),
         ])
 
+    def test_shift_jis_rate_file_keeps_the_japanese_header(self):
+        body = "月,円\n2020/01,1.25\n2020/02,1.50\n2020/03,0.10\n".encode("cp932")
+        with self.assertRaises(UnicodeDecodeError):
+            body.decode("cp949")
+        view = {"url": "https://stats.example/fx.csv", "api": {"url": "https://stats.example/fx.csv", "method": "GET", "params": {}, "media": "text/csv"}}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["月"], row["円"]) for row in rows], [
+            ("2020/01", "1.25"), ("2020/02", "1.50"), ("2020/03", "0.10"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 

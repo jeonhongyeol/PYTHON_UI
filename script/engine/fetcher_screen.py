@@ -1791,10 +1791,10 @@ def _compact_csv(job, save_path, url, method, request_job, page, comments):
         "    response.raise_for_status()",
         "    if 300 <= getattr(response, 'status_code', 200) < 400:",
         "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
-        "    try:",
-        '        text = response.content.decode("utf-8-sig").strip()',
-        "    except UnicodeDecodeError:",
-        '        text = response.content.decode("cp949").strip()',
+        "    text = ''",
+        "    for encoding in ('utf-8-sig', 'cp949', 'cp932'):",
+        "        try: text = response.content.decode(encoding).strip(); break",
+        "        except UnicodeDecodeError: continue",
         '    if not text or text.startswith(("<", "{", "[")):',
         "        raise ValueError('확인된 CSV 형식과 응답이 다릅니다.')",
         "",
@@ -1932,9 +1932,15 @@ if content.startswith(b"PK\\x03\\x04"):
         best_size = -1
         for name in tables:
             raw = archive.read(name)
-            try:
-                sample = raw.decode("utf-8-sig")
-            except UnicodeDecodeError:
+            sample = None
+            for encoding in ("utf-8-sig", "cp949", "cp932"):
+                try:
+                    sample = raw.decode(encoding)
+                except UnicodeDecodeError:
+                    continue
+                else:
+                    break
+            if sample is None:
                 sample = raw.decode("cp949", "replace")
             rows = sum(
                 4 <= len(cell) <= 20 and cell[:4].isdigit()
@@ -2021,10 +2027,14 @@ if text is None and (content.startswith(b"PK\\x03\\x04") or content.startswith(b
                     records.append(record)
 else:
     if text is None:
-        try:
-            text = content.decode("utf-8-sig").strip()
-        except UnicodeDecodeError:
-            text = content.decode("cp949").strip()
+        text = ""
+        for encoding in ("utf-8-sig", "cp949", "cp932"):
+            try:
+                text = content.decode(encoding).strip()
+            except UnicodeDecodeError:
+                continue
+            else:
+                break
     if not text:
         raise ValueError("응답이 비어 있습니다.")
     if text.startswith(("{", "[")):
