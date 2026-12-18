@@ -89,7 +89,7 @@ def _page_url(url):
 def _read_view(url, method, fields):
     html, final, content_type, attachment = _fetch(url, method, fields)
     is_api = _api_media(content_type)
-    is_file = attachment or content_type in _FILE_MEDIA
+    is_file = attachment or content_type in _FILE_MEDIA or _xml_media(content_type)
     view = _view("" if is_api or is_file else html, final)
     if html and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api")):
         if re.search(r"오류가 발생했습니다|잠시 후에 다시 시도", html):
@@ -136,6 +136,11 @@ _FILE_MEDIA = {
 def _csv_media(media):
     return media in {"text/csv", "application/csv", "text/tab-separated-values"} or (
         isinstance(media, str) and media.endswith("+csv"))
+
+
+def _xml_media(media):
+    return media in {"application/xml", "text/xml"} or (
+        isinstance(media, str) and media.endswith("+xml"))
 
 
 def _plain_table(sample):
@@ -231,7 +236,7 @@ def _fetch(url, method, fields):
             charset = response.headers.get_content_charset() or "utf-8"
             content_type = response.headers.get_content_type()
             attachment = response.headers.get_content_disposition() == "attachment"
-            structured = _api_media(content_type) or content_type in _FILE_MEDIA
+            structured = _api_media(content_type) or content_type in _FILE_MEDIA or _xml_media(content_type)
             if attachment or structured:
                 blob = b""
             elif content_type == "text/plain":
@@ -2171,6 +2176,38 @@ else:
                 else:
                     text = str(value)
                 record[key] = text
+            records.append(record)
+    elif text.lstrip().startswith("<?xml"):
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(text)
+        groups = {}
+        for child in list(root):
+            groups.setdefault(child.tag, []).append(child)
+        groups = {tag: nodes for tag, nodes in groups.items() if len(nodes) >= 2}
+        if not groups:
+            raise ValueError("XML에서 반복되는 항목을 찾지 못했습니다.")
+        nodes = max(groups.values(), key=len)
+        fields = []
+        seen = set()
+        for node in nodes:
+            for key in list(node.attrib) + [item.tag for item in list(node)]:
+                if key not in seen:
+                    seen.add(key)
+                    fields.append(key)
+        for key in root.attrib:
+            if key not in seen:
+                seen.add(key)
+                fields.append(key)
+        records = []
+        for node in nodes:
+            record = {name: "" for name in fields}
+            for key, value in node.attrib.items():
+                record[key] = value
+            for item in list(node):
+                record[item.tag] = (item.text or "").strip()
+            for key, value in root.attrib.items():
+                if not record.get(key):
+                    record[key] = value
             records.append(record)
     elif not text.startswith("<"):
     # CSV_GRID

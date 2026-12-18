@@ -1096,6 +1096,24 @@ class FetcherScreenTests(unittest.TestCase):
             ("EA", "2024-01", "2.8"), ("EA", "2025-12", "2.0"),
         ])
 
+    def test_xml_rate_list_keeps_each_currency(self):
+        body = """<?xml version="1.0" encoding="UTF-8"?>
+<Rates Date="2026-12-18">
+  <Currency Code="USD"><Buying>51.2318</Buying><Selling>51.3241</Selling></Currency>
+  <Currency Code="EUR"><Buying>55.10</Buying><Selling>55.20</Selling></Currency>
+</Rates>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Code"], row["Buying"], row["Selling"], row["Date"]) for row in rows], [
+            ("USD", "51.2318", "51.3241", "2026-12-18"),
+            ("EUR", "55.10", "55.20", "2026-12-18"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 
