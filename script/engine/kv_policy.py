@@ -131,6 +131,23 @@ class Startup:
         )
 
 
+def automatic_pair(model, rows):
+    """Choose from verified equal-condition comparisons, with conservative defaults."""
+    default = ("auto", "f16") if model.startswith(("gemma4-", "granite-", "ministral-")) else default_pair(model)
+    verified = {}
+    for row in rows:
+        if (row.get("verified") and row.get("correct") and not row.get("fallback")
+                and isinstance(row.get("speed"), (int, float)) and row["speed"] > 0):
+            verified[row.get("flash"), row.get("cache")] = row
+    baseline = verified.get(("on", "f16"))
+    compact = verified.get(DEFAULT)
+    if baseline and compact and (baseline.get("context"), baseline.get("threads")) == (
+        compact.get("context"), compact.get("threads")
+    ):
+        return DEFAULT if compact["speed"] >= 0.85 * baseline["speed"] else ("on", "f16")
+    return default
+
+
 class Profiles:
     def __init__(self, path):
         self.path = path
@@ -140,12 +157,24 @@ class Profiles:
                 CREATE TABLE IF NOT EXISTS kv_tests(model TEXT PRIMARY KEY,results TEXT);
             """)
 
-    def get(self, model):
+    def preference(self, model):
         with closing(sqlite3.connect(self.path)) as db:
             row = db.execute(
                 "SELECT flash,cache FROM kv_preferences WHERE model=?", (model,)
             ).fetchone()
-        return validate(*row) if row else default_pair(model)
+        return validate(*row) if row else None
+
+    def get(self, model, *, automatic=False):
+        manual = self.preference(model)
+        if manual:
+            return manual
+        if automatic:
+            return automatic_pair(model, self.results(model))
+        return default_pair(model)
+
+    def reset(self, model):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM kv_preferences WHERE model=?", (model,))
 
     def save(self, model, pair):
         with closing(sqlite3.connect(self.path)) as db, db:

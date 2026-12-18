@@ -1,3 +1,4 @@
+import platform
 import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
@@ -18,7 +19,7 @@ class SiteLayoutTests(unittest.TestCase):
         self.assertEqual(layout.program, base / "script")
         self.assertEqual(layout.model, base / "Model")
         self.assertEqual(layout.web, base / "web")
-        self.assertEqual(layout.system, "windows")
+        self.assertEqual(layout.system, platform.system().lower())
         self.assertEqual(place(base / "script").model, layout.model)
 
     def test_publish_writes_the_loopback_target_itself(self):

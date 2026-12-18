@@ -31,6 +31,27 @@ class BrowserTests(unittest.TestCase):
         def find(selector):
             return browser.find_element("css selector", selector)
         wait.until(lambda _: find("#prompt").is_enabled())
+        find("#prompt").send_keys('{"statusCode":500 , message : internal server error} 에러원인은?')
+        find("#chatSend").click()
+        wait.until(lambda _: "서버 내부 오류" in find("#thread").text)
+        self.assertFalse(browser.find_elements("css selector", "#thread .bot .chatCode"))
+        find("#agentNew").click()
+        self.assertEqual(browser.execute_script("return formatChatProse('Change mode: replace')"), "변경 방식: 교체")
+        self.assertEqual(browser.execute_script("return formatChatProse('`change mode`')"), "`change mode`")
+        browser.execute_script(r"""
+            setEditor("log.py","import requests\nrequests.get(url)\n",false);
+            $("codeview").setSelectionRange(16,33);
+            captureDraggedRows();
+        """)
+        find('#questionModes [data-scope="none"]').click()
+        self.assertIn("원인 분석만", find("#questionScopeStatus").text)
+        find("#prompt").send_keys("에러로그야 확인해줘")
+        browser.execute_script(r"""$("pyLog").value='File "other.py", line 955\nrequests.exceptions.ReadTimeout: error';""")
+        find("#chatSend").click()
+        wait.until(lambda _: "응답 읽기 시간 초과" in find("#thread").text)
+        self.assertIn("2행", find("#thread").text)
+        self.assertFalse(browser.find_elements("css selector","#thread .mergeActions"))
+        find("#agentNew").click()
         question = '<option value="01">서울</option> JSON으로 만들어줘'
         find("#prompt").send_keys(question)
         find("#composer .solid").click()
@@ -627,7 +648,28 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("def extract(html)", panels[-1].text)
         self.assertIn("Python 코드 복사", panels[-1].text)
         self.assertIn("extract_html.py 저장", panels[-1].text)
+        browser.execute_script("""
+            document.getElementById("nocodeOpen").click();
+            const input=document.getElementById("nocodeHtml");
+            input.value='<select><option value="01">서울</option></select>';
+            input.dispatchEvent(new Event("input"));
+        """)
+        wait.until(lambda _: el("nocodeCopy").is_enabled())
+        self.assertIn("서울", el("nocodeResults").text)
+        self.assertFalse(el("nocodeAdvanced").get_property("open"))
+        browser.execute_script("""
+            const input=document.getElementById("nocodeHtml");
+            input.value=JSON.stringify({items:[{name:"연필",price:1000}]});
+            input.dispatchEvent(new Event("input"));
+        """)
+        wait.until(lambda _: el("nocodeCopy").is_enabled() and "연필" in el("nocodeResults").text)
+        el("nocodeClose").click()
         el("openStudio").click()
+        el("sampleBody").send_keys('[{"name":"pen","price":1000}]')
+        browser.find_element("css selector", "#studioPlan .solid").click()
+        wait.until(lambda _: "응답 표본용 파싱 코드" in el("previewStats").text)
+        self.assertTrue(el("collectSave").is_enabled())
+        self.assertEqual(el("req").get_property("value"), "")
         el("studioDemo").click()
         browser.find_element("css selector", "#studioPlan .solid").click()
         wait.until(lambda _: el("collectSave").is_enabled())

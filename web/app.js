@@ -28,7 +28,10 @@ function notice(text){
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>$("toast").hidden=true,4800);
 }
+const webPrefix=["/SITE_GUIDE/web/PYTHON_UI", "/SITE_GUIDE/PYTHON_UI", "/PYNOTE"]
+  .find(prefix=>location.pathname.startsWith(prefix+"/"))||"";
 function apiBase(){
+  if(webPrefix)return webPrefix;
   const local=location.hostname==="127.0.0.1"||location.hostname==="localhost";
   if(location.protocol.startsWith("http")&&local) return "";
   const port=String(window.PYNOTE_PORT||8731);
@@ -74,6 +77,29 @@ document.addEventListener("click",e=>{
   if(!aside.contains(e.target)&&!$("menu").contains(e.target)) aside.classList.remove("show");
 });
 let recipeSerial=0, recipeModule="", recipeRevision="";
+function recipeFunctionSource(reference){
+  const match=reference.match(/^(.*):(\d+)$/);
+  const details=node("details","");
+  const summary=node("summary",reference);
+  const result=node("div","");
+  details.append(summary,result);
+  if(!match)return details;
+  const [,path,line]=match;
+  let loaded=false;
+  details.ontoggle=async()=>{
+    if(!details.open||loaded)return;
+    loaded=true;
+    result.textContent="함수 원문을 읽는 중…";
+    try{
+      const data=await api("common-function-source",{path,line:Number(line)});
+      summary.textContent=path+" · "+data.name+"() · "+data.start+"~"+data.end+"행";
+      result.replaceChildren();
+      if(data.code)result.append(makeCodePanel(data.code,"python",true,false));
+      else result.textContent=data.notice;
+    }catch(error){result.textContent=error.message;}
+  };
+  return details;
+}
 async function loadRecipes(){
   const serial=++recipeSerial;
   const fresh=$("newProjectRecipes").checked;
@@ -92,6 +118,15 @@ async function loadRecipes(){
       const box=node("details","");
       box.append(node("summary",item.label+" · "+item.agencies+"개 기관 / "+item.files+"개 파일"));
       box.append(node("small","대표 위치 · "+item.sources.join(" · ")));
+      if(item.body){
+        for(const reference of item.sources)box.append(recipeFunctionSource(reference));
+        box.addEventListener("toggle",()=>{
+          const first=box.querySelector("details");
+          if(box.open&&first&&!box.querySelector("details[open]"))first.open=true;
+        },{once:true});
+        $("recipeList").append(box);
+        continue;
+      }
       for(const [label,code] of [["샘플",item.direct],["신규 모듈 사용",item.example],["함수 정의",item.definition]]){
         if(!code)continue;
         const copy=node("button",label+" 복사");
@@ -534,7 +569,7 @@ $("routePick").onclick=async()=>{
   $("routeReason").textContent=`${result.choice} · ${result.reasons.join(" ")}`;
 };
 $("routeRelease").onclick=async()=>{await api("engine-release"); await showWeights();};
-for(const id of ["weightLight","weightAll","weightOne"])$(id).onclick=()=>window.open("/model-download.html","_blank","noopener,noreferrer");
+for(const id of ["weightLight","weightAll","weightOne"])$(id).onclick=()=>window.open(webPrefix+"/model-download.html","_blank","noopener,noreferrer");
 $("weightStop").onclick=async()=>{await api("engine-download-cancel",{id:$("routeModel").value}); showWeights();};
 $("weightDelete").onclick=async()=>{
   if(!confirm("선택한 모델 파일을 삭제할까요? 다시 설치하려면 수동 다운로드가 필요합니다."))return;
@@ -552,8 +587,17 @@ for(const stop of [true,false]){
     }catch(err){$("qStatus").textContent=err.message;}
   };
 }
-$("studioNew").onclick=()=>{$("studioPlan").hidden=false;$("studioPatch").hidden=true;};
-$("studioEdit").onclick=()=>{$("studioPlan").hidden=true;$("studioPatch").hidden=false;};
+function showStudioTask(editing){
+  $("studioPlan").hidden=editing;
+  $("studioPatch").hidden=!editing;
+  for(const [id,active] of [["studioNew",!editing],["studioEdit",editing]]){
+    $(id).classList.toggle("solid", active);
+    $(id).setAttribute("aria-pressed", String(active));
+  }
+  $(editing?"studioCode":"sampleBody").focus();
+}
+$("studioNew").onclick=()=>showStudioTask(false);
+$("studioEdit").onclick=()=>showStudioTask(true);
 $("studioPlan").oninput=()=>{
   studioRevision++;
   $("collectSave").disabled=true;
@@ -565,6 +609,7 @@ $("monthReset").onclick=()=>{
   $("studioPlan").oninput();
 };
 $("studioDemo").onclick=()=>{
+  $("req").closest("details").open=true;
   $("monthReset").click();
   $("studioPlan").oninput();
   $("req").value="https://example.org/products?page=1";
@@ -575,15 +620,37 @@ $("studioDemo").onclick=()=>{
 $("studioPlan").onsubmit=async e=>{
   e.preventDefault();
   const seq=++studioRevision, question=$("studioAsk").value;
-  const result=await api("engine-source",{question,month_key:$("monthKey").value,month_from:$("monthFrom").value,month_to:$("monthTo").value,request:$("req").value,sample:$("sampleBody").value,path:$("dataPath").value,columns:$("dataCols").value});
+  const request=$("req").value.trim(), sample=$("sampleBody").value.trim();
+  const path=$("dataPath").value.trim(), columns=$("dataCols").value.trim();
+  const monthKey=$("monthKey").value, monthFrom=$("monthFrom").value, monthTo=$("monthTo").value;
+  if(!sample){$("sampleBody").focus();return notice("JSON 또는 HTML 응답을 붙여 넣으세요.");}
+  if(!request&&(question.trim()||monthKey||monthFrom||monthTo)){
+    $("req").closest("details").open=true;
+    $("req").focus();
+    return notice("API 처리 조건이나 월별 수집을 사용하려면 API 주소를 입력하세요.");
+  }
+  if(request && sample.startsWith("<") && !path){
+    $("dataPath").closest("details").open=true;
+    $("dataPath").focus();
+    return notice("API 응답이 HTML이면 반복 요소의 CSS 선택자를 입력하세요.");
+  }
+  const result=request
+    ?await api("engine-source",{question,month_key:monthKey,month_from:monthFrom,month_to:monthTo,request,sample,path,columns})
+    :await api(sample.startsWith("<")?"nocode-html":"nocode-json",{
+      [sample.startsWith("<")?"html":"text"]:sample,selector:path,
+      columns:columns?columns.split(",").map(column=>column.trim()).filter(Boolean):null
+    });
   if(seq!==studioRevision)return;
-  $("previewStats").textContent="생성 코드의 처리 조건과 정적 검사\n"+JSON.stringify([result.plan,result.stats],null,2);
+  $("previewStats").textContent=request
+    ?"생성 코드의 처리 조건과 정적 검사\n"+JSON.stringify([result.plan,result.stats],null,2)
+    :"응답 표본용 파싱 코드 · PyCharm에서 실제 응답으로 확인하세요.";
   $("studioOut").textContent=result.code;
   $("studioCodePreview").replaceChildren(codeAnswerPanel(result.code,"python"));
+  $("collectSave").textContent=request?"collect.py 저장":"parse_response.py 저장";
   $("collectSave").disabled=!!result.partial_sample;
-  if(!result.partial_sample){$("caseName").value=question;$("caseText").value=result.code;}
+  if(!result.partial_sample){$("caseName").value=question||"응답 표본 파싱";$("caseText").value=result.code;}
 };
-$("collectSave").onclick=()=>pySave("collect.py",$("studioOut").textContent);
+$("collectSave").onclick=()=>pySave($("req").value.trim()?"collect.py":"parse_response.py",$("studioOut").textContent);
 function invalidateEdit(){
   studioRevision++;
   $("studioSave").disabled=true;
@@ -610,15 +677,21 @@ $("studioScan").onclick=async()=>{
   const seq=studioRevision;
   const result=await api("engine-analyze",{code:sourceText()});
   if(seq!==studioRevision)return;
-  $("studioSymbol").replaceChildren(...result.symbols.filter(item=>item.kind!=="class").map(item=>
-    new Option(item.qualname+" ("+item.start+"–"+item.end+")",item.id)));
+  const options=result.symbols.filter(item=>item.kind!=="class").map(item=>
+    new Option(item.qualname+" ("+item.start+"–"+item.end+")",item.id));
+  $("studioSymbol").replaceChildren(...(options.length===1?options:[new Option("수정할 함수 또는 문장 선택",""),...options]));
 };
 $("studioPatch").onsubmit=async e=>{
   e.preventDefault();
   invalidateEdit();
-  const seq=studioRevision;
+  if(!$("studioSymbol").options.length)await $("studioScan").onclick();
+  if(!$("studioSymbol").value){
+    $("studioSymbol").focus();
+    return notice("수정할 함수 또는 문장을 선택하세요.");
+  }
+  const activeRevision=studioRevision;
   const result=await api("engine-edit",{...journalTags(),code:sourceText(),symbol:$("studioSymbol").value,question:$("changeTask").value});
-  if(seq!==studioRevision)return;
+  if(activeRevision!==studioRevision)return;
   studioProposal=result;
   $("studioDiff").textContent=[result.model,...result.checks,...result.sources,result.diff].join("\n");
   $("studioSave").disabled=false;
@@ -1269,13 +1342,17 @@ function formatChatProse(text){
   // Display only. Keep actual answers, inline code, URLs and code-like lines intact.
   return text.replace(/\r\n?/g,"\n").split("\n").map(line=>{
     if(!line.trim() || /^\s{2,}\S|^\t|^\s*(?:>>>|def |class |async def |from \S+ import |import |return |if .+:|for .+:|while .+:|try:|except\b|print\(|[A-Za-z_]\w*\s*=(?!=)|<[/!?]?\w)/.test(line))return line;
-    if(!/[가-힣]/.test(line))return line;
     const protectedParts=[];
     const masked=line.replace(/\x60+[^\x60]*\x60+|https?:\/\/[^\s]+|(?:[A-Za-z]:\\|\/)[^\s]+/g,value=>{
       const key="\uE000"+protectedParts.length+"\uE001";
       protectedParts.push(value);return key;
     });
+    const headings={__proto__:null,"change mode":"변경 방식","mode":"방식","change":"변경 내용","changes":"변경 사항","summary":"요약","root cause":"근본 원인","suggested fix":"수정 제안","explanation":"설명","before":"수정 전","after":"수정 후","review":"검토","analysis":"분석","warning":"주의","solution":"해결 방법","reason":"이유","fix":"수정 방법","old":"기존 코드","new":"수정 코드","message":"설명","patch":"수정안","selection":"선택 영역","file":"파일","edit":"수정","replace":"교체","insert":"삽입","delete":"삭제"};
     let formatted=masked
+      .replace(/^(\s*(?:#{1,6}\s+|[-*]\s+)?(?:\*\*)?)([a-z]+(?: [a-z]+)?)(?=(?:\*\*)?\s*(?:[:：]|$))/i,
+        (_,prefix,key)=>prefix+(headings[key.toLowerCase()]||key))
+      .replace(/^(.*(?:변경 방식|방식)\**\s*[:：]\s*\**)(selection|file|edit|replace|insert|delete|patch|review)\b/i,
+        (_,prefix,key)=>prefix+headings[key.toLowerCase()])
       // Split short list items and headings as well as long prose.
       .replace(/[ \t]+(?=(?:#{1,6}[ \t]+|(?:\d{1,2}[.)]|[-*•])[ \t]+)(?:[가-힣A-Za-z\uE000]|\*\*))/g,"\n")
       .replace(/([가-힣](?:다|요|죠|까|시오|니다)[.!?。！？])(?:[ \t]+|(?=[가-힣]))(?=[가-힣A-Z\uE000])/g,"$1\n")
@@ -1321,7 +1398,7 @@ function appendReplyFiles(box,msg,editor=false){
     }
     if(msg.example && (msg.example.includes("das_common")||msg.example.includes("bot."))){
       const link=node("a","das_common.py 받기");
-      link.href="/das_common.py";
+      link.href=webPrefix+"/das_common.py";
       link.download="das_common.py";
       box.append(link);
     }
@@ -1486,7 +1563,7 @@ function beginChatWait(label, canStop=true, requestId=""){
           task.progress.textContent="";
         }
         if(Number.isFinite(metrics.generated_chars)){
-          task.progress.textContent=metrics.structured?"수정안 작성 중":metrics.generated_chars.toLocaleString()+"자 생성";
+          task.progress.textContent=(metrics.structured?"수정안 · ":"현재 응답 · ")+metrics.generated_chars.toLocaleString()+"자 생성";
         }
         const now=performance.now();
         if(task.display!=="complete"&&requestId&&!metrics.structured&&shouldRevealChunk(state.partial,task.shown,now-task.lastReveal)){
@@ -1518,6 +1595,18 @@ function finishChatWait(task){
   $("teamStop").disabled=false;
   $("chatSend").disabled=false;
   $("chatSend").textContent="보내기";
+}
+function manualCandidateLocation(source, old){
+  if(typeof old!=="string"||!old.trim())return "원문 위치 확인 불가";
+  const ranges=new Set();
+  for(let at=source.indexOf(old);at!==-1;at=source.indexOf(old,at+1)){
+    const first=source.slice(0,at).split("\n").length;
+    const last=first+old.slice(0,-1).split("\n").length-1;
+    ranges.add(first===last?first+"행":first+"~"+last+"행");
+    if(ranges.size>5)return "동일 원문 후보 6곳 이상 · 직접 확인";
+  }
+  if(!ranges.size)return "질문 당시 원문에서 일치하는 위치를 찾지 못했습니다.";
+  return (ranges.size===1?"질문 당시 원문 ":"질문 당시 원문 후보 ")+[...ranges].join(", ");
 }
 function drawThread(forceBottom=false){
   const thread=$("thread");
@@ -1563,8 +1652,8 @@ function drawThread(forceBottom=false){
     for(const item of msg.guideImages||[]){
       if(typeof item.url!=="string"||!item.url.startsWith("/guide-image/"))continue;
       const figure=node("figure","");
-      const img=node("img",""); img.src=item.url; img.alt=item.label; img.loading="lazy"; img.style.maxWidth="100%";
-      const link=node("a",item.label); link.href=item.url; link.target="_blank"; link.rel="noopener noreferrer";
+      const img=node("img",""); img.src=webPrefix+item.url; img.alt=item.label; img.loading="lazy"; img.style.maxWidth="100%";
+      const link=node("a",item.label); link.href=webPrefix+item.url; link.target="_blank"; link.rel="noopener noreferrer";
       figure.append(img,link); box.append(figure);
     }
     if(msg.journalStatus)box.append(node("small",msg.journalStatus,"aiLabel"));
@@ -1581,10 +1670,12 @@ function drawThread(forceBottom=false){
       }
       for(const [i,item] of msg.manualCandidates.entries()){
         if(typeof item.new!=="string")continue;
-        const old=node("details","");old.append(node("summary",`변경 ${i+1} · 원문 조각`),makeCodePanel(item.old||"",item.language||"python",true));
+        const location=manualCandidateLocation(msg.manualBase||"",item.old);
+        section.append(node("p",[msg.target||msg.origin,location].filter(Boolean).join(" · ")));
+        const old=node("details","");old.append(node("summary",`변경 ${i+1} · 원문 조각`),makeCodePanel(item.old||"",item.language||"python",true,false));
         section.append(old);
         section.append(node("small",`변경 ${i+1} · 받은 수정 코드`,"aiLabel"));
-        if(item.new) section.append(makeCodePanel(item.new,item.language||"python",true));
+        if(item.new) section.append(makeCodePanel(item.new,item.language||"python",true,false));
         else section.append(node("p","삭제 제안 · 기존 코드 위치를 직접 확인하세요."));
       }
       box.append(section);
@@ -1762,13 +1853,18 @@ let autoRowPrefix="";
 let autoRowPath="";
 function updateQuestionModes(){
   const scope=$("sourceScope").value;
-  const mode=scope==="indexed"?"selection":scope;
+  const explain=scope==="selection"&&$("codeIntent").value==="explain";
+  const mode=explain?"none":scope==="indexed"?"selection":scope;
   for(const button of $("questionModes").querySelectorAll("button")){
     button.setAttribute("aria-pressed",String(button.dataset.scope===mode));
     button.disabled=!!answeringPath||!!pinned;
   }
   const picked=pinned?.selection||pendingSelection;
   const path=pinned?.path||openPath;
+  if(explain&&picked){
+    $("questionScopeStatus").textContent=picked.path+" · "+picked.start+"~"+picked.end+"행 · 원인 분석만 · 원본 변경 없음";
+    return;
+  }
   $("questionScopeStatus").textContent=mode==="selection"?(picked?`${picked.path} · ${picked.start}~${picked.end}라인 · 수정안 검토 후 병합`:"코드를 드래그하거나 라인 번호를 입력하세요."):mode==="file"?(path?`${path} · 전체 코드 · 수정안 검토 후 병합`:"Python 파일을 먼저 열어 주세요."):"일반 질문 · 원본 변경 없음";
 }
 $("questionModes").onclick=event=>{
@@ -1777,8 +1873,14 @@ $("questionModes").onclick=event=>{
   const scope=button.dataset.scope;
   if(scope!=="none"&&(!openPath||!fileEditable||fileClipped||!/\.py$/i.test(openPath)))return notice("편집 가능한 전체 Python 파일을 먼저 열어 주세요.");
   $("chatMode").value="ai";
-  $("codeIntent").value="auto";
   $("autoMerge").checked=false;
+  if(scope==="none"&&pendingSelection?.path===openPath&&$("sourceScope").value==="selection"&&$("codeIntent").value!=="explain"){
+    $("codeIntent").value="explain";
+    updateQuestionModes();
+    $("prompt").focus();
+    return;
+  }
+  $("codeIntent").value="auto";
   if(scope==="selection"&&captureDraggedRows()){
     $("prompt").focus();$("prompt").setSelectionRange($("prompt").value.length,$("prompt").value.length);return;
   }
@@ -2826,7 +2928,8 @@ $("pyLogFile").onchange=async e=>{
 };
 $("fixLog").onclick=()=>{
   if(!$("pyLog").value.trim())return notice("오류 로그를 붙여넣거나 첨부하세요.");
-  if(!$("prompt").value.trim())$("prompt").value="오류 원인을 찾아 최소 범위로 수정해줘";
+  if(!$("prompt").value.trim()||$("prompt").value===autoRowPrefix)
+    $("prompt").value=autoRowPrefix+"오류 원인을 찾아 최소 범위로 수정해줘";
   $("composer").requestSubmit();
 };
 async function readSampleFile(file){
@@ -2972,7 +3075,8 @@ $("composer").onsubmit=async e=>{
   const rowRequest=/(?:^|[^\w.])\d{1,7}\s*(?:(?:행|라인|줄)?\s*(?:~|–|—|-|부터)\s*\d{1,7}\s*)?(?:행|라인|줄)|(?:라인|행|줄|lines?\b)\s*\d{1,7}|^\s*\d{1,7}(?:\s*(?:~|–|—|-)\s*\d{1,7})?(?=\s*(?:$|수정|변경|고쳐|설명|분석|검토|추가|삭제|개선|:))/i.test(question);
   if(mode==="ai"&&autoRows){
     scope="selection";
-  }else if(mode==="ai"&&rowRequest&&!consoleText&&!sampleText){
+  }else if(mode==="ai"&&rowRequest&&!sampleText&&!(pasted&&scope==="selection"&&
+      (ctx.selection||selection)&&!/\d+\s*(?:행|라인|줄)/.test(question.split("Traceback (")[0]))){
     if(!pythonFocus)return notice("행 번호로 질문할 Python 파일을 먼저 열어 주세요.");
     // The typed row overrides stale selection or full-file mode.
     scope="indexed";
@@ -2983,7 +3087,7 @@ $("composer").onsubmit=async e=>{
       /이\s*(코드|파일|함수)|현재\s*(코드|파일)|열린\s*(코드|파일)/.test(question)){
     scope=pythonFocus?"indexed":"file";
   }
-  if(mode==="ai"&&scope==="selection"&&(!consoleText||autoRows)){
+  if(mode==="ai"&&scope==="selection"){
     const picked=(autoRows?selection:null)||ctx.selection|| (selection&&selection.path===ctx.path&&ctx.text.slice(selection.from,selection.to)===selection.text?selection:null);
     if(!canRead||!picked||!picked.text.trim())return notice("코드를 드래그하거나 질문창에 라인 번호를 입력하세요.");
     pendingSelection=picked;
@@ -3008,8 +3112,8 @@ $("composer").onsubmit=async e=>{
     payload.request_id=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2);
     payload.source_scope=scope;
     payload.auto_related=$("autoRelated").checked;
-    payload.code_intent=scope==="none"?"explain":"auto";
-    payload.merge_request=scope!=="none"&&!/(?:설명만|분석만|검토만|수정하지\s*말|변경하지\s*말)/.test(question);
+    payload.code_intent=scope==="none"||scope==="selection"&&$("codeIntent").value==="explain"?"explain":"auto";
+    payload.merge_request=payload.code_intent!=="explain"&&!/(?:설명만|분석만|검토만|수정하지\s*말|변경하지\s*말)/.test(question);
     if(scope==="selection"&&chosen){
       payload.focus=chosen.path;
       payload.code=chosen.text;
@@ -3092,9 +3196,9 @@ $("composer").onsubmit=async e=>{
     data.proposal="";data.text=(data.text||"")+"\n적용 보류 · 질문 파일과 수정 대상이 다릅니다.";
   }
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
-  if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
+  if(pasted&&!data.proposal&&!data.network_review&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  const bot={role:"bot",manualCandidates:data.manual_candidates||[],manualBase:data.manual_base||"",errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
+  const bot={role:"bot",manualCandidates:data.manual_candidates||[],manualBase:data.manual_base||(data.manual_candidates?.length?(payload.editor_base||payload.code||""):""),errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
   agentMessages.push(bot);
   drawThread();
   // Both partial and full edits always require explicit review and apply.
@@ -3173,28 +3277,28 @@ function displayKv(data){
   if(data.advice)report.prepend(node("p",data.advice));
 }
 function kvBusy(value){
-  for(const id of ["kvSave","kvModel","kvRun","kvFlash","kvType","kvCmd"])$(id).disabled=value;
+  for(const id of ["kvSave","kvAuto","kvModel","kvRun","kvFlash","kvType","kvCmd"])$(id).disabled=value;
   if(!value)$("kvType").disabled=$("kvFlash").value==="off";
 }
-async function readKv(save=false){
+async function readKv(save=false, automatic=false){
   const serial=++kvSerial, model=$("kvModel").value;
   kvBusy(true);
   $("kvStatus").textContent="확인 중…";
   try{
-    const data=await api("engine-kv",{model,...(save?{flash:$("kvFlash").value,cache:$("kvType").value}:{})});
+    const data=await api("engine-kv",{model,...(automatic?{automatic:true}:save?{flash:$("kvFlash").value,cache:$("kvType").value}:{})});
     if(serial!==kvSerial)return;
     $("kvModel").replaceChildren(...data.models.map(id=>new Option(id,id)));
     $("kvModel").value=model;
     $("kvFlash").value=data.flash;
     $("kvType").value=data.cache;
-    $("kvStatus").textContent=(save?"저장 완료 · ":"")+(data.ollama?"Ollama · ":"GGUF 최근 시작 · ")+data.status;
+    $("kvStatus").textContent=(save?"저장 완료 · ":"")+(data.automatic?"모델별 자동 설정 · ":"")+(data.ollama?"Ollama · ":"GGUF 최근 시작 · ")+data.status;
     kvEnvironment=data.env;
     $("kvCmd").hidden=!data.ollama;
     $("kvRun").hidden=data.ollama;
-    $("kvHelp").textContent=data.ollama?"서버 전체 설정입니다. 저장 후 시작 파일을 받아 기존 Ollama를 종료하고 파일을 실행하세요. Windows 전역 설정은 유지됩니다.":"이 모델 설정 저장을 누르면 다음 실행부터 반영됩니다. ?는 미확인입니다. 비교 시 설치한 모델을 세 번 순차 로드합니다. 설정은 자동으로 바뀌지 않습니다.";
+    $("kvHelp").textContent=data.ollama?"서버 전체 설정입니다. 저장 후 시작 파일을 받아 기존 Ollama를 종료하고 파일을 실행하세요. Windows 전역 설정은 유지됩니다.":"이 모델 설정 저장을 누르면 다음 실행부터 반영됩니다. ?는 미확인입니다. 비교 시 설치한 모델을 세 번 순차 로드합니다. Linux 자동 설정은 검증된 비교 결과를 다음 로드부터 사용합니다.";
     displayKv(data);
-    kvBusy(false);
   }catch(e){$("kvStatus").textContent=e.message;}
+  finally{if(serial===kvSerial)kvBusy(false);}
 }
 $("kvPanel").ontoggle=()=>{if($("kvPanel").open&&!kvRunning)readKv();};
 $("kvModel").onchange=()=>readKv();
@@ -3205,6 +3309,7 @@ $("kvFlash").onchange=$("kvType").onchange=()=>{
   $("kvStatus").textContent="변경 중 · 이 모델 설정 저장을 누르세요.";
 };
 $("kvSave").onclick=()=>readKv(true);
+$("kvAuto").onclick=()=>readKv(false,true);
 $("kvCmd").onclick=()=>{
   const lines=["@echo off","setlocal",...Object.entries(kvEnvironment).map(([key,value])=>'set "'+key+'='+value+'"'),"ollama serve","if errorlevel 1 pause","endlocal",""];
   downloadFile("pynote_ollama.cmd",lines.join("\r\n"),"text/plain");
@@ -3228,7 +3333,7 @@ const perfLabels={
   reserve:["최소 여유 메모리"," GiB"],limit:["앱 메모리 중지 기준"," GiB"],
   context:["컨텍스트"," 토큰"]
 };
-$("modelDownloads").onclick=()=>window.open("/model-download.html","_blank","noopener,noreferrer");
+$("modelDownloads").onclick=()=>window.open(webPrefix+"/model-download.html","_blank","noopener,noreferrer");
 $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
   const data=await api("engine-performance");
   const gib=value=>Number.isFinite(value)?(value/1073741824).toFixed(2)+" GiB":"미측정";
@@ -3340,8 +3445,8 @@ function nocodeJobSnapshot(){
 }
 function nocodeKind(){
   const picked=$("nocodeKind").value;
-  if(picked!=="job")return picked;
-  const text=$("nocodeHtml").value.trim();
+  if(picked!=="job"&&picked!=="auto")return picked;
+  const text=$("nocodeHtml").value.trim().replace(/^```(?:html|json|xml)?[ \t]*\r?\n/i,"").trimStart();
   if(text.startsWith("<"))return "html";
   if(text.startsWith("{")||text.startsWith("[")||text.startsWith("```"))return "json";
   return nocodeResult?.kind==="html"?"html":"json";
@@ -3354,7 +3459,7 @@ function invalidateNocode(keepColumns=false){
   $("nocodeCodeBox").hidden=true;
   $("nocodeCode").textContent="";
   if(!keepColumns)$("nocodeColumns").replaceChildren();
-  $("nocodeStatus").textContent="자동 분석 또는 결과 확인을 눌러 주세요.";
+  $("nocodeStatus").textContent="HTML 또는 JSON을 붙여 넣으세요.";
 }
 function addNocodeField(){
   if($("nocodeFields").children.length>=30)return;
@@ -3646,7 +3751,7 @@ async function placeInEditor(code, merge){
 }
 async function runNocode(auto){
   if(nocodeBusy)return;
-  const text=$("nocodeHtml").value;
+  const text=$("nocodeHtml").value.trim().replace(/^```(?:html|json|xml)?[ \t]*\r?\n|\r?\n```$/gi,"");
   const kind=nocodeKind();
   if(!text.trim()){invalidateNocode();$("nocodeStatus").textContent="HTML 또는 JSON 원문을 붙여넣어 주세요.";return;}
   const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()]))).filter(field=>field.name);
@@ -3690,29 +3795,50 @@ function nocodeSteps(){
 function syncNocodeKind(){
   const job=$("nocodeKind").value==="job";
   $("nocodeJob").hidden=!job;
-  $("nocodePasteLabel").textContent=job?"1. 표본 HTML / JSON 붙여넣기":$("nocodeKind").value==="json"?"1. JSON 붙여넣기":"1. HTML / Element 붙여넣기";
+  $("nocodePasteLabel").textContent=job?"입수·검증용 표본":$("nocodeKind").value==="json"?"JSON 원문":"HTML 또는 JSON 원문";
   const valid=$("nocodeRole").value==="VALID";
   $("nocodePyBox").hidden=valid;
   $("nocodeValidBox").hidden=!valid;
   if(valid&&!$("nocodeSteps").children.length){addNocodeStep("click_element");addNocodeStep("file_save");}
 }
-$("nocodeOpen").onclick=()=>{$("nocodeDialog").showModal();syncNocodeKind();$("nocodeHtml").focus();};
+let nocodeAutoTimer;
+function scheduleNocode(){
+  clearTimeout(nocodeAutoTimer);
+  if($("nocodeKind").value!=="auto"||!$("nocodeHtml").value.trim())return;
+  $("nocodeStatus").textContent="자동으로 추출 위치와 열을 고르는 중…";
+  nocodeAutoTimer=setTimeout(()=>{
+    if(!$("nocodeDialog").open||$("nocodeKind").value!=="auto")return;
+    if(nocodeBusy)scheduleNocode();
+    else runNocode(true);
+  },450);
+}
+$("nocodeOpen").onclick=()=>{
+  $("nocodeDialog").showModal();
+  syncNocodeKind();
+  if(!nocodeResult)scheduleNocode();
+  $("nocodeHtml").focus();
+};
 $("nocodeClose").onclick=()=>$("nocodeDialog").close();
-$("nocodeKind").onchange=syncNocodeKind;
+$("nocodeKind").onchange=()=>{
+  syncNocodeKind();
+  $("nocodeHtml").oninput();
+};
 $("nocodeRole").onchange=()=>{syncNocodeKind();nocodeJobSerial++;};
 $("nocodeHtmlFetch").onchange=()=>nocodeJobSerial++;
 $("nocodeFromEditor").onclick=()=>{
   const v=$("codeview");
   $("nocodeHtml").value=v.value.slice(v.selectionStart,v.selectionEnd)||v.value;
-  $("nocodeSelector").value="";$("nocodeMode").value="auto";
-  invalidateNocode();
+  $("nocodeHtml").oninput();
 };
 $("nocodeHtml").oninput=()=>{
   $("nocodeCandidates").replaceChildren(new Option("자동 분석 후 선택",""));
   $("nocodeJoin").replaceChildren(new Option("이어 붙이지 않음",""));
   $("nocodeMergeOn").value="";
   $("nocodeSelector").value="";
+  $("nocodeMode").value="auto";
+  $("nocodeFields").replaceChildren();
   invalidateNocode();
+  scheduleNocode();
 };
 $("nocodeSelector").oninput=()=>invalidateNocode(true);
 $("nocodeMode").onchange=()=>invalidateNocode(true);
@@ -3733,7 +3859,7 @@ $("nocodeMergeOn").onchange=()=>{
   $("nocodeColumns").replaceChildren();
   runNocode(false);
 };
-$("nocodeAnalyze").onclick=()=>runNocode(true);
+$("nocodeAnalyze").onclick=()=>{clearTimeout(nocodeAutoTimer);runNocode(true);};
 $("nocodePreview").onclick=()=>runNocode(false);
 function nocodeCsvName(){
   const name=String(nocodeResult?.filename||"");

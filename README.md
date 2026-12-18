@@ -8,6 +8,66 @@
 
 공개 사이트 확인은 `PYNOTE_LIVE=1 python -m unittest tests.test_fetcher_live`를 실행합니다. 기본 회귀 검사에서는 외부에 연결하지 않습니다.
 
+## SITE_GUIDE 하위 폴더에서 PyNote 사용하기
+
+Linux 실행기는 메모리 절약 설정을 기본으로 사용합니다. 기본 CPU 스레드는 최대 3개이며, 컨텍스트는 3072, AI 앱 메모리 상한 설정은 6 GiB입니다. 모델을 올릴 여유가 부족하면 로딩을 보류합니다. 성능 설정에서 조정할 수 있고, `PYNOTE_LINUX_LOW_RAM=0 bash start_linux.sh --background --apache-socket`으로 이전 성능 설정을 선택할 수 있습니다.
+
+Linux의 설치 폴더를 `/das/SITE_GUIDE/web/PYTHON_UI`로 옮겨 실행해도 업무 루트는 `/das`입니다. Windows 실행기와 기존 설치 경로는 그대로 사용할 수 있습니다.
+
+```bash
+cd /das/SITE_GUIDE/web/PYTHON_UI
+bash start_linux.sh --background --apache-socket
+```
+
+브라우저 주소는 `http://서버IP:8080/SITE_GUIDE/web/PYTHON_UI/`입니다. 이 주소로 Python API를 호출하려면 최초 한 번 Apache의 기존 8080 VirtualHost에 [deploy/pynote-site-guide-apache.conf](deploy/pynote-site-guide-apache.conf)를 포함해야 합니다. 허용할 사용자 PC IP, Docker의 `/das` 마운트 및 소켓 그룹 권한은 아래 설정과 같습니다. 프록시를 적용하기 전에 설치 디렉터리 전체를 정적 파일로 공개하지 마세요.
+
+## 같은 Apache에서 /PYNOTE/ 열기
+
+기존 `http://서버IP:8080/SITE_GUIDE/`와 같은 Apache VirtualHost에 [deploy/pynote-apache.conf](deploy/pynote-apache.conf)의 설정을 추가하면 `http://서버IP:8080/PYNOTE/`로 접속할 수 있습니다.
+
+1. 기존 PyNote를 종료한 뒤 `cd /das/PYTHON_UI`에서 `bash start_linux.sh --background --apache-socket`을 실행합니다.
+2. `deploy/pynote-apache.conf`의 `Require ip`를 Apache가 확인하는 접속 PC의 실제 IP로 바꿉니다. 편집과 서버 측 Python 실행을 허용하는 도구이므로 기존 인증 정책으로 보호하는 경우에만 그 정책으로 대체하세요.
+3. 기존 Apache 설정에 반영합니다. Apache가 Docker에서 실행 중이라면 컨테이너 안에도 같은 `/das` 경로가 보여야 합니다. Apache 작업 프로세스에는 `.pynote/linux-test/apache.sock`에 접근할 수 있는 그룹 권한과 상위 폴더 탐색 권한이 필요합니다. 소켓 권한은 0660이며 상위 폴더에 설정된 세트그룹 ID를 따를 수 있습니다.
+4. Apache 설정 검사(`apachectl -t`)를 통과하면 기존 운영 방식으로 Apache 설정을 다시 읽게 합니다. Windows 브라우저에서 `http://서버IP:8080/PYNOTE/`를 엽니다.
+
+## Linux 서버에서 테스트하기
+
+기존 설치 폴더와 Python 환경을 사용합니다.
+
+```bash
+cd /das/PYTHON_UI
+git pull origin main
+bash start_linux.sh
+```
+
+Windows에서는 이 저장소의 `connect_linux.bat`를 실행해 서버 주소와 SSH 계정을 입력할 수 있습니다. PyNote가 응답하면 로컬 브라우저를 엽니다. 터널을 사용하는 동안 실행 창을 열어 두세요. Windows에 Python과 OpenSSH Client가 필요합니다.
+
+다른 기존 Python을 지정할 때는 `PYNOTE_PYTHON=/경로/bin/python bash start_linux.sh`를 사용합니다. 패키지가 부족할 때만 `bash start_linux.sh --install`을 실행하면 테스트 전용 가상 환경을 만듭니다. 오프라인 설치는 `PYNOTE_WHEELHOUSE=/경로/wheels bash start_linux.sh --install`을 사용합니다.
+
+테스트 환경, 생성 파일, 설정, 학습 DB와 임시 파일은 `/das/PYTHON_UI/.pynote/linux-test` 아래에 생성됩니다. 업무 파일은 상위 `/das`에서 읽습니다. 로컬 AI는 기존 `Model/*.gguf`와 PATH의 Linux용 `llama-server`를 사용합니다. 접속은 서버의 8731 포트로 SSH 터널을 연결합니다.
+
+```bash
+ssh -N -L 8731:127.0.0.1:8731 사용자@서버주소
+```
+
+SSH 창을 닫은 뒤에도 서버를 유지하려면 같은 폴더에서 `bash start_linux.sh --background`를 실행하세요. `--status`로 프로세스 상태를 확인하고 `--stop`으로 종료합니다. 시작 로그는 `.pynote/linux-test/server.log`에 기록됩니다. Windows에서 `connect_linux.bat`로 접속합니다. 이 방식은 기존 Docker 컨테이너와 Apache 설정을 건드리지 않습니다.
+
+테스트가 끝나면 서버를 Ctrl+C 또는 `--stop`으로 종료하고 다음 명령으로 테스트 환경과 테스트 기록을 삭제합니다.
+
+```bash
+cd /das/PYTHON_UI
+bash start_linux.sh --uninstall
+```
+
+이 명령은 실행기가 만든 `.pynote/linux-test`만 삭제합니다. 이전 실행기의 `.venv-linux`, `.pynote/linux-state`, 외부 출력 폴더, 기존 모델과 패키지에는 손대지 않습니다.
+
+## 선택 코드와 네트워크 오류 확인하기
+
+1. 편집기에서 요청 호출과 예외 처리 부분을 드래그합니다. **질문**을 누르면 선택한 행을 유지한 채 원인만 분석합니다. 한 번 더 누르면 선택 참조를 해제합니다.
+2. 오류 로그를 질문에 붙여 넣거나 부가 옵션의 실행 로그에 넣고 “에러 로그야. 확인해줘”라고 보냅니다. **빠른 답변**에서 인식한 네트워크 오류는 로컬에서 먼저 점검합니다. HTTP 상태, 시간 초과, 인증서, 연결 실패를 구분하며 요청을 실행하지 않습니다. 직접 호출은 앞 3개까지 검사합니다.
+3. 수정이 필요하면 **일부 선택 · 병합**에서 범위를 확인하고 로그와 함께 “예외처리 코드를 수정해줘”라고 입력합니다. 원문과 수정안을 비교하고 직접 적용하세요. 더 자세한 분석은 **고급 설정 → 답변 길이 → 상세 · 전체 분석**을 사용합니다.
+
+진행 표시의 ‘원문 93% 지점부터’는 해당 구간의 시작 위치입니다. 현재 응답의 글자 수와 전체 경과 시간이 함께 표시됩니다. 남은 시간이나 전체 생성률은 이 숫자로 계산할 수 없습니다.
 
 ## 모델 없이 HTML 파싱과 Python 코드 생성하기
 

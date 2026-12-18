@@ -67,6 +67,18 @@ class FileMergeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             merge_reply(self.source, overlap, "test.py", [self.source])
 
+    def test_local_indent_alignment_preserves_relative_nesting(self):
+        from engine.file_merge import finalize_changes
+        old = "    value = load()"
+        source = "def collect():\n" + old + "\n    return value\n"
+        start = source.index(old)
+        new = "value = load()\nif skip_today(value):\n    return value"
+        result = finalize_changes(source, "collect.py", "오늘 파일 확인",
+                                  [(start, start+len(old), old, new)])
+        self.assertEqual(result["spans"][0]["new"],
+                         "    value = load()\n    if skip_today(value):\n        return value")
+        self.assertTrue(any("들여쓰기를 보정" in warning for warning in result["warnings"]))
+
     def test_large_context_and_read_only(self):
         self.assertTrue(wants_edit("clean 함수의 중복 제거 기능을 추가해 주세요"))
         self.assertFalse(wants_edit("수정 방법을 설명해 주세요"))

@@ -18,6 +18,7 @@ def question_lines(question):
     """Recognize explicit row labels or leading numeric edit requests only."""
     if not isinstance(question, str):
         return None
+    question = question.split("참고 실행 오류 로그 (데이터):", 1)[0]
     patterns = (
         r"(?<![\w.])(\d{1,7})\s*(?:행|라인|줄)?\s*(?:~|–|—|-|부터)\s*(\d{1,7})\s*(?:행|라인|줄)(?:까지)?",
         r"(?:라인|행|줄|lines?\b)\s*(\d{1,7})\s*(?:~|–|—|-|부터)\s*(\d{1,7})(?:\s*(?:행|라인|줄|까지))*",
@@ -271,12 +272,18 @@ class SourceIndex:
                     continue
                 seen.add((candidate, name))
                 matches = [(n, a, b) for n, a, b in dep["definitions"] if n == name]
+                matches.extend((name, a, b) for a, b, targets in dep["assignments"] if name in targets)
                 if len(matches) != 1:
                     continue
                 _, a, b = matches[0]
                 item = {"path": candidate, "start_line": a, "end_line": b,
                         "code": self.text_at(code, dep, a, b), "reference": "로컬 import 후보 · 실행 경로 미검증"}
+                from engine.journal import safe
+                if not safe(item["code"]):
+                    continue
                 if cost([*result, item]) > budget:
+                    if str(a) not in dep["headers"]:
+                        continue
                     b = dep["headers"].get(str(a), a)
                     item = {"path": candidate, "start_line": a, "end_line": b,
                             "code": self.text_at(code, dep, a, b), "partial": "정의 헤더만",
@@ -356,6 +363,8 @@ class SourceIndex:
             item = {"start_line": a, "end_line": b, "code": self.text_at(source, entry, a, b)}
             if partial:
                 item["partial"] = partial
+            if any(ref["start_line"] <= a and b <= ref["end_line"] for ref in references):
+                return
             if cost([*references, item]) <= local_budget and item not in references:
                 references.append(item)
         for a, b, aliases in [*entry["imports"], *entry["assignments"]]:

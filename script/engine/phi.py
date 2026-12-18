@@ -208,6 +208,7 @@ class Phi:
         self.stage = ""
         self.workflow_active = False
         self.settings = DEFAULTS.copy()
+        self.linux_low_ram = os.name != "nt" and os.environ.get("PYNOTE_LINUX_LOW_RAM") == "1"
         self.context = 4096
         self.threads = 1
         self.effective_threads = 1
@@ -265,7 +266,9 @@ class Phi:
             self.override.row = row
             self.context = min(4096, max(2048, row["context"]))
             self.threads = 1
-            if row["id"] == "gemma4-12b":
+            if self.linux_low_ram:
+                self.context = min(self.context, self.settings["context"])
+            elif row["id"] == "gemma4-12b":
                 self.settings = GEMMA12_SETTINGS.copy()
                 self.context = 2048
             self.peak = 0
@@ -382,7 +385,7 @@ class Phi:
             return json.loads(response.read(1_000_000))
 
     def start(self):
-        pair = self.cache_override or (self.kv.get(self.current) if self.kv else kv_policy.default_pair(self.current))
+        pair = self.cache_override or (self.kv.get(self.current, automatic=self.linux_low_ram) if self.kv else kv_policy.default_pair(self.current))
         self._start_worker(pair)
 
     def _start_worker(self, pair, fallback=False, legacy=False):
@@ -394,20 +397,20 @@ class Phi:
             if self.child and self.child.poll() is None:
                 return
             root = Path(__file__).resolve().parents[2]
-            bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
-            binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
+            if os.name == "nt":
+                bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
+                binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
+            else:
+                binary = shutil.which("llama-server")
             row = getattr(self.override, "row", None) or self.profiles[self.current]
             model = (
                 Path(row["path"]) if "path" in row else self.folder / row["filename"]
             )
-            if (
-                not binary
-                or not model.is_file()
-                or model.stat().st_size != row["bytes"]
-            ):
-                raise ValueError(
-                    f"{self.current} 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
-                )
+            if not model.is_file() or model.stat().st_size != row["bytes"]:
+                raise ValueError(f"{self.current} 미설치 또는 GGUF 크기 불일치. Model 폴더를 확인하세요.")
+            if not binary:
+                instruction = "install_windows.bat를 실행하세요." if os.name == "nt" else "Linux용 llama-server를 설치하고 PATH에 추가하세요."
+                raise ValueError(f"llama-server 미설치. {instruction}")
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)
             if self.current in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID):
@@ -431,9 +434,12 @@ class Phi:
             self.used = time.monotonic()
             self.pressure_stop = False
             self.stop_reason = ""
+            thread_cap = self.threads
+            if self.linux_low_ram and model.stat().st_size < 2 * GIB:
+                thread_cap = min(thread_cap, 2)
             self.effective_threads = self.thread_budget.choose(
-                self.current, self.context, self.settings, self.threads, mem, reserve(mem,self.settings),
-                getattr(_cpu_sample, "value", None))
+                self.current, self.context, self.settings, thread_cap, mem, reserve(mem,self.settings),
+                getattr(_cpu_sample, "value", None), cpu_priority=self.linux_low_ram)
             args = [
                 str(binary),
                 "-m",
@@ -451,9 +457,9 @@ class Phi:
                 "--threads-batch",
                 str(self.effective_threads),
                 "--batch-size",
-                "64" if self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
+                "64" if self.linux_low_ram or self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
                 "--ubatch-size",
-                "32" if self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
+                "32" if self.linux_low_ram or self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
                 "--poll",
                 "0",
                 "--poll-batch",

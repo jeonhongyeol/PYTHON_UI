@@ -1,4 +1,5 @@
-"""Local folders for D:\\das\\PYTHON_AI."""
+"""Local web and model folders."""
+import platform
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,7 +21,7 @@ def place(program_dir):
     home = Path(program_dir).resolve()
     if home.name == "script":
         home = home.parent
-    return Layout(home / "script", home / "web", home / "Model", "windows", True)
+    return Layout(home / "script", home / "web", home / "Model", platform.system().lower(), True)
 
 
 def prepare(program_dir, source_web, extras=(), port=8731):

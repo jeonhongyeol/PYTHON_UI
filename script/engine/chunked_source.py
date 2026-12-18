@@ -9,20 +9,22 @@ import re
 from collections import deque
 
 from engine.long_input import cost
-from engine.code_context import selection_context
+from engine.code_context import prepare_context, selection_context
 from engine.file_merge import collect_changes, finalize_changes, review_candidates
 from engine.phi import InputContextError, ResponseLimitError
 
 from app.source_parse import parse_source
 
 
-def boundaries(source):
+def boundaries(source, prepared=None):
     ends = [0, *(m.end() for m in re.finditer("\n", source))]
     if ends[-1] != len(source):
         ends.append(len(source))
     preferred = []
     try:
-        tree = parse_source(source)
+        tree = prepared[1] if prepared else parse_source(source)
+        if tree is None:
+            return ends, preferred
     except (SyntaxError, ValueError, RecursionError):
         return ends, preferred
     for node in ast.walk(tree):
@@ -87,9 +89,14 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
     editing = path is not None
     lo, hi = selection if selection is not None else (0, len(source))
     runtime = team.runtime
-    edges = boundaries(source)
+    prepared = prepare_context(source)
+    edges = boundaries(source, prepared)
     # Keep enough space for request/instructions, read-only context and output.
     budget = max(256, runtime.context - min(cost(question), runtime.context // 2))
+    # cost() counts UTF-8 JSON bytes. Try larger windows for fast mode;
+    # the actual tokenizer and subdivision still enforce the runtime limits.
+    if style == "fast" and runtime.context >= 2048:
+        budget += budget // 2
     pending = deque(ranges(source, lo, hi, budget, editing=editing, edges=edges))
     completed = 0
     cursor = lo
@@ -124,7 +131,7 @@ def chunked(team, primary, question, source, label, style, *, path=None, selecti
             payload.update(file=path, scope="selection" if selection is not None else "file")
         else:
             payload.update(source_label=label, source_scope=source_scope)
-        context = selection_context(source, (start, end), min(1400, runtime.context // 3))
+        context = selection_context(source, (start, end), min(1400, runtime.context // 3), prepared=prepared)
         if context:
             payload["surrounding"] = context
         if reports and cost(reports[-1]) <= 650:
