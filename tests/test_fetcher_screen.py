@@ -1242,6 +1242,24 @@ class FetcherScreenTests(unittest.TestCase):
             ("2026M11", "126.70", "1.9"),
         ])
 
+    def test_sdmx_json_keeps_each_period_and_rate(self):
+        body = ('{"dataSets":[{"series":{"0:0":{"observations":{"0":["1.0905136363636"],'
+                '"1":["1.1063523809523812"]}}}}],"structure":{"dimensions":{"series":['
+                '{"id":"CURRENCY","name":"Currency","values":[{"id":"USD","name":"US dollar"}]},'
+                '{"id":"CURRENCY_DENOM","name":"Currency denominator","values":[{"id":"EUR","name":"Euro"}]}],'
+                '"observation":[{"id":"TIME_PERIOD","name":"Time period","values":['
+                '{"id":"2024-01","name":"2024-01"},{"id":"2026-11","name":"2026-11"}]}]}}}')
+        view = {"url": "https://stats.example/exr", "api": {
+            "url": "https://stats.example/exr", "method": "GET", "params": {}, "media": "application/json"}}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Currency"], row["Currency denominator"], row["Time period"], row["value"]) for row in rows], [
+            ("US dollar", "Euro", "2024-01", "1.0905136363636"),
+            ("US dollar", "Euro", "2026-11", "1.1063523809523812"),
+        ])
+
     def test_xml_rate_list_keeps_each_currency(self):
         body = """<?xml version="1.0" encoding="UTF-8"?>
 <Rates Date="2026-12-18">

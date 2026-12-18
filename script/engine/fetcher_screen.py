@@ -2169,6 +2169,53 @@ else:
                 table.append({name: cell for name, cell in zip(names, cells)})
             if table:
                 document = table
+        datasets = document.get("dataSets") if isinstance(document, dict) else None
+        dimensions = (document.get("structure") or {}).get("dimensions") if isinstance(document, dict) else None
+        if (isinstance(datasets, list) and isinstance(dimensions, dict)
+                and any(isinstance(item, dict) and isinstance(item.get("series"), dict) for item in datasets)):
+            series_dims = [dim for dim in (dimensions.get("series") or []) if isinstance(dim, dict)]
+            obs_dims = [dim for dim in (dimensions.get("observation") or []) if isinstance(dim, dict)]
+            names = []
+            seen = set()
+            for index, dim in enumerate(series_dims + obs_dims):
+                name = str(dim.get("name") or dim.get("id") or f"dim{index + 1}").strip() or f"dim{index + 1}"
+                while name in seen:
+                    name += "_"
+                seen.add(name)
+                names.append(name)
+            value_name = "value"
+            while value_name in seen:
+                value_name += "_"
+            table = []
+            for dataset in datasets:
+                series = dataset.get("series") if isinstance(dataset, dict) else None
+                if not isinstance(series, dict):
+                    continue
+                for key, node in series.items():
+                    observations = node.get("observations") if isinstance(node, dict) else None
+                    if not isinstance(observations, dict):
+                        continue
+                    prefix = []
+                    for dim, part in zip(series_dims, str(key).split(":")):
+                        values = dim.get("values") if isinstance(dim.get("values"), list) else []
+                        value = values[int(part)] if str(part).isdigit() and int(part) < len(values) and isinstance(values[int(part)], dict) else {}
+                        prefix.append(str(value.get("name") or value.get("id") or ""))
+                    for index, item in observations.items():
+                        if not str(index).isdigit():
+                            continue
+                        labels = list(prefix)
+                        for dim, part in zip(obs_dims, str(index).split(":")):
+                            values = dim.get("values") if isinstance(dim.get("values"), list) else []
+                            value = values[int(part)] if str(part).isdigit() and int(part) < len(values) and isinstance(values[int(part)], dict) else {}
+                            labels.append(str(value.get("name") or value.get("id") or ""))
+                        if len(labels) != len(names):
+                            continue
+                        cell = item[0] if isinstance(item, list) and item else item
+                        row = {name: label for name, label in zip(names, labels)}
+                        row[value_name] = "" if cell is None else cell
+                        table.append(row)
+            if table:
+                document = table
         if isinstance(document, dict):
             arrays = [value for value in document.values() if isinstance(value, list)
                       and value and all(isinstance(row, dict) for row in value)]
