@@ -745,6 +745,27 @@ class FetcherScreenTests(unittest.TestCase):
             rows = list(csv.DictReader(handle))
         self.assertEqual([(row["date"], row["value"]) for row in rows], [("2024", "1.5"), ("2023", "1.2")])
 
+    def test_sdmx_csv_media_keeps_the_time_and_value_columns(self):
+        url = "https://agency.example/hicp"
+        body = (
+            "DATAFLOW,LAST UPDATE,freq,TIME_PERIOD,OBS_VALUE\n"
+            "ESTAT:PRC_HICP_MIDX(1.0),06/02/26 23:00:00,M,1996-01,70.97\n"
+            "ESTAT:PRC_HICP_MIDX(1.0),06/02/26 23:00:00,M,1996-02,71.10\n"
+            "ESTAT:PRC_HICP_MIDX(1.0),06/02/26 23:00:00,M,2026-10,128.40\n"
+        )
+        with patch("engine.fetcher_screen._fetch", return_value=(body, url, "application/vnd.sdmx.data+csv", False)):
+            view = screen({"phase": "open", "url": url})
+        self.assertEqual(view["api"]["media"], "application/vnd.sdmx.data+csv")
+        made = screen({"phase": "screen", "screen": view, "job": "hicp", "save_path": "crawled", "period_mode": "current"})
+        self.assertEqual(made["kind"], "api")
+        self.assertLess(len(made["code"].splitlines()), 140)
+        self._run(made["code"], body)
+        with Path(self.folder, "crawled", "hicp.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["TIME_PERIOD"], row["OBS_VALUE"]) for row in rows], [
+            ("1996-01", "70.97"), ("1996-02", "71.10"), ("2026-10", "128.40"),
+        ])
+
     def test_confirmed_finance_csv_is_short_and_comments_name_the_fields(self):
         html = """
         <form action="/download"><label>대출 종류<select name="series">

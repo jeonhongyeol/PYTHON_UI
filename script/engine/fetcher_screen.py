@@ -124,8 +124,13 @@ def _read_view(url, method, fields):
     return view
 
 
+def _csv_media(media):
+    return media in {"text/csv", "application/csv", "text/tab-separated-values"} or (
+        isinstance(media, str) and media.endswith("+csv"))
+
+
 def _api_media(media):
-    return media in {"text/csv", "application/csv", "text/tab-separated-values"} or _json_media(media)
+    return _csv_media(media) or _json_media(media)
 
 
 def _json_media(media):
@@ -1102,7 +1107,7 @@ def _generate(body):
         output = "csv"
     if output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles)
-    elif media in {"text/csv", "application/csv", "text/tab-separated-values"} and output == "csv" and save_mode == "one" and len(jobs) == 1:
+    elif _csv_media(media) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments)
