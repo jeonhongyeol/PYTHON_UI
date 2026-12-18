@@ -1081,6 +1081,21 @@ class FetcherScreenTests(unittest.TestCase):
             ("2020/01", "1.25"), ("2020/02", "1.50"), ("2020/03", "0.10"),
         ])
 
+    def test_json_stat_dataset_keeps_the_period_and_rate(self):
+        body = ('{"class":"dataset","id":["geo","time"],"size":[1,3],'
+                '"dimension":{"geo":{"category":{"index":{"EA":0}}},'
+                '"time":{"category":{"index":{"2024-01":0,"2024-02":1,"2025-12":2}}}},'
+                '"value":{"0":2.8,"2":2.0}}')
+        view = {"url": "https://stats.example/hicp", "api": {
+            "url": "https://stats.example/hicp", "method": "GET", "params": {}, "media": "application/json"}}
+        made = screen({"phase": "screen", "screen": view, "job": "hicp", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "hicp.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["geo"], row["time"], row["value"]) for row in rows], [
+            ("EA", "2024-01", "2.8"), ("EA", "2025-12", "2.0"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 

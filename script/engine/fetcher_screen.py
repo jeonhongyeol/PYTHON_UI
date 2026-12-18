@@ -2069,6 +2069,37 @@ else:
                 elif expected_rows is not None and len(collected) + len(document[1]) != expected_rows and (collected or number == 1):
                     raise ValueError("API가 보고한 전체 건수와 수집한 행 수가 다릅니다.")
             document = document[1]
+        if (isinstance(document, dict) and document.get("class") == "dataset"
+                and isinstance(document.get("id"), list) and isinstance(document.get("size"), list)
+                and isinstance(document.get("dimension"), dict)
+                and isinstance(document.get("value"), (dict, list))):
+            names = [str(name) for name in document["id"]]
+            size = [int(number) for number in document["size"]]
+            choices = []
+            for name in names:
+                index = ((document["dimension"].get(name) or {}).get("category") or {}).get("index") or {}
+                ordered = [""] * len(index)
+                for code, pos in index.items():
+                    ordered[int(pos)] = str(code)
+                choices.append(ordered)
+            cells = document["value"]
+            pairs = cells.items() if isinstance(cells, dict) else enumerate(cells)
+            rows = []
+            for key, item in pairs:
+                if item is None or not str(key).isdigit():
+                    continue
+                cursor = int(key)
+                coords = []
+                for number in reversed(size):
+                    coords.append(cursor % number if number else 0)
+                    cursor = cursor // number if number else 0
+                coords.reverse()
+                row = {}
+                for name, codes, pos in zip(names, choices, coords):
+                    row[name] = codes[pos] if pos < len(codes) else ""
+                row["value"] = item
+                rows.append(row)
+            document = rows
         if isinstance(document, dict):
             arrays = [value for value in document.values() if isinstance(value, list)
                       and value and all(isinstance(row, dict) for row in value)]
