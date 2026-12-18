@@ -31,7 +31,7 @@ CELL_TAG = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 def plan(body):
     if not isinstance(body, dict):
         raise ValueError("요청 형식을 확인하세요.")
-    if body.get("phase") in {"open", "query", "screen"}:
+    if body.get("phase") in {"open", "query", "screen", "valid"}:
         from engine.fetcher_screen import screen
         return screen(body)
     if body.get("phase") == "generate":

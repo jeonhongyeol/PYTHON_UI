@@ -10,6 +10,7 @@ MAX_CALLS = 500
 MAX_YEARS = 80
 UNIT_ORDER = ("y", "q", "m", "w", "d")
 UNIT_LABELS = {"y": "년", "q": "분기", "m": "월", "w": "주", "d": "일"}
+LABEL_UNITS = {label: key for key, label in UNIT_LABELS.items()}
 PERIOD_FIELDS = {
     "by": "from_year", "ay": "to_year",
     "bq": "from_quarter", "aq": "to_quarter",
@@ -45,6 +46,8 @@ def screen(body):
         return _view(*_fetch(url, method, _fields(body.get("fields"))))
     if phase == "screen":
         return _generate(body)
+    if phase == "valid":
+        return _valid(body)
     raise ValueError("화면 단계를 확인하세요.")
 
 
@@ -160,6 +163,7 @@ def _view(html, url):
         "period": period,
         "products": products,
         "job": _job(title),
+        "clicks": _page_clicks(soup),
         "notes": notes,
     }
 
@@ -193,15 +197,20 @@ def _menus(html, url):
         if not label:
             continue
         key = tuple(ids)
-        action = urljoin(url, "/v4/sub.jsp")
+        parts = urlsplit(url)
+        action = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
         current = found.get(key)
         if current and len(current["label"]) >= len(label):
             continue
+        literal = label.replace('"', "")
         found[key] = {
             "label": label,
             "method": "POST",
             "action": action,
             "fields": dict(zip(("fmuId", "smuId", "tmuId", "fmuOrd", "smuOrd", "tmuOrd"), ids)),
+            "locator": {"by": "xpath", "identifier": f"//a[normalize-space()=\"{literal}\"]"} if literal else None,
+            "frames": [],
+            "popup": None,
         }
         if len(found) >= 80:
             break
@@ -266,13 +275,13 @@ def _controls(form):
                     break
             if options and not current:
                 current = options[0]["value"]
-            fields.append({"name": name, "kind": "select", "label": _label(form, element), "value": current, "options": options})
+            fields.append(_mark(element, {"name": name, "kind": "select", "label": _label(form, element), "value": current, "options": options}))
         elif kind in {"radio", "checkbox"}:
             value = (element.get("value") or "").strip()
             if not value or contains_secret(value) or len(value) > 80:
                 continue
             same = next((item for item in fields if item["name"] == name and item["kind"] == ("check" if kind == "checkbox" else "radio")), None)
-            option = {"value": value, "label": _label(form, element) or value}
+            option = {"value": value, "label": _label(form, element) or value, **_mark(element, {})}
             if same:
                 if len(same["options"]) < 40:
                     same["options"].append(option)
@@ -290,13 +299,115 @@ def _controls(form):
             value = (element.get("value") or "").strip()
             if len(value) > 300 or contains_secret(value):
                 continue
-            fields.append({"name": name, "kind": "hidden" if kind == "hidden" else "text", "label": _label(form, element), "value": value, "options": []})
+            fields.append(_mark(element, {"name": name, "kind": "hidden" if kind == "hidden" else "text", "label": _label(form, element), "value": value, "options": []}))
         if len(fields) >= 40:
             break
     for item in fields:
         if item["kind"] == "radio" and not item["value"] and item["options"]:
             item["value"] = item["options"][0]["value"]
     return fields
+
+
+def _mark(element, field):
+    frames, popup = _focus_context(element)
+    field["locator"] = _locator(element)
+    field["frames"] = frames
+    field["popup"] = popup
+    return field
+
+
+def _locator(element):
+    ident = element.get("id") or ""
+    if ident and not contains_secret(ident) and len(ident) <= 80 and re.fullmatch(r"[A-Za-z_][\w:-]{0,80}", ident):
+        return {"by": "id", "identifier": ident}
+    name = element.get("name") or ""
+    value = element.get("value") or ""
+    if name and value and re.fullmatch(r"[\w.-]{1,40}", name) and re.fullmatch(r"[\w.-]{1,40}", value) and element.name == "input":
+        return {"by": "css", "identifier": f"input[name='{name}'][value='{value}']"}
+    if name and not contains_secret(name) and re.fullmatch(r"[A-Za-z_][\w.-]{0,40}", name):
+        return {"by": "name", "identifier": name}
+    text = " ".join(element.get_text(" ", strip=True).split())[:40]
+    if text and element.name in {"a", "button"} and not contains_secret(text):
+        literal = text.replace('"', "")
+        if literal:
+            return {"by": "xpath", "identifier": f"//{element.name}[normalize-space()=\"{literal}\"]"}
+    return None
+
+
+def _focus_context(element):
+    frames = []
+    popup = None
+    for parent in element.parents:
+        name = getattr(parent, "name", None)
+        if name == "iframe":
+            locator = _locator(parent)
+            if locator:
+                frames.append(locator)
+        elif _is_popup(parent):
+            locator = _locator(parent)
+            if locator:
+                popup = locator
+    frames.reverse()
+    return frames[:4], popup
+
+
+def _is_popup(element):
+    if not getattr(element, "get", None):
+        return False
+    role = (element.get("role") or "").lower()
+    if role in {"dialog", "alertdialog"}:
+        return True
+    blob = " ".join(element.get("class") or []) + " " + (element.get("id") or "")
+    return bool(re.search(r"popup|modal|layer|dialog", blob, re.I))
+
+
+def _page_clicks(soup):
+    from bs4 import BeautifulSoup
+
+    found = []
+    seen = set()
+    for frame in soup.find_all("iframe"):
+        locator = _locator(frame)
+        raw = frame.string or ""
+        if locator and "<" in raw:
+            _collect_clicks(BeautifulSoup(raw, "html.parser"), found, seen, [locator], None)
+    for element in soup.find_all(["button", "a", "input", "select"]):
+        frames, popup = _focus_context(element)
+        if not frames and not popup:
+            continue
+        _collect_clicks_element(element, found, seen, frames, popup)
+        if len(found) >= 40:
+            break
+    return found
+
+
+def _collect_clicks(soup, found, seen, frames, popup):
+    for element in soup.find_all(["button", "a", "input", "select"]):
+        _collect_clicks_element(element, found, seen, frames, popup)
+        if len(found) >= 40:
+            break
+
+
+def _collect_clicks_element(element, found, seen, frames, popup):
+    if element.find_parent(["header", "nav", "footer"]):
+        return
+    if (element.get("type") or "").lower() in {"hidden", "file"}:
+        return
+    locator = _locator(element)
+    if not locator:
+        return
+    key = (locator["by"], locator["identifier"])
+    if key in seen:
+        return
+    seen.add(key)
+    found.append({
+        "label": (element.get_text(" ", strip=True) or locator["identifier"])[:40],
+        "kind": "select" if element.name == "select" else "click",
+        "locator": locator,
+        "frames": frames,
+        "popup": popup,
+        "value": element.get("value") or "",
+    })
 
 
 def _label(form, element):
@@ -382,35 +493,59 @@ def _limits_text(html, url):
 
 def _period(fields, html):
     units = []
+    unit_field = ""
     for item in fields:
         if item["kind"] != "radio":
             continue
-        values = {option["value"] for option in item["options"]}
-        if values & set(UNIT_ORDER):
-            for option in item["options"]:
-                if option["value"] in UNIT_ORDER:
-                    units.append({"value": option["value"], "label": option["label"] or UNIT_LABELS.get(option["value"], option["value"])})
+        matched = []
+        for option in item["options"]:
+            key = option["value"] if option["value"] in UNIT_ORDER else LABEL_UNITS.get(option["label"])
+            if key:
+                matched.append({"value": option["value"], "label": option["label"] or UNIT_LABELS.get(key, option["value"])})
+        if len(matched) >= 2:
+            units = matched
+            unit_field = item["name"]
             break
     roles = {}
     edges = {}
     years = []
+    labeled = []
     for item in fields:
-        role = PERIOD_FIELDS.get(item["name"])
-        if not role or item["kind"] != "select":
+        if item["kind"] != "select":
             continue
-        roles[role] = item["name"]
         options = [option["value"] for option in item["options"]]
-        if options:
+        role = PERIOD_FIELDS.get(item["name"])
+        if not role:
+            kind = LABEL_UNITS.get(item.get("label") or "")
+            if kind:
+                labeled.append((kind, item["name"], options))
+        if role:
+            roles[role] = item["name"]
+        if options and (role or LABEL_UNITS.get(item.get("label") or "")):
             edges[item["name"]] = _edge(options)
-        if role == "from_year":
-            years = sorted({int(option["value"]) for option in item["options"] if option["value"].isdigit() and len(option["value"]) == 4})
+        if role == "from_year" or _year_options(options):
+            picked = sorted({int(option) for option in options if str(option).isdigit() and len(str(option)) == 4})
+            if picked and not years:
+                years = picked
+    seen_kinds = {}
+    for kind, name, options in labeled:
+        side = "to" if kind in seen_kinds else "from"
+        seen_kinds[kind] = name
+        role = f"{side}_{ {'y': 'year', 'q': 'quarter', 'm': 'month', 'w': 'week', 'd': 'day'}[kind] }"
+        roles.setdefault(role, name)
+        if options:
+            edges[name] = _edge(options)
     spans = {}
     for match in SPAN.finditer(html):
         unit, kind, raw = match.group(1).lower(), match.group(2).lower(), int(match.group(3))
         months = raw if kind == "month" else max(1, raw // 30)
         spans[unit] = max(1, min(12, months))
-    return {"field": next((item["name"] for item in fields if item["kind"] == "radio" and {option["value"] for option in item["options"]} & set(UNIT_ORDER)), ""),
-            "units": units, "roles": roles, "edges": edges, "years": years[:MAX_YEARS], "spans": spans}
+    return {"field": unit_field, "units": units, "roles": roles, "edges": edges, "years": years[:MAX_YEARS], "spans": spans}
+
+
+def _year_options(options):
+    years = [option for option in options if str(option).isdigit() and len(str(option)) == 4]
+    return len(years) >= 2 and len(years) >= len(options) / 2
 
 
 def _edge(options):
@@ -622,7 +757,7 @@ def _source(job, save_path, output, url, method, params, kind, unit_field, units
         "",
         _xlsx_helper(),
         "",
-        "def pross():",
+        "def process():",
         "    OUT.mkdir(parents=True, exist_ok=True)",
         "    rows = []",
         "    terms = UNITS or ['']",
@@ -658,7 +793,7 @@ def _source(job, save_path, output, url, method, params, kind, unit_field, units
             "        writer.writeheader()",
             "        writer.writerows(rows)",
         ]
-    lines += ["    print(path, len(rows))", "    return path", "", "if __name__ == '__main__':", "    pross()", ""]
+    lines += ["    print(path, len(rows))", "    return path", "", "if __name__ == '__main__':", "    process()", ""]
     return "\n".join(lines) + "\n"
 
 
@@ -688,3 +823,79 @@ def _xlsx_helper():
             grid.append(values)
     headers = grid[0]
     return [dict(zip(headers, item + [''] * (len(headers) - len(item)))) for item in grid[1:]]'''
+
+
+BY = {"id": "By.ID", "name": "By.NAME", "css": "By.CSS_SELECTOR", "xpath": "By.XPATH", "class": "By.CLASS_NAME"}
+
+
+def _valid(body):
+    url = _page_url(body.get("url"))
+    save_path = _save_path(body.get("save_path") or "../crawled")
+    actions = body.get("actions")
+    if not isinstance(actions, list) or len(actions) > 40:
+        raise ValueError("검증 클릭은 40개까지 기록합니다.")
+    lines = ["common.wait_for_page_load()"]
+    frames = []
+    popup = None
+    for action in actions:
+        call = action.get("call") if isinstance(action, dict) else ""
+        if call not in {"click_element", "select_dropdown_by_text", "select_dropdown_by_value"}:
+            raise ValueError("검증은 클릭과 옵션 변경만 기록합니다.")
+        locator = _clean_locator(action)
+        target_frames = [_clean_locator(item) for item in action.get("frames") or []]
+        if len(target_frames) > 4:
+            raise ValueError("iframe 중첩은 4단계까지입니다.")
+        target_popup = _clean_locator(action.get("popup")) if action.get("popup") else None
+        if popup and popup != target_popup:
+            lines.append("common.release_popup()")
+            popup = None
+        shared = 0
+        while shared < len(frames) and shared < len(target_frames) and frames[shared] == target_frames[shared]:
+            shared += 1
+        while len(frames) > shared:
+            lines.append("common.release_frame()")
+            frames.pop()
+        while len(frames) < len(target_frames):
+            frame = target_frames[len(frames)]
+            lines.append(f"common.focus_frame({BY[frame['by']]}, {frame['identifier']!r})")
+            frames.append(frame)
+        if target_popup and target_popup != popup:
+            lines.append(f"common.focus_popup({BY[target_popup['by']]}, {target_popup['identifier']!r})")
+            popup = target_popup
+        if call == "click_element":
+            lines.append(f"common.click_element({BY[locator['by']]}, {locator['identifier']!r})")
+        elif call == "select_dropdown_by_text":
+            lines.append(f"common.select_dropdown_by_text({BY[locator['by']]}, {locator['identifier']!r}, {_value(action.get('value'))!r})")
+        else:
+            lines.append(f"common.select_dropdown_by_value({BY[locator['by']]}, {locator['identifier']!r}, {_value(action.get('value'))!r})")
+    while frames:
+        lines.append("common.release_frame()")
+        frames.pop()
+    if popup:
+        lines.append("common.release_popup()")
+    source = (
+        '"""PyNote VALID 검증 코드. 재생 중 클릭과 옵션 변경만 das_common 호출로 적습니다."""\n'
+        "from selenium.webdriver.common.by import By\n"
+        "from das_common import das_common\n\n"
+        f"target_url = {url!r}\n"
+        f"down_path = {save_path!r}\n\n"
+        "def process():\n"
+        "    with das_common(target_url, down_path, headless=True, removefile=False) as common:\n"
+        + "".join(f"        {line}\n" for line in lines)
+        + "\nif __name__ == '__main__':\n"
+        "    process()\n"
+    )
+    ast.parse(source)
+    from engine.nocode_codegen import audit
+    audit(source, "VALID")
+    return {"code": source, "filename": "valid.py", "calls": len(actions), "lint": "통과", "kind": "valid", "notes": ["재생 중 클릭만 process()에 들어갑니다."]}
+
+
+def _clean_locator(item):
+    if not isinstance(item, dict):
+        raise ValueError("요소 위치를 확인하세요.")
+    by = item.get("by")
+    identifier = item.get("identifier")
+    if by not in BY or not isinstance(identifier, str) or not identifier.strip() or len(identifier) > 300 or contains_secret(identifier):
+        raise ValueError("요소 위치를 확인하세요.")
+    return {"by": by, "identifier": identifier.strip()}

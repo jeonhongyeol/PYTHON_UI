@@ -704,6 +704,9 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 .fetcherGo label{display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap}
 .fetcherGo label input{width:180px;flex:none}
 #fetcherDialog button[aria-pressed="true"]{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+#fetcherDialog[data-mode="acquire"] .validOnly{display:none}
+#fetcherDialog[data-mode="valid"] .acquireOnly{display:none}
+#fetcherValidLive{white-space:pre;overflow:auto;max-height:180px;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px}
 #fetcherScreen{border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin:8px 0;max-height:280px;overflow:auto;background:#fff}
 #fetcherScreen h4{margin:8px 0 4px;font-size:14px}
 #fetcherScreen table{border-collapse:collapse;width:100%;font-size:12px}

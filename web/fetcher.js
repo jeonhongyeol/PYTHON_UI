@@ -195,6 +195,21 @@ $("fetcherFile").onchange = async () => {
 $("fetcherNext").onclick = async () => {
   try{
     if(fetcherStep === 5 && fetcherFromScreen){
+      if($("fetcherDialog").dataset.mode === "valid"){
+        if(!validActions.length) throw new Error("재생을 누른 뒤 클릭하면 process()가 만들어집니다.");
+        const made = await api("nocode-fetcher", {
+          phase:"valid",
+          url:(fetcherScreen && fetcherScreen.url) || $("fetcherUrl").value.trim(),
+          save_path:$("fetcherOut").value.trim(),
+          actions:validActions
+        });
+        fetcherCode = made.code;
+        $("fetcherCode").textContent = made.code;
+        $("fetcherValidLive").textContent = made.code;
+        $("fetcherLint").textContent = `정적 검사 ${made.lint} · 클릭 ${made.calls}건`;
+        fetcherStatus("재생 중. process()에 " + made.calls + "개 요소를 넣었습니다.");
+        return;
+      }
       await fetcherExtract();
       return;
     }
@@ -262,7 +277,11 @@ function fetcherRenderScreen(){
     for(const menu of menus){
       const button = node("button", menu.label);
       button.type = "button";
-      button.onclick = () => fetcherLoad({phase:"query", url:menu.action, method:menu.method, fields:menu.fields}).catch(error => fetcherStatus(error.message));
+      fetcherArm(button, menu);
+      button.onclick = () => {
+        if($("fetcherDialog").dataset.mode === "valid" && validRecording) return;
+        fetcherLoad({phase:"query", url:menu.action, method:menu.method, fields:menu.fields}).catch(error => fetcherStatus(error.message));
+      };
       box.append(button);
     }
     root.append(box);
@@ -292,6 +311,7 @@ function fetcherRenderScreen(){
           item.selected = option.value === field.value;
           select.append(item);
         }
+        fetcherArm(select, field);
         wrap.append(select);
       }else if(field.kind === "radio" || field.kind === "check"){
         const line = node("div", "", "fetcherChecks");
@@ -304,6 +324,7 @@ function fetcherRenderScreen(){
           box.dataset.name = field.name;
           box.dataset.kind = field.kind;
           box.checked = field.kind === "check" ? (field.value || []).includes(option.value) : field.value === option.value;
+          fetcherArm(box, option.locator ? option : field);
           label.append(box, document.createTextNode(option.label || option.value));
           line.append(label);
         }
@@ -318,6 +339,12 @@ function fetcherRenderScreen(){
       form.append(wrap);
     }
     root.append(form);
+  }
+  for(const click of view.clicks || []){
+    const button = node("button", click.label || click.locator.identifier);
+    button.type = "button";
+    fetcherArm(button, click);
+    root.append(button);
   }
   (view.tables || []).forEach((table, index) => {
     const button = node("button", `${table.selector} · ${table.count}행`);
@@ -394,7 +421,7 @@ async function fetcherExtract(){
   fetcherPaint();
   $("fetcherSideKind").textContent = made.kind === "file" ? "파일 받기" : "HTML 표";
   fetcherShow(5);
-  fetcherStatus(made.csv_name + "로 저장하는 pross()를 만들었습니다.");
+  fetcherStatus(made.csv_name + "로 저장하는 process()를 만들었습니다.");
 }
 
 $("fetcherGoBtn").onclick = () => fetcherLoad({phase:"open", url:$("fetcherUrl").value.trim()}).catch(error => fetcherStatus(error.message));
@@ -410,3 +437,70 @@ $("fetcherExtractBtn").onclick = () => fetcherExtract().catch(error => fetcherSt
 $("fetcherPeriodAll").onclick = () => fetcherFlip($("fetcherPeriodAll"), "전체 기간", "현재 기간만");
 $("fetcherProductJoin").onclick = () => fetcherFlip($("fetcherProductJoin"), "옵션 한 번에", "옵션마다");
 $("fetcherOutputCsv").onclick = () => fetcherFlip($("fetcherOutputCsv"), "CSV 저장", "JSON 저장");
+
+let validRecording = false;
+let validActions = [];
+
+function fetcherArm(element, meta){
+  const locator = meta && meta.locator;
+  if(!locator) return;
+  element.dataset.by = locator.by;
+  element.dataset.identifier = locator.identifier;
+  element.dataset.frames = JSON.stringify(meta.frames || []);
+  element.dataset.popup = meta.popup ? JSON.stringify(meta.popup) : "";
+  element.dataset.record = meta.kind === "select" ? "select" : "click";
+  element.addEventListener(element.dataset.record === "select" ? "change" : "click", () => {
+    if($("fetcherDialog").dataset.mode !== "valid" || !validRecording) return;
+    validRecord({
+      call: element.dataset.record === "select" ? "select_dropdown_by_value" : "click_element",
+      by: element.dataset.by,
+      identifier: element.dataset.identifier,
+      value: element.value || "",
+      frames: JSON.parse(element.dataset.frames || "[]"),
+      popup: element.dataset.popup ? JSON.parse(element.dataset.popup) : null
+    });
+  });
+}
+
+async function validRecord(action){
+  validActions.push(action);
+  try{
+    const made = await api("nocode-fetcher", {
+      phase:"valid",
+      url:(fetcherScreen && fetcherScreen.url) || $("fetcherUrl").value.trim(),
+      save_path:$("fetcherOut").value.trim(),
+      actions:validActions
+    });
+    fetcherFromScreen = true;
+    fetcherCode = made.code;
+    $("fetcherCode").textContent = made.code;
+    $("fetcherValidLive").textContent = made.code;
+    $("fetcherLint").textContent = `정적 검사 ${made.lint} · 클릭 ${made.calls}건`;
+    fetcherStatus("재생 중. process()에 " + made.calls + "개 요소를 넣었습니다.");
+  }catch(error){
+    validActions.pop();
+    fetcherStatus(error.message);
+  }
+}
+
+function fetcherMode(mode){
+  $("fetcherDialog").dataset.mode = mode;
+  $("fetcherAcquire").setAttribute("aria-pressed", mode === "acquire" ? "true" : "false");
+  $("fetcherValidMode").setAttribute("aria-pressed", mode === "valid" ? "true" : "false");
+  fetcherStatus(mode === "valid" ? "정지 상태입니다. 이동한 뒤 재생을 누르면 클릭이 process()에 들어갑니다." : "입수 화면입니다. 조건을 고르고 추출하면 process()가 만들어집니다.");
+}
+
+$("fetcherAcquire").onclick = () => fetcherMode("acquire");
+$("fetcherValidMode").onclick = () => fetcherMode("valid");
+$("fetcherRecord").onclick = () => {
+  validRecording = true;
+  $("fetcherRecord").setAttribute("aria-pressed", "true");
+  $("fetcherPause").setAttribute("aria-pressed", "false");
+  fetcherStatus("재생 중. 클릭과 옵션 변경만 코드로 적습니다.");
+};
+$("fetcherPause").onclick = () => {
+  validRecording = false;
+  $("fetcherRecord").setAttribute("aria-pressed", "false");
+  $("fetcherPause").setAttribute("aria-pressed", "true");
+  fetcherStatus("정지. 이제 누르는 이동은 코드에 넣지 않습니다.");
+};

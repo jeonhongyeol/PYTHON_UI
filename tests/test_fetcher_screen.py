@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 
+from engine.fetcher_plan import plan
 from engine.fetcher_screen import screen
 
 
@@ -56,10 +57,10 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(found["tables"][0]["selector"], "#csvExportTable0")
         self.assertIn("일일국제원유가격", found["more_menus"][0]["label"])
         made = screen({"phase": "screen", "screen": found, "units": ["y"], "period_mode": "current", "products": ["001"]})
-        self.assertIn("def pross():", made["code"])
+        self.assertIn("def process():", made["code"])
         self.assertIn("../crawled", made["code"])
 
-    def test_generated_pross_merges_one_csv_per_year(self):
+    def test_generated_process_merges_one_csv_per_year(self):
         found = screen({"phase": "open", "url": "https://www.petronet.co.kr/v4/sub.jsp", "html": PAGE})
         made = screen({
             "phase": "screen",
@@ -73,7 +74,7 @@ class FetcherScreenTests(unittest.TestCase):
             "output": "csv",
             "selector": "#missing",
         })
-        self.assertIn("def pross():", made["code"])
+        self.assertIn("def process():", made["code"])
         self.assertIn('OUT = Path(\'crawled_screen\')', made["code"])
         self.assertIn("list(range(2024, 2027))", made["code"])
         self.assertIn("ProdCDList", made["code"])
@@ -103,6 +104,41 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertTrue(all(call["ProdCDList"] == "001,002" for call in calls))
         self.assertTrue(any(call["bm"] == "01" and call["am"] == "06" for call in calls))
         self.assertGreater(len(rows), 3)
+
+    def test_period_comes_from_labels_on_any_page(self):
+        html = """
+        <form>
+          <input type="radio" name="unit" id="u1" value="Y"><label for="u1">년</label>
+          <input type="radio" name="unit" id="u2" value="M"><label for="u2">월</label>
+          <label for="sy">년</label><select name="startYear" id="sy"><option>2020</option><option>2021</option></select>
+          <label for="ey">년</label><select name="endYear" id="ey"><option>2020</option><option>2021</option></select>
+        </form>
+        """
+        found = screen({"phase": "open", "url": "https://agency.example/stat", "html": html})
+        self.assertEqual(found["period"]["field"], "unit")
+        self.assertEqual([item["value"] for item in found["period"]["units"]], ["Y", "M"])
+        self.assertEqual(found["period"]["roles"]["from_year"], "startYear")
+        self.assertEqual(found["period"]["roles"]["to_year"], "endYear")
+        self.assertEqual(found["period"]["years"], [2020, 2021])
+
+    def test_valid_recording_focuses_iframe_and_popup_around_the_click(self):
+        made = plan({
+            "phase": "valid",
+            "url": "https://agency.example/stat",
+            "actions": [
+                {"call": "click_element", "by": "id", "identifier": "search", "frames": [{"by": "id", "identifier": "body"}], "popup": None},
+                {"call": "click_element", "by": "id", "identifier": "ok", "frames": [], "popup": {"by": "id", "identifier": "notice"}},
+                {"call": "click_element", "by": "id", "identifier": "close", "frames": [], "popup": None},
+            ],
+        })
+        code = made["code"]
+        self.assertIn("def process():", code)
+        self.assertIn("if __name__ == '__main__':\n    process()", code)
+        self.assertLess(code.index("focus_frame"), code.index("click_element(By.ID, 'search')"))
+        self.assertLess(code.index("click_element(By.ID, 'search')"), code.index("release_frame"))
+        self.assertLess(code.index("release_frame"), code.index("focus_popup"))
+        self.assertLess(code.index("focus_popup"), code.index("click_element(By.ID, 'ok')"))
+        self.assertLess(code.index("release_popup"), code.index("click_element(By.ID, 'close')"))
 
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):

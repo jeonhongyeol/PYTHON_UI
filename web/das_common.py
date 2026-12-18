@@ -40,6 +40,7 @@
                                - HTTP-only 사이트 접속 가능하도록 개선
     2026.07.22     전홍열      DAS_CHROME_PROFILE_ROOT 환경변수로 프로필 루트 경로 지정 지원
     2026.09.02     전홍열      iframe 드래그 및 화면 밖 클릭 요소 처리
+    2026.12.18     전홍열      iframe·팝업 포커스와 해제 함수 추가
     ============== ========== ========================================================================
 
 :desc:
@@ -1378,6 +1379,55 @@ class das_common:
                 if attempts == retry:
                     raise Exception(f"Failed to click element after {retry} attempts: {identifier}. Error: {e}")
                 time.sleep(retry_sleep)
+
+    def focus_frame(self, by, identifier, timeout=10, retry=3, retry_sleep=1):
+        """클릭 전에 iframe으로 포커스를 옮긴다."""
+        attempts = 0
+        while attempts < retry:
+            try:
+                element = WebDriverWait(self.driver, timeout).until(
+                    EC.presence_of_element_located((by, identifier)))
+                self.driver.switch_to.frame(element)
+                return element
+            except Exception as e:
+                attempts += 1
+                if attempts == retry:
+                    raise Exception(f"Failed to focus frame after {retry} attempts: {identifier}. Error: {e}")
+                time.sleep(retry_sleep)
+
+    def release_frame(self):
+        """iframe 포커스를 한 단계 해제한다."""
+        try:
+            self.driver.switch_to.parent_frame()
+        except Exception:
+            self.driver.switch_to.default_content()
+
+    def focus_popup(self, by, identifier, timeout=10, retry=3, retry_sleep=1):
+        """클릭 전에 팝업 창 또는 팝업 요소로 포커스를 옮긴다."""
+        attempts = 0
+        while attempts < retry:
+            try:
+                element = WebDriverWait(self.driver, timeout).until(
+                    EC.presence_of_element_located((by, identifier)))
+                self._popup_origin = self.driver.current_window_handle
+                handles = self.driver.window_handles
+                if len(handles) > 1 and handles[-1] != self._popup_origin:
+                    self.driver.switch_to.window(handles[-1])
+                return element
+            except Exception as e:
+                attempts += 1
+                if attempts == retry:
+                    raise Exception(f"Failed to focus popup after {retry} attempts: {identifier}. Error: {e}")
+                time.sleep(retry_sleep)
+
+    def release_popup(self):
+        """팝업 포커스를 닫고 원래 창으로 돌아간다."""
+        origin = getattr(self, "_popup_origin", None)
+        current = self.driver.current_window_handle
+        if origin and origin in self.driver.window_handles and current != origin:
+            self.driver.close()
+            self.driver.switch_to.window(origin)
+        self._popup_origin = None
 
     def click_element_with_action_chains(self, by, identifier, timeout=10, retry=3, retry_sleep=3):
         """
