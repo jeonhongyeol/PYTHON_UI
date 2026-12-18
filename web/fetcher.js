@@ -1,5 +1,5 @@
 "use strict";
-const fetcherKinds = {api:"API 요청", html:"HTML 표", json:"JSON", xml:"XML", csv:"CSV 파일", xlsx:"Excel 파일"};
+const fetcherKinds = {api:"API 요청", html:"HTML 표", json:"JSON", xml:"XML", csv:"CSV 파일", xlsx:"Excel 파일", file:"파일 받기"};
 let fetcherPlan = null;
 let fetcherStep = 1;
 let fetcherCode = "";
@@ -273,6 +273,14 @@ function fetcherRenderScreen(){
     }
   }
   if(view.title) root.append(node("h4", view.title));
+  if(view.tables?.length && (view.api || view.downloads?.length)){
+    const label = node("label", "입수 방식 ");
+    const select = document.createElement("select");
+    select.id = "fetcherSourceMode";
+    select.append(new Option("자동 · API → 파일 → 표", "auto"), new Option("화면 표 사용", "html"));
+    label.append(select);
+    root.append(label);
+  }
   const book = view.codelist || {};
   const bits = Object.keys(book).map(name => {
     const rows = Array.isArray(book[name]) ? book[name] : [];
@@ -441,6 +449,7 @@ async function fetcherExtract(){
       .map(input => input.dataset.name)
       .filter(name => codes.has(name));
   }
+  if ($("fetcherAllItems").getAttribute("aria-pressed") === "true") products = null;
   const picked = $("fetcherScreen").querySelector("[data-table][aria-pressed=true]");
   fetcherStatus("클릭한 조건으로 코드를 만드는 중…");
   const made = await api("nocode-fetcher", {
@@ -452,6 +461,7 @@ async function fetcherExtract(){
     products,
     fields:values,
     download:Number($("fetcherDownload")?.value || 0),
+    source_mode:$("fetcherSourceMode")?.value || "auto",
     product_mode:$("fetcherProductJoin").getAttribute("aria-pressed") === "true" ? "join" : "each",
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
     save_mode:$("fetcherSaveYear").getAttribute("aria-pressed") === "true" ? "year" : $("fetcherSaveItem").getAttribute("aria-pressed") === "true" ? "item" : "one",
@@ -462,9 +472,8 @@ async function fetcherExtract(){
   fetcherCode = made.code;
   $("fetcherCode").textContent = made.code;
   $("fetcherLint").textContent = `정적 검사 ${made.lint} · 호출 ${made.calls}건 · ${made.csv_name}`;
-  fetcherPlan = {kind:made.kind === "file" ? "xlsx" : "html", calls:made.calls, notes:made.notes || [], secrets:[], columns:[], rows:[], loops:[], tables:fetcherScreen.tables || []};
+  fetcherPlan = {kind:made.kind, calls:made.calls, notes:made.notes || [], secrets:[], columns:[], rows:[], loops:[], tables:fetcherScreen.tables || []};
   fetcherPaint();
-  $("fetcherSideKind").textContent = made.kind === "file" ? "파일 받기" : "HTML 표";
   fetcherShow(5);
   fetcherStatus(made.csv_name + "로 저장하는 process()를 만들었습니다.");
 }
@@ -480,6 +489,7 @@ $("fetcherQueryBtn").onclick = () => {
 };
 $("fetcherExtractBtn").onclick = () => fetcherExtract().catch(error => fetcherStatus(error.message));
 $("fetcherPeriodAll").onclick = () => fetcherFlip($("fetcherPeriodAll"), "전체 기간", "현재 기간만");
+$("fetcherAllItems").onclick = () => fetcherFlip($("fetcherAllItems"), "전체 항목", "선택 항목만");
 $("fetcherProductJoin").onclick = () => fetcherFlip($("fetcherProductJoin"), "옵션 한 번에", "옵션마다");
 $("fetcherOutputCsv").onclick = () => fetcherFlip($("fetcherOutputCsv"), "CSV 저장", "JSON 저장");
 

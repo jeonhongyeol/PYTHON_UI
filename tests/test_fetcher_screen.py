@@ -418,7 +418,7 @@ class FetcherScreenTests(unittest.TestCase):
         found = screen({"phase": "open", "url": "https://agency.example/price", "html": html})
         self.assertEqual([item["code"] for item in found["codelist"]["ITEM"]], ["OIL_A", "OIL_B", "OIL_C"])
         self.assertNotIn("STA_M", found["codelist"])
-        made = screen({"phase": "screen", "screen": found, "job": "prices", "save_path": "crawled_flag", "units": ["D"], "period_mode": "current"})
+        made = screen({"phase": "screen", "screen": found, "job": "prices", "save_path": "crawled_flag", "units": ["D"], "period_mode": "current", "products": ["OIL_A", "OIL_B"]})
         self.assertIn("#   OIL_A: 고급휘발유", made["code"])
         self.assertIn("'OIL_A': 'Y'", made["code"])
         self.assertIn("'OIL_B': 'Y'", made["code"])
@@ -487,6 +487,44 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertGreater(len(url), 500)
         found = screen({"phase": "open", "url": url, "html": "<table><tr><th>값</th></tr><tr><td>1</td></tr></table>"})
         self.assertEqual(found["url"], url)
+
+    def test_verified_api_precedes_download_and_table(self):
+        html = '<a href="/export.csv">CSV</a><table><tr><th>Value</th></tr><tr><td>8</td></tr></table>'
+        view = screen({"phase": "open", "url": "https://agency.example/page", "html": html})
+        view["api"] = {"url": "https://agency.example/api", "method": "GET", "params": {"format": "csv"}}
+        made = screen({"phase":"screen","screen":view,"save_path":"crawled"})
+        self.assertEqual(made["kind"], "api")
+        self.assertIn("https://agency.example/api", made["code"])
+        made = screen({"phase":"screen","screen":view,"source_mode":"html","save_path":"crawled"})
+        self.assertEqual(made["kind"], "html")
+        self.assertIn("https://agency.example/page", made["code"])
+        del view["api"]
+        self.assertEqual(screen({"phase":"screen","screen":view})["kind"], "file")
+
+    def test_all_options_and_confirmed_date_bounds_are_default(self):
+        html = """
+        <form action="/api">
+          <label>Start date <input type="date" name="start" min="1980-01-01" value="2023-01-01"></label>
+          <label>End date <input type="date" name="end" max="2024-12-31" value="2023-12-31"></label>
+          <select name="series"><option value="A">Prices</option><option value="B">Quantities</option></select>
+        </form>
+        """
+        view = screen({"phase":"open","url":"https://agency.example/","html":html})
+        made = screen({"phase":"screen","screen":view,"save_path":"crawled"})
+        self.assertEqual(made["calls"], 2)
+        self.assertEqual(self._run(made["code"], "Date,Value\n2024-01-01,11"), [
+            {"series":"A","start":"1980-01-01","end":"2024-12-31"},
+            {"series":"B","start":"1980-01-01","end":"2024-12-31"},
+        ])
+        chosen = screen({"phase":"screen","screen":view,"period_mode":"current","products":["B"],"save_path":"crawled"})
+        self.assertEqual(self._run(chosen["code"], "Date,Value\n2023-01-01,11"),
+                         [{"series":"B","start":"2023-01-01","end":"2023-12-31"}])
+
+    def test_paged_json_is_not_silently_published_as_complete(self):
+        view = {"url":"https://agency.example/", "api":{"url":"https://agency.example/api"}}
+        made = screen({"phase":"screen","screen":view,"save_path":"crawled"})
+        with self.assertRaisesRegex(ValueError, "여러 페이지"):
+            self._run(made["code"], '[{"page":1,"pages":2},[{"price":1}]]')
 
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):

@@ -190,6 +190,36 @@ class PublicStatisticsTests(unittest.TestCase):
         reader = csv.DictReader(handle)
         return reader.fieldnames, list(reader)
 
+    def test_fred_cpi_full_csv(self):
+        url = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL"
+        screen({"phase":"open","url":url})
+        view = screen({"phase":"query","url":url,"method":"GET"})
+        self.assertEqual(view["api"]["params"], {"id":"CPIAUCSL"})
+        self.execute(view, self.csv_origin, job="fred_cpi")
+
+    def test_ecb_full_daily_usd_exchange_rate(self):
+        url = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata"
+        screen({"phase":"open","url":url})
+        view = screen({"phase":"query","url":url,"method":"GET"})
+        self.assertTrue(view["api"])
+        self.execute(view, self.csv_origin, job="ecb_usd")
+
+    def test_eia_crude_oil_workbook_download(self):
+        from io import BytesIO
+        import pandas as pd
+
+        url = "https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=PET&s=RWTC&f=D"
+        opened = screen({"phase":"open","url":url})
+        self.assertTrue(opened["downloads"])
+        view = screen({"phase":"query","url":url,"method":"GET"})
+
+        def original(response):
+            data = pd.read_excel(BytesIO(response.content), sheet_name="Data 1", header=2,
+                                 dtype=str, keep_default_na=False)
+            return list(data.columns), data.to_dict("records")
+
+        self.execute(view, original, job="eia_wti")
+
     def test_nasa_navigation_download(self):
         url = "https://data.giss.nasa.gov/gistemp/"
         opened = screen({"phase": "open", "url": url})
