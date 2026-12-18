@@ -1001,9 +1001,9 @@ def _generate(body):
         url, method, params, kind = _form_call(request)
     else:
         raise ValueError("조회 화면으로 이동한 뒤 추출하세요.")
-    if not download and "fields" in body:
+    if "fields" in body:
         params.update({key: value for key, value in _fields(body["fields"]).items()
-                       if not api or key in params})
+                       if kind == "html" or key in params})
     date_sides = set()
     if body.get("period_mode", "all") == "all":
         for field in request.get("fields", []):
@@ -1515,9 +1515,10 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         f"    for job in {jobs_name}:",
         "        # 조건 하나로 요청합니다. 전체 건수를 알려 주면 한 번에 받고, 아니면 다음 페이지를 잇습니다.",
         "        collected = []",
-        '        page = int(job["params"].get("page") or 1)',
+        '        page = job["params"].get("page") or 1',
         "        widened = False",
         "        retry_size = None",
+        "        last_page = None",
         "        while True:",
         '            query = dict(job["params"])',
         "            if retry_size:",
@@ -1644,13 +1645,23 @@ else:
             total = int(document[0]["pages"])
             size = document[0].get("per_page")
             count = document[0].get("total")
-            if (not widened and str(size).isdigit() and str(count).isdigit()
+            if not str(page).isdigit() or number != int(page) or not 1 <= number <= total:
+                raise ValueError("요청한 페이지와 응답 페이지가 일치하지 않습니다.")
+            if (number == 1 and not widened and str(size).isdigit() and str(count).isdigit()
                     and int(size) < int(count) <= 10000):
                 retry_size = int(count)
-            elif number != page or total < number or total > 50:
+            elif total > 50:
                 raise ValueError("API가 여러 페이지로 응답했습니다. 전 기간으로 저장하기 전에 페이지 조건을 확인하세요.")
-            elif number < total:
-                next_page = number + 1
+            else:
+                if not document[1]:
+                    raise ValueError("API 페이지에 데이터가 없습니다.")
+                if last_page is not None and total != last_page:
+                    raise ValueError("API의 전체 페이지 수가 수집 중 변경됐습니다.")
+                last_page = total
+                if number < total:
+                    next_page = number + 1
+                elif str(count).isdigit() and len(collected) + len(document[1]) != int(count) and (collected or number == 1):
+                    raise ValueError("API가 보고한 전체 건수와 수집한 행 수가 다릅니다.")
             document = document[1]
         if isinstance(document, dict):
             arrays = [value for value in document.values() if isinstance(value, list)

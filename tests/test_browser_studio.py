@@ -12,6 +12,84 @@ from server import Handler, Workspace
 
 @unittest.skipUnless(os.getenv("TEST_CHROME") == "1", "Chrome 통합 검사")
 class BrowserTests(unittest.TestCase):
+    def test_nocode_fetcher_clicks_download_and_generate_runnable_python(self):
+        import ast
+        import csv
+        import io
+        import types
+        from contextlib import chdir
+        from unittest.mock import patch
+
+        from selenium import webdriver
+        from selenium.webdriver.support.ui import Select, WebDriverWait
+        from engine.fetcher_screen import screen
+
+        page = """
+        <title>Prices</title>
+        <form action="/prices">
+          <label>Series<select name="series"><option value="A">Oil</option>
+          <option value="B">Gas</option></select></label>
+        </form>
+        <a href="/monthly.csv?series=A">Monthly CSV</a>
+        <a href="/daily.csv?series=A">Daily CSV</a>
+        <table id="prices"><tr><th>Price</th></tr><tr><td>1</td></tr></table>
+        """
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (base / "source").mkdir()
+        downloads = base / "downloads"
+        downloads.mkdir()
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.workspace = Workspace(base / "source", base / "state", base / "out")
+        original = Workspace._handle
+
+        def fixture(workspace, action, body):
+            if action == "nocode-fetcher" and body.get("phase") == "open":
+                return screen({**body, "html": page})
+            return original(workspace, action, body)
+
+        self.enterContext(patch.object(Workspace, "_handle", fixture))
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        opts = webdriver.ChromeOptions()
+        opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1400,1050")
+        browser = self.enterContext(webdriver.Chrome(options=opts))
+        browser.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(browser, 10)
+
+        def find(selector):
+            return browser.find_element("css selector", selector)
+
+        find("#fetcherOpen").click()
+        self.assertFalse(find("#fetcherExtractBtn").is_enabled())
+        find("#fetcherUrl").send_keys("https://agency.example/prices")
+        find("#fetcherGoBtn").click()
+        wait.until(lambda _: find("#fetcherExtractBtn").is_enabled())
+        Select(find('[data-name="series"]')).select_by_value("B")
+        self.assertEqual(find("#fetcherAllItems").text, "선택 항목만")
+        Select(find("#fetcherDownloadChoice")).select_by_index(1)
+        find("#fetcherExtractBtn").click()
+        wait.until(lambda _: find("#fetcherDownload").is_displayed())
+        browser.execute_cdp_cmd("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(downloads)})
+        find("#fetcherDownload").click()
+        path = downloads / "fetcher.py"
+        wait.until(lambda _: path.exists())
+        code = path.read_text(encoding="utf-8")
+        self.assertEqual([node.name for node in ast.parse(code).body if isinstance(node, ast.FunctionDef)],
+                         ["process"])
+        work = base / "work"
+        work.mkdir()
+        response = types.SimpleNamespace(content=b"Date,Price\n2025-01-02,1.250\n",
+                                         status_code=200, raise_for_status=lambda: None)
+        with chdir(work), patch("requests.request", return_value=response) as request:
+            exec(code, {"__name__": "__main__"})
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args, ("GET", "https://agency.example/daily.csv"))
+        self.assertEqual(request.call_args.kwargs["params"], {"series": "B"})
+        output, = (base / "crawled").glob("*.csv")
+        records = list(csv.DictReader(io.StringIO(output.read_text(encoding="utf-8-sig"))))
+        self.assertEqual(records, [{"Date": "2025-01-02", "Price": "1.250", "ITEM": "B"}])
+
     def test_shared_reply_code(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait

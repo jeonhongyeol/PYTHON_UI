@@ -150,7 +150,7 @@ async function fetcherGenerate(){
 $("fetcherOpen").onclick = () => {
   $("fetcherDialog").showModal();
   fetcherShow(fetcherStep);
-  $("fetcherRequest").focus();
+  if(fetcherStep === 1) $("fetcherUrl").focus();
 };
 $("fetcherClose").onclick = () => $("fetcherDialog").close();
 $("fetcherSteps").onclick = event => {
@@ -308,7 +308,7 @@ function fetcherRenderScreen(){
   if((view.downloads || []).length > 1){
     const label = node("label", "받을 파일 ");
     const choices = document.createElement("select");
-    choices.id = "fetcherDownload";
+    choices.id = "fetcherDownloadChoice";
     view.downloads.forEach((file, index) => {
       choices.append(new Option(file.label + " · " + new URL(file.url).pathname.split("/").pop(), index));
     });
@@ -363,11 +363,29 @@ function fetcherRenderScreen(){
         const input = document.createElement("input");
         input.dataset.name = field.name;
         input.dataset.kind = "text";
+        if(field.date_bounds){
+          input.type = "date";
+          [input.min, input.max] = field.date_bounds;
+        }
         input.value = field.value || "";
         wrap.append(input);
       }
       form.append(wrap);
     }
+    form.addEventListener("change", ({target}) => {
+      const name = target.dataset.name;
+      const product = view.products;
+      if(name && (name === product?.field || (product?.flags && product.options.some(option => option.code === name)))){
+        const all = $("fetcherAllItems");
+        all.setAttribute("aria-pressed", "false");
+        all.textContent = "선택 항목만";
+      }
+      if(name && (target.type === "date" || Object.values(view.period?.roles || {}).includes(name))){
+        const period = $("fetcherPeriodAll");
+        period.setAttribute("aria-pressed", "false");
+        period.textContent = "현재 기간만";
+      }
+    });
     root.append(form);
   }
   for(const click of view.clicks || []){
@@ -424,20 +442,31 @@ let fetcherLoadSerial=0;
 async function fetcherLoad(body, preserveForm=false){
   const serial=++fetcherLoadSerial;
   const previous=fetcherScreen;
+  $("fetcherExtractBtn").disabled = true;
+  $("fetcherQueryBtn").disabled = true;
   fetcherStatus("화면을 불러오는 중…");
-  const result = await api("nocode-fetcher", body);
-  if(serial!==fetcherLoadSerial)return;
-  if(preserveForm && previous?.request && (!result.request || !result.period?.field)){
-    result.request={...previous.request, fields:previous.request.fields.map(field=>({
-      ...field, value:Object.hasOwn(body.fields,field.name)?body.fields[field.name]:field.kind==="check"?[]:field.value
-    }))};
-    result.period=previous.period;
-    result.products=previous.products;
-    result.codelist=previous.codelist;
+  try{
+    const result = await api("nocode-fetcher", body);
+    if(serial !== fetcherLoadSerial) return;
+    if(preserveForm && previous?.request && (!result.request || !result.period?.field)){
+      result.request={...previous.request, fields:previous.request.fields.map(field=>({
+        ...field, value:Object.hasOwn(body.fields,field.name)?body.fields[field.name]:field.kind==="check"?[]:field.value
+      }))};
+      result.period=previous.period;
+      result.products=previous.products;
+      result.codelist=previous.codelist;
+    }
+    fetcherScreen = result;
+    fetcherRenderScreen();
+    fetcherStatus((result.notes || [])[0] || "화면을 불러왔습니다.");
+  }catch(error){
+    if(serial === fetcherLoadSerial) throw error;
+  }finally{
+    if(serial === fetcherLoadSerial){
+      $("fetcherExtractBtn").disabled = !fetcherScreen;
+      $("fetcherQueryBtn").disabled = !fetcherScreen?.request;
+    }
   }
-  fetcherScreen=result;
-  fetcherRenderScreen();
-  fetcherStatus((fetcherScreen.notes || [])[0] || "화면을 불러왔습니다.");
 }
 
 async function fetcherExtract(){
@@ -464,7 +493,7 @@ async function fetcherExtract(){
     units,
     products,
     fields:values,
-    download:Number($("fetcherDownload")?.value || 0),
+    download:Number($("fetcherDownloadChoice")?.value || 0),
     source_mode:$("fetcherSourceMode")?.value || "auto",
     product_mode:$("fetcherProductJoin").getAttribute("aria-pressed") === "true" ? "join" : "each",
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
@@ -475,14 +504,24 @@ async function fetcherExtract(){
   fetcherFromScreen = true;
   fetcherCode = made.code;
   $("fetcherCode").textContent = made.code;
-  $("fetcherLint").textContent = `정적 검사 ${made.lint} · 호출 ${made.calls}건 · ${made.csv_name}`;
+  $("fetcherLint").textContent = `정적 검사 ${made.lint} · 기본 요청 ${made.calls}건 · ${made.csv_name}`;
   fetcherPlan = {kind:made.kind, calls:made.calls, notes:made.notes || [], secrets:[], columns:[], rows:[], loops:[], tables:fetcherScreen.tables || []};
   fetcherPaint();
   fetcherShow(5);
   fetcherStatus(made.csv_name + "로 저장하는 process()를 만들었습니다.");
 }
 
-$("fetcherGoBtn").onclick = () => fetcherLoad({phase:"open", url:$("fetcherUrl").value.trim()}).catch(error => fetcherStatus(error.message));
+$("fetcherGoBtn").onclick = () => {
+  fetcherScreen = null;
+  fetcherRenderScreen();
+  fetcherLoad({phase:"open", url:$("fetcherUrl").value.trim()}).catch(error => fetcherStatus(error.message));
+};
+$("fetcherUrl").addEventListener("keydown", event => {
+  if(event.key === "Enter"){
+    event.preventDefault();
+    $("fetcherGoBtn").click();
+  }
+});
 $("fetcherQueryBtn").onclick = () => {
   const request = fetcherScreen && fetcherScreen.request;
   if(!request){

@@ -605,7 +605,7 @@ class FetcherScreenTests(unittest.TestCase):
     def test_paged_json_is_not_silently_published_as_complete(self):
         view = {"url":"https://agency.example/", "api":{"url":"https://agency.example/api"}}
         made = screen({"phase":"screen","screen":view,"save_path":"crawled"})
-        with self.assertRaisesRegex(ValueError, "여러 페이지"):
+        with self.assertRaisesRegex(ValueError, "응답 페이지"):
             self._run(made["code"], '[{"page":1,"pages":2},[{"price":1}]]')
 
     def test_paged_json_follows_every_page_into_one_file(self):
@@ -621,6 +621,25 @@ class FetcherScreenTests(unittest.TestCase):
         with open(os.path.join(self.folder, "crawled", "prices.csv"), encoding="utf-8-sig") as handle:
             rows = list(csv.DictReader(handle))
         self.assertEqual([(row["date"], row["value"]) for row in rows], [("2024", "1.5"), ("2023", "1.2")])
+
+    def test_text_page_parameter_is_preserved_for_non_paginated_files(self):
+        view = {"url": "https://agency.example/", "downloads": [
+            {"url": "https://agency.example/export", "params": {"page": "prices", "start": "2024-01-01"}}
+        ]}
+        made = screen({"phase": "screen", "screen": view, "save_path": "crawled",
+                       "fields": {"start": "2025-01-01", "unrelated": "ignored"}})
+        self.assertEqual(self._run(made["code"], "Year,Value\n2025,1.25"),
+                         [{"page": "prices", "start": "2025-01-01"}])
+
+    def test_paged_json_rejects_a_partial_reported_total(self):
+        view = {"url": "https://agency.example/", "api": {"url": "https://agency.example/api"}}
+        made = screen({"phase": "screen", "screen": view, "save_path": "crawled"})
+        with self.assertRaisesRegex(ValueError, "전체 건수"):
+            self._run(made["code"], [
+                '[{"page":1,"pages":2,"total":3},[{"price":"1.50"}]]',
+                '[{"page":2,"pages":2,"total":3},[{"price":"1.25"}]]',
+            ])
+        self.assertFalse(Path(self.folder, "crawled", "sample.csv").exists())
 
     def test_paged_json_retries_once_with_the_full_page_size(self):
         view = {"url":"https://agency.example/", "api":{"url":"https://agency.example/api", "params":{"format":"json","per_page":"1"}}}
