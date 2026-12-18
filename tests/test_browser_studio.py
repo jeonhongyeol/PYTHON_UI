@@ -26,6 +26,7 @@ class BrowserTests(unittest.TestCase):
 
         page = """
         <title>Prices</title>
+        <main><a href="/rates">금리 추이</a><a href="/guide">기관 안내</a></main>
         <form action="/prices">
           <label>Bank<select name="bank"><option value="01">Bank 1</option>
           <option value="02">Bank 2</option></select></label>
@@ -72,6 +73,11 @@ class BrowserTests(unittest.TestCase):
         find("#fetcherUrl").send_keys("https://agency.example/prices")
         find("#fetcherGoBtn").click()
         wait.until(lambda _: find("#fetcherExtractBtn").is_enabled())
+        find("#fetcherScreen details summary").click()
+        find('#fetcherScreen input[type="search"]').send_keys("금리")
+        visible = [button.text for button in browser.find_elements("css selector", ".fetcherMenus button")
+                   if button.is_displayed()]
+        self.assertEqual(visible, ["금리 추이"])
         Select(find('[data-name="bank"]')).select_by_value("02")
         find("#fetcherQueryBtn").click()
         wait.until(lambda b: b.find_elements("css selector", '[data-name="series"] option[value="C"]'))

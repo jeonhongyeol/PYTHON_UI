@@ -769,6 +769,16 @@ class FetcherScreenTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "기관이 오류 안내"):
                 screen({"phase": "open", "url": url})
 
+    def test_main_rate_menu_survives_large_site_navigation(self):
+        links = "".join(f'<a href="/archive/{i}">통계자료 {i}</a>' for i in range(100))
+        html = f'<nav>{links}<a href="/rate">금리 추이</a></nav>' + """
+        <main><a href="/rate">바로가기</a>
+        <form action="/search"><input name="keyword"></form></main>"""
+        view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
+        menu = (view["menus"] or view["more_menus"])[0]
+        self.assertEqual(menu["label"], "금리 추이")
+        self.assertEqual(menu["action"], "https://agency.example/rate")
+
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):
             screen({"phase": "open", "url": "http://localhost/admin"})

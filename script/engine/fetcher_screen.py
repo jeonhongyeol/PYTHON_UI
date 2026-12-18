@@ -345,6 +345,7 @@ def _menus(html, url):
 def _navigation(soup, url):
     parts = urlsplit(url)
     found = {}
+    main_links = set()
     for anchor in soup.select("a[href]"):
         label = anchor.get_text(" ", strip=True)
         href = anchor["href"].strip()
@@ -357,10 +358,15 @@ def _navigation(soup, url):
             _page_url(target)
         except ValueError:
             continue
+        if anchor.find_parent(["main", "article"]) or anchor.find_parent(attrs={"role": "main"}):
+            main_links.add(target)
         found.setdefault(target, {"action": target, "label": label, "method": "GET", "fields": {}})
-    return sorted(found.values(), key=lambda item: not bool(re.search(
-        r"data|download|statistics|table|자료|통계|조회", item["label"], re.I
-    )))[:80]
+
+    def priority(item):
+        data_link = re.search(r"data|download|statistics|table|자료|통계|조회|금리|공시|추이", item["label"], re.I)
+        return item["action"] not in main_links, not data_link
+
+    return sorted(found.values(), key=priority)[:80]
 
 
 def _menu_label(html, end):

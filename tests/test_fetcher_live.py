@@ -281,7 +281,10 @@ class PublicStatisticsTests(unittest.TestCase):
 
     def test_bank_of_korea_rate_history(self):
         url = "https://www.bok.or.kr/portal/singl/baseRate/list.do?dataSeCd=01&menuNo=200643"
-        view = screen({"phase": "open", "url": url})
+        overview = "https://www.bok.or.kr/portal/singl/baseRate/progress.do?dataSeCd=01&menuNo=200643"
+        opened = screen({"phase": "open", "url": overview})
+        menu = next(m for m in opened["menus"] + opened["more_menus"] if m["action"] == url)
+        view = screen({"phase": "query", "url": menu["action"], "method": menu["method"]})
         table = next(t for t in view["tables"] if "기준금리" in t["headers"])
 
         def original(response):

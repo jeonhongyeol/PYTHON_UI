@@ -290,7 +290,7 @@ function fetcherRenderScreen(){
     return pairs.length ? name + " " + pairs.join(", ") : "";
   }).filter(Boolean);
   if(bits.length) root.append(node("p", bits.join(" · ")));
-  const menus = view.menus || [];
+  const menus = view.menus?.length ? view.menus : view.more_menus || [];
   if(menus.length){
     const box = node("div", "", "fetcherMenus");
     for(const menu of menus){
@@ -303,7 +303,21 @@ function fetcherRenderScreen(){
       };
       box.append(button);
     }
-    root.append(box);
+    if(view.request || menus.length > 10){
+      const details = document.createElement("details");
+      details.open = !view.request && !view.tables?.length;
+      details.append(node("summary", "관련 메뉴 (" + menus.length + ")"));
+      const search = document.createElement("input");
+      search.type = "search";
+      search.placeholder = "메뉴 검색";
+      search.setAttribute("aria-label", "메뉴 검색");
+      search.oninput = () => {
+        const term = search.value.trim().toLowerCase();
+        for(const button of box.children) button.hidden = !button.textContent.toLowerCase().includes(term);
+      };
+      details.append(search, box);
+      root.append(details);
+    }else root.append(box);
   }
   if((view.downloads || []).length > 1){
     const label = node("label", "받을 파일 ");
