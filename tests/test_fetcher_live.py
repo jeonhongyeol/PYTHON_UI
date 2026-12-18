@@ -197,6 +197,23 @@ class PublicStatisticsTests(unittest.TestCase):
         self.assertEqual(view["api"]["params"], {"id":"CPIAUCSL"})
         self.execute(view, self.csv_origin, job="fred_cpi")
 
+    def test_fred_loan_rates_and_insurance_price_indices(self):
+        cases = {
+            "MORTGAGE30US": "mortgage_30_year",
+            "TERMCBAUTO48NS": "auto_loan_48_month",
+            "PCU524126524126": "property_casualty_insurance_ppi",
+            "PCU524113524113": "life_insurance_ppi",
+        }
+        for series, job in cases.items():
+            with self.subTest(series=series):
+                url = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series}"
+                view = screen({"phase": "open", "url": url})
+                made = self.execute(view, self.csv_origin, job=job)
+                self.assertEqual(made["calls"], 1)
+                self.assertIn(f"#   id (현재 값: {series})", made["code"])
+                self.assertNotIn("import pandas", made["code"])
+                self.assertLess(len(made["code"].splitlines()), 100)
+
     def test_ecb_full_daily_usd_exchange_rate(self):
         url = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata"
         screen({"phase":"open","url":url})

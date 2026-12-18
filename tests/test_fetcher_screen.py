@@ -147,8 +147,8 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertTrue(all(row["ITEM"] == "001,002" for row in rows))
         self.assertEqual({call["term"] for call in calls}, {"y", "m", "d"})
         self.assertNotIn("w", {call["term"] for call in calls})
-        self.assertIn("'001': 'Dubai'", made["code"])
-        self.assertIn("'A': '년'", made["code"])
+        self.assertIn("#   001: Dubai", made["code"])
+        self.assertIn("#   A: 년", made["code"])
         self.assertNotIn("'W'", made["code"])
         self.assertTrue(all(call["ProdCDList"] == "001,002" for call in calls))
         self.assertEqual(len(rows), 9)
@@ -621,6 +621,24 @@ class FetcherScreenTests(unittest.TestCase):
         with open(os.path.join(self.folder, "crawled", "prices.csv"), encoding="utf-8-sig") as handle:
             rows = list(csv.DictReader(handle))
         self.assertEqual([(row["date"], row["value"]) for row in rows], [("2024", "1.5"), ("2023", "1.2")])
+
+    def test_confirmed_finance_csv_is_short_and_comments_name_the_fields(self):
+        html = """
+        <form action="/download"><label>대출 종류<select name="series">
+          <option value="A">주택담보대출</option><option value="B">자동차대출</option>
+        </select></label></form>
+        """
+        view = screen({"phase": "open", "url": "https://agency.example/rates", "html": html})
+        view["api"] = {"url": "https://agency.example/download", "media": "text/csv",
+                       "params": {"series": "A"}}
+        made = screen({"phase": "screen", "screen": view, "products": ["B"], "save_path": "crawled"})
+        self.assertIn("#   series: 대출 종류", made["code"])
+        self.assertIn("#   B: 자동차대출", made["code"])
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 110)
+        self.assertEqual(self._run(made["code"], "date,rate\n2025-01-01,4.250"), [{"series": "B"}])
+        with Path(self.folder, "crawled", "sample.csv").open(encoding="utf-8-sig", newline="") as handle:
+            self.assertEqual(list(csv.DictReader(handle)), [{"date": "2025-01-01", "rate": "4.250", "ITEM": "B"}])
 
     def test_text_page_parameter_is_preserved_for_non_paginated_files(self):
         view = {"url": "https://agency.example/", "downloads": [

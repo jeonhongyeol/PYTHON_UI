@@ -95,7 +95,7 @@ def _read_view(url, method, fields):
         limits = _limits_text(html, final)
         view["period"]["spans"] = _period(view["request"]["fields"], limits)["spans"]
     if is_file or is_api:
-        result = _response_request(final, method, fields)
+        result = {**_response_request(final, method, fields), "media": content_type}
         if is_file and not (_json_media(content_type) or is_api and result["params"]):
             view["downloads"] = [{"label": "응답 파일", **result}]
         else:
@@ -110,7 +110,7 @@ def _read_view(url, method, fields):
             try:
                 _, endpoint, media, _ = _fetch(candidate, "GET", None)
                 if _api_media(media) and _origin(endpoint) == _origin(final):
-                    _set_api(view, _response_request(endpoint, "GET", None))
+                    _set_api(view, {**_response_request(endpoint, "GET", None), "media": media})
                 else:
                     view["notes"].append("화면에 표시된 주소에서 API 응답을 확인하지 못했습니다.")
             except ValueError:
@@ -1053,8 +1053,6 @@ def _generate(body):
     selector = str(body.get("selector") or "") if kind == "html" else ""
     if len(selector) > 200:
         raise ValueError("표 선택자를 확인하세요.")
-    items = _item_meta(product.get("options") or [], product_field)
-    codelist = _generated_codelist(found.get("codelist"), freq, items)
     product_param = list_param or product_field
     if product.get("flags"):
         allowed = {str(option.get("code")) for option in product.get("options") or []}
@@ -1081,7 +1079,13 @@ def _generate(body):
     calls = len(jobs)
     if calls > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
-    source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, _page_url(found.get("url") or url), codelist, roles, save_mode, _meta_comments(found))
+    page = _page_url(found.get("url") or url)
+    comments = _request_comments(found, jobs, selector) + _meta_comments(found)
+    media = (api or download or {}).get("media")
+    if media in {"text/csv", "application/csv", "text/tab-separated-values"} and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_csv(job, save_path, url, method, jobs[0], page, comments)
+    else:
+        source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments)
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -1135,64 +1139,6 @@ def _chosen_freq(requested, period):
     order = {code: index for index, code in enumerate(("A", "Q", "M", "D"))}
     picked.sort(key=lambda one: order.get(one["code"], 9))
     return picked
-
-
-def _item_meta(options, field_name):
-    found = []
-    seen = set()
-    for option in options:
-        if not isinstance(option, dict):
-            continue
-        meta = _meta_option(option, field_name)
-        if not meta or meta["code"] in seen or meta["label"] == meta["code"]:
-            continue
-        seen.add(meta["code"])
-        found.append(meta)
-    return found[:40]
-
-
-def _code_rows(group):
-    rows = group if isinstance(group, list) else [{"code": code, "label": label} for code, label in group.items()] if isinstance(group, dict) else []
-    cleaned = []
-    for item in rows:
-        if not isinstance(item, dict):
-            continue
-        token = _code(item.get("code"))
-        label = item.get("label")
-        if not token or not isinstance(label, str):
-            continue
-        cleaned.append({
-            "code": token,
-            "label": label[:40],
-            "id": _code(item.get("id")),
-            "value": _code(item.get("value")) or str(item.get("value") or "")[:40],
-            "key": _code(item.get("key")),
-        })
-    return cleaned
-
-
-def _generated_codelist(found, freq, items):
-    book = {}
-    freq_rows = _code_rows(freq)
-    if freq_rows:
-        book["FREQ"] = {row["code"]: row["label"] for row in freq_rows}
-    item_rows = _code_rows(items)
-    if isinstance(found, dict):
-        seen = {row["code"] for row in item_rows}
-        for row in _code_rows(found.get("ITEM")):
-            if row["code"] not in seen and row["label"] != row["code"]:
-                item_rows.append(row)
-                seen.add(row["code"])
-    if item_rows:
-        book["ITEM"] = {row["code"]: row["label"] for row in item_rows}
-    if isinstance(found, dict):
-        for name, group in found.items():
-            if name in {"FREQ", "ITEM"} or not isinstance(name, str) or not NAME.fullmatch(name):
-                continue
-            rows = [row for row in _code_rows(group) if row["label"] != row["code"]]
-            if rows:
-                book[name] = {row["code"]: row["label"] for row in rows}
-    return book
 
 
 def _save_path(value):
@@ -1403,6 +1349,28 @@ def _plan_lines(plan, unit_field, product_param):
     return lines
 
 
+def _request_comments(found, jobs, selector):
+    fields = (found.get("request") or {}).get("fields") or []
+    labels = {field["name"]: field.get("label") for field in fields if isinstance(field, dict) and "name" in field}
+    product = found.get("products") or {}
+    if product.get("list_param") and product.get("field"):
+        labels[product["list_param"]] = labels.get(product["field"])
+    keys = dict.fromkeys(key for job in jobs for key in job["params"])
+    notes = []
+    for key in keys:
+        label = " ".join(str(labels.get(key) or "").split())[:120]
+        value = jobs[0]["params"].get(key) if len(jobs) == 1 else None
+        hint = f" (현재 값: {value})" if isinstance(value, str) and CODE.fullmatch(value) else ""
+        description = f": {label}" if label and label != key and not contains_secret(label) else ""
+        notes.append(f"#   {key}{description}{hint}")
+    table = next((item for item in found.get("tables") or [] if selector and item.get("selector") == selector), {})
+    columns = [" ".join(str(value).split())[:120] for value in table.get("headers") or []]
+    columns = [value for value in columns if value and not contains_secret(value)]
+    return (["# 요청 변수. 실제 값은 process()의 params에서 변경합니다.", *notes] if notes else []) + (
+        ["# 선택 표의 미리보기 열", *(f"#   {value}" for value in columns)] if columns else []
+    )
+
+
 def _meta_comments(found):
     """화면 옵션의 코드와 보이는 이름을 생성 코드 위 주석으로 만듭니다."""
     period = found.get("period") if isinstance(found.get("period"), dict) else {}
@@ -1455,7 +1423,7 @@ def _meta_comments(found):
     return lines if wrote else []
 
 
-def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, codelist, roles, save_mode="one", meta_lines=None):
+def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode="one", meta_lines=None):
     title = str(job).replace('"', "").replace("\n", " ")
     folder = str(save_path).rstrip("/\\")
     out = f"{folder}/{job}.{output}"
@@ -1488,12 +1456,6 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         f"SAVE = {save_mode!r}",
         "",
     ]
-    if codelist:
-        lines += [
-            "# 코드와 화면 이름. 주기와 제품 이름을 맞출 때 사용합니다.",
-            f"CODELIST = {_pretty(codelist)}",
-            "",
-        ]
     lines += [
         "# 비어 있으면 숫자 셀이 많은 표를 사용합니다.",
         f"SELECTOR = {selector!r}",
@@ -1602,12 +1564,123 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
     return "\n".join(lines)
 
 
+def _compact_csv(job, save_path, url, method, request_job, page, comments):
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 조회해 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "from io import StringIO",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        f"HEADERS = {{'User-Agent': 'PyNote/1.0', 'Referer': {page!r}}}",
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    JOBS = " + _hang(_pretty([_show_job(request_job)]), 4),
+        '    job = JOBS[0]',
+        '    params = job["params"]',
+        "",
+        "    # 조회 조건을 한 번 요청합니다.",
+        "    response = requests.request(",
+        '        METHOD, URL, params=params if METHOD == "GET" else None,',
+        '        data=params if METHOD == "POST" else None, headers=HEADERS,',
+        "        timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "    try:",
+        '        text = response.content.decode("utf-8-sig").strip()',
+        "    except UnicodeDecodeError:",
+        '        text = response.content.decode("cp949").strip()',
+        '    if not text or text.startswith(("<", "{", "[")):',
+        "        raise ValueError('확인된 CSV 형식과 응답이 다릅니다.')",
+        "",
+        "    # 구분자와 헤더를 읽고 가격과 금리의 소수 자릿수를 보존합니다.",
+        indent(_CSV_GRID.rstrip(), "    "),
+        indent(_GRID_HEADERS, "    "),
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+    ]
+    columns = [(column, key) for column, key in (("FREQ", "freq"), ("ITEM", "item"), ("year", "year"))
+               if request_job.get(key)]
+    if columns:
+        lines += [
+            f'    for column, key in {columns!r}:',
+            "        value = job.get(key)",
+            "        if not value:",
+            "            continue",
+            "        if column not in headers:",
+            "            headers.append(column)",
+            "            for row in records:",
+            "                row.append(value)",
+            '        elif column != "ITEM":',
+            "            index = headers.index(column)",
+            "            for row in records:",
+            "                row[index] = value",
+            "",
+        ]
+    lines += [
+        "    # 조회와 검증을 통과한 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def _reader_source():
     # Keep preview and generated HTML parsing on the same grid algorithm.
     grid = dedent(inspect.getsource(_table_rows).split("\n", 1)[1])
     grid = grid.replace("return [row for row in rows if any(row)]", "rows = [row for row in rows if any(row)]")
-    return _READER.replace("    # TABLE_GRID", indent(grid.rstrip(), "            "))
+    return (_READER.replace("    # TABLE_GRID", indent(grid.rstrip(), "            "))
+            .replace("    # CSV_GRID", indent(_CSV_GRID.rstrip(), "        "))
+            .replace("    # GRID_HEADERS", indent(_GRID_HEADERS, "    ")))
 
+
+_CSV_GRID = '''try:
+    dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
+except csv.Error:
+    dialect = "excel"
+grid = [row for row in csv.reader(StringIO(text), dialect) if any(str(cell).strip() for cell in row)]
+while (len(grid) > 2 and sum(bool(str(cell).strip()) for cell in grid[0]) == 1
+       and max(sum(bool(str(cell).strip()) for cell in row) for row in grid[1:3]) > 1):
+    grid.pop(0)
+if not grid:
+    raise ValueError("CSV 응답이 비어 있습니다.")
+headers, *records = grid
+while (len(headers) > 1 and not str(headers[-1]).strip()
+       and all(len(row) < len(headers) or not str(row[len(headers) - 1]).strip() for row in records)):
+    headers.pop()
+records = [row[:len(headers)] for row in records]
+'''
+
+_GRID_HEADERS = '''if headers is not None:
+    width = max([len(headers), *(len(row) for row in records)])
+    headers = headers + [f"col{i + 1}" for i in range(len(headers), width)]
+    seen = set()
+    for index, header in enumerate(headers):
+        name = header or f"col{index + 1}"
+        while name in seen:
+            name += "_"
+        headers[index] = name
+        seen.add(name)
+    records = [row + [""] * (width - len(row)) for row in records]'''
 
 _READER = '''next_page = None
 retry_size = None
@@ -1699,21 +1772,7 @@ else:
                 record[key] = text
             records.append(record)
     elif not text.startswith("<"):
-        try:
-            dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
-        except csv.Error:
-            dialect = "excel"
-        grid = [row for row in csv.reader(StringIO(text), dialect) if any(str(cell).strip() for cell in row)]
-        while (len(grid) > 2 and sum(bool(str(cell).strip()) for cell in grid[0]) == 1
-               and max(sum(bool(str(cell).strip()) for cell in row) for row in grid[1:3]) > 1):
-            grid.pop(0)
-        if not grid:
-            raise ValueError("CSV 응답이 비어 있습니다.")
-        headers, *records = grid
-        while (len(headers) > 1 and not str(headers[-1]).strip()
-               and all(len(row) < len(headers) or not str(row[len(headers) - 1]).strip() for row in records)):
-            headers.pop()
-        records = [row[:len(headers)] for row in records]
+    # CSV_GRID
     else:
         soup = BeautifulSoup(text, "html.parser")
         picked = [tag for tag in soup.select(SELECTOR) if tag.name == "table"] if SELECTOR else []
@@ -1739,17 +1798,7 @@ else:
         if len(best) < 2:
             raise ValueError("저장할 표가 없습니다.")
         headers, *records = best
-    if headers is not None:
-        width = max([len(headers), *(len(row) for row in records)])
-        headers = headers + [f"col{i + 1}" for i in range(len(headers), width)]
-        seen = set()
-        for index, header in enumerate(headers):
-            name = header or f"col{index + 1}"
-            while name in seen:
-                name += "_"
-            headers[index] = name
-            seen.add(name)
-        records = [row + [""] * (width - len(row)) for row in records]'''
+    # GRID_HEADERS'''
 
 
 BY = {"id": "By.ID", "name": "By.NAME", "css": "By.CSS_SELECTOR", "xpath": "By.XPATH", "class": "By.CLASS_NAME"}
