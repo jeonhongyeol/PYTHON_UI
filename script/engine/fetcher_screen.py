@@ -1,5 +1,9 @@
 """Click-built acquisition code. The page fetch happens only for the open and query phases."""
 import ast
+import ipaddress
+from calendar import monthrange
+import inspect
+from textwrap import dedent, indent
 import re
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -43,13 +47,13 @@ def screen(body):
             if len(html) > MAX_HTML:
                 raise ValueError("화면이 너무 깁니다.")
             return _view(html, url)
-        return _view(*_fetch(url, "GET", None))
+        return _read_view(url, "GET", None)
     if phase == "query":
         url = _page_url(body.get("url"))
         method = str(body.get("method") or "GET").upper()
         if method not in {"GET", "POST"}:
             raise ValueError("조회 방식을 확인하세요.")
-        return _view(*_fetch(url, method, _fields(body.get("fields"))))
+        return _read_view(url, method, _fields(body.get("fields")))
     if phase == "screen":
         return _generate(body)
     if phase == "valid":
@@ -65,18 +69,35 @@ def _page_url(url):
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
         raise ValueError("http 또는 https 화면 주소만 불러옵니다.")
     host = parts.hostname.rstrip(".").lower()
-    if host in {"localhost", "metadata.google.internal"} or host.endswith(".localhost"):
+    if ("." not in host and ":" not in host) or host.endswith((".localhost", ".local", ".internal")):
         raise ValueError("로컬 주소는 불러오지 않습니다.")
     try:
-        import ipaddress
         ip = ipaddress.ip_address(host)
     except ValueError:
         ip = None
-    if ip and (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved):
+    if (ip and (not ip.is_global or ip.is_multicast)) or (ip is None and re.fullmatch(r"[0-9.]+", host)):
         raise ValueError("로컬 주소는 불러오지 않습니다.")
+    if contains_secret(parts.path) or any(contains_secret(key) or contains_secret(value)
+                                            for key, value in parse_qsl(parts.query)):
+        raise ValueError("주소에 인증값을 넣을 수 없습니다.")
     if len(text) > 500 or re.search(r"[\s\\]", text):
         raise ValueError("화면 주소를 확인하세요.")
     return text
+
+
+def _read_view(url, method, fields):
+    html, final, content_type = _fetch(url, method, fields)
+    view = _view(html if content_type not in {"text/csv", "application/json"} else "", final)
+    if view["period"]["units"] and not view["period"]["spans"]:
+        # Some forms document their range limits in a same-origin script.
+        limits = _limits_text(html, final)
+        view["period"]["spans"] = _period(view["request"]["fields"], limits)["spans"]
+    if content_type in {"text/csv", "application/json", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel"}:
+        view["downloads"] = [{"label": "응답 파일", "url": final, "method": method, "params": fields or {}}]
+    # A result page may omit the form that produced it.
+    if method == "POST" or fields is not None:
+        view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
+    return view
 
 
 def _fetch(url, method, fields):
@@ -91,7 +112,8 @@ def _fetch(url, method, fields):
     data = None
     if method == "GET" and fields:
         parts = urlsplit(url)
-        query = urlencode(fields, doseq=True)
+        query = urlencode([(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k not in fields]
+                          + list(fields.items()), doseq=True)
         target = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
     elif method == "POST":
         data = urlencode(fields or {}, doseq=True).encode()
@@ -102,13 +124,16 @@ def _fetch(url, method, fields):
             final = _page_url(response.geturl())
             blob = response.read(MAX_HTML + 1)
             charset = response.headers.get_content_charset() or "utf-8"
+            content_type = response.headers.get_content_type()
     except ValueError:
         raise
+    except PermissionError as exc:
+        raise ValueError(str(exc)) from exc
     except Exception as exc:
         raise ValueError("화면을 불러오지 못했습니다.") from exc
     if len(blob) > MAX_HTML:
         raise ValueError("화면이 너무 깁니다.")
-    return blob.decode(charset, "replace"), final
+    return blob.decode(charset, "replace"), final, content_type
 
 
 def _fields(value):
@@ -145,10 +170,10 @@ def _view(html, url):
     form, fields = _form(soup, url, html)
     downloads = _downloads(soup, url)
     tables = _tables(soup)
-    period = _period(fields, _limits_text(html, url))
-    products = _products(fields, downloads)
+    period = _period(fields, html)
+    products = _products(fields, downloads, period)
     title = _title(soup, html)
-    menus = _menus(html, url)
+    menus = _menus(html, url) or _navigation(soup, url)
     notes = []
     if downloads:
         notes.append("파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
@@ -227,6 +252,27 @@ def _menus(html, url):
     return list(found.values())
 
 
+def _navigation(soup, url):
+    parts = urlsplit(url)
+    found = {}
+    for anchor in soup.select("a[href]"):
+        label = anchor.get_text(" ", strip=True)
+        href = anchor["href"].strip()
+        if len(label) > 80 or not label or href.startswith("#"):
+            continue
+        target = urljoin(url, href)
+        if urlsplit(target).hostname != parts.hostname or target == url:
+            continue
+        try:
+            _page_url(target)
+        except ValueError:
+            continue
+        found.setdefault(target, {"action": target, "label": label, "method": "GET", "fields": {}})
+    return sorted(found.values(), key=lambda item: not bool(re.search(
+        r"data|download|statistics|table|자료|통계|조회", item["label"], re.I
+    )))[:80]
+
+
 def _menu_label(html, end):
     close = html.find("</a>", end)
     if close < 0:
@@ -254,7 +300,7 @@ def _form(soup, url, html):
     script = html
     if not method:
         found = re.search(r"\.method\s*=\s*['\"](get|post)['\"]", script, re.I)
-        method = found.group(1).upper() if found else "POST"
+        method = found.group(1).upper() if found else "GET"
     if form.get("action") in (None, "", "#"):
         found = re.search(r"\.action\s*=\s*['\"]([^'\"]+)['\"]", script)
         action = urljoin(url, found.group(1) if found else urlsplit(url).path)
@@ -265,27 +311,31 @@ def _controls(form):
     fields = []
     for element in form.find_all(["input", "select", "textarea"]):
         name = element.get("name") or ""
-        if not NAME.fullmatch(name) or contains_secret(name):
+        if (element.has_attr("disabled") or element.find_parent("fieldset", disabled=True)
+                or not NAME.fullmatch(name) or contains_secret(name)):
             continue
         kind = (element.get("type") or element.name).lower()
         if kind in {"submit", "button", "image", "file"}:
             continue
         if kind == "select":
             options = []
-            current = ""
+            multiple = element.has_attr("multiple")
+            current = None
+            selected = []
             for option in element.find_all("option"):
                 value = (option.get("value") if option.get("value") is not None else option.get_text(strip=True)).strip()
                 label = option.get_text(" ", strip=True) or value
-                if not value or len(value) > 80 or contains_secret(value):
+                if option.has_attr("disabled") or option.find_parent("optgroup", disabled=True) or len(value) > 80 or contains_secret(value):
                     continue
                 if option.has_attr("selected"):
                     current = value
+                    selected.append(value)
                 options.append({"value": value, "label": label[:40], "id": _code(option.get("id")), "key": _code(option.get("data-key") or option.get("key"))})
                 if len(options) >= 80:
                     break
-            if options and not current:
+            if options and current is None:
                 current = options[0]["value"]
-            fields.append(_mark(element, {"name": name, "kind": "select", "label": _label(form, element), "value": current, "options": options}))
+            fields.append(_mark(element, {"name": name, "kind": "select", "label": _label(form, element), "multiple": multiple, "value": selected if multiple else current or "", "options": options}))
         elif kind in {"radio", "checkbox"}:
             value = (element.get("value") or "").strip()
             if not value or contains_secret(value) or len(value) > 80:
@@ -306,7 +356,7 @@ def _controls(form):
                     "options": [option],
                 })
         else:
-            value = (element.get("value") or "").strip()
+            value = (element.get_text() if kind == "textarea" else element.get("value") or "").strip()
             if len(value) > 300 or contains_secret(value):
                 continue
             fields.append(_mark(element, {"name": name, "kind": "hidden" if kind == "hidden" else "text", "label": _label(form, element), "value": value, "options": []}))
@@ -455,43 +505,48 @@ def _downloads(soup, url):
     return found
 
 
-def _span(cell, name):
-    raw = cell.get(name) or "1"
-    return int(raw) if str(raw).isdigit() and int(raw) > 0 else 1
-
-
 def _table_rows(table):
-    rows = []
-    carry = {}
+    rows, headers = [], []
+    occupied = {}
+    data_seen = False
     for tr in table.find_all("tr"):
-        if tr.find_parent("table") is not table:
+        if tr.find_parent("table") is not table or tr.find_parent("tfoot") is not None:
             continue
-        row = []
+        cells = tr.find_all(["th", "td"], recursive=False)
+        header = bool(cells) and (tr.find_parent("thead") is not None or (
+            not data_seen and all(cell.name == "th" for cell in cells)))
+        if not header:
+            data_seen = True
+        row_index = len(rows)
         column = 0
-        cells = [cell for cell in tr.find_all(["th", "td"]) if cell.find_parent("tr") is tr]
-        index = 0
-        while index < len(cells) or column in carry:
-            while column in carry:
-                text, left = carry.pop(column)
-                row.append(text)
-                if left > 1:
-                    carry[column] = (text, left - 1)
+        for cell in cells:
+            try:
+                width = max(1, min(100, int(cell.get("colspan") or 1)))
+                height = max(1, min(100, int(cell.get("rowspan") or 1)))
+            except ValueError:
+                width, height = 1, 1
+            while any((row_index, column + offset) in occupied for offset in range(width)):
                 column += 1
-            if index >= len(cells):
-                break
-            cell = cells[index]
-            index += 1
             text = cell.get_text(" ", strip=True)
-            width = _span(cell, "colspan")
-            height = _span(cell, "rowspan")
             for offset in range(width):
-                row.append(text if offset == 0 else "")
-                if height > 1:
-                    carry[column] = (text if offset == 0 else "", height - 1)
-                column += 1
-        if any(row):
-            rows.append(row)
-    return rows
+                for down in range(height):
+                    occupied[row_index + down, column + offset] = text if header or offset == 0 else ""
+            column += width
+        row_values = {col: value for (row, col), value in occupied.items() if row == row_index}
+        # Expired cells are never used again.
+        for col in row_values:
+            del occupied[row_index, col]
+        rows.append([row_values.get(col, "") for col in range(max(row_values, default=-1) + 1)])
+        headers.append(header)
+    depth = next((i for i, is_header in enumerate(headers) if not is_header), len(headers))
+    if depth > 1:
+        levels = rows[:depth]
+        names = []
+        for col in range(max(map(len, levels))):
+            parts = [level[col] for level in levels if col < len(level) and level[col]]
+            names.append(" / ".join(dict.fromkeys(parts)))
+        rows = [names, *rows[depth:]]
+    return [row for row in rows if any(row)]
 
 
 def _tables(soup):
@@ -500,7 +555,16 @@ def _tables(soup):
         rows = [row[:12] for row in _table_rows(table)[:8]]
         if len(rows) < 2:
             continue
-        selector = f"#{table.get('id')}" if table.get("id") else f"table:nth-of-type({index + 1})"
+        tag_id = table.get("id") or ""
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", tag_id):
+            selector = f"#{tag_id}"
+        else:
+            chain = []
+            for tag in [table, *table.parents]:
+                if tag.name == "[document]":
+                    break
+                chain.append(f"{tag.name}:nth-of-type({len(tag.find_previous_siblings(tag.name)) + 1})")
+            selector = " > ".join(reversed(chain))
         found.append({"selector": selector, "headers": rows[0], "rows": rows[1:6], "count": len(rows) - 1})
         if len(found) >= 4:
             break
@@ -522,7 +586,7 @@ def _limits_text(html, url):
         if urlsplit(absolute).hostname != host:
             continue
         try:
-            text, _final = _fetch(absolute, "GET", None)
+            text, _final, _kind = _fetch(absolute, "GET", None)
         except ValueError:
             continue
         chunks.append(text[:200_000])
@@ -579,10 +643,12 @@ def _period(fields, html):
     unit_field = ""
     skipped_week = False
     for item in fields:
-        if item["kind"] != "radio":
+        if item["kind"] not in {"radio", "select"}:
             continue
         matched = [one for one in (_freq_option(option) for option in item["options"]) if one]
-        if len(matched) < 2:
+        if not matched or (len(matched) < 2 and not (
+                len(item["options"]) == 1 and
+                re.search(r"주기|frequency|^freq$|^term$", item["label"] + " " + item["name"], re.I))):
             continue
         skipped_week = any(one["freq"] == "W" for one in matched)
         catalog = list(matched)
@@ -659,21 +725,24 @@ def _codelist(fields, period, products):
         })
     if freq:
         book["FREQ"] = freq
-    item_rows = [meta for meta in (_meta_option(option, (products or {}).get("field")) for option in (products or {}).get("options") or []) if meta and meta["label"] != meta["code"]]
+    item_rows = [meta for meta in (_meta_option(option, (products or {}).get("field")) for option in (products or {}).get("options") or []) if meta ]
     if item_rows:
         book["ITEM"] = item_rows
     used = {period.get("field"), (products or {}).get("field")}
     for field in fields or []:
         if field.get("name") in used or field.get("kind") not in {"radio", "check", "select"}:
             continue
-        group = [meta for meta in (_meta_option(option, field.get("name")) for option in field.get("options") or []) if meta and meta["label"] != meta["code"]]
+        group = [meta for meta in (_meta_option(option, field.get("name")) for option in field.get("options") or []) if meta ]
         if group:
             book[field["name"]] = group
     return book
 
 
-def _products(fields, downloads):
-    groups = [item for item in fields if item["kind"] == "check" and item["options"]]
+def _products(fields, downloads, period):
+    dates = {*period["roles"].values(), period["field"]}
+    groups = [item for item in fields if item["kind"] in {"check", "select"}
+              and item["name"] not in dates and sum(bool(o["value"]) for o in item["options"]) > 1]
+    groups.sort(key=lambda item: item["kind"] != "check")
     if not downloads or not groups:
         group = groups[0] if groups else None
         return {"field": group["name"], "list_param": "", "options": group["options"]} if group else {"field": "", "list_param": "", "options": []}
@@ -681,7 +750,7 @@ def _products(fields, downloads):
     for group in groups:
         joined = ",".join(option["value"] for option in group["options"])
         for key, value in params.items():
-            if value.replace(" ", "") == joined.replace(" ", ""):
+            if isinstance(value, str) and value.replace(" ", "") == joined.replace(" ", ""):
                 return {"field": group["name"], "list_param": key, "options": group["options"]}
     group = groups[0]
     return {"field": group["name"], "list_param": "", "options": group["options"]}
@@ -696,13 +765,23 @@ def _generate(body):
     if not JOB.fullmatch(job):
         raise ValueError("작업명은 문자로 시작하고 40자 이내로 입력하세요.")
     output = "json" if body.get("output") == "json" else "csv"
-    download = (found.get("downloads") or [None])[0]
+    downloads = found.get("downloads") or [None]
+    download_index = body.get("download", 0)
+    if type(download_index) is not int or not 0 <= download_index < len(downloads):
+        raise ValueError("받을 파일을 다시 선택하세요.")
+    download = downloads[download_index]
     request = found.get("request") or {}
     if download:
         url = _page_url(download.get("url"))
-        method = "GET"
-        params = dict(download.get("params") or [])
+        method = "POST" if download.get("method") == "POST" else "GET"
+        params = _fields(dict(download.get("params") or []))
         kind = "file"
+    elif found.get("tables") and isinstance(found.get("submitted"), dict):
+        submitted = found["submitted"]
+        url = _page_url(submitted.get("url"))
+        method = "POST" if submitted.get("method") == "POST" else "GET"
+        params = _fields(submitted.get("fields"))
+        kind = "html"
     elif request.get("action"):
         url = _page_url(request.get("action"))
         method = request.get("method") if request.get("method") in {"GET", "POST"} else "POST"
@@ -711,14 +790,19 @@ def _generate(body):
             if not isinstance(item, dict) or not NAME.fullmatch(str(item.get("name") or "")):
                 continue
             value = item.get("value")
-            if isinstance(value, list):
-                continue
-            if value in (None, ""):
-                continue
-            params[item["name"]] = _value(value)
+            if value is not None:
+                params.update(_fields({item["name"]: value}))
+        kind = "html"
+    elif found.get("tables") and found.get("url"):
+        submitted = found.get("submitted") or {}
+        url = _page_url(submitted.get("url") or found["url"])
+        method = "POST" if submitted.get("method") == "POST" else "GET"
+        params = _fields(submitted.get("fields"))
         kind = "html"
     else:
         raise ValueError("조회 화면으로 이동한 뒤 추출하세요.")
+    if not download and "fields" in body:
+        params.update(_fields(body["fields"]))
     period = found.get("period") if isinstance(found.get("period"), dict) else {}
     freq = _chosen_freq(body.get("units") or [], period)
     years = period.get("years") if body.get("period_mode", "all") == "all" else []
@@ -729,7 +813,9 @@ def _generate(body):
         raise ValueError("선택한 옵션이 너무 많습니다.")
     product_mode = "each" if body.get("product_mode") == "each" else "join"
     save_mode = body.get("save_mode") if body.get("save_mode") in {"one", "year", "item"} else "one"
-    if save_mode == "item" and products:
+    if save_mode == "item" and not products:
+        raise ValueError("항목별 저장에는 적어도 한 항목을 선택하세요.")
+    if save_mode == "item":
         product_mode = "each"
     product = found.get("products") if isinstance(found.get("products"), dict) else {}
     list_param = product.get("list_param") if NAME.fullmatch(str(product.get("list_param") or "")) else ""
@@ -747,12 +833,26 @@ def _generate(body):
     items = _item_meta(product.get("options") or [], product_field)
     codelist = _generated_codelist(found.get("codelist"), freq, items)
     product_param = list_param or product_field
+    if products and (not product_param or download and product_param not in params):
+        raise ValueError("선택한 항목에 연결되는 요청 변수를 확인할 수 없습니다.")
+    if products and product.get("options"):
+        allowed = {str(option.get("value")) for option in product["options"]}
+        if not set(products).issubset(allowed):
+            raise ValueError("화면에 있는 항목만 선택하세요.")
+    field = next((item for item in request.get("fields", []) if item.get("name") == product_field), {})
+    if products and field.get("kind") == "select" and not field.get("multiple"):
+        product_mode = "each"
+    repeated = not list_param and (field.get("kind") == "check" or field.get("multiple") is True)
     unit_field = period.get("field") or ""
-    jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, save_mode)
+    jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, save_mode, repeated=repeated)
+    if save_mode == "item" and any(not CODE.fullmatch(row["item"]) for row in jobs):
+        raise ValueError("항목별 파일에 사용할 항목 코드를 확인하세요.")
+    for row in jobs:
+        _fields(row["params"])
     calls = len(jobs)
     if calls > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
-    source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, found.get("url") or url, codelist, roles, save_mode, _meta_comments(found))
+    source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, _page_url(found.get("url") or url), codelist, roles, save_mode, _meta_comments(found))
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -918,6 +1018,10 @@ def _period_windows(term, year, spans, edges, roles, unit_field):
         item = dict(base)
         item[month_from] = str(start_month).zfill(len(sample))
         item[month_to] = str(end_month).zfill(len(sample))
+        last_day = roles.get("to_day")
+        if last_day and str(item.get(last_day, "")).isdigit():
+            value = item[last_day]
+            item[last_day] = str(min(int(value), monthrange(year, end_month)[1])).zfill(len(value))
         found.append(item)
         start_month = end_month + 1
     return found
@@ -934,8 +1038,8 @@ def _with_save_year(job, query, roles, save_mode):
     return job
 
 
-def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, save_mode="one"):
-    loop_keys = {unit_field, product_param, *(roles.values() if years else ())}
+def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, save_mode="one", *, repeated=False):
+    loop_keys = {*(roles.values() if years else ()), *(key for key, active in ((unit_field, freq), (product_param, products)) if active)}
     fixed = {key: value for key, value in params.items() if key not in loop_keys}
     groups = [[code] for code in products] if product_mode == "each" and products else [list(products)]
     rows = freq or [{"code": "", "param": ""}]
@@ -950,7 +1054,7 @@ def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, 
                 if unit_field and term:
                     query[unit_field] = term
                 if product_param and group:
-                    query[product_param] = item
+                    query[product_param] = group if repeated else item
                 found.append(_with_save_year({"freq": code, "item": item, "params": query}, query, roles, save_mode))
                 continue
             for year in years:
@@ -958,7 +1062,7 @@ def _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, 
                     query = dict(fixed)
                     query.update(window)
                     if product_param and group:
-                        query[product_param] = item
+                        query[product_param] = group if repeated else item
                     found.append({"freq": code, "item": item, "year": str(year), "params": query})
     if found:
         return found
@@ -1022,11 +1126,7 @@ def _ordered(params):
 
 
 def _show_job(job):
-    shown = {}
-    if job.get("freq"):
-        shown["freq"] = job["freq"]
-    if job.get("item"):
-        shown["item"] = job["item"]
+    shown = {"freq": job.get("freq", ""), "item": job.get("item", "")}
     if job.get("year"):
         shown["year"] = job["year"]
     shown["params"] = _ordered(job.get("params") or {})
@@ -1036,7 +1136,7 @@ def _show_job(job):
 def _plan_lines(plan, unit_field, product_param):
     lines = [
         "    # 연도만 바꿔 같은 조건으로 조회합니다.",
-        "    jobs = []",
+        "    JOBS = []",
         f"    for year in {plan['year_text']}:",
         f"        for freq, term in {plan['freqs']!r}:",
     ]
@@ -1058,7 +1158,7 @@ def _plan_lines(plan, unit_field, product_param):
         else:
             lines.append(f"{indent}params[{product_param!r}] = {plan['items'][0]!r}")
     item_text = "item" if len(plan["items"]) > 1 else repr(plan["items"][0])
-    lines.append(f'{indent}jobs.append({{"freq": freq, "item": {item_text}, "year": str(year), "params": params}})')
+    lines.append(f'{indent}JOBS.append({{"freq": freq, "item": {item_text}, "year": str(year), "params": params}})')
     return lines
 
 
@@ -1081,16 +1181,21 @@ def _meta_comments(found):
     for name, rows in codelist.items():
         if name == "FREQ" or not isinstance(name, str):
             continue
+        if not NAME.fullmatch(name):
+            continue
         groups.append((name, "항목" if name == "ITEM" else "", rows if isinstance(rows, list) else []))
     lines = ["# 화면 메타. 코드와 화면에 보이는 이름입니다."]
     wrote = False
+    def comment(value):
+        return " ".join(str(value or "").splitlines()).strip()
+
     for name, title, rows in groups:
         clean = []
         for row in rows:
             if not isinstance(row, dict):
                 continue
-            code = str(row.get("code") or "").replace("\n", " ").strip()
-            label = str(row.get("label") or "").replace("\n", " ").strip()
+            code = comment(row.get("code"))
+            label = comment(row.get("label"))
             if not code or not label or contains_secret(code) or contains_secret(label):
                 continue
             clean.append(row)
@@ -1101,11 +1206,11 @@ def _meta_comments(found):
         for row in clean:
             bits = []
             for key in ("id", "value", "key"):
-                text = str(row.get(key) or "").replace("\n", " ").strip()
+                text = comment(row.get(key))
                 if text and not contains_secret(text):
                     bits.append(f"{key}={text}")
             extra = ("    " + " ".join(bits)) if bits else ""
-            lines.append(f"#   {row['code']}: {str(row.get('label')).replace(chr(10), ' ').strip()}{extra}")
+            lines.append(f"#   {comment(row['code'])}: {comment(row.get('label'))}{extra}")
     return lines if wrote else []
 
 
@@ -1113,7 +1218,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
     title = str(job).replace('"', "").replace("\n", " ")
     folder = str(save_path).rstrip("/\\")
     out = f"{folder}/{job}.{output}"
-    plan = _year_plan(jobs, roles, unit_field, product_param)
+    plan = None if any(isinstance(value, list) for row in jobs for value in row["params"].values()) else _year_plan(jobs, roles, unit_field, product_param)
     lines = [
         f'"""{title} 자료를 조회해서 저장합니다."""',
     ]
@@ -1122,7 +1227,8 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
     lines += [
         "import csv",
         "import json",
-        "from io import BytesIO",
+        "import re",
+        "from io import BytesIO, StringIO",
         "from pathlib import Path",
         "",
         "import pandas as pd",
@@ -1152,20 +1258,16 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         f"SELECTOR = {selector!r}",
         "",
     ]
-    if plan is None:
-        lines += [
-            "# 조회 조건. freq는 주기, item은 제품, params는 실제 요청값입니다.",
-            f"JOBS = {_pretty([_show_job(item) for item in jobs])}",
-            "",
-        ]
-    lines += [_READER, ""]
     lines.append("def process():")
     if plan is None:
-        lines.append("    # 위에 적어 둔 조건으로 하나씩 조회합니다.")
+        lines += [
+            "    # 조회 조건. freq는 주기, item은 제품, params는 실제 요청값입니다.",
+            "    JOBS = " + _hang(_pretty([_show_job(item) for item in jobs]), 4),
+        ]
         jobs_name = "JOBS"
     else:
         lines += _plan_lines(plan, unit_field, product_param)
-        jobs_name = "jobs"
+        jobs_name = "JOBS"
     lines += [
         "    # 연도별, 항목별이면 같은 묶음끼리 모읍니다.",
         "    buckets = {}",
@@ -1178,16 +1280,33 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         '            data=job["params"] if METHOD != "GET" else None,',
         "            headers=HEADERS,",
         "            timeout=60,",
+        "            allow_redirects=False,",
         "        )",
         "        response.raise_for_status()",
+        "        if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "            raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
         "        # 표를 읽고, 주기와 제품이 있으면 열로 붙입니다.",
-        '        frame = pd.DataFrame(read_table(response.content)).fillna("")',
+        indent(_reader_source(), "        "),
+        '        frame = pd.DataFrame(records, columns=headers).fillna("")',
+        '        if frame.empty:',
+        "            raise ValueError('저장할 데이터가 없거나 응답 형식이 바뀌었습니다.')",
         '        if job.get("freq"):',
         '            frame["FREQ"] = job["freq"]',
-        '        if job.get("item"):',
+        '        if job.get("item") and "ITEM" not in frame.columns:',
         '            frame["ITEM"] = job["item"]',
         '        if job.get("year"):',
         '            frame["year"] = job["year"]',
+        "        if SAVE == 'year' and not job.get('year'):",
+        "            candidates = [col for col in frame.columns if str(col).strip().casefold() in",
+        "                          {'year', 'date', 'time', 'year-month', '날짜', '연도', '년도', '기준일', '기준연월'}]",
+        "            if len(candidates) != 1:",
+        "                raise ValueError('연도별 저장에 쓸 날짜 열을 하나로 확인할 수 없습니다.')",
+        "            groups = frame[candidates[0]].astype(str).str.extract(r'^([0-9]{4})(?:$|[-/.T]|[0-9]{2,4}$)', expand=False)",
+        "            if groups.isna().any():",
+        "                raise ValueError('날짜 열에서 연도를 확인할 수 없습니다.')",
+        "            for year, part in frame.groupby(groups, sort=True):",
+        "                buckets.setdefault(year, []).append(part)",
+        "            continue",
         "        if SAVE == 'year':",
         "            key = str(job.get('year') or '')",
         "        elif SAVE == 'item':",
@@ -1221,88 +1340,71 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
     return "\n".join(lines)
 
 
-_READER = '''def read_table(content):
-    """응답을 표로 읽습니다. HTML이면 가장 큰 표를 고르고, 합쳐진 칸은 열에 맞춥니다."""
-    if not content or not content.strip():
+def _reader_source():
+    # Keep preview and generated HTML parsing on the same grid algorithm.
+    grid = dedent(inspect.getsource(_table_rows).split("\n", 1)[1])
+    grid = grid.replace("return [row for row in rows if any(row)]", "rows = [row for row in rows if any(row)]")
+    return _READER.replace("    # TABLE_GRID", indent(grid.rstrip(), "            "))
+
+
+_READER = '''content = response.content
+headers = None
+if content.startswith(b"PK\\x03\\x04") or content.startswith(b"\\xd0\\xcf\\x11\\xe0"):
+    records = pd.read_excel(BytesIO(content), dtype=str).fillna("").to_dict("records")
+else:
+    try:
+        text = content.decode("utf-8-sig").strip()
+    except UnicodeDecodeError:
+        text = content.decode("cp949").strip()
+    if not text:
         raise ValueError("응답이 비어 있습니다.")
-    # 엑셀 xlsx 파일
-    if content[:2] == b"PK":
-        frame = pd.read_excel(BytesIO(content), dtype=str)
-        return frame.fillna("").to_dict("records")
-    text = content.decode("utf-8-sig", "replace").strip()
-    # JSON
-    if text[:1] in "{[":
-        payload = json.loads(text)
-        rows = payload if isinstance(payload, list) else [payload]
-        return [
-            {key: "" if value is None else str(value) for key, value in row.items()}
-            for row in rows if isinstance(row, dict)
-        ]
-    # CSV 텍스트
-    if not text.startswith("<"):
-        return list(csv.DictReader(text.splitlines()))
-    soup = BeautifulSoup(text, "html.parser")
-    # 지정한 표가 없으면 행이 가장 많은 표를 사용합니다.
-    picked = soup.select(SELECTOR) if SELECTOR else []
-    tables = picked or soup.find_all("table")
-    best = []
-    for table in tables:
-        rows = expand_table(table)
-        if len(rows) > len(best):
-            best = rows
-    if len(best) < 2:
-        raise ValueError("저장할 표가 없습니다.")
-    headers = [str(cell) for cell in best[0]]
-    found = []
-    for cells in best[1:]:
-        width = max(len(headers), len(cells))
-        found.append({
-            headers[index] if index < len(headers) else f"col{index + 1}": cells[index] if index < len(cells) else ""
-            for index in range(width)
-        })
-    return found
+    if text.startswith(("{", "[")):
+        document = json.loads(text)
+        if isinstance(document, dict):
+            arrays = [value for value in document.values() if isinstance(value, list)
+                      and value and all(isinstance(row, dict) for row in value)]
+            if len(arrays) == 1:
+                document = arrays[0]
+            elif any(isinstance(value, (list, dict)) for value in document.values()):
+                raise ValueError("중첩 JSON의 배열을 특정할 수 없습니다. F12 표본에서 경로를 선택하세요.")
+            else:
+                document = [document]
+        if not isinstance(document, list) or not all(isinstance(row, dict) for row in document):
+            raise ValueError("JSON의 데이터 배열을 확인하세요.")
+        records = [{key: "" if value is None else str(value) for key, value in row.items()} for row in document]
+    elif not text.startswith("<"):
+        grid = [row for row in csv.reader(StringIO(text)) if row]
+        while len(grid) > 2 and len(grid[0]) == 1 and len(grid[1]) == len(grid[2]) > 1:
+            grid.pop(0)
+        if not grid:
+            raise ValueError("CSV 응답이 비어 있습니다.")
+        headers, *records = grid
+    else:
+        soup = BeautifulSoup(text, "html.parser")
+        picked = [tag for tag in soup.select(SELECTOR) if tag.name == "table"] if SELECTOR else []
+        best = []
+        tables = soup.find_all("table")
+        if SELECTOR and not picked and len(tables) != 1:
+            raise ValueError("선택한 표를 찾지 못했습니다. 화면에서 표를 다시 선택하세요.")
+        for table in picked or tables:
+    # TABLE_GRID
+            if len(rows) > len(best):
+                best = rows
+        if len(best) < 2:
+            raise ValueError("저장할 표가 없습니다.")
+        headers, *records = best
+    if headers is not None:
+        width = max([len(headers), *(len(row) for row in records)])
+        headers = headers + [f"col{i + 1}" for i in range(len(headers), width)]
+        seen = set()
+        for index, header in enumerate(headers):
+            name = header or f"col{index + 1}"
+            while name in seen:
+                name += "_"
+            headers[index] = name
+            seen.add(name)
+        records = [row + [""] * (width - len(row)) for row in records]'''
 
-
-def expand_table(table):
-    """합쳐진 칸(colspan, rowspan)을 풀어 값이 자기 열 아래에 오게 합니다."""
-    carry = {}
-    rows = []
-    for tr in table.find_all("tr"):
-        if tr.find_parent("table") is not table:
-            continue
-        row = []
-        column = 0
-        pending = dict(carry)
-        carry = {}
-        cells = tr.find_all(["th", "td"], recursive=False)
-        for cell in cells:
-            while column in pending:
-                value, height = pending.pop(column)
-                row.append(value)
-                if height > 1:
-                    carry[column] = (value, height - 1)
-                column += 1
-            value = cell.get_text(" ", strip=True)
-            try:
-                width = max(1, int(cell.get("colspan") or 1))
-                height = max(1, int(cell.get("rowspan") or 1))
-            except ValueError:
-                width, height = 1, 1
-            for offset in range(width):
-                text = value if offset == 0 else ""
-                row.append(text)
-                if height > 1:
-                    carry[column] = (text, height - 1)
-                column += 1
-        while column in pending:
-            value, height = pending.pop(column)
-            row.append(value)
-            if height > 1:
-                carry[column] = (value, height - 1)
-            column += 1
-        if any(row):
-            rows.append(row)
-    return rows'''
 
 BY = {"id": "By.ID", "name": "By.NAME", "css": "By.CSS_SELECTOR", "xpath": "By.XPATH", "class": "By.CLASS_NAME"}
 

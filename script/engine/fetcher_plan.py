@@ -88,6 +88,7 @@ def _analyze(body):
         "url": parsed["url"] if parsed else "",
         "params": safe_params,
         "headers": parsed["headers"] if parsed else [],
+        "body_kind": parsed["body_kind"] if parsed else "",
         "secrets": parsed["secrets"] if parsed else [],
         "selects": selects,
         "loops": loops,
@@ -137,7 +138,7 @@ def _generate(body):
     response_kind = body.get("response_kind") if body.get("response_kind") in {"json", "html", "xml", "csv", "xlsx"} else "json"
     if _call_count(loops) > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 값을 줄이세요.")
-    source = _source(kind, method, url, params, loops, headers, secrets, selector, columns, record_path, filename, response_kind)
+    source = _source(kind, method, url, params, loops, headers, secrets, selector, columns, record_path, filename, response_kind, body.get("body_kind"))
     if "***MASKED***" in source:
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -180,6 +181,8 @@ def _parse_url(url, method="GET", headers=None, body=""):
         raise ValueError("로컬 주소와 인증정보가 섞인 주소는 사용할 수 없습니다.")
     query = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True)]
     clean = urlunsplit((parts.scheme, parts.netloc, parts.path or "/", "", ""))
+    from engine.fetcher_screen import _page_url
+    _page_url(clean)
     params = [{"name": key, "value": value, "where": "query"} for key, value in query if not _secret_param(key, value)]
     dropped = [key for key, value in query if _secret_param(key, value)]
     header_rows, secrets = _split_headers(headers or [])
@@ -782,7 +785,7 @@ def _clean_url(url):
     return parsed["url"]
 
 
-def _source(kind, method, url, params, loops, headers, secrets, selector, columns, record_path, filename, response_kind):
+def _source(kind, method, url, params, loops, headers, secrets, selector, columns, record_path, filename, response_kind, body_kind=None):
     common = _header(filename, loops)
     if kind == "html" or response_kind == "html":
         body = _html_body(url, method, params, loops, headers, secrets, selector, columns, filename)
@@ -794,6 +797,10 @@ def _source(kind, method, url, params, loops, headers, secrets, selector, column
         body = _xlsx_body(url, method, params, loops, headers, secrets, filename)
     else:
         body = _json_body(url, method, params, loops, headers, secrets, record_path, columns, filename)
+    if body_kind == "form":
+        body = body.replace("json=body or None", "data=body or None")
+    elif body_kind == "json":
+        body = body.replace("data=body or None", "json=body or None")
     return common + body
 
 
@@ -807,8 +814,15 @@ def _request_block(url, method, params, loops, headers, secrets):
     lines.append("HEADERS = " + _literal({item["name"]: item["value"] for item in headers}) + "\n")
     for item in secrets:
         lines.append(f"if os.getenv({item['env']!r}):\n    HEADERS[{item['header']!r}] = os.environ[{item['env']!r}]\n")
-    query = {item["name"]: item["value"] for item in params if item["where"] == "query"}
-    body = {item["name"]: item["value"] for item in params if item["where"] == "body"}
+    query, body = {}, {}
+    for item in params:
+        target = query if item["where"] == "query" else body
+        key, value = item["name"], item["value"]
+        if key not in target:
+            target[key] = value
+        else:
+            previous = target[key]
+            target[key] = [*previous, value] if isinstance(previous, list) else [previous, value]
     lines.append("QUERY = " + _literal(query) + "\n")
     lines.append("BODY = " + _literal(body) + "\n")
     for item in loops:
@@ -840,8 +854,9 @@ def _json_body(url, method, params, loops, headers, secrets, record_path, column
     cols = _literal(columns)
     if url:
         lines = [
-            "res = requests.request(METHOD, URL, params=query, json=body or None, headers=HEADERS, timeout=30)",
+            "res = requests.request(METHOD, URL, params=query, json=body or None, headers=HEADERS, timeout=30, allow_redirects=False)",
             "res.raise_for_status()",
+            "if 300 <= res.status_code < 400: raise ValueError('리다이렉트 주소를 확인한 뒤 다시 생성하세요.')",
             "payload = res.json()",
         ]
     else:
@@ -888,8 +903,9 @@ def _html_body(url, method, params, loops, headers, secrets, selector, columns, 
     fetch = []
     if url:
         fetch += [
-            "res = requests.request(METHOD, URL, params=query, data=body or None, headers=HEADERS, timeout=30)",
+            "res = requests.request(METHOD, URL, params=query, data=body or None, headers=HEADERS, timeout=30, allow_redirects=False)",
             "res.raise_for_status()",
+            "if 300 <= res.status_code < 400: raise ValueError('리다이렉트 주소를 확인한 뒤 다시 생성하세요.')",
             "html = res.text",
         ]
     else:
@@ -934,8 +950,9 @@ def _xml_body(url, method, params, loops, headers, secrets, record_path, columns
     tag = record_path[-1] if record_path else ""
     cols = _literal(columns)
     lines = [
-        "res = requests.request(METHOD, URL, params=query, data=body or None, headers=HEADERS, timeout=30)",
+        "res = requests.request(METHOD, URL, params=query, data=body or None, headers=HEADERS, timeout=30, allow_redirects=False)",
         "res.raise_for_status()",
+        "if 300 <= res.status_code < 400: raise ValueError('리다이렉트 주소를 확인한 뒤 다시 생성하세요.')",
         f"for item in _xml(res.text, {tag!r}):",
     ]
     for item in loops:
@@ -967,8 +984,9 @@ def _xml_body(url, method, params, loops, headers, secrets, record_path, columns
 def _csv_body(url, method, params, loops, headers, secrets, columns, filename):
     cols = _literal(columns)
     lines = [
-        "res = requests.request(METHOD, URL, params=query, data=body or None, headers=HEADERS, timeout=30)",
+        "res = requests.request(METHOD, URL, params=query, data=body or None, headers=HEADERS, timeout=30, allow_redirects=False)",
         "res.raise_for_status()",
+        "if 300 <= res.status_code < 400: raise ValueError('리다이렉트 주소를 확인한 뒤 다시 생성하세요.')",
         "if res.content.lstrip()[:1] == b'<' or b'<html' in res.content[:400].lower():",
         "    raise ValueError('HTML 오류 페이지라 CSV로 저장하지 않습니다.')",
         "for item in _csv(res.text):",
@@ -988,8 +1006,9 @@ def _csv_body(url, method, params, loops, headers, secrets, columns, filename):
 
 def _xlsx_body(url, method, params, loops, headers, secrets, filename):
     lines = [
-        "res = requests.request(METHOD, URL, params=query, headers=HEADERS, timeout=60)",
+        "res = requests.request(METHOD, URL, params=query, headers=HEADERS, timeout=60, allow_redirects=False)",
         "res.raise_for_status()",
+        "if 300 <= res.status_code < 400: raise ValueError('리다이렉트 주소를 확인한 뒤 다시 생성하세요.')",
         "if res.content.lstrip()[:1] == b'<':",
         "    raise ValueError('HTML 오류 페이지라 CSV로 저장하지 않습니다.')",
         "for item in _xlsx(res.content):",

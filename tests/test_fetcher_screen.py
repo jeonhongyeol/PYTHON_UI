@@ -47,6 +47,13 @@ if(cont_nm == "w") { if(flag_month > 6){ return false; } }
 
 
 class FetcherScreenTests(unittest.TestCase):
+    def test_closed_fetcher_dialog_does_not_override_native_display(self):
+        style = Path(__file__).resolve().parents[1].joinpath("web/style.css").read_text(encoding="utf-8")
+        rules = [line for line in style.splitlines() if line.startswith("#fetcherDialog{")]
+        self.assertTrue(rules)
+        self.assertTrue(all("display:" not in rule for rule in rules))
+        self.assertIn("#fetcherDialog[open]{display:flex}", style)
+
     def test_page_finds_excel_units_and_menu(self):
         found = screen({"phase": "open", "url": "https://www.petronet.co.kr/v4/sub.jsp", "html": PAGE})
         self.assertEqual(found["job"], "일일국제원유가격")
@@ -112,7 +119,7 @@ class FetcherScreenTests(unittest.TestCase):
             def raise_for_status(self):
                 pass
 
-        def fake(method, url, params=None, data=None, headers=None, timeout=None):
+        def fake(method, url, params=None, data=None, headers=None, timeout=None, **kwargs):
             calls.append(dict(params or {}))
             return Response()
 
@@ -185,7 +192,7 @@ class FetcherScreenTests(unittest.TestCase):
             def raise_for_status(self):
                 pass
 
-        def fake(method, url, params=None, data=None, headers=None, timeout=None):
+        def fake(method, url, params=None, data=None, headers=None, timeout=None, **kwargs):
             calls.append(dict(params or {}))
             return Response()
 
@@ -263,7 +270,7 @@ class FetcherScreenTests(unittest.TestCase):
             def raise_for_status(self):
                 pass
 
-        def fake(method, url, params=None, data=None, headers=None, timeout=None):
+        def fake(method, url, params=None, data=None, headers=None, timeout=None, **kwargs):
             calls.append(url)
             return Response()
 
@@ -305,6 +312,96 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(row["id"], "dubai")
         self.assertEqual(row["value"], "A")
         self.assertEqual(row["key"], "oil")
+
+    def test_public_menu_download_with_csv_preamble_and_year_files(self):
+        opened = screen({"phase": "open", "url": "https://agency.example/home",
+                         "html": '<main><a href="/data">Data Downloads</a></main>'})
+        menu = opened["menus"][0]
+        self.assertEqual((menu["method"], menu["action"]), ("GET", "https://agency.example/data"))
+        view = screen({"phase": "open", "url": menu["action"],
+                       "html": '<a href="/a.csv">CSV A</a><a href="/b.csv">CSV B</a>'})
+        made = screen({"phase": "screen", "screen": view, "download": 1, "job": "sample",
+                       "save_mode": "year", "save_path": "crawled"})
+        self.assertIn("/b.csv", made["code"])
+        self.assertEqual([n.name for n in ast.walk(ast.parse(made["code"])) if isinstance(n, ast.FunctionDef)], ["process"])
+        self._run(made["code"], 'Report title\nYear,Value\n2023,1.250\n2024,"2\n3"\n')
+        for year, value in (("2023", "1.250"), ("2024", "2\n3")):
+            path = Path(self.folder) / "crawled" / f"sample_{year}.csv"
+            with path.open(encoding="utf-8-sig", newline="") as handle:
+                self.assertEqual(list(csv.DictReader(handle)), [{"Year":year,"Value":value}])
+
+    def test_html_only_table_with_grouped_headers_and_footnotes(self):
+        html = """
+        <div><table><tr><td>other</td></tr></table></div>
+        <article><table>
+          <thead><tr><th rowspan="2">Item</th><th colspan="2">Prices</th></tr>
+          <tr><th>Jan</th><th>Feb</th></tr></thead>
+          <tbody><tr><th>Oil</th><td>1.25</td><td>9.30</td></tr></tbody>
+          <tfoot><tr><td colspan="3">Footnotes</td></tr></tfoot>
+        </table></article>
+        """
+        view = screen({"phase": "open", "url": "https://agency.example/board", "html": html})
+        table = view["tables"][0]
+        self.assertIn("article:nth-of-type(1)", table["selector"])
+        self.assertEqual(table["headers"], ["Item", "Prices / Jan", "Prices / Feb"])
+        made = screen({"phase":"screen", "screen":view, "selector":table["selector"],
+                       "job":"table_data", "save_path":"crawled"})
+        self._run(made["code"], html)
+        with (Path(self.folder) / "crawled/table_data.csv").open(encoding="utf-8-sig") as handle:
+            self.assertEqual(list(csv.DictReader(handle)),
+                             [{"Item":"Oil", "Prices / Jan":"1.25", "Prices / Feb":"9.30"}])
+
+    def test_standard_get_form_repeats_checkboxes_and_omits_disabled_fields(self):
+        html = """
+        <form action="/data">
+          <label><input type="checkbox" name="series" value="a" id="sa" checked>Oil</label>
+          <label><input type="checkbox" name="series" value="b" id="sb" checked>Gas</label>
+          <input name="omit" disabled value="secret1">
+        </form>
+        """
+        view = screen({"phase":"open","url":"https://agency.example/","html":html})
+        self.assertEqual(view["request"]["method"], "GET")
+        made = screen({"phase":"screen","screen":view,"products":["a","b"],"save_path":"crawled"})
+        self.assertIn("#   b: Gas    id=sb value=b key=series", made["code"])
+        self.assertNotIn("omit", made["code"])
+        self.assertEqual(self._run(made["code"], "Date,Price\n2024-01-01,1.2"), [{"series":["a","b"]}])
+        made = screen({"phase":"screen","screen":view,"products":["a","b"],"save_mode":"item","save_path":"crawled"})
+        self.assertEqual(self._run(made["code"], "Date,Price\n2024-01-01,1.2"), [{"series":["a"]},{"series":["b"]}])
+        self.assertEqual(sorted(x.name for x in (Path(self.folder) / "crawled").glob("*.csv")), ["sample_a.csv", "sample_b.csv"])
+
+    def test_internal_networks_and_forged_secret_fields_rejected(self):
+        for value in ("https://10.0.0.1", "http://192.168.10.1", "http://[fd00::1]", "https://service.internal"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    screen({"phase":"open", "url":value, "html":"<p>fixture</p>"})
+                with self.assertRaises(ValueError):
+                    plan({"request": value})
+        with self.assertRaisesRegex(ValueError, "조회 항목"):
+            screen({"phase":"screen","screen":{"downloads":[
+                {"url":"https://agency.example/data.csv", "params":{"token":"hidden"}}
+            ]}})
+
+    def test_f12_form_request_keeps_repeated_parameters(self):
+        found = plan({
+            "request": "curl 'https://agency.example/api?kind=A&kind=B' "
+                       "-H 'Content-Type: application/x-www-form-urlencoded' -d 'year=2024'",
+            "sample": '[{"price":1}]',
+        })
+        self.assertEqual(found["body_kind"], "form")
+        made = plan({"phase":"generate", "job":"sample", **found})
+        self.assertIn("QUERY = {'kind': ['A', 'B']}", made["code"])
+        self.assertIn("data=body or None", made["code"])
+        self.assertIn("allow_redirects=False", made["code"])
+
+    def test_online_worker_blocks_resolved_private_addresses(self):
+        import socket
+        from types import SimpleNamespace
+        from engine.fetcher_online import public_connect
+
+        for address in ("127.0.0.1", "192.168.1.10", "169.254.169.254"):
+            with self.assertRaises(PermissionError):
+                public_connect("socket.connect", (SimpleNamespace(family=socket.AF_INET), (address, 443)))
+        public_connect("socket.connect", (SimpleNamespace(family=socket.AF_INET), ("8.8.8.8", 443)))
 
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):

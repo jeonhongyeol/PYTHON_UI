@@ -1,5 +1,8 @@
 import csv
 import os
+import io
+from contextlib import redirect_stdout
+from unittest.mock import patch
 import sys
 import tempfile
 import unittest
@@ -55,7 +58,7 @@ class LiveAcquireTests(unittest.TestCase):
         seen = []
         real = requests.request
 
-        def wrapped(method, url, params=None, data=None, headers=None, timeout=None):
+        def wrapped(method, url, params=None, data=None, headers=None, timeout=None, **kwargs):
             seen.append({"method": method, "url": url, "params": dict(params or {})})
             return real(method, url, params=params, data=data, headers=headers, timeout=timeout)
 
@@ -88,6 +91,156 @@ class LiveAcquireTests(unittest.TestCase):
             self.assertEqual(left["ITEM"], ",".join(products))
         self.assertEqual(got[0]["Dubai"], expect[0]["Dubai"])
         self.assertNotEqual(got[0]["Dubai"], got[0]["유종"])
+
+
+@unittest.skipUnless(os.environ.get("PYNOTE_LIVE") == "1", "공개 라이브 검사는 명시적으로 실행합니다.")
+class PublicStatisticsTests(unittest.TestCase):
+    def execute(self, view, reference, *, job, selector="", mode="one", download=0):
+        made = screen({
+            "phase": "screen", "screen": view, "job": job, "selector": selector,
+            "period_mode": "current", "save_mode": mode, "download": download,
+        })
+        seen = []
+        original = requests.request
+
+        def request(method, url, **kwargs):
+            seen.append((method, url, kwargs))
+            return original(method, url, **kwargs)
+
+        with tempfile.TemporaryDirectory() as folder:
+            origin = os.getcwd()
+            try:
+                os.mkdir(Path(folder) / "work")
+                os.chdir(Path(folder) / "work")
+                env = {"__name__": "fetcher_test"}
+                exec(made["code"], env)
+                with patch.object(requests, "request", side_effect=request), redirect_stdout(io.StringIO()):
+                    files = env["process"]()
+                outputs = {}
+                for file in files:
+                    with file.open(encoding="utf-8-sig", newline="") as handle:
+                        reader = csv.DictReader(handle)
+                        outputs[file.name] = (reader.fieldnames, list(reader))
+            finally:
+                os.chdir(origin)
+        self.assertEqual(made["calls"], len(seen))
+        method, url, kwargs = seen[0]
+        response = original(method, url, **kwargs)
+        response.raise_for_status()
+        expected_columns, expected = reference(response)
+        if mode == "year":
+            offset = expected_columns.index("Year") if "Year" in expected_columns else expected_columns.index("time")
+            key = expected_columns[offset]
+            groups = {}
+            for row in expected:
+                groups.setdefault(row[key][:4], []).append(row)
+            self.assertEqual(set(outputs), {f"{job}_{year}.csv" for year in groups})
+            for year, rows in groups.items():
+                self.assertEqual(outputs[f"{job}_{year}.csv"], (expected_columns, rows))
+        else:
+            self.assertEqual(outputs, {f"{job}.csv": (expected_columns, expected)})
+        print(f"LIVE {job}/{mode}: {len(seen)} request(s), {len(outputs)} file(s), "
+              f"{len(expected)} rows, {len(expected_columns)} columns, first={list(expected[0].values())[:4]}")
+        return made
+
+    def test_petronet_selected_items_are_separate_downloads(self):
+        opened = screen({"phase":"open", "url":PAGE})
+        menu = next(item for item in opened["menus"] if item["label"] == "일일국제원유가격")
+        view = screen({"phase":"query", "url":menu["action"], "method":menu["method"], "fields":menu["fields"]})
+        products = [row["value"] for row in view["products"]["options"]][:2]
+        self.assertEqual(len(products), 2)
+        made = screen({"phase":"screen", "screen":view, "job":"petronet", "units":["D"],
+                       "products":products, "save_mode":"item", "period_mode":"current"})
+        self.assertEqual(made["calls"], 2)
+        method = requests.request
+        seen = []
+
+        def capture(*args, **kwargs):
+            seen.append((args, kwargs))
+            return method(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as folder:
+            origin = os.getcwd()
+            try:
+                work = Path(folder) / "work"
+                work.mkdir()
+                os.chdir(work)
+                env = {"__name__": "fetcher_test"}
+                exec(made["code"], env)
+                with patch.object(requests, "request", side_effect=capture):
+                    saved = env["process"]()
+                self.assertEqual([path.name for path in saved], [f"petronet_{item}.csv" for item in products])
+                for path, item, (args, kwargs) in zip(saved, products, seen, strict=True):
+                    self.assertEqual(kwargs["params"]["ProdCDList"], item)
+                    original = method(*args, **kwargs)
+                    original.raise_for_status()
+                    expected = _source_rows(original)
+                    with path.open(encoding="utf-8-sig", newline="") as handle:
+                        obtained = list(csv.DictReader(handle))
+                    self.assertEqual([{k: row[k] for k in expected[0]} for row in obtained], expected)
+                    self.assertTrue(all(row["ITEM"] == item for row in obtained))
+            finally:
+                os.chdir(origin)
+
+    @staticmethod
+    def csv_origin(response, *, preamble=0):
+        handle = io.StringIO(response.content.decode("utf-8-sig"))
+        for _ in range(preamble):
+            next(handle)
+        reader = csv.DictReader(handle)
+        return reader.fieldnames, list(reader)
+
+    def test_nasa_navigation_download(self):
+        url = "https://data.giss.nasa.gov/gistemp/"
+        opened = screen({"phase": "open", "url": url})
+        menu = next(item for item in opened["menus"] if item["action"].endswith("/data_v4.html"))
+        view = screen({"phase": "query", "url": menu["action"], "method": menu["method"], "fields": menu["fields"]})
+        index = next(i for i, file in enumerate(view["downloads"]) if file["url"].endswith("/GLB.Ts+dSST.csv"))
+        print(f"LIVE NASA menu: {menu['label']}")
+        for mode in ("one", "year"):
+            self.execute(view, lambda response: self.csv_origin(response, preamble=1),
+                         job="gistemp", mode=mode, download=index)
+        with self.assertRaisesRegex(ValueError, "항목"):
+            screen({"phase": "screen", "screen": view, "save_mode": "item"})
+
+    def test_bls_html_only(self):
+        url = "https://www.bls.gov/news.release/cpi.t01.htm"
+        screen({"phase": "open", "url": url})
+        view = screen({"phase": "query", "url": url, "method": "GET"})
+        selector = "#cpipress1"
+        self.assertIn(selector, [table["selector"] for table in view["tables"]])
+
+        def original(response):
+            table = BeautifulSoup(response.content, "html.parser").select_one(selector)
+            header_rows = table.thead.find_all("tr")
+            upper = []
+            for cell in header_rows[0].find_all("th"):
+                upper.extend([cell.get_text(" ", strip=True)] * int(cell.get("colspan", 1)))
+            lower = [cell.get_text(" ", strip=True) for cell in header_rows[1].find_all("th")]
+            names = upper[:2] + [f"{name} / {label}" for name, label in zip(upper[2:], lower)]
+            rows = []
+            for tr in table.tbody.find_all("tr"):
+                cells = [cell.get_text(" ", strip=True) for cell in tr.find_all(["th", "td"], recursive=False)]
+                if any(cells):
+                    rows.append(dict(zip(names, cells)))
+            return names, rows
+
+        self.execute(view, original, job="bls_cpi", selector=selector)
+        with self.assertRaisesRegex(ValueError, "날짜 열"):
+            self.execute(view, original, job="bls_cpi", selector=selector, mode="year")
+        with self.assertRaisesRegex(ValueError, "항목"):
+            screen({"phase": "screen", "screen": view, "save_mode": "item"})
+
+    def test_usgs_csv_query(self):
+        url = "https://earthquake.usgs.gov/fdsnws/event/1/query"
+        fields = {"format": "csv", "starttime": "2024-01-01", "endtime": "2024-01-02", "minmagnitude": "5"}
+        # The service's public query address is sufficient; it has no form.
+        screen({"phase": "open", "url": url + "?format=csv&starttime=2024-01-01&endtime=2024-01-02&minmagnitude=5"})
+        view = screen({"phase": "query", "url": url, "method": "GET", "fields": fields})
+        for mode in ("one", "year"):
+            self.execute(view, self.csv_origin, job="usgs_events", mode=mode)
+        with self.assertRaisesRegex(ValueError, "항목"):
+            screen({"phase": "screen", "screen": view, "save_mode": "item"})
 
 
 if __name__ == "__main__":

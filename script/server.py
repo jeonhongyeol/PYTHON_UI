@@ -510,6 +510,25 @@ class Workspace:
             return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
         if action == "nocode-fetcher":
             from engine.fetcher_plan import plan as plan_fetcher
+            if body.get("phase") in {"open", "query"} and not (
+                body.get("phase") == "open" and str(body.get("html") or "").strip()
+            ):
+                if os.environ.get("PYNOTE_FETCHER_ONLINE") != "1":
+                    raise ValueError("공개 화면 조회가 꺼져 있습니다. F12 표본을 붙여 넣거나 PYNOTE_FETCHER_ONLINE=1로 실행하세요.")
+                import subprocess
+                import sys
+                try:
+                    process = subprocess.run(
+                        [sys.executable, "-X", "utf8", "-m", "engine.fetcher_online"],
+                        cwd=HOME / "script", input=json.dumps(body), encoding="utf-8",
+                        capture_output=True, timeout=35, check=True,
+                    )
+                    result = json.loads(process.stdout)
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                    raise ValueError("공개 화면 조회에 실패했거나 제한 시간을 초과했습니다.") from exc
+                if result.get("error"):
+                    raise ValueError(result["error"])
+                return result
             return plan_fetcher(body)
         if action == "nocode-build":
             from engine.nocode_codegen import build as build_job
