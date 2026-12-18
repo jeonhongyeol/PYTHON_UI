@@ -39,6 +39,14 @@ OPTIONS = {
 DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
 
 
+def token_log(message):
+    """Console only. Never include prompts, code, or generated text."""
+    try:
+        print(f"[AI {time.strftime('%H:%M:%S')}] {message}", flush=True)
+    except (OSError, ValueError):
+        pass  # A closed console must not interrupt inference.
+
+
 class ResponseLimitError(ValueError):
     """A model response reached its output limit, not a download or RAM error."""
 
@@ -547,6 +555,8 @@ class Phi:
             json.dumps(payload).encode(),
             {"Content-Type": "application/json"},
         )
+        if prompt:
+            token_log(f"Ollama 전송 · phi4-mini · 출력 한도 {payload['options']['num_predict']}토큰")
         try:
             with self.client.open(req, timeout=900) as response:
                 body = json.loads(response.read(200001))
@@ -559,6 +569,8 @@ class Phi:
         if not prompt:
             return "Ollama 준비 완료"
         content = body.get("message", {}).get("content", "")
+        status = "출력 한도 도달" if body.get("done_reason") == "length" else "응답 수신"
+        token_log(f"Ollama {status} · 입력 {body.get('prompt_eval_count', '미제공')} · 생성 {body.get('eval_count', '미제공')} 토큰")
         if body.get("done_reason") == "length":
             raise ResponseLimitError(self.current, self.stage, self.context,
                                      body.get("prompt_eval_count"), payload["options"]["num_predict"],
@@ -642,6 +654,7 @@ class Phi:
         parts, finish, timing, usage = [], None, {}, {}
         received = published = 0
         last_publish = 0.0
+        last_log = None
         generation_started = None
         structured = bool(self.chat_metrics.get("structured"))
         try:
@@ -676,6 +689,11 @@ class Phi:
                         if received > 200_000:
                             raise ValueError("로컬 AI 응답 크기 제한에 도달했습니다.")
                         now = time.monotonic()
+                        if last_log is None or now - last_log >= 5:
+                            last_log = now
+                            tokens = usage.get("completion_tokens", timing.get("predicted_n"))
+                            progress = f"{tokens}토큰" if isinstance(tokens, int) else f"{received}자 수신"
+                            token_log(f"생성 중 · {progress}")
                         if generation_started is None:
                             generation_started = now
                             self.chat_metrics["first_seconds"] = round(now-self.chat_metrics.get("generation_id",now),3)
@@ -746,6 +764,7 @@ class Phi:
             raise InputContextError(f"AI 입력 컨텍스트 부족 · 모델 {self.current} · 단계 {self.stage or '답변'} · 컨텍스트 {self.context} · 입력 {count}토큰 · 남은 출력 예산 {budget}토큰. 선택 범위를 줄이거나 메모리가 충분할 때 8192로 변경하세요.")
         output_limit = min(limit or budget, budget)
         payload = dict(**opts, model=self.current, temperature=0.15, max_tokens=output_limit)
+        token_log(f"전송 · {self.current} · 입력 {count}토큰 · 출력 한도 {output_limit}토큰 · 컨텍스트 {self.context}")
         if live:
             self.chat_metrics = {**self.chat_metrics, "input_tokens": count, "output_limit": output_limit}
             self.chat_phase = f"입력 분석 중 · {count}토큰"
@@ -764,16 +783,20 @@ class Phi:
             and timing.get("predicted_n")
         ):
             self.speed = timing["predicted_n"] * 1000 / timing["predicted_ms"]
+        generated = (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n"))
+        item = response["choices"][0]
+        status = "출력 한도 도달" if item.get("finish_reason") == "length" else "응답 수신"
+        amount = f"{generated}토큰" if isinstance(generated, int) else "토큰 수 미제공"
+        speed = f" · {self.speed:.2f}토큰/초" if isinstance(self.speed, (int, float)) else ""
+        token_log(f"{status} · 생성 {amount}{speed}")
         if live:
             self.chat_metrics = {**self.chat_metrics, "tokens_s": self.speed,
-                                 "generated_tokens": (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n")),
+                                 "generated_tokens": generated,
                                  "prompt_seconds": timing["prompt_ms"] / 1000 if isinstance(timing.get("prompt_ms"), (int, float)) else None,
                                  "generation_seconds": timing["predicted_ms"] / 1000 if isinstance(timing.get("predicted_ms"), (int, float)) else None}
-        item = response["choices"][0]
         if live:
             self.chat_metrics = {**self.chat_metrics, "finish_reason": item.get("finish_reason")}
         if item["finish_reason"] == "length":
-            generated = (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n"))
             raise ResponseLimitError(self.current, self.stage, self.context, count, output_limit, generated,
                                      partial=item["message"].get("content") or "", available_output=budget)
         if item["finish_reason"] != "stop" or not item["message"]["content"]:

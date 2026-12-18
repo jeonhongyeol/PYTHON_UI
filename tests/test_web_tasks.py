@@ -301,7 +301,13 @@ class ChatTasks(unittest.TestCase):
                 return_value={"available": 12 * 1024**3, "rss": 1024},
             ),
         ):
-            measured = self.app.handle("engine-speed", {"id": model})
+            with patch("builtins.print") as log:
+                measured = self.app.handle("engine-speed", {"id": model})
+            messages = " ".join(call.args[0] for call in log.call_args_list)
+            self.assertIn("입력 2토큰", messages)
+            self.assertIn("생성 9토큰", messages)
+            self.assertIn("9.00토큰/초", messages)
+            self.assertNotIn("def add", messages)
             self.assertEqual(measured["tokens_s"], 9)
         with (
             patch("engine.phi.cpu_busy", return_value=False),
