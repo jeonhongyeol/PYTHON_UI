@@ -11,6 +11,12 @@ if [[ -L "$program_dir/.pynote" || -L "$test_dir" ]]; then
     printf '%s\n' '테스트 경로가 심볼릭 링크입니다. 실제 설치 폴더를 확인하세요.' >&2
     exit 1
 fi
+case "${1:-}" in
+    --stop|--status)
+        if [[ $# != 1 ]]; then exit 2; fi
+        exec "${PYNOTE_PYTHON:-python3}" -B -X utf8 script/linux_background.py "$1" "$test_dir"
+        ;;
+esac
 # Keep the lock for the lifetime of the server as well as during cleanup.
 exec 9<"$program_dir/start_linux.sh"
 if ! flock -n 9; then
@@ -34,7 +40,7 @@ if [[ "${1:-}" == "--uninstall" ]]; then
 fi
 
 mode="${1:-}"
-if [[ "$mode" == "--install" ]]; then shift; fi
+if [[ "$mode" == "--install" || "$mode" == "--background" ]]; then shift; fi
 for arg in "$@"; do
     case "$arg" in
         --port=*|--port|--no-auto-learn) ;;
@@ -80,5 +86,9 @@ if [[ -x "$test_dir/venv/bin/python" && -z "${PYNOTE_PYTHON:-}" ]]; then
 python_bin="$(command -v -- "$python_bin")"
 export PATH="$(dirname -- "$python_bin"):$PATH"
 "$python_bin" -X utf8 script/windows_check.py --smoke
-exec "$python_bin" -X utf8 script/server.py \
-    --root "$project_dir" --output "$test_dir/output" --state "$test_dir/state" "$@"
+server_command=("$python_bin" -X utf8 script/server.py
+    --root "$project_dir" --output "$test_dir/output" --state "$test_dir/state" "$@")
+if [[ "$mode" == "--background" ]]; then
+    exec "$python_bin" -X utf8 script/linux_background.py "$mode" "$test_dir" "${server_command[@]}"
+fi
+exec "${server_command[@]}"

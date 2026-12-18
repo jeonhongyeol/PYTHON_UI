@@ -20,7 +20,9 @@ Windows에서는 이 저장소의 `connect_linux.bat`를 실행해 서버 주소
 ssh -N -L 8731:127.0.0.1:8731 사용자@서버주소
 ```
 
-테스트가 끝나면 서버를 Ctrl+C로 종료하고 다음 명령으로 테스트 환경과 테스트 기록을 삭제합니다.
+SSH 창을 닫은 뒤에도 서버를 유지하려면 같은 폴더에서 `bash start_linux.sh --background`를 실행하세요. `--status`로 프로세스 상태를 확인하고 `--stop`으로 종료합니다. 시작 로그는 `.pynote/linux-test/server.log`에 기록됩니다. Windows에서 `connect_linux.bat`로 접속합니다. 이 방식은 기존 Docker 컨테이너와 Apache 설정을 건드리지 않습니다.
+
+테스트가 끝나면 서버를 Ctrl+C 또는 `--stop`으로 종료하고 다음 명령으로 테스트 환경과 테스트 기록을 삭제합니다.
 
 ```bash
 cd /das/PYTHON_UI
