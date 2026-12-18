@@ -2369,32 +2369,52 @@ else:
         leaves = [node for node in nodes if not list(node)]
         if len(leaves) >= 2:
             nodes = leaves
+        else:
+            while len(nodes) >= 2 and all(list(node) for node in nodes):
+                found = [parents.get(id(node)) for node in nodes]
+                if any(parent is None for parent in found) or len({id(parent) for parent in found}) < 2:
+                    break
+                owners = {id(parent): parent for parent in found}
+                if any(sum(child.tag == nodes[0].tag for child in parent) < 2 for parent in owners.values()):
+                    break
+                nodes = list(owners.values())
         fields = []
         seen = set()
+        rows = []
         for node in nodes:
-            keys = list(node.attrib) + [item.tag for item in list(node)]
-            cursor = parents.get(id(node))
-            while cursor is not None:
-                keys.extend(cursor.attrib)
-                cursor = parents.get(id(cursor))
-            for key in keys:
-                if key not in seen:
-                    seen.add(key)
-                    fields.append(key)
-        records = []
-        for node in nodes:
-            record = {name: "" for name in fields}
-            for key, value in node.attrib.items():
-                record[key] = value
+            pairs = [(key, value) for key, value in node.attrib.items()]
             for item in list(node):
-                record[item.tag] = (item.text or "").strip()
+                nested = list(item)
+                if nested:
+                    pairs.extend((grand.tag, (grand.text or "").strip()) for grand in nested)
+                else:
+                    pairs.append((item.tag, (item.text or "").strip()))
+            record = {}
+            used = set()
+            for tag, value in pairs:
+                name = tag.rsplit("}", 1)[-1]
+                if name in used:
+                    index = 2
+                    while f"{name}_{index}" in used:
+                        index += 1
+                    name = f"{name}_{index}"
+                used.add(name)
+                record[name] = value
             cursor = parents.get(id(node))
             while cursor is not None:
                 for key, value in cursor.attrib.items():
-                    if not record.get(key):
-                        record[key] = value
+                    name = key.rsplit("}", 1)[-1]
+                    if not record.get(name):
+                        record[name] = value
                 cursor = parents.get(id(cursor))
-            records.append(record)
+            for name in record:
+                if name not in seen:
+                    seen.add(name)
+                    fields.append(name)
+            rows.append(record)
+        records = []
+        for record in rows:
+            records.append({name: record.get(name, "") for name in fields})
     elif not text.startswith("<"):
     # CSV_GRID
     else:

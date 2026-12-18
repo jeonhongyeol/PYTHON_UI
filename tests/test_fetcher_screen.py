@@ -1364,6 +1364,34 @@ class FetcherScreenTests(unittest.TestCase):
             ("2026-12-18", "GBP", "893.70"),
         ])
 
+    def test_paired_xml_amounts_keep_the_currency_and_rate(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<FxRates xmlns="http://www.lb.lt/WebServices/FxRates">
+  <FxRate>
+    <Tp>EU</Tp>
+    <Dt>2026-12-18</Dt>
+    <CcyAmt><Ccy>EUR</Ccy><Amt>1</Amt></CcyAmt>
+    <CcyAmt><Ccy>GBP</Ccy><Amt>0.836480</Amt></CcyAmt>
+  </FxRate>
+  <FxRate>
+    <Tp>EU</Tp>
+    <Dt>2026-12-18</Dt>
+    <CcyAmt><Ccy>EUR</Ccy><Amt>1</Amt></CcyAmt>
+    <CcyAmt><Ccy>USD</Ccy><Amt>1.1715</Amt></CcyAmt>
+  </FxRate>
+</FxRates>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Dt"], row["Ccy"], row["Amt"], row["Ccy_2"], row["Amt_2"]) for row in rows], [
+            ("2026-12-18", "EUR", "1", "GBP", "0.836480"),
+            ("2026-12-18", "EUR", "1", "USD", "1.1715"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 
