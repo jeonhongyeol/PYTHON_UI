@@ -66,7 +66,14 @@ class Workspace:
         self.web_dir = Path(web_dir) if web_dir else WEB
         self.state_dir = None
         self.output = Path(output or self.root.parent / "craweld").absolute()
-        if self.output.resolve().is_relative_to(self.root):
+        managed_test = HOME / ".pynote" / "linux-test"
+        inside_managed_test = (
+            os.name != "nt"
+            and managed_test.resolve() == managed_test
+            and Path(state).resolve() == managed_test / "state"
+            and self.output.resolve() == managed_test / "output"
+        )
+        if self.output.resolve().is_relative_to(self.root) and not inside_managed_test:
             raise ValueError("생성 폴더는 학습 폴더 밖에 지정하세요.")
         if self.root == Path(self.root.anchor):
             raise ValueError("서버 루트 전체를 지정할 수 없습니다.")

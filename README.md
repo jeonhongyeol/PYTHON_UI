@@ -1,25 +1,31 @@
 # PyNote — 로컬 Windows 코드 도우미
 
-## Linux 서버에서 시작하기
+## Linux 서버에서 테스트하기
 
-저장소를 서버의 `~/das/PYTHON_UI`로 받거나, Windows에서 쓰던 폴더를 그 위치에 복사합니다. 시작 스크립트는 한 단계 위인 `~/das`를 업무 폴더로 사용합니다. 다른 폴더가 필요하면 실행할 때 `--root /경로`를 전달하세요. 출력 경로는 학습 폴더 밖에 둡니다.
+기존 설치 폴더와 Python 환경을 사용합니다.
 
 ```bash
-cd ~/das/PYTHON_UI
-PYNOTE_PYTHON=python3.13 bash start_linux.sh --install
+cd /das/PYTHON_UI
+git pull origin main
 bash start_linux.sh
 ```
 
-Python 3.13.5 이상 3.13.x 또는 3.14.3 이상 3.14.x와 해당 버전의 `venv`가 필요합니다. 설치는 `.venv-linux`에 한 번만 합니다. 오프라인 설치에는 미리 받은 서버용 휠을 사용해 `bash start_linux.sh --install --no-index --find-links /경로/wheels`를 실행하세요. 필요하면 같은 명령 앞에 `PYNOTE_PYTHON=python3.13`을 지정하세요.
+다른 기존 Python을 지정할 때는 `PYNOTE_PYTHON=/경로/bin/python bash start_linux.sh`를 사용합니다. 패키지가 부족할 때만 `bash start_linux.sh --install`을 실행하면 테스트 전용 가상 환경을 만듭니다. 오프라인 설치는 `PYNOTE_WHEELHOUSE=/경로/wheels bash start_linux.sh --install`을 사용합니다.
 
-Git은 모델 파일을 포함하지 않습니다. 로컬 AI를 쓰려면 기존 `Model/*.gguf`를 복사하고 서버의 CPU 및 아키텍처에 맞는 llama.cpp의 Linux용 `llama-server`를 PATH에 추가하세요. Windows용 실행 파일과 Python 환경은 복사본에 있어도 Linux 시작 스크립트가 사용하지 않습니다. Linux 설정과 학습 DB는 `.pynote/linux-state`에 생성되며, 업무 코드를 복사하면 새 경로에서 색인을 다시 만듭니다. Windows 대화 기록은 자동으로 이전되지 않습니다.
-
-서버는 루프백에만 열립니다. 다른 PC에서 사용할 때는 해당 PC에서 SSH 터널을 연결하고 브라우저에서 `http://127.0.0.1:8731`을 여세요.
+테스트 환경, 생성 파일, 설정, 학습 DB와 임시 파일은 `/das/PYTHON_UI/.pynote/linux-test` 아래에 생성됩니다. 업무 파일은 상위 `/das`에서 읽습니다. 로컬 AI는 기존 `Model/*.gguf`와 PATH의 Linux용 `llama-server`를 사용합니다. 접속은 서버의 8731 포트로 SSH 터널을 연결합니다.
 
 ```bash
 ssh -N -L 8731:127.0.0.1:8731 사용자@서버주소
 ```
 
+테스트가 끝나면 서버를 Ctrl+C로 종료하고 다음 명령으로 테스트 환경과 테스트 기록을 삭제합니다.
+
+```bash
+cd /das/PYTHON_UI
+bash start_linux.sh --uninstall
+```
+
+이 명령은 실행기가 만든 `.pynote/linux-test`만 삭제합니다. 이전 실행기의 `.venv-linux`, `.pynote/linux-state`, 외부 출력 폴더, 기존 모델과 패키지에는 손대지 않습니다.
 
 ## 선택 코드와 네트워크 오류 확인하기
 

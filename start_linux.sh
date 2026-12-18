@@ -5,26 +5,80 @@ program_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 project_dir="$(cd -- "$program_dir/.." && pwd -P)"
 cd -- "$program_dir"
 
-# Keep Linux dependencies separate from any copied Windows environment.
-venv_bin="$program_dir/.venv-linux/bin"
-venv_python="$venv_bin/python"
-if [[ "${1:-}" == "--install" ]]; then
-    shift
-    "${PYNOTE_PYTHON:-python3}" -X utf8 script/windows_check.py
-    if [[ ! -x "$venv_python" ]]; then
-        "${PYNOTE_PYTHON:-python3}" -m venv "$program_dir/.venv-linux"
-    fi
-    "$venv_python" -m pip install --disable-pip-version-check -r requirements-dev.txt "$@"
-    PATH="$venv_bin:$PATH" "$venv_python" -X utf8 script/windows_check.py --smoke
-    exit
+test_dir="$program_dir/.pynote/linux-test"
+marker="$test_dir/.pynote-owned"
+if [[ -L "$program_dir/.pynote" || -L "$test_dir" ]]; then
+    printf '%s\n' '테스트 경로가 심볼릭 링크입니다. 실제 설치 폴더를 확인하세요.' >&2
+    exit 1
 fi
-
-if [[ ! -x "$venv_python" ]]; then
-    printf '%s\n' 'Linux 환경이 없습니다. 먼저 bash start_linux.sh --install 을 실행하세요.' >&2
+# Keep the lock for the lifetime of the server as well as during cleanup.
+exec 9<"$program_dir/start_linux.sh"
+if ! flock -n 9; then
+    printf '%s\n' 'PyNote Linux 작업이 진행 중입니다. 실행을 종료한 뒤 다시 시도하세요.' >&2
     exit 1
 fi
 
-export PATH="$venv_bin:$PATH"
-exec "$venv_python" -X utf8 script/server.py \
-    --root "$project_dir" --output "$project_dir/../pynote-craweld" \
-    --state "$program_dir/.pynote/linux-state" "$@"
+if [[ "${1:-}" == "--uninstall" ]]; then
+    if [[ $# != 1 ]]; then exit 2; fi
+    if [[ ! -e "$test_dir" ]]; then
+        printf '%s\n' '삭제할 Linux 테스트 데이터가 없습니다.'
+        exit
+    fi
+    if [[ ! -f "$marker" || -L "$marker" || "$(cat -- "$marker")" != "pynote-linux-test-v1" ]]; then
+        printf '%s\n' '실행기가 만든 테스트 폴더인지 확인할 수 없어 삭제를 중단했습니다.' >&2
+        exit 1
+    fi
+    rm -rf --one-file-system -- "$test_dir"
+    printf 'Linux 테스트 파일 삭제 완료 · %s\n' "$test_dir"
+    exit
+fi
+
+mode="${1:-}"
+if [[ "$mode" == "--install" ]]; then shift; fi
+for arg in "$@"; do
+    case "$arg" in
+        --port=*|--port|--no-auto-learn) ;;
+        *[!0-9]*)
+            printf '지원하지 않는 실행 옵션 · %s\n' "$arg" >&2
+            exit 2 ;;
+    esac
+done
+if [[ -e "$test_dir" ]]; then
+    if [[ ! -f "$marker" || -L "$marker" || "$(cat -- "$marker")" != "pynote-linux-test-v1" ]]; then
+        printf '%s\n' '기존 테스트 폴더의 소유 표시를 확인할 수 없습니다.' >&2
+        exit 1
+    fi
+else
+    mkdir -p -- "$test_dir"
+    printf '%s\n' 'pynote-linux-test-v1' > "$marker"
+fi
+for folder in tmp cache state output venv; do
+    if [[ -L "$test_dir/$folder" ]]; then
+        printf '심볼릭 링크 경로는 사용할 수 없습니다 · %s\n' "$test_dir/$folder" >&2
+        exit 1
+    fi
+done
+mkdir -p -- "$test_dir/tmp" "$test_dir/cache"
+export TMPDIR="$test_dir/tmp" XDG_CACHE_HOME="$test_dir/cache" PYTHONDONTWRITEBYTECODE=1
+
+python_bin="${PYNOTE_PYTHON:-python3}"
+if [[ "$mode" == "--install" ]]; then
+    "$python_bin" -X utf8 script/windows_check.py
+    "$python_bin" -m venv "$test_dir/venv"
+    PATH="$test_dir/venv/bin:$PATH"
+    pip_options=()
+    if [[ -n "${PYNOTE_WHEELHOUSE:-}" ]]; then
+        pip_options=(--no-index --find-links "$PYNOTE_WHEELHOUSE")
+    fi
+    "$test_dir/venv/bin/python" -m pip --isolated install --no-cache-dir --disable-pip-version-check --no-user -r requirements-dev.txt "${pip_options[@]}"
+    "$test_dir/venv/bin/python" -X utf8 script/windows_check.py --smoke
+    exit
+fi
+if [[ -x "$test_dir/venv/bin/python" && -z "${PYNOTE_PYTHON:-}" ]]; then
+    python_bin="$test_dir/venv/bin/python"
+    fi
+python_bin="$(command -v -- "$python_bin")"
+export PATH="$(dirname -- "$python_bin"):$PATH"
+"$python_bin" -X utf8 script/windows_check.py --smoke
+exec "$python_bin" -X utf8 script/server.py \
+    --root "$project_dir" --output "$test_dir/output" --state "$test_dir/state" "$@"
