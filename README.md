@@ -1,5 +1,16 @@
 # PyNote — 로컬 Windows 코드 도우미
 
+## SITE_GUIDE 하위 폴더에서 PyNote 사용하기
+
+Linux의 설치 폴더를 `/das/SITE_GUIDE/PYTHON_UI`로 옮겨 실행해도 업무 루트는 `/das`입니다. Windows 실행기와 기존 설치 경로는 그대로 사용할 수 있습니다.
+
+```bash
+cd /das/SITE_GUIDE/PYTHON_UI
+bash start_linux.sh --background --apache-socket
+```
+
+브라우저 주소는 `http://서버IP:8080/SITE_GUIDE/PYTHON_UI/`입니다. 이 주소로 Python API를 호출하려면 최초 한 번 Apache의 기존 8080 VirtualHost에 [deploy/pynote-site-guide-apache.conf](deploy/pynote-site-guide-apache.conf)를 포함해야 합니다. 허용할 사용자 PC IP, Docker의 `/das` 마운트 및 소켓 그룹 권한은 아래 설정과 같습니다. 프록시를 적용하기 전에 설치 디렉터리 전체를 정적 파일로 공개하지 마세요.
+
 ## 같은 Apache에서 /PYNOTE/ 열기
 
 기존 `http://서버IP:8080/SITE_GUIDE/`와 같은 Apache VirtualHost에 [deploy/pynote-apache.conf](deploy/pynote-apache.conf)의 설정을 추가하면 `http://서버IP:8080/PYNOTE/`로 접속할 수 있습니다.
