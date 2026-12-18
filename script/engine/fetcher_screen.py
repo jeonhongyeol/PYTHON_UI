@@ -1796,10 +1796,7 @@ def _compact_csv(job, save_path, url, method, request_job, page, comments):
         "    response.raise_for_status()",
         "    if 300 <= getattr(response, 'status_code', 200) < 400:",
         "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
-        "    text = ''",
-        "    for encoding in ('utf-8-sig', 'cp949', 'cp932'):",
-        "        try: text = response.content.decode(encoding).strip(); break",
-        "        except UnicodeDecodeError: continue",
+        *["    " + line for line in _decode_lines("response.content")],
         '    if not text or text.startswith(("<", "{", "[")):',
         "        raise ValueError('확인된 CSV 형식과 응답이 다릅니다.')",
         "",
@@ -1845,13 +1842,39 @@ def _compact_csv(job, save_path, url, method, request_job, page, comments):
     return "\n".join(lines)
 
 
+def _decode_lines(source, name="text", strip=True):
+    # UTF-8 and CP949 win when they fit. CP932 accepts some Latin-1 bytes as
+    # halfwidth kana, so it is compared with CP1252 and the more natural text wins.
+    lines = [
+        f'{name} = ""',
+        'for encoding in ("utf-8-sig", "cp949"):',
+        f'    try: {name} = {source}.decode(encoding); break',
+        '    except UnicodeDecodeError: continue',
+        f'if not {name}:',
+        '    best_score = None',
+        '    for encoding in ("cp932", "cp1252"):',
+        f'        try: candidate = {source}.decode(encoding)',
+        '        except UnicodeDecodeError: continue',
+        '        score = sum(7 if "\\u3040" <= char <= "\\u30ff" or "\\u4e00" <= char <= "\\u9fff" or "\\uac00" <= char <= "\\ud7a3" else -3 if "\\uff61" <= char <= "\\uff9f" else 3 if "\\u00c0" <= char <= "\\u024f" else 1 if char.isascii() else 0 for char in candidate[:4000])',
+        '        if best_score is None or score > best_score:',
+        f'            {name}, best_score = candidate, score',
+        f'    if not {name}:',
+        f'        {name} = {source}.decode("cp1252", "replace")',
+    ]
+    if strip:
+        lines.append(f'{name} = {name}.strip()')
+    return lines
+
+
 def _reader_source():
     # Keep preview and generated HTML parsing on the same grid algorithm.
     grid = dedent(inspect.getsource(_table_rows).split("\n", 1)[1])
     grid = grid.replace("return [row for row in rows if any(row)]", "rows = [row for row in rows if any(row)]")
     return (_READER.replace("    # TABLE_GRID", indent(grid.rstrip(), "            "))
             .replace("    # CSV_GRID", indent(_CSV_GRID.rstrip(), "        "))
-            .replace("    # GRID_HEADERS", indent(_GRID_HEADERS, "    ")))
+            .replace("    # GRID_HEADERS", indent(_GRID_HEADERS, "    "))
+            .replace("            # ZIP_DECODE", indent("\n".join(_decode_lines("raw", name="sample", strip=False)), "            "))
+            .replace("        # TEXT_DECODE", indent("\n".join(_decode_lines("content")), "        ")))
 
 
 _CSV_GRID = '''try:
@@ -1937,16 +1960,7 @@ if content.startswith(b"PK\\x03\\x04"):
         best_size = -1
         for name in tables:
             raw = archive.read(name)
-            sample = None
-            for encoding in ("utf-8-sig", "cp949", "cp932"):
-                try:
-                    sample = raw.decode(encoding)
-                except UnicodeDecodeError:
-                    continue
-                else:
-                    break
-            if sample is None:
-                sample = raw.decode("cp949", "replace")
+            # ZIP_DECODE
             rows = sum(
                 4 <= len(cell) <= 20 and cell[:4].isdigit()
                 for cell in (line.split(";")[0].split(",")[0].strip().strip('"') for line in sample.splitlines()))
@@ -2032,14 +2046,7 @@ if text is None and (content.startswith(b"PK\\x03\\x04") or content.startswith(b
                     records.append(record)
 else:
     if text is None:
-        text = ""
-        for encoding in ("utf-8-sig", "cp949", "cp932"):
-            try:
-                text = content.decode(encoding).strip()
-            except UnicodeDecodeError:
-                continue
-            else:
-                break
+        # TEXT_DECODE
     if not text:
         raise ValueError("응답이 비어 있습니다.")
     if text.startswith(("{", "[")):

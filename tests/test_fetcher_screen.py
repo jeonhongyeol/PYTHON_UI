@@ -872,7 +872,7 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["api"]["media"], "application/vnd.sdmx.data+csv")
         made = screen({"phase": "screen", "screen": view, "job": "hicp", "save_path": "crawled", "period_mode": "current"})
         self.assertEqual(made["kind"], "api")
-        self.assertLess(len(made["code"].splitlines()), 140)
+        self.assertLess(len(made["code"].splitlines()), 155)
         self._run(made["code"], body)
         with Path(self.folder, "crawled", "hicp.csv").open(encoding="utf-8-sig", newline="") as handle:
             rows = list(csv.DictReader(handle))
@@ -893,7 +893,7 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("#   series: 대출 종류", made["code"])
         self.assertIn("#   B: 자동차대출", made["code"])
         self.assertNotIn("import pandas", made["code"])
-        self.assertLess(len(made["code"].splitlines()), 140)
+        self.assertLess(len(made["code"].splitlines()), 155)
         self.assertEqual(self._run(made["code"], "date,rate\n2025-01-01,4.250"), [{"series": "B"}])
         with Path(self.folder, "crawled", "sample.csv").open(encoding="utf-8-sig", newline="") as handle:
             self.assertEqual(list(csv.DictReader(handle)), [{"date": "2025-01-01", "rate": "4.250", "ITEM": "B"}])
@@ -1079,6 +1079,20 @@ class FetcherScreenTests(unittest.TestCase):
             rows = list(csv.DictReader(handle))
         self.assertEqual([(row["月"], row["円"]) for row in rows], [
             ("2020/01", "1.25"), ("2020/02", "1.50"), ("2020/03", "0.10"),
+        ])
+
+    def test_windows_1252_rate_file_keeps_the_latin_header(self):
+        body = "CÓDIGO,value\nENE 2002,58.717\nFEB 2002,58.768\nMAR 2002,58.800\n".encode("cp1252")
+        self.assertEqual(body.decode("cp932").split(",")[0], "CﾓDIGO")
+        with self.assertRaises(UnicodeDecodeError):
+            body.decode("utf-8")
+        view = {"url": "https://stats.example/cpi.csv", "api": {"url": "https://stats.example/cpi.csv", "method": "GET", "params": {}, "media": "text/csv"}}
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["CÓDIGO"], row["value"]) for row in rows], [
+            ("ENE 2002", "58.717"), ("FEB 2002", "58.768"), ("MAR 2002", "58.800"),
         ])
 
     def test_json_stat_dataset_keeps_the_period_and_rate(self):
