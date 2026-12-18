@@ -10,6 +10,8 @@ git pull origin main
 bash start_linux.sh
 ```
 
+Windows에서는 이 저장소의 `connect_linux.bat`를 실행해 서버 주소와 SSH 계정을 입력할 수 있습니다. PyNote가 응답하면 로컬 브라우저를 엽니다. 터널을 사용하는 동안 실행 창을 열어 두세요. Windows에 Python과 OpenSSH Client가 필요합니다.
+
 다른 기존 Python을 지정할 때는 `PYNOTE_PYTHON=/경로/bin/python bash start_linux.sh`를 사용합니다. 패키지가 부족할 때만 `bash start_linux.sh --install`을 실행하면 테스트 전용 가상 환경을 만듭니다. 오프라인 설치는 `PYNOTE_WHEELHOUSE=/경로/wheels bash start_linux.sh --install`을 사용합니다.
 
 테스트 환경, 생성 파일, 설정, 학습 DB와 임시 파일은 `/das/PYTHON_UI/.pynote/linux-test` 아래에 생성됩니다. 업무 파일은 상위 `/das`에서 읽습니다. 로컬 AI는 기존 `Model/*.gguf`와 PATH의 Linux용 `llama-server`를 사용합니다. 접속은 서버의 8731 포트로 SSH 터널을 연결합니다.
