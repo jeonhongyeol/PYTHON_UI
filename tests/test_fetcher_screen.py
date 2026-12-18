@@ -51,7 +51,19 @@ class FetcherScreenTests(unittest.TestCase):
         found = screen({"phase": "open", "url": "https://www.petronet.co.kr/v4/sub.jsp", "html": PAGE})
         self.assertEqual(found["job"], "일일국제원유가격")
         self.assertEqual(found["downloads"][0]["url"], "https://www.petronet.co.kr/v4/excel/KDFQ0100_x2.jsp")
-        self.assertEqual([item["value"] for item in found["period"]["units"]], ["y", "q", "m", "w", "d"])
+        self.assertEqual([item["value"] for item in found["period"]["units"]], ["y", "q", "m", "d"])
+        self.assertEqual([item["freq"] for item in found["period"]["units"]], ["A", "Q", "M", "D"])
+        self.assertTrue(found["period"]["skipped_week"])
+        freq = {item["code"]: item["label"] for item in found["codelist"]["FREQ"]}
+        self.assertEqual(freq["A"], "년")
+        self.assertNotIn("W", freq)
+        items = {item["code"]: item for item in found["codelist"]["ITEM"]}
+        self.assertEqual(items["001"]["label"], "Dubai")
+        self.assertEqual(items["001"]["id"], "p1")
+        self.assertEqual(items["001"]["value"], "001")
+        self.assertEqual(items["001"]["key"], "ProdCd")
+        self.assertEqual(items["002"]["label"], "Brent")
+        self.assertEqual(found["products"]["options"][0]["id"], "p1")
         self.assertEqual(found["period"]["years"], [2024, 2025, 2026])
         self.assertEqual(found["period"]["spans"].get("w"), 6)
         self.assertEqual(found["products"]["list_param"], "ProdCDList")
@@ -68,7 +80,7 @@ class FetcherScreenTests(unittest.TestCase):
             "screen": found,
             "job": found["job"],
             "save_path": "crawled_screen",
-            "units": ["d", "w"],
+            "units": ["A", "M", "D", "W"],
             "products": ["001", "002"],
             "product_mode": "join",
             "period_mode": "all",
@@ -111,11 +123,15 @@ class FetcherScreenTests(unittest.TestCase):
             else:
                 sys.modules["requests"] = previous
         self.assertEqual({row["year"] for row in rows}, {"2024", "2025", "2026"})
-        self.assertIn("d", {row["term"] for row in rows})
-        self.assertIn("w", {row["term"] for row in rows})
+        self.assertEqual({row["FREQ"] for row in rows}, {"A", "M", "D"})
+        self.assertTrue(all(row["ITEM"] == "001,002" for row in rows))
+        self.assertEqual({call["term"] for call in calls}, {"y", "m", "d"})
+        self.assertNotIn("w", {call["term"] for call in calls})
+        self.assertIn("'001': 'Dubai'", made["code"])
+        self.assertIn("'A': '년'", made["code"])
+        self.assertNotIn("'W'", made["code"])
         self.assertTrue(all(call["ProdCDList"] == "001,002" for call in calls))
-        self.assertTrue(any(call["bm"] == "01" and call["am"] == "06" for call in calls))
-        self.assertGreater(len(rows), 3)
+        self.assertEqual(len(rows), 9)
 
     def test_period_comes_from_labels_on_any_page(self):
         html = """
@@ -129,6 +145,7 @@ class FetcherScreenTests(unittest.TestCase):
         found = screen({"phase": "open", "url": "https://agency.example/stat", "html": html})
         self.assertEqual(found["period"]["field"], "unit")
         self.assertEqual([item["value"] for item in found["period"]["units"]], ["Y", "M"])
+        self.assertEqual([item["freq"] for item in found["period"]["units"]], ["A", "M"])
         self.assertEqual(found["period"]["roles"]["from_year"], "startYear")
         self.assertEqual(found["period"]["roles"]["to_year"], "endYear")
         self.assertEqual(found["period"]["years"], [2020, 2021])
@@ -151,6 +168,22 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertLess(code.index("release_frame"), code.index("focus_popup"))
         self.assertLess(code.index("focus_popup"), code.index("click_element(By.ID, 'ok')"))
         self.assertLess(code.index("release_popup"), code.index("click_element(By.ID, 'close')"))
+
+    def test_option_id_value_and_key_become_a_codelist(self):
+        html = """
+        <form>
+          <select name="item">
+            <option id="dubai" value="A" data-key="oil">Dubai</option>
+          </select>
+        </form>
+        """
+        found = screen({"phase": "open", "url": "https://agency.example/stat", "html": html})
+        row = found["codelist"]["item"][0]
+        self.assertEqual(row["code"], "A")
+        self.assertEqual(row["label"], "Dubai")
+        self.assertEqual(row["id"], "dubai")
+        self.assertEqual(row["value"], "A")
+        self.assertEqual(row["key"], "oil")
 
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):

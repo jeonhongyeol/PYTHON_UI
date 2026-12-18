@@ -11,6 +11,12 @@ MAX_YEARS = 80
 UNIT_ORDER = ("y", "q", "m", "w", "d")
 UNIT_LABELS = {"y": "년", "q": "분기", "m": "월", "w": "주", "d": "일"}
 LABEL_UNITS = {label: key for key, label in UNIT_LABELS.items()}
+FREQ_CODE = {"y": "A", "q": "Q", "m": "M", "w": "W", "d": "D"}
+FREQ_UNIT = {code: unit for unit, code in FREQ_CODE.items()}
+FREQ_LABEL = {"A": "년", "Q": "분기", "M": "월", "W": "주", "D": "일"}
+FREQ_SKIP = {"W"}
+FREQ_DEFAULT = ("A", "M", "D")
+CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,40}\Z")
 PERIOD_FIELDS = {
     "by": "from_year", "ay": "to_year",
     "bq": "from_quarter", "aq": "to_quarter",
@@ -151,7 +157,10 @@ def _view(html, url):
     elif menus:
         notes.append("메뉴를 누르면 해당 화면을 불러옵니다.")
     if period.get("units"):
-        notes.append("기간 단위는 선택한 것만, 기본은 화면에 있는 단위를 모두 년마다 호출합니다.")
+        notes.append("주기는 년(A), 월(M), 일(D)을 반복합니다. 주(W)는 일(D)로 받아 선택에서 뺍니다.")
+    if period.get("skipped_week"):
+        notes.append("화면의 주는 주기 선택에 넣지 않습니다.")
+    codelist = _codelist(fields, period, products)
     return {
         "title": title,
         "url": url,
@@ -162,6 +171,7 @@ def _view(html, url):
         "tables": tables,
         "period": period,
         "products": products,
+        "codelist": codelist,
         "job": _job(title),
         "clicks": _page_clicks(soup),
         "notes": notes,
@@ -270,7 +280,7 @@ def _controls(form):
                     continue
                 if option.has_attr("selected"):
                     current = value
-                options.append({"value": value, "label": label[:40]})
+                options.append({"value": value, "label": label[:40], "id": _code(option.get("id")), "key": _code(option.get("data-key") or option.get("key"))})
                 if len(options) >= 80:
                     break
             if options and not current:
@@ -281,7 +291,7 @@ def _controls(form):
             if not value or contains_secret(value) or len(value) > 80:
                 continue
             same = next((item for item in fields if item["name"] == name and item["kind"] == ("check" if kind == "checkbox" else "radio")), None)
-            option = {"value": value, "label": _label(form, element) or value, **_mark(element, {})}
+            option = {"value": value, "label": _label(form, element) or value, "id": _code(element.get("id")), "key": _code(element.get("data-key") or element.get("key") or name), **_mark(element, {})}
             if same:
                 if len(same["options"]) < 40:
                     same["options"].append(option)
@@ -491,21 +501,63 @@ def _limits_text(html, url):
     return "\n".join(chunks)
 
 
+def _code(value):
+    text = str(value or "").strip()
+    if not text or contains_secret(text) or not CODE.fullmatch(text):
+        return ""
+    return text
+
+
+def _freq_option(option):
+    raw = str(option.get("value") or "").strip()
+    lower = raw.lower()
+    upper = raw.upper()
+    key = ""
+    if lower in UNIT_ORDER:
+        key = lower
+    elif upper in FREQ_UNIT:
+        key = FREQ_UNIT[upper]
+    else:
+        key = LABEL_UNITS.get(option.get("label") or "") or ""
+    if not key:
+        return None
+    freq = FREQ_CODE[key]
+    return {
+        "value": raw or freq,
+        "label": option.get("label") or FREQ_LABEL[freq],
+        "freq": freq,
+        "id": _code(option.get("id")),
+        "key": _code(option.get("key")),
+    }
+
+
+def _meta_option(option, field_name):
+    value = _code(option.get("value"))
+    ident = _code(option.get("id"))
+    key = _code(option.get("key")) or _code(field_name)
+    code = value or ident or key
+    if not code:
+        return None
+    label = str(option.get("label") or code)[:40]
+    return {"code": code, "label": label, "id": ident, "value": value, "key": key}
+
+
 def _period(fields, html):
     units = []
     unit_field = ""
+    skipped_week = False
     for item in fields:
         if item["kind"] != "radio":
             continue
-        matched = []
-        for option in item["options"]:
-            key = option["value"] if option["value"] in UNIT_ORDER else LABEL_UNITS.get(option["label"])
-            if key:
-                matched.append({"value": option["value"], "label": option["label"] or UNIT_LABELS.get(key, option["value"])})
-        if len(matched) >= 2:
-            units = matched
-            unit_field = item["name"]
-            break
+        matched = [one for one in (_freq_option(option) for option in item["options"]) if one]
+        if len(matched) < 2:
+            continue
+        skipped_week = any(one["freq"] == "W" for one in matched)
+        units = [one for one in matched if one["freq"] not in FREQ_SKIP]
+        for one in units:
+            one["key"] = one["key"] or item["name"]
+        unit_field = item["name"]
+        break
     roles = {}
     edges = {}
     years = []
@@ -540,7 +592,7 @@ def _period(fields, html):
         unit, kind, raw = match.group(1).lower(), match.group(2).lower(), int(match.group(3))
         months = raw if kind == "month" else max(1, raw // 30)
         spans[unit] = max(1, min(12, months))
-    return {"field": unit_field, "units": units, "roles": roles, "edges": edges, "years": years[:MAX_YEARS], "spans": spans}
+    return {"field": unit_field, "units": units, "roles": roles, "edges": edges, "years": years[:MAX_YEARS], "spans": spans, "skipped_week": skipped_week}
 
 
 def _year_options(options):
@@ -557,6 +609,34 @@ def _edge(options):
             return [options[0], options[-1]]
     numeric.sort()
     return [numeric[0][1], numeric[-1][1]]
+
+
+def _codelist(fields, period, products):
+    book = {}
+    freq = []
+    for item in period.get("units") or []:
+        if not item.get("freq"):
+            continue
+        freq.append({
+            "code": item["freq"],
+            "label": item.get("label") or FREQ_LABEL.get(item["freq"], item["freq"]),
+            "id": item.get("id") or "",
+            "value": item.get("value") or "",
+            "key": item.get("key") or period.get("field") or "",
+        })
+    if freq:
+        book["FREQ"] = freq
+    item_rows = [meta for meta in (_meta_option(option, (products or {}).get("field")) for option in (products or {}).get("options") or []) if meta and meta["label"] != meta["code"]]
+    if item_rows:
+        book["ITEM"] = item_rows
+    used = {period.get("field"), (products or {}).get("field")}
+    for field in fields or []:
+        if field.get("name") in used or field.get("kind") not in {"radio", "check", "select"}:
+            continue
+        group = [meta for meta in (_meta_option(option, field.get("name")) for option in field.get("options") or []) if meta and meta["label"] != meta["code"]]
+        if group:
+            book[field["name"]] = group
+    return book
 
 
 def _products(fields, downloads):
@@ -607,9 +687,7 @@ def _generate(body):
     else:
         raise ValueError("조회 화면으로 이동한 뒤 추출하세요.")
     period = found.get("period") if isinstance(found.get("period"), dict) else {}
-    units = [item for item in body.get("units") or [] if item in UNIT_ORDER]
-    if period.get("field") and not units:
-        units = [item["value"] for item in period.get("units") or [] if item.get("value") in UNIT_ORDER]
+    freq = _chosen_freq(body.get("units") or [], period)
     years = period.get("years") if body.get("period_mode", "all") == "all" else []
     years = [int(item) for item in years if isinstance(item, int) or (isinstance(item, str) and item.isdigit())]
     years = sorted(set(years))[:MAX_YEARS]
@@ -620,7 +698,7 @@ def _generate(body):
     product = found.get("products") if isinstance(found.get("products"), dict) else {}
     list_param = product.get("list_param") if NAME.fullmatch(str(product.get("list_param") or "")) else ""
     product_field = product.get("field") if NAME.fullmatch(str(product.get("field") or "")) else ""
-    spans = {key: int(value) for key, value in (period.get("spans") or {}).items() if key in UNIT_ORDER and str(value).isdigit()}
+    spans = {key: int(value) for key, value in (period.get("spans") or {}).items() if key in UNIT_ORDER and key != "w" and str(value).isdigit()}
     spans = {key: max(1, min(12, value)) for key, value in spans.items()}
     edges = {}
     for key, pair in (period.get("edges") or {}).items():
@@ -630,10 +708,12 @@ def _generate(body):
     selector = str(body.get("selector") or "")
     if len(selector) > 200:
         raise ValueError("표 선택자를 확인하세요.")
-    calls = _call_count(units, years, spans, products, product_mode == "each")
+    calls = _call_count(freq, years, spans, products, product_mode == "each")
     if calls > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
-    source = _source(job, save_path, output, url, method, params, kind, period.get("field") or "", units, years, spans, edges, roles, products, product_mode, list_param or product_field, selector, found.get("url") or url)
+    items = _item_meta(product.get("options") or [], product_field)
+    codelist, codes = _generated_codelist(found.get("codelist"), freq, items)
+    source = _source(job, save_path, output, url, method, params, kind, period.get("field") or "", freq, years, spans, edges, roles, products, product_mode, list_param or product_field, selector, found.get("url") or url, items, codelist, codes)
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -641,9 +721,115 @@ def _generate(body):
     return {"code": source, "filename": "fetcher.py", "csv_name": filename, "calls": calls, "lint": "통과", "secrets": 0, "output": output, "kind": kind, "notes": found.get("notes") or [], "job": job}
 
 
-def _call_count(units, years, spans, products, each):
+def _chosen_freq(requested, period):
+    catalog = [item for item in (period.get("units") or []) if isinstance(item, dict) and item.get("freq") in FREQ_UNIT]
+    by_freq = {item["freq"]: item for item in catalog}
+    by_value = {str(item.get("value")): item for item in catalog}
+    raw = list(requested) if requested else [item["freq"] for item in catalog if item["freq"] in FREQ_DEFAULT]
+    picked = []
+    seen = set()
+    for item in raw:
+        text = str(item).strip()
+        upper, lower = text.upper(), text.lower()
+        if upper in FREQ_SKIP or lower == "w":
+            continue
+        found = None
+        freq = ""
+        if upper in FREQ_UNIT:
+            freq = upper
+            found = by_freq.get(freq)
+        elif lower in FREQ_CODE:
+            freq = FREQ_CODE[lower]
+            found = by_freq.get(freq) or by_value.get(text)
+        else:
+            found = by_value.get(text)
+            freq = (found or {}).get("freq") or ""
+        if not freq or freq in FREQ_SKIP or freq in seen:
+            continue
+        seen.add(freq)
+        picked.append({
+            "code": freq,
+            "label": (found or {}).get("label") or FREQ_LABEL[freq],
+            "param": str((found or {}).get("value") or FREQ_UNIT[freq]),
+            "id": (found or {}).get("id") or "",
+            "key": (found or {}).get("key") or period.get("field") or "",
+        })
+    order = {code: index for index, code in enumerate(("A", "Q", "M", "D"))}
+    picked.sort(key=lambda one: order.get(one["code"], 9))
+    return picked
+
+
+def _item_meta(options, field_name):
+    found = []
+    seen = set()
+    for option in options:
+        if not isinstance(option, dict):
+            continue
+        meta = _meta_option(option, field_name)
+        if not meta or meta["code"] in seen or meta["label"] == meta["code"]:
+            continue
+        seen.add(meta["code"])
+        found.append(meta)
+    return found[:40]
+
+
+def _code_rows(group):
+    rows = group if isinstance(group, list) else [{"code": code, "label": label} for code, label in group.items()] if isinstance(group, dict) else []
+    cleaned = []
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        token = _code(item.get("code"))
+        label = item.get("label")
+        if not token or not isinstance(label, str):
+            continue
+        cleaned.append({
+            "code": token,
+            "label": label[:40],
+            "id": _code(item.get("id")),
+            "value": _code(item.get("value")) or str(item.get("value") or "")[:40],
+            "key": _code(item.get("key")),
+        })
+    return cleaned
+
+
+def _generated_codelist(found, freq, items):
+    book = {}
+    codes = {}
+    freq_rows = _code_rows(freq)
+    for row, item in zip(freq_rows, freq):
+        row["value"] = str(item.get("param") or row["value"])
+    if freq_rows:
+        codes["FREQ"] = freq_rows
+        book["FREQ"] = {row["code"]: row["label"] for row in freq_rows}
+    item_rows = _code_rows(items)
+    if isinstance(found, dict):
+        seen = {row["code"] for row in item_rows}
+        for row in _code_rows(found.get("ITEM")):
+            if row["code"] not in seen and row["label"] != row["code"]:
+                item_rows.append(row)
+                seen.add(row["code"])
+    if item_rows:
+        codes["ITEM"] = item_rows
+        book["ITEM"] = {row["code"]: row["label"] for row in item_rows}
+    if isinstance(found, dict):
+        for name, group in found.items():
+            if name in {"FREQ", "ITEM"} or not isinstance(name, str) or not NAME.fullmatch(name):
+                continue
+            rows = [row for row in _code_rows(group) if row["label"] != row["code"]]
+            if rows:
+                codes[name] = rows
+                book[name] = {row["code"]: row["label"] for row in rows}
+    return book, codes
+
+
+def _call_count(freq, years, spans, products, each):
     total = 0
-    for unit in units or [""]:
+    rows = freq or [{"param": "", "code": ""}]
+    for item in rows:
+        unit = str(item.get("param") or "").lower()
+        if unit not in UNIT_ORDER:
+            unit = FREQ_UNIT.get(item.get("code"), "")
         span = spans.get(unit, 12)
         chunks = 1 if span >= 12 or unit in {"y", "q", ""} else (12 + span - 1) // span
         total += max(1, len(years)) * chunks
@@ -664,12 +850,12 @@ def _save_path(value):
     return text
 
 
-def _source(job, save_path, output, url, method, params, kind, unit_field, units, years, spans, edges, roles, products, product_mode, product_param, selector, page):
+def _source(job, save_path, output, url, method, params, kind, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, selector, page, items, codelist, codes):
     loop_keys = {unit_field, product_param, *(roles.values() if years else ())}
     fixed = {key: value for key, value in params.items() if key not in loop_keys}
     year_text = f"list(range({years[0]}, {years[-1] + 1}))" if years and years == list(range(years[0], years[-1] + 1)) else repr(years)
     lines = [
-        '"""PyNote 입수 코드. 화면에서 고른 기간과 옵션으로 조회하고 CSV로 저장합니다."""',
+        '"""PyNote 입수 코드. 화면의 주기 FREQ와 제품 ITEM으로 조회하고 CSV로 저장합니다."""',
         "from pathlib import Path",
         "import json",
         "import csv",
@@ -679,14 +865,18 @@ def _source(job, save_path, output, url, method, params, kind, unit_field, units
         f"URL = {url!r}",
         f"METHOD = {method!r}",
         f"PAGE = {page!r}",
+        f"DATASET = {job!r}",
         f"HEADERS = {{'User-Agent': 'PyNote/1.0', 'Referer': PAGE}}",
         f"FIXED = {fixed!r}",
-        f"UNITS = {units!r}",
+        f"FREQ = {freq!r}",
         f"YEARS = {year_text}",
         f"SPANS = {spans!r}",
         f"EDGES = {edges!r}",
         f"ROLES = {roles!r}",
-        f"PRODUCTS = {products!r}",
+        f"ITEM = {items!r}",
+        f"ITEM_CODES = {products!r}",
+        f"CODELIST = {codelist!r}",
+        f"CODES = {codes!r}",
         f"UNIT_FIELD = {unit_field!r}",
         f"PRODUCT_PARAM = {product_param!r}",
         f"SELECTOR = {selector!r}",
@@ -760,26 +950,26 @@ def _source(job, save_path, output, url, method, params, kind, unit_field, units
         "def process():",
         "    OUT.mkdir(parents=True, exist_ok=True)",
         "    rows = []",
-        "    terms = UNITS or ['']",
+        "    freqs = FREQ or [{'code': '', 'param': ''}]",
         "    years = YEARS or [None]",
-        "    groups = PRODUCTS if PRODUCT_PARAM and PRODUCTS and " + ("True" if product_mode == "each" else "False") + " else [None]",
-        "    for term in terms:",
+        "    groups = ITEM_CODES if PRODUCT_PARAM and ITEM_CODES and " + ("True" if product_mode == "each" else "False") + " else [None]",
+        "    for freq in freqs:",
         "        for year in years:",
-        "            for window in (_windows(term, year) if year is not None else [({UNIT_FIELD: term} if UNIT_FIELD else {})]):",
+        "            for window in (_windows(freq['param'], year) if year is not None else [({UNIT_FIELD: freq['param']} if UNIT_FIELD and freq['param'] else {})]):",
         "                for product in groups:",
         "                    params = dict(FIXED)",
         "                    params.update(window)",
-        "                    if PRODUCT_PARAM and PRODUCTS:",
-        "                        params[PRODUCT_PARAM] = product if product is not None else ','.join(PRODUCTS)",
+        "                    if PRODUCT_PARAM and ITEM_CODES:",
+        "                        params[PRODUCT_PARAM] = product if product is not None else ','.join(ITEM_CODES)",
         "                    res = requests.request(METHOD, URL, params=params if METHOD == 'GET' else None, data=params if METHOD == 'POST' else None, headers=HEADERS, timeout=60)",
         "                    res.raise_for_status()",
         "                    for item in _rows(res.content):",
-        "                        if term:",
-        "                            item['term'] = term",
+        "                        if freq['code']:",
+        "                            item['FREQ'] = freq['code']",
         "                        if year is not None:",
         "                            item['year'] = str(year)",
-                        "                        if product is not None:",
-        "                            item[PRODUCT_PARAM] = product",
+        "                        if PRODUCT_PARAM and ITEM_CODES:",
+        "                            item['ITEM'] = product if product is not None else ','.join(ITEM_CODES)",
         "                        rows.append(item)",
         f"    path = OUT / {job + '.' + output!r}",
     ]

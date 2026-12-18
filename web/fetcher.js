@@ -259,18 +259,26 @@ function fetcherRenderScreen(){
   if(view.job && view.job !== "sample") $("fetcherJob").value = view.job;
   const period = view.period || {};
   if((period.units || []).length){
-    units.append(document.createTextNode("가져올 단위"));
+    units.append(document.createTextNode("주기 FREQ"));
     for(const item of period.units){
+      if(item.freq === "W") continue;
       const label = node("label", "");
       const box = document.createElement("input");
       box.type = "checkbox";
-      box.value = item.value;
-      box.checked = true;
-      label.append(box, document.createTextNode(" " + (item.label || item.value)));
+      box.value = item.freq || item.value;
+      box.checked = ["A", "M", "D"].includes(box.value);
+      label.append(box, document.createTextNode(" " + (item.freq ? item.freq + " " : "") + (item.label || item.value)));
       units.append(label);
     }
   }
   if(view.title) root.append(node("h4", view.title));
+  const book = view.codelist || {};
+  const bits = Object.keys(book).map(name => {
+    const rows = Array.isArray(book[name]) ? book[name] : [];
+    const pairs = rows.slice(0, 8).map(item => item.code + ": " + item.label);
+    return pairs.length ? name + " " + pairs.join(", ") : "";
+  }).filter(Boolean);
+  if(bits.length) root.append(node("p", bits.join(" · ")));
   const menus = view.menus || [];
   if(menus.length){
     const box = node("div", "", "fetcherMenus");
