@@ -1481,6 +1481,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "        widened = False",
         "        retry_size = None",
         "        last_page = None",
+        "        expected_rows = None",
         "        while True:",
         '            query = dict(job["params"])',
         "            if retry_size:",
@@ -1504,6 +1505,8 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "                raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
         "            # 표를 읽고, 주기와 제품이 있으면 열로 붙입니다.",
         indent(_reader_source(), "            "),
+        "            if (collected or widened) and not paged:",
+        "                raise ValueError('수집 중 페이지 정보가 사라졌습니다.')",
         "            if retry_size:",
         "                continue",
         "            collected.extend(records)",
@@ -1664,6 +1667,8 @@ while (len(grid) > 2 and sum(bool(str(cell).strip()) for cell in grid[0]) == 1
 if not grid:
     raise ValueError("CSV 응답이 비어 있습니다.")
 headers, *records = grid
+width = max(map(len, grid))
+headers.extend([""] * (width - len(headers)))
 while (len(headers) > 1 and not str(headers[-1]).strip()
        and all(len(row) < len(headers) or not str(row[len(headers) - 1]).strip() for row in records)):
     headers.pop()
@@ -1682,7 +1687,8 @@ _GRID_HEADERS = '''if headers is not None:
         seen.add(name)
     records = [row + [""] * (width - len(row)) for row in records]'''
 
-_READER = '''next_page = None
+_READER = '''paged = False
+next_page = None
 retry_size = None
 content = response.content
 headers = None
@@ -1714,10 +1720,15 @@ else:
         if (isinstance(document, list) and len(document) == 2
                 and isinstance(document[0], dict) and isinstance(document[1], list)
                 and {"page", "pages"}.issubset(document[0])):
+            paged = True
             number = int(document[0]["page"])
             total = int(document[0]["pages"])
             size = document[0].get("per_page")
             count = document[0].get("total")
+            if str(count).isdigit():
+                if expected_rows is not None and int(count) != expected_rows:
+                    raise ValueError("수집 중 전체 건수가 변경됐습니다.")
+                expected_rows = int(count)
             if not str(page).isdigit() or number != int(page) or not 1 <= number <= total:
                 raise ValueError("요청한 페이지와 응답 페이지가 일치하지 않습니다.")
             if (number == 1 and not widened and str(size).isdigit() and str(count).isdigit()
@@ -1733,7 +1744,7 @@ else:
                 last_page = total
                 if number < total:
                     next_page = number + 1
-                elif str(count).isdigit() and len(collected) + len(document[1]) != int(count) and (collected or number == 1):
+                elif expected_rows is not None and len(collected) + len(document[1]) != expected_rows and (collected or number == 1):
                     raise ValueError("API가 보고한 전체 건수와 수집한 행 수가 다릅니다.")
             document = document[1]
         if isinstance(document, dict):

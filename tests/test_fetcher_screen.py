@@ -364,6 +364,28 @@ class FetcherScreenTests(unittest.TestCase):
             self._run(made["code"], template.format(name="unrelated"))
         self.assertFalse(Path(self.folder, "crawled", "sample.csv").exists())
 
+    def test_csv_preserves_extra_measurements_and_quoted_spaces(self):
+        for media in ("text/csv", ""):
+            with self.subTest(media=media):
+                view = {"url": "https://agency.example/", "api": {
+                    "url": "https://agency.example/rates", "media": media}}
+                made = screen({"phase": "screen", "screen": view, "save_path": "crawled"})
+                self._run(made["code"], 'Date,Rate\n2025,4.250,0.15\n2026,3.500," 0.10 "')
+                with Path(self.folder, "crawled", "sample.csv").open(encoding="utf-8-sig", newline="") as handle:
+                    self.assertEqual(list(csv.reader(handle)), [
+                        ["Date", "Rate", "col3"], ["2025", "4.250", "0.15"], ["2026", "3.500", " 0.10 "],
+                    ])
+
+    def test_paging_cannot_switch_to_unpaged_rows_midway(self):
+        view = {"url": "https://agency.example/", "api": {"url": "https://agency.example/data"}}
+        made = screen({"phase": "screen", "screen": view, "save_path": "crawled"})
+        with self.assertRaisesRegex(ValueError, "페이지 정보"):
+            self._run(made["code"], [
+                '[{"page":1,"pages":2,"total":3},[{"rate":"4.25"}]]',
+                '[{"error":"temporarily unavailable"}]',
+            ])
+        self.assertFalse(Path(self.folder, "crawled", "sample.csv").exists())
+
     def test_csv_title_rows_with_trailing_commas_keep_the_numeric_header(self):
         view = screen({"phase": "open", "url": "https://agency.example/food", "html": '<a href="/food.csv">csv</a>'})
         made = screen({"phase": "screen", "screen": view, "job": "food", "save_path": "crawled", "period_mode": "current"})
@@ -529,7 +551,7 @@ class FetcherScreenTests(unittest.TestCase):
         marker = source.find("content = response.content")
         start = source.rfind("\n", 0, marker) + 1
         chunk = source[start:source.find("if retry_size:", marker)]
-        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1}
+        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1, "collected": [], "widened": False}
         exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
         rows = namespace["records"]
         self.assertEqual(rows[0]["Date"], "1987-05-15")
