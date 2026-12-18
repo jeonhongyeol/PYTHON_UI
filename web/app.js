@@ -1269,13 +1269,17 @@ function formatChatProse(text){
   // Display only. Keep actual answers, inline code, URLs and code-like lines intact.
   return text.replace(/\r\n?/g,"\n").split("\n").map(line=>{
     if(!line.trim() || /^\s{2,}\S|^\t|^\s*(?:>>>|def |class |async def |from \S+ import |import |return |if .+:|for .+:|while .+:|try:|except\b|print\(|[A-Za-z_]\w*\s*=(?!=)|<[/!?]?\w)/.test(line))return line;
-    if(!/[가-힣]/.test(line))return line;
     const protectedParts=[];
     const masked=line.replace(/\x60+[^\x60]*\x60+|https?:\/\/[^\s]+|(?:[A-Za-z]:\\|\/)[^\s]+/g,value=>{
       const key="\uE000"+protectedParts.length+"\uE001";
       protectedParts.push(value);return key;
     });
+    const headings={__proto__:null,"change mode":"변경 방식","mode":"방식","change":"변경 내용","changes":"변경 사항","summary":"요약","root cause":"근본 원인","suggested fix":"수정 제안","explanation":"설명","before":"수정 전","after":"수정 후","review":"검토","analysis":"분석","warning":"주의","solution":"해결 방법","reason":"이유","fix":"수정 방법","old":"기존 코드","new":"수정 코드","message":"설명","patch":"수정안","selection":"선택 영역","file":"파일","edit":"수정","replace":"교체","insert":"삽입","delete":"삭제"};
     let formatted=masked
+      .replace(/^(\s*(?:#{1,6}\s+|[-*]\s+)?(?:\*\*)?)([a-z]+(?: [a-z]+)?)(?=(?:\*\*)?\s*(?:[:：]|$))/i,
+        (_,prefix,key)=>prefix+(headings[key.toLowerCase()]||key))
+      .replace(/^(.*(?:변경 방식|방식)\**\s*[:：]\s*\**)(selection|file|edit|replace|insert|delete|patch|review)\b/i,
+        (_,prefix,key)=>prefix+headings[key.toLowerCase()])
       // Split short list items and headings as well as long prose.
       .replace(/[ \t]+(?=(?:#{1,6}[ \t]+|(?:\d{1,2}[.)]|[-*•])[ \t]+)(?:[가-힣A-Za-z\uE000]|\*\*))/g,"\n")
       .replace(/([가-힣](?:다|요|죠|까|시오|니다)[.!?。！？])(?:[ \t]+|(?=[가-힣]))(?=[가-힣A-Z\uE000])/g,"$1\n")
@@ -1486,7 +1490,7 @@ function beginChatWait(label, canStop=true, requestId=""){
           task.progress.textContent="";
         }
         if(Number.isFinite(metrics.generated_chars)){
-          task.progress.textContent=metrics.structured?"수정안 작성 중":metrics.generated_chars.toLocaleString()+"자 생성";
+          task.progress.textContent=(metrics.structured?"수정안 · ":"현재 응답 · ")+metrics.generated_chars.toLocaleString()+"자 생성";
         }
         const now=performance.now();
         if(task.display!=="complete"&&requestId&&!metrics.structured&&shouldRevealChunk(state.partial,task.shown,now-task.lastReveal)){
@@ -1762,13 +1766,18 @@ let autoRowPrefix="";
 let autoRowPath="";
 function updateQuestionModes(){
   const scope=$("sourceScope").value;
-  const mode=scope==="indexed"?"selection":scope;
+  const explain=scope==="selection"&&$("codeIntent").value==="explain";
+  const mode=explain?"none":scope==="indexed"?"selection":scope;
   for(const button of $("questionModes").querySelectorAll("button")){
     button.setAttribute("aria-pressed",String(button.dataset.scope===mode));
     button.disabled=!!answeringPath||!!pinned;
   }
   const picked=pinned?.selection||pendingSelection;
   const path=pinned?.path||openPath;
+  if(explain&&picked){
+    $("questionScopeStatus").textContent=picked.path+" · "+picked.start+"~"+picked.end+"행 · 원인 분석만 · 원본 변경 없음";
+    return;
+  }
   $("questionScopeStatus").textContent=mode==="selection"?(picked?`${picked.path} · ${picked.start}~${picked.end}라인 · 수정안 검토 후 병합`:"코드를 드래그하거나 라인 번호를 입력하세요."):mode==="file"?(path?`${path} · 전체 코드 · 수정안 검토 후 병합`:"Python 파일을 먼저 열어 주세요."):"일반 질문 · 원본 변경 없음";
 }
 $("questionModes").onclick=event=>{
@@ -1777,8 +1786,14 @@ $("questionModes").onclick=event=>{
   const scope=button.dataset.scope;
   if(scope!=="none"&&(!openPath||!fileEditable||fileClipped||!/\.py$/i.test(openPath)))return notice("편집 가능한 전체 Python 파일을 먼저 열어 주세요.");
   $("chatMode").value="ai";
-  $("codeIntent").value="auto";
   $("autoMerge").checked=false;
+  if(scope==="none"&&pendingSelection?.path===openPath&&$("sourceScope").value==="selection"&&$("codeIntent").value!=="explain"){
+    $("codeIntent").value="explain";
+    updateQuestionModes();
+    $("prompt").focus();
+    return;
+  }
+  $("codeIntent").value="auto";
   if(scope==="selection"&&captureDraggedRows()){
     $("prompt").focus();$("prompt").setSelectionRange($("prompt").value.length,$("prompt").value.length);return;
   }
@@ -2826,7 +2841,8 @@ $("pyLogFile").onchange=async e=>{
 };
 $("fixLog").onclick=()=>{
   if(!$("pyLog").value.trim())return notice("오류 로그를 붙여넣거나 첨부하세요.");
-  if(!$("prompt").value.trim())$("prompt").value="오류 원인을 찾아 최소 범위로 수정해줘";
+  if(!$("prompt").value.trim()||$("prompt").value===autoRowPrefix)
+    $("prompt").value=autoRowPrefix+"오류 원인을 찾아 최소 범위로 수정해줘";
   $("composer").requestSubmit();
 };
 async function readSampleFile(file){
@@ -2972,7 +2988,8 @@ $("composer").onsubmit=async e=>{
   const rowRequest=/(?:^|[^\w.])\d{1,7}\s*(?:(?:행|라인|줄)?\s*(?:~|–|—|-|부터)\s*\d{1,7}\s*)?(?:행|라인|줄)|(?:라인|행|줄|lines?\b)\s*\d{1,7}|^\s*\d{1,7}(?:\s*(?:~|–|—|-)\s*\d{1,7})?(?=\s*(?:$|수정|변경|고쳐|설명|분석|검토|추가|삭제|개선|:))/i.test(question);
   if(mode==="ai"&&autoRows){
     scope="selection";
-  }else if(mode==="ai"&&rowRequest&&!consoleText&&!sampleText){
+  }else if(mode==="ai"&&rowRequest&&!sampleText&&!(pasted&&scope==="selection"&&
+      (ctx.selection||selection)&&!/\d+\s*(?:행|라인|줄)/.test(question.split("Traceback (")[0]))){
     if(!pythonFocus)return notice("행 번호로 질문할 Python 파일을 먼저 열어 주세요.");
     // The typed row overrides stale selection or full-file mode.
     scope="indexed";
@@ -2983,7 +3000,7 @@ $("composer").onsubmit=async e=>{
       /이\s*(코드|파일|함수)|현재\s*(코드|파일)|열린\s*(코드|파일)/.test(question)){
     scope=pythonFocus?"indexed":"file";
   }
-  if(mode==="ai"&&scope==="selection"&&(!consoleText||autoRows)){
+  if(mode==="ai"&&scope==="selection"){
     const picked=(autoRows?selection:null)||ctx.selection|| (selection&&selection.path===ctx.path&&ctx.text.slice(selection.from,selection.to)===selection.text?selection:null);
     if(!canRead||!picked||!picked.text.trim())return notice("코드를 드래그하거나 질문창에 라인 번호를 입력하세요.");
     pendingSelection=picked;
@@ -3008,8 +3025,8 @@ $("composer").onsubmit=async e=>{
     payload.request_id=crypto.randomUUID?crypto.randomUUID():Date.now()+"-"+Math.random().toString(36).slice(2);
     payload.source_scope=scope;
     payload.auto_related=$("autoRelated").checked;
-    payload.code_intent=scope==="none"?"explain":"auto";
-    payload.merge_request=scope!=="none"&&!/(?:설명만|분석만|검토만|수정하지\s*말|변경하지\s*말)/.test(question);
+    payload.code_intent=scope==="none"||scope==="selection"&&$("codeIntent").value==="explain"?"explain":"auto";
+    payload.merge_request=payload.code_intent!=="explain"&&!/(?:설명만|분석만|검토만|수정하지\s*말|변경하지\s*말)/.test(question);
     if(scope==="selection"&&chosen){
       payload.focus=chosen.path;
       payload.code=chosen.text;
@@ -3092,7 +3109,7 @@ $("composer").onsubmit=async e=>{
     data.proposal="";data.text=(data.text||"")+"\n적용 보류 · 질문 파일과 수정 대상이 다릅니다.";
   }
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
-  if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
+  if(pasted&&!data.proposal&&!data.network_review&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
   const bot={role:"bot",manualCandidates:data.manual_candidates||[],manualBase:data.manual_base||"",errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
   agentMessages.push(bot);

@@ -48,6 +48,8 @@ def wants_merge(question):
         return True
     if READ_ONLY.search(question):
         return False
+    if re.search(r"확인\s*(?:해|하|부탁|좀|$)|점검해|개선점|부족한\s*부분|(?:오류|에러)\s*로그야", question):
+        return False
     if re.search(r"(?:설명|분석|검토|리뷰|해석|비교)(?:\s*(?:해|하|부탁|좀)|\s*$)|"
                  r"무슨\s*(?:뜻|역할)|어떤\s*(?:역할|의미)|왜\s|원인|어디(?:에|서)|어떻게|알려|"
                  r"(?:사용|작동|동작|처리|실행)\s*(?:방법|원리)|(?:뭐야|무엇인가|맞나요|맞는지|되는지)|"

@@ -615,6 +615,15 @@ class Workspace:
         if action == "diff":
             return self.diff(body.get("path"), body.get("code") if isinstance(body.get("code"), str) else "")
         if action=="ask" and body.get("console"):
+            from engine.network_review import check_only, diagnosis as network_diagnosis, review
+            log = body["console"]
+            task = body.get("question", "")
+            if (isinstance(log, str) and isinstance(task, str) and task.strip() and check_only(task)
+                    and body.get("chat_style", "fast") == "fast" and not body.get("clipped")
+                    and str(body.get("focus") or "").lower().endswith(".py")
+                    and isinstance(body.get("code"), str) and 0 < len(body["code"].encode()) <= LIMIT
+                    and network_diagnosis(log)):
+                return {"text":"로컬 빠른 점검\n\n" + review(log, body["code"]), "local":True, "network_review":True}
             return repair(self.studio,body)
         if action=="ask" and body.get("chat_mode") != "ai" and not body.get("sample") and body.get("focus") and body.get("code") and body.get("auto_roles") is True:
             parsed=inline_feedback(body.get("question",""))
@@ -795,10 +804,19 @@ class Workspace:
             intent = body.get("code_intent", "auto")
             if intent not in ("auto", "explain", "edit"):
                 raise ValueError("코드 처리 방식을 확인하세요.")
+            from engine.network_review import MARKER, check_only, diagnosis as network_diagnosis, review
+            task = question.split(MARKER, 1)[0]
+            scoped_python = scope in ("selection", "file") and focus.lower().endswith(".py")
+            network = scoped_python and network_diagnosis(question)
             bounds = None
-            surroundings = []
             if scope == "selection" and editor_base:
                 bounds = selection_bounds(editor_base, code, selection)
+            if (network and intent != "edit" and check_only(question) and not attached
+                    and not sample and not body.get("manual_model") and style == "fast"):
+                return {"text": "로컬 빠른 점검 · " + label + "\n\n" + review(question, editor_base or code, bounds),
+                        "network_review": True, "local": True, "focus": focus}
+            surroundings = []
+            if scope == "selection" and editor_base:
                 surroundings = indexed_refs if indexed_status else selection_context(editor_base, bounds, min(1800, self.studio.phi.context // 2))
                 if body.get("auto_related", True) is True and focus.lower().endswith(".py"):
                     from engine.related_data import related_data
@@ -814,7 +832,9 @@ class Workspace:
                     explicit = {item["path"] for item in attached}
                     surroundings.extend(item for item in related
                                         if item["path"] not in explicit and code_reference(item["path"]) and safe(item["code"]))
-            edit_requested = should_prepare_patch(question, intent, body.get("merge_request") is True)
+            edit_requested = should_prepare_patch(task, intent, body.get("merge_request") is True)
+            if network and intent == "auto" and check_only(question):
+                edit_requested = False
             if (intent != "edit" and not body.get("merge_request") and not attached
                     and not indexed_status and not body.get("console")):
                 markup = sample
@@ -853,11 +873,14 @@ class Workspace:
                 result = self.studio.file_edit(question, base, focus, style=style, model=model,
                                              request_id=request_id, references=references, sample=sample,
                                              selection=bounds, history=recent, surrounding=surroundings)
+                if network:
+                    result["text"] = review(question, base, bounds, editing=True) + "\n\n수정안 검토\n" + result["text"]
+                    result["network_review"] = True
                 # Ambiguous requests require review even when auto-merge is on.
                 if indexed_status:
                     result["source_status"] = indexed_status + " · " + result.get("source_status", "")
                     result["indexed_selection"] = {k: body["selection"][k] for k in ("from", "to")}
-                return {**result, "merge_auto_allowed": not result.get("merge_warnings") and not indexed_status and not result.get("chunk_count") and (intent == "edit" or wants_edit(question))}
+                return {**result, "merge_auto_allowed": not result.get("merge_warnings") and not indexed_status and not result.get("chunk_count") and (intent == "edit" or wants_edit(task))}
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
             result = self.studio.chat(question, source, past=body.get("_past"), history=recent,

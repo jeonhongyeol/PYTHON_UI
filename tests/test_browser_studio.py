@@ -31,6 +31,22 @@ class BrowserTests(unittest.TestCase):
         def find(selector):
             return browser.find_element("css selector", selector)
         wait.until(lambda _: find("#prompt").is_enabled())
+        self.assertEqual(browser.execute_script("return formatChatProse('Change mode: replace')"), "변경 방식: 교체")
+        self.assertEqual(browser.execute_script("return formatChatProse('`change mode`')"), "`change mode`")
+        browser.execute_script(r"""
+            setEditor("log.py","import requests\nrequests.get(url)\n",false);
+            $("codeview").setSelectionRange(16,33);
+            captureDraggedRows();
+        """)
+        find('#questionModes [data-scope="none"]').click()
+        self.assertIn("원인 분석만", find("#questionScopeStatus").text)
+        find("#prompt").send_keys("에러로그야 확인해줘")
+        browser.execute_script(r"""$("pyLog").value='File "other.py", line 955\nrequests.exceptions.ReadTimeout: error';""")
+        find("#chatSend").click()
+        wait.until(lambda _: "응답 읽기 시간 초과" in find("#thread").text)
+        self.assertIn("2행", find("#thread").text)
+        self.assertFalse(browser.find_elements("css selector","#thread .mergeActions"))
+        find("#agentNew").click()
         question = '<option value="01">서울</option> JSON으로 만들어줘'
         find("#prompt").send_keys(question)
         find("#composer .solid").click()

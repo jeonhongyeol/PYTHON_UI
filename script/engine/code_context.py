@@ -23,7 +23,15 @@ def selection_bounds(base, selected, selection):
     return len(before), len(before) + len(actual)
 
 
-def selection_context(source, bounds, budget=1800):
+def prepare_context(source):
+    try:
+        tree = parse_source(source)
+    except (SyntaxError, ValueError, RecursionError):
+        tree = None
+    return source.splitlines(keepends=True), tree
+
+
+def selection_context(source, bounds, budget=1800, *, prepared=None):
     """Return exact neighboring lines and relevant definitions, not generated summaries.
 
     Do not repeat the selected lines; the selection is sent separately.
@@ -32,16 +40,12 @@ def selection_context(source, bounds, budget=1800):
     if budget < 160:
         return []
     lo, hi = bounds
-    lines = source.splitlines(keepends=True)
+    lines, tree = prepared or prepare_context(source)
     start = source.count("\n", 0, lo) + 1
     end = source.count("\n", 0, max(lo, hi - 1)) + 1
     selected = set(range(start, end + 1))
     chosen = set()
-    names = set(re.findall(r"\b[A-Za-z_][A-Za-z_0-9]*\b", source[lo:hi]))
-    try:
-        tree = parse_source(source)
-    except (SyntaxError, ValueError):
-        tree = None
+    names = set(re.findall(r"\b[^\W\d]\w*\b", source[lo:hi]))
     owner = None
     if tree:
         containers = [node for node in ast.walk(tree)
@@ -70,12 +74,47 @@ def selection_context(source, bounds, budget=1800):
         # Definition header plus nearby statements; keep complete multiline headers.
         first_body = owner.body[0].lineno if owner.body else owner.lineno + 1
         include(range(owner.lineno, max(owner.lineno + 1, first_body)))
+    if tree:
+        # Resolve only unambiguous direct bindings in the enclosing scope.
+        # Never borrow a variable from a different function or conditional branch.
+        scope = owner.body if owner else tree.body
+        shadowed = set()
+        if isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = owner.args
+            shadowed.update(a.arg for a in [*args.posonlyargs, *args.args, *args.kwonlyargs])
+        assignments = {}
+        for node in scope:
+            if node.lineno >= start:
+                break
+            if isinstance(node, (ast.Assign, ast.AnnAssign)):
+                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    if isinstance(target, ast.Name):
+                        assignments[target.id] = node
+        for name in sorted(names & assignments.keys()):
+            node = assignments[name]
+            shadowed.add(name)
+            include(range(node.lineno, node.end_lineno + 1))
+            names.update(n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load))
+        functions = {}
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                functions.setdefault(node.name, []).append(node)
+        for name in sorted((names - shadowed) & functions.keys()):
+            if len(functions[name]) != 1:
+                continue
+            node = functions[name][0]
+            if node is owner or node.lineno <= end and node.end_lineno >= start:
+                continue
+            include(range(node.lineno, min(node.end_lineno + 1, max(node.lineno+1, node.body[0].lineno))))
+            if node.end_lineno - node.lineno < 12:
+                include(range(node.lineno, node.end_lineno + 1))
     for distance in range(1, 9):
         include([start - distance] if start - distance >= lower else [])
         include([end + distance] if end + distance <= upper else [])
     if tree:
         # Include module imports referenced by the selected code or its enclosing context.
-        names.update(re.findall(r"\b[A-Za-z_][A-Za-z_0-9]*\b", "".join(lines[n-1] for n in chosen)))
+        names.update(re.findall(r"\b[^\W\d]\w*\b", "".join(lines[n-1] for n in chosen)))
+        names.difference_update(shadowed)
         for node in tree.body:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 aliases = {alias.asname or alias.name.split(".")[0] for alias in node.names}
