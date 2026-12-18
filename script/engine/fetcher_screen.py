@@ -138,6 +138,23 @@ def _csv_media(media):
         isinstance(media, str) and media.endswith("+csv"))
 
 
+def _plain_table(sample):
+    # Some agencies label a CSV or TSV download as plain text.
+    if sample.lstrip()[:1] in {b"<", b"{", b"["}:
+        return None
+    text = sample.decode("utf-8-sig", "replace")
+    if text and not text.endswith(("\n", "\r")):
+        text = text.rsplit("\n", 1)[0]
+    lines = [line for line in text.splitlines() if line.strip()][:4]
+    if len(lines) < 2:
+        return None
+    for delimiter, media in (("\t", "text/tab-separated-values"), (";", "text/csv"), (",", "text/csv")):
+        counts = [line.count(delimiter) for line in lines]
+        if min(counts) >= 1 and max(counts) == min(counts):
+            return media
+    return None
+
+
 def _api_media(media):
     return _csv_media(media) or _json_media(media)
 
@@ -205,7 +222,8 @@ def _fetch(url, method, fields):
         target = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
     elif method == "POST":
         data = urlencode(fields or {}, doseq=True).encode()
-    request = urllib.request.Request(target, data=data, method=method, headers={"User-Agent": "PyNote/1.0"})
+    request = urllib.request.Request(
+        target, data=data, method=method, headers={"User-Agent": "PyNote/1.0", "Accept": "*/*"})
     opener = urllib.request.build_opener(Guard)
     try:
         with opener.open(request, timeout=20) as response:
@@ -214,7 +232,18 @@ def _fetch(url, method, fields):
             content_type = response.headers.get_content_type()
             attachment = response.headers.get_content_disposition() == "attachment"
             structured = _api_media(content_type) or content_type in _FILE_MEDIA
-            blob = b"" if attachment or structured else response.read(MAX_HTML + 1)
+            if attachment or structured:
+                blob = b""
+            elif content_type == "text/plain":
+                sample = response.read(8192)
+                media = _plain_table(sample)
+                if media:
+                    content_type = media
+                    blob = b""
+                else:
+                    blob = sample + response.read(MAX_HTML + 1 - len(sample))
+            else:
+                blob = response.read(MAX_HTML + 1)
     except ValueError:
         raise
     except PermissionError as exc:

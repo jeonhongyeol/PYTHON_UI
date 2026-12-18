@@ -1,5 +1,6 @@
 import ast
 import csv
+import http.client
 import os
 import sys
 import tempfile
@@ -962,6 +963,79 @@ class FetcherScreenTests(unittest.TestCase):
         menu = (view["menus"] or view["more_menus"])[0]
         self.assertEqual(menu["label"], "금리 추이")
         self.assertEqual(menu["action"], "https://agency.example/rate")
+
+    def test_plain_text_table_is_read_as_a_delimited_file(self):
+        body = "series_id\tyear\tperiod\tvalue\nCUSR0000SA0\t1947\tM01\t21.48\nCUSR0000SA0\t1947\tM02\t21.62\n"
+        captured = {}
+
+        class Response:
+            def __init__(self):
+                self.headers = http.client.HTTPMessage()
+                self.headers["Content-Type"] = "text/plain; charset=utf-8"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def geturl(self):
+                return "https://download.example/cpi"
+
+            def read(self, n):
+                return body.encode()
+
+        def opener(*args, **kwargs):
+            class Opener:
+                def open(self, request, timeout=None):
+                    captured["headers"] = {key.lower(): value for key, value in request.header_items()}
+                    return Response()
+            return Opener()
+
+        with patch("urllib.request.build_opener", opener):
+            view = screen({"phase": "open", "url": "https://download.example/cpi"})
+        self.assertEqual(captured["headers"].get("accept"), "*/*")
+        self.assertEqual(view["api"]["media"], "text/tab-separated-values")
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["year"], row["period"], row["value"]) for row in rows],
+                         [("1947", "M01", "21.48"), ("1947", "M02", "21.62")])
+
+    def test_plain_text_notice_stays_a_page(self):
+        notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
+
+        class Response:
+            def __init__(self):
+                self.headers = http.client.HTTPMessage()
+                self.headers["Content-Type"] = "text/plain; charset=utf-8"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def geturl(self):
+                return "https://download.example/note"
+
+            def read(self, n):
+                chunk = notice.encode()
+                if n < len(chunk):
+                    return chunk[:n]
+                return chunk
+
+        def opener(*args, **kwargs):
+            class Opener:
+                def open(self, request, timeout=None):
+                    return Response()
+            return Opener()
+
+        with patch("urllib.request.build_opener", opener):
+            view = screen({"phase": "open", "url": "https://download.example/note"})
+        self.assertIsNone(view.get("api"))
+        self.assertEqual(view["downloads"], [])
 
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):
