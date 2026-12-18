@@ -169,6 +169,52 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertLess(code.index("focus_popup"), code.index("click_element(By.ID, 'ok')"))
         self.assertLess(code.index("release_popup"), code.index("click_element(By.ID, 'close')"))
 
+    def test_merged_header_cells_keep_prices_under_their_names(self):
+        html = """
+        <a href="/file.xls">엑셀저장</a>
+        <table id="prices">
+          <tr><td>일</td><td>유종</td><td>Dubai</td><td>Brent</td></tr>
+          <tr><td colspan="2">09일</td><td>84.71</td><td>89.70</td></tr>
+        </table>
+        """
+        found = screen({"phase": "open", "url": "https://agency.example/stat", "html": html})
+        self.assertEqual(found["tables"][0]["headers"], ["일", "유종", "Dubai", "Brent"])
+        self.assertEqual(found["tables"][0]["rows"][0], ["09일", "", "84.71", "89.70"])
+        made = screen({"phase": "screen", "screen": found, "job": "prices", "save_path": "crawled_span", "period_mode": "current", "output": "csv"})
+        calls = []
+
+        class Response:
+            content = html.encode()
+            def raise_for_status(self):
+                pass
+
+        def fake(method, url, params=None, data=None, headers=None, timeout=None):
+            calls.append(url)
+            return Response()
+
+        module = types.ModuleType("requests")
+        module.request = fake
+        previous = sys.modules.get("requests")
+        origin = os.getcwd()
+        folder = tempfile.TemporaryDirectory()
+        try:
+            sys.modules["requests"] = module
+            os.chdir(folder.name)
+            exec(made["code"], {"__name__": "__main__"})
+            with open(os.path.join(folder.name, "crawled_span", "prices.csv"), encoding="utf-8-sig") as handle:
+                rows = list(csv.DictReader(handle))
+        finally:
+            os.chdir(origin)
+            folder.cleanup()
+            if previous is None:
+                sys.modules.pop("requests", None)
+            else:
+                sys.modules["requests"] = previous
+        self.assertEqual(rows[0]["Dubai"], "84.71")
+        self.assertEqual(rows[0]["Brent"], "89.70")
+        self.assertEqual(rows[0]["일"], "09일")
+        self.assertEqual(rows[0]["유종"], "")
+
     def test_option_id_value_and_key_become_a_codelist(self):
         html = """
         <form>

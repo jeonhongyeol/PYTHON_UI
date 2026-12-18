@@ -455,18 +455,49 @@ def _downloads(soup, url):
     return found
 
 
+def _span(cell, name):
+    raw = cell.get(name) or "1"
+    return int(raw) if str(raw).isdigit() and int(raw) > 0 else 1
+
+
+def _table_rows(table):
+    rows = []
+    carry = {}
+    for tr in table.find_all("tr"):
+        if tr.find_parent("table") is not table:
+            continue
+        row = []
+        column = 0
+        cells = [cell for cell in tr.find_all(["th", "td"]) if cell.find_parent("tr") is tr]
+        index = 0
+        while index < len(cells) or column in carry:
+            while column in carry:
+                text, left = carry.pop(column)
+                row.append(text)
+                if left > 1:
+                    carry[column] = (text, left - 1)
+                column += 1
+            if index >= len(cells):
+                break
+            cell = cells[index]
+            index += 1
+            text = cell.get_text(" ", strip=True)
+            width = _span(cell, "colspan")
+            height = _span(cell, "rowspan")
+            for offset in range(width):
+                row.append(text if offset == 0 else "")
+                if height > 1:
+                    carry[column] = (text if offset == 0 else "", height - 1)
+                column += 1
+        if any(row):
+            rows.append(row)
+    return rows
+
+
 def _tables(soup):
     found = []
     for index, table in enumerate(soup.find_all("table")):
-        rows = []
-        for tr in table.find_all("tr"):
-            if tr.find_parent("table") is not table:
-                continue
-            cells = [cell.get_text(" ", strip=True) for cell in tr.find_all(["th", "td"])]
-            if any(cells):
-                rows.append(cells[:12])
-            if len(rows) >= 8:
-                break
+        rows = [row[:12] for row in _table_rows(table)[:8]]
         if len(rows) < 2:
             continue
         selector = f"#{table.get('id')}" if table.get("id") else f"table:nth-of-type({index + 1})"
@@ -924,26 +955,7 @@ def _source(job, save_path, output, url, method, params, kind, unit_field, freq,
         "        return _html(blob.decode('utf-8-sig', 'replace'))",
         "    return list(csv.DictReader(blob.decode('utf-8-sig', 'replace').splitlines()))",
         "",
-        "def _html(text):",
-        "    soup = BeautifulSoup(text, 'html.parser')",
-        "    tables = soup.select(SELECTOR) if SELECTOR else []",
-        "    if not tables:",
-        "        tables = soup.find_all('table')",
-        "    best = []",
-        "    for table in tables:",
-        "        body = []",
-        "        for tr in table.find_all('tr'):",
-        "            if tr.find_parent('table') is not table:",
-        "                continue",
-        "            cells = [cell.get_text(' ', strip=True) for cell in tr.find_all(['th', 'td'])]",
-        "            if any(cells):",
-        "                body.append(cells)",
-        "        if len(body) > len(best):",
-        "            best = body",
-        "    if len(best) < 2:",
-        "        raise ValueError('저장할 표가 없습니다.')",
-        "    headers = best[0]",
-        "    return [{headers[index] if index < len(headers) else f'col{index + 1}': cells[index] if index < len(cells) else '' for index in range(max(len(headers), len(cells)))} for cells in best[1:]]",
+        _html_helper(),
         "",
         _xlsx_helper(),
         "",
@@ -985,6 +997,54 @@ def _source(job, save_path, output, url, method, params, kind, unit_field, freq,
         ]
     lines += ["    print(path, len(rows))", "    return path", "", "if __name__ == '__main__':", "    process()", ""]
     return "\n".join(lines) + "\n"
+
+
+def _html_helper():
+    return '''def _html(text):
+    soup = BeautifulSoup(text, 'html.parser')
+    tables = soup.select(SELECTOR) if SELECTOR else []
+    if not tables:
+        tables = soup.find_all('table')
+    best = []
+    for table in tables:
+        rows = []
+        carry = {}
+        for tr in table.find_all('tr'):
+            if tr.find_parent('table') is not table:
+                continue
+            row = []
+            column = 0
+            cells = [cell for cell in tr.find_all(['th', 'td']) if cell.find_parent('tr') is tr]
+            index = 0
+            while index < len(cells) or column in carry:
+                while column in carry:
+                    value, left = carry.pop(column)
+                    row.append(value)
+                    if left > 1:
+                        carry[column] = (value, left - 1)
+                    column += 1
+                if index >= len(cells):
+                    break
+                cell = cells[index]
+                index += 1
+                value = cell.get_text(' ', strip=True)
+                width = int(cell.get('colspan') or 1) if str(cell.get('colspan') or 1).isdigit() else 1
+                height = int(cell.get('rowspan') or 1) if str(cell.get('rowspan') or 1).isdigit() else 1
+                width = max(1, width)
+                height = max(1, height)
+                for offset in range(width):
+                    row.append(value if offset == 0 else '')
+                    if height > 1:
+                        carry[column] = (value if offset == 0 else '', height - 1)
+                    column += 1
+            if any(row):
+                rows.append(row)
+        if len(rows) > len(best):
+            best = rows
+    if len(best) < 2:
+        raise ValueError('저장할 표가 없습니다.')
+    headers = best[0]
+    return [{headers[index] if index < len(headers) else f'col{index + 1}': cells[index] if index < len(cells) else '' for index in range(max(len(headers), len(cells)))} for cells in best[1:]]'''
 
 
 def _xlsx_helper():
