@@ -2280,38 +2280,53 @@ else:
                 elif isinstance(node, list):
                     stack.extend(item for item in node if isinstance(item, (dict, list)))
             if not matrices:
-                raise ValueError("JSON의 데이터 배열을 확인하세요.")
-            matrix = matrices[0]
-            for item in matrices[1:]:
-                if len(item) * len(item[0]) > len(matrix) * len(matrix[0]):
-                    matrix = item
-            width = len(matrix[0])
-            labels = None
-            stack = [document]
-            steps = 0
-            while stack and steps < 4000 and labels is None:
-                steps += 1
-                node = stack.pop()
-                if isinstance(node, dict):
-                    stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
-                elif (isinstance(node, list) and len(node) in {width, width - 1}
-                      and all(isinstance(item, dict) and len(item) == 1 and isinstance(next(iter(item.values())), str) for item in node)):
-                    labels = [str(next(iter(item.values()))).strip() for item in node]
-                elif isinstance(node, list) and not (node and isinstance(node[0], list)):
-                    stack.extend(item for item in node if isinstance(item, (dict, list)))
-            if not labels:
-                labels = ["period"] + [f"value{index}" for index in range(1, width)]
-            elif len(labels) == width - 1:
-                labels = ["period", *labels]
-            seen = set()
-            names = []
-            for index, label in enumerate(labels[:width]):
-                name = label or f"col{index + 1}"
-                while name in seen:
-                    name += "_"
-                seen.add(name)
-                names.append(name)
-            document = [{name: "" if cell is None else str(cell) for name, cell in zip(names, row)} for row in matrix]
+                tables = []
+                stack = [document]
+                steps = 0
+                while stack and steps < 4000:
+                    steps += 1
+                    node = stack.pop()
+                    if isinstance(node, dict):
+                        stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
+                    elif isinstance(node, list) and node and all(isinstance(row, dict) for row in node):
+                        tables.append(node)
+                    elif isinstance(node, list):
+                        stack.extend(item for item in node if isinstance(item, (dict, list)))
+                if not tables:
+                    raise ValueError("JSON의 데이터 배열을 확인하세요.")
+                document = max(tables, key=lambda rows: (len(rows), sum(len(row) for row in rows)))
+            else:
+                matrix = matrices[0]
+                for item in matrices[1:]:
+                    if len(item) * len(item[0]) > len(matrix) * len(matrix[0]):
+                        matrix = item
+                width = len(matrix[0])
+                labels = None
+                stack = [document]
+                steps = 0
+                while stack and steps < 4000 and labels is None:
+                    steps += 1
+                    node = stack.pop()
+                    if isinstance(node, dict):
+                        stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
+                    elif (isinstance(node, list) and len(node) in {width, width - 1}
+                          and all(isinstance(item, dict) and len(item) == 1 and isinstance(next(iter(item.values())), str) for item in node)):
+                        labels = [str(next(iter(item.values()))).strip() for item in node]
+                    elif isinstance(node, list) and not (node and isinstance(node[0], list)):
+                        stack.extend(item for item in node if isinstance(item, (dict, list)))
+                if not labels:
+                    labels = ["period"] + [f"value{index}" for index in range(1, width)]
+                elif len(labels) == width - 1:
+                    labels = ["period", *labels]
+                seen = set()
+                names = []
+                for index, label in enumerate(labels[:width]):
+                    name = label or f"col{index + 1}"
+                    while name in seen:
+                        name += "_"
+                    seen.add(name)
+                    names.append(name)
+                document = [{name: "" if cell is None else str(cell) for name, cell in zip(names, row)} for row in matrix]
 
         records = []
         for row in document:

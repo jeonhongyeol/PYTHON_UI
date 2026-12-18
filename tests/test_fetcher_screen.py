@@ -1283,6 +1283,21 @@ class FetcherScreenTests(unittest.TestCase):
             ("US dollar", "Euro", "2026-11", "1.1063523809523812"),
         ])
 
+    def test_nested_record_json_keeps_the_rate_and_blank(self):
+        body = ('{"header":{"success":true},"result":{"datasize":2,"records":['
+                '{"end_of_day":"2026-11-30","usd":7.8309999999999995,"dem":null},'
+                '{"end_of_day":"2026-11-27","usd":7.831,"dem":null}]}}')
+        view = {"url": "https://stats.example/fx", "api": {
+            "url": "https://stats.example/fx", "method": "GET", "params": {}, "media": "application/json"}}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["end_of_day"], row["usd"], row["dem"]) for row in rows], [
+            ("2026-11-30", "7.8309999999999995", ""),
+            ("2026-11-27", "7.831", ""),
+        ])
+
     def test_xml_rate_list_keeps_each_currency(self):
         body = """<?xml version="1.0" encoding="UTF-8"?>
 <Rates Date="2026-12-18">
