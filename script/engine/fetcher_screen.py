@@ -80,7 +80,7 @@ def _page_url(url):
     if contains_secret(parts.path) or any(contains_secret(key) or contains_secret(value)
                                             for key, value in parse_qsl(parts.query)):
         raise ValueError("주소에 인증값을 넣을 수 없습니다.")
-    if len(text) > 500 or re.search(r"[\s\\]", text):
+    if len(text) > 2000 or re.search(r"[\s\\]", text):
         raise ValueError("화면 주소를 확인하세요.")
     return text
 
@@ -101,6 +101,7 @@ def _read_view(url, method, fields):
 
 
 def _fetch(url, method, fields):
+    import urllib.error
     import urllib.request
 
     class Guard(urllib.request.HTTPRedirectHandler):
@@ -129,6 +130,8 @@ def _fetch(url, method, fields):
         raise
     except PermissionError as exc:
         raise ValueError(str(exc)) from exc
+    except urllib.error.HTTPError as exc:
+        raise ValueError(f"화면을 불러오지 못했습니다 ({exc.code}).") from exc
     except Exception as exc:
         raise ValueError("화면을 불러오지 못했습니다.") from exc
     if len(blob) > MAX_HTML:
@@ -169,6 +172,8 @@ def _view(html, url):
         tag.extract()
     form, fields = _form(soup, url, html)
     downloads = _downloads(soup, url)
+    if not downloads and html.lstrip()[:1] in "{[":
+        downloads = [{"label": "응답 파일", "url": url, "method": "GET", "params": {}}]
     tables = _tables(soup)
     period = _period(fields, html)
     products = _products(fields, downloads, period)
@@ -493,6 +498,8 @@ def _downloads(soup, url):
         if not any(token in lower or token in label for token in ("excel", "xls", "xlsx", "csv", "엑셀")):
             continue
         parts = urlsplit(absolute)
+        if (parts.hostname or "").lower() != (urlsplit(url).hostname or "").lower():
+            continue
         params = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=False) if NAME.fullmatch(key) and not contains_secret(key) and not contains_secret(value) and len(value) <= 300]
         clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         try:
@@ -630,7 +637,7 @@ def _meta_option(option, field_name):
     value = _code(option.get("value"))
     ident = _code(option.get("id"))
     key = _code(option.get("key")) or _code(field_name)
-    code = value or ident or key
+    code = _code(option.get("code")) or value or ident or key
     if not code:
         return None
     label = str(option.get("label") or code)[:40]
@@ -726,16 +733,44 @@ def _codelist(fields, period, products):
     if freq:
         book["FREQ"] = freq
     item_rows = [meta for meta in (_meta_option(option, (products or {}).get("field")) for option in (products or {}).get("options") or []) if meta ]
-    if item_rows:
+    if item_rows and _named_group(item_rows):
         book["ITEM"] = item_rows
     used = {period.get("field"), (products or {}).get("field")}
+    if (products or {}).get("flags"):
+        used.update(option.get("code") or option.get("key") for option in (products or {}).get("options") or [])
     for field in fields or []:
         if field.get("name") in used or field.get("kind") not in {"radio", "check", "select"}:
             continue
         group = [meta for meta in (_meta_option(option, field.get("name")) for option in field.get("options") or []) if meta ]
-        if group:
+        if _named_group(group):
             book[field["name"]] = group
     return book
+
+
+def _named_group(rows):
+    labels = [str(row.get("label") or "") for row in rows if isinstance(row, dict)]
+    return bool(labels) and not all(label.isdigit() for label in labels)
+
+
+def _flag_items(fields):
+    """값이 Y처럼 같고 이름이 다른 체크박스를 항목 하나로 모읍니다."""
+    checks = [item for item in fields if item["kind"] == "check" and len(item.get("options") or []) == 1]
+    if len(checks) < 2:
+        return []
+    flags = {"y", "yes", "on", "true", "1"}
+    values = [str(item["options"][0].get("value") or "").lower() for item in checks]
+    if len(set(values)) == len(values) and not all(value in flags for value in values):
+        return []
+    found = []
+    for field in checks:
+        option = field["options"][0]
+        label = str(option.get("label") or "")
+        if not label or label == field["name"] or label.lower() in flags:
+            continue
+        checked = option.get("value") in (field.get("value") or [])
+        option["code"] = field["name"]
+        found.append({**option, "code": field["name"], "checked": checked})
+    return found
 
 
 def _products(fields, downloads, period):
@@ -743,17 +778,54 @@ def _products(fields, downloads, period):
     groups = [item for item in fields if item["kind"] in {"check", "select"}
               and item["name"] not in dates and sum(bool(o["value"]) for o in item["options"]) > 1]
     groups.sort(key=lambda item: item["kind"] != "check")
+    flags = _flag_items(fields)
+    if not groups and flags:
+        return {"field": "", "list_param": "", "options": flags, "flags": True}
     if not downloads or not groups:
         group = groups[0] if groups else None
-        return {"field": group["name"], "list_param": "", "options": group["options"]} if group else {"field": "", "list_param": "", "options": []}
+        return {"field": group["name"], "list_param": "", "options": group["options"], "flags": False} if group else {"field": "", "list_param": "", "options": [], "flags": False}
     params = dict(downloads[0]["params"])
     for group in groups:
         joined = ",".join(option["value"] for option in group["options"])
         for key, value in params.items():
             if isinstance(value, str) and value.replace(" ", "") == joined.replace(" ", ""):
-                return {"field": group["name"], "list_param": key, "options": group["options"]}
+                return {"field": group["name"], "list_param": key, "options": group["options"], "flags": False}
     group = groups[0]
-    return {"field": group["name"], "list_param": "", "options": group["options"]}
+    return {"field": group["name"], "list_param": "", "options": group["options"], "flags": False}
+
+
+def _form_call(request):
+    url = _page_url(request.get("action"))
+    method = request.get("method") if request.get("method") in {"GET", "POST"} else "POST"
+    params = {}
+    for item in request.get("fields") or []:
+        if not isinstance(item, dict) or not NAME.fullmatch(str(item.get("name") or "")):
+            continue
+        value = item.get("value")
+        if value is None or value == []:
+            continue
+        params.update(_fields({item["name"]: value}))
+    return url, method, params, "html"
+
+
+def _apply_flags(jobs, options, chosen, product_mode):
+    submits = {str(option.get("code")): str(option.get("value") or "") for option in options if option.get("code")}
+    picked = [code for code in chosen if code in submits]
+    if product_mode == "each" and picked:
+        found = []
+        for row in jobs:
+            for code in picked:
+                query = {key: value for key, value in row["params"].items() if key not in submits}
+                query[code] = submits[code]
+                found.append({**row, "item": code, "params": query})
+        return found
+    for row in jobs:
+        query = {key: value for key, value in row["params"].items() if key not in submits}
+        for code in picked:
+            query[code] = submits[code]
+        row["params"] = query
+        row["item"] = ",".join(picked)
+    return jobs
 
 
 def _generate(body):
@@ -771,27 +843,22 @@ def _generate(body):
         raise ValueError("받을 파일을 다시 선택하세요.")
     download = downloads[download_index]
     request = found.get("request") or {}
-    if download:
+    period = found.get("period") if isinstance(found.get("period"), dict) else {}
+    product = found.get("products") if isinstance(found.get("products"), dict) else {}
+    queried = bool(period.get("units")) or bool(product.get("options"))
+    useful_file = bool(download) and (queried or bool(download.get("params")) or not found.get("tables"))
+    if useful_file:
         url = _page_url(download.get("url"))
         method = "POST" if download.get("method") == "POST" else "GET"
         params = _fields(dict(download.get("params") or []))
         kind = "file"
+    elif queried and request.get("action"):
+        url, method, params, kind = _form_call(request)
     elif found.get("tables") and isinstance(found.get("submitted"), dict):
         submitted = found["submitted"]
         url = _page_url(submitted.get("url"))
         method = "POST" if submitted.get("method") == "POST" else "GET"
         params = _fields(submitted.get("fields"))
-        kind = "html"
-    elif request.get("action"):
-        url = _page_url(request.get("action"))
-        method = request.get("method") if request.get("method") in {"GET", "POST"} else "POST"
-        params = {}
-        for item in request.get("fields") or []:
-            if not isinstance(item, dict) or not NAME.fullmatch(str(item.get("name") or "")):
-                continue
-            value = item.get("value")
-            if value is not None:
-                params.update(_fields({item["name"]: value}))
         kind = "html"
     elif found.get("tables") and found.get("url"):
         submitted = found.get("submitted") or {}
@@ -799,11 +866,12 @@ def _generate(body):
         method = "POST" if submitted.get("method") == "POST" else "GET"
         params = _fields(submitted.get("fields"))
         kind = "html"
+    elif request.get("action"):
+        url, method, params, kind = _form_call(request)
     else:
         raise ValueError("조회 화면으로 이동한 뒤 추출하세요.")
-    if not download and "fields" in body:
+    if not useful_file and "fields" in body:
         params.update(_fields(body["fields"]))
-    period = found.get("period") if isinstance(found.get("period"), dict) else {}
     freq = _chosen_freq(body.get("units") or [], period)
     years = period.get("years") if body.get("period_mode", "all") == "all" else []
     years = [int(item) for item in years if isinstance(item, int) or (isinstance(item, str) and item.isdigit())]
@@ -813,11 +881,12 @@ def _generate(body):
         raise ValueError("선택한 옵션이 너무 많습니다.")
     product_mode = "each" if body.get("product_mode") == "each" else "join"
     save_mode = body.get("save_mode") if body.get("save_mode") in {"one", "year", "item"} else "one"
+    if product.get("flags") and not products:
+        products = [str(option.get("code")) for option in product.get("options") or [] if option.get("checked")]
     if save_mode == "item" and not products:
         raise ValueError("항목별 저장에는 적어도 한 항목을 선택하세요.")
     if save_mode == "item":
         product_mode = "each"
-    product = found.get("products") if isinstance(found.get("products"), dict) else {}
     list_param = product.get("list_param") if NAME.fullmatch(str(product.get("list_param") or "")) else ""
     product_field = product.get("field") if NAME.fullmatch(str(product.get("field") or "")) else ""
     spans = {key: int(value) for key, value in (period.get("spans") or {}).items() if key in UNIT_ORDER and key != "w" and str(value).isdigit()}
@@ -833,9 +902,13 @@ def _generate(body):
     items = _item_meta(product.get("options") or [], product_field)
     codelist = _generated_codelist(found.get("codelist"), freq, items)
     product_param = list_param or product_field
-    if products and (not product_param or download and product_param not in params):
+    if product.get("flags"):
+        allowed = {str(option.get("code")) for option in product.get("options") or []}
+        if products and not set(products).issubset(allowed):
+            raise ValueError("화면에 있는 항목만 선택하세요.")
+    elif products and (not product_param or useful_file and product_param not in params):
         raise ValueError("선택한 항목에 연결되는 요청 변수를 확인할 수 없습니다.")
-    if products and product.get("options"):
+    elif products and product.get("options"):
         allowed = {str(option.get("value")) for option in product["options"]}
         if not set(products).issubset(allowed):
             raise ValueError("화면에 있는 항목만 선택하세요.")
@@ -844,7 +917,9 @@ def _generate(body):
         product_mode = "each"
     repeated = not list_param and (field.get("kind") == "check" or field.get("multiple") is True)
     unit_field = period.get("field") or ""
-    jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, products, product_mode, product_param, save_mode, repeated=repeated)
+    jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, [] if product.get("flags") else products, product_mode, product_param, save_mode, repeated=repeated)
+    if product.get("flags"):
+        jobs = _apply_flags(jobs, product.get("options") or [], products, product_mode)
     if save_mode == "item" and any(not CODE.fullmatch(row["item"]) for row in jobs):
         raise ValueError("항목별 파일에 사용할 항목 코드를 확인하세요.")
     for row in jobs:
@@ -1349,8 +1424,26 @@ def _reader_source():
 
 _READER = '''content = response.content
 headers = None
-if content.startswith(b"PK\\x03\\x04") or content.startswith(b"\\xd0\\xcf\\x11\\xe0"):
-    records = pd.read_excel(BytesIO(content), dtype=str).fillna("").to_dict("records")
+if content.startswith(b"PK\\x03\\x04") or content[:8] == bytes.fromhex("d0cf11e0a1b11ae1"):
+    book = pd.ExcelFile(BytesIO(content))
+    frames = [pd.read_excel(book, sheet_name=name, header=None, dtype=str).dropna(how="all") for name in book.sheet_names]
+    values = max(frames, key=len).fillna("")
+    start = 0
+    for index in range(max(len(values) - 1, 0)):
+        current = [str(cell).strip() for cell in values.iloc[index] if str(cell).strip()]
+        nxt = " ".join(str(cell) for cell in values.iloc[index + 1])
+        if len(current) >= 2 and any(ch.isdigit() for ch in nxt):
+            start = index
+            break
+    header = [str(cell).strip() or f"col{pos + 1}" for pos, cell in enumerate(values.iloc[start])]
+    records = []
+    for _, line in values.iloc[start + 1:].iterrows():
+        record = {}
+        for pos, cell in enumerate(line):
+            text = str(cell).strip()
+            record[header[pos]] = "" if text in {"", "nan"} else text
+        if any(record.values()):
+            records.append(record)
 else:
     try:
         text = content.decode("utf-8-sig").strip()
@@ -1369,9 +1462,27 @@ else:
                 raise ValueError("중첩 JSON의 배열을 특정할 수 없습니다. F12 표본에서 경로를 선택하세요.")
             else:
                 document = [document]
+        if isinstance(document, list) and document and not all(isinstance(row, dict) for row in document):
+            lists = [item for item in document if isinstance(item, list) and item and all(isinstance(row, dict) for row in item)]
+            if lists:
+                document = max(lists, key=lambda rows: (len(rows), sum(len(row) for row in rows)))
         if not isinstance(document, list) or not all(isinstance(row, dict) for row in document):
             raise ValueError("JSON의 데이터 배열을 확인하세요.")
-        records = [{key: "" if value is None else str(value) for key, value in row.items()} for row in document]
+
+        records = []
+        for row in document:
+            record = {}
+            for key, value in row.items():
+                while isinstance(value, dict) and "value" in value:
+                    value = value.get("value")
+                if value is None:
+                    text = ""
+                elif isinstance(value, (dict, list)):
+                    text = json.dumps(value, ensure_ascii=False)
+                else:
+                    text = str(value)
+                record[key] = text
+            records.append(record)
     elif not text.startswith("<"):
         grid = [row for row in csv.reader(StringIO(text)) if row]
         while len(grid) > 2 and len(grid[0]) == 1 and len(grid[1]) == len(grid[2]) > 1:

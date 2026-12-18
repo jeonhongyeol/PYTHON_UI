@@ -403,6 +403,91 @@ class FetcherScreenTests(unittest.TestCase):
                 public_connect("socket.connect", (SimpleNamespace(family=socket.AF_INET), (address, 443)))
         public_connect("socket.connect", (SimpleNamespace(family=socket.AF_INET), ("8.8.8.8", 443)))
 
+    def test_same_value_checks_become_named_items(self):
+        html = """
+        <form method="post" action="/price">
+          <input type="radio" name="TERM" id="day" value="D" checked><label for="day">일간</label>
+          <input type="radio" name="TERM" id="month" value="M"><label for="month">월간</label>
+          <label for="m1">월</label><select name="STA_M" id="m1"><option value="01">1</option><option value="12">12</option></select>
+          <input type="checkbox" name="OIL_A" id="a" value="Y" checked><label for="a">고급휘발유</label>
+          <input type="checkbox" name="OIL_B" id="b" value="Y" checked><label for="b">보통휘발유</label>
+          <input type="checkbox" name="OIL_C" id="c" value="Y"><label for="c">보일러등유</label>
+        </form>
+        <table><tr><th>구분</th><th>고급휘발유</th></tr><tr><td>오늘</td><td>10</td></tr></table>
+        """
+        found = screen({"phase": "open", "url": "https://agency.example/price", "html": html})
+        self.assertEqual([item["code"] for item in found["codelist"]["ITEM"]], ["OIL_A", "OIL_B", "OIL_C"])
+        self.assertNotIn("STA_M", found["codelist"])
+        made = screen({"phase": "screen", "screen": found, "job": "prices", "save_path": "crawled_flag", "units": ["D"], "period_mode": "current"})
+        self.assertIn("#   OIL_A: 고급휘발유", made["code"])
+        self.assertIn("'OIL_A': 'Y'", made["code"])
+        self.assertIn("'OIL_B': 'Y'", made["code"])
+        self.assertNotIn("OIL_C", made["code"].split("JOBS", 1)[-1])
+        self.assertNotIn("# STA_M", made["code"])
+        self._run(made["code"], html)
+
+    def test_external_file_link_does_not_replace_the_page_table(self):
+        html = """
+        <a href="https://other.example/data.xlsx">excel</a>
+        <form action="/search"><input name="q" value=""></form>
+        <table id="main"><tr><th>나라</th><th>인구</th></tr><tr><td>한국</td><td>5</td></tr></table>
+        """
+        found = screen({"phase": "open", "url": "https://stats.example/pop", "html": html})
+        self.assertEqual(found["downloads"], [])
+        made = screen({"phase": "screen", "screen": found, "job": "pop", "save_path": "crawled_page", "period_mode": "current"})
+        self.assertIn("https://stats.example/pop", made["code"])
+        self.assertNotIn("other.example", made["code"])
+        self._run(made["code"], html)
+        with open(os.path.join(self.folder, "crawled_page", "pop.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["나라"], "한국")
+
+    def test_wrapped_json_uses_the_inner_record_list(self):
+        body = '[{"page": 1}, [{"country": {"id": "KR", "value": "Korea"}, "date": "2020", "value": "100"}]]'
+        found = screen({"phase": "open", "url": "https://api.example/data?format=json", "html": body})
+        made = screen({"phase": "screen", "screen": found, "job": "pop", "save_path": "crawled_json", "period_mode": "current"})
+        self.assertIn("https://api.example/data?format=json", made["code"])
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled_json", "pop.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["date"], "2020")
+        self.assertEqual(rows[0]["value"], "100")
+        self.assertEqual(rows[0]["country"], "Korea")
+
+    def test_workbook_uses_the_largest_sheet_below_its_title(self):
+        import openpyxl
+        from io import BytesIO
+
+        book = openpyxl.Workbook()
+        cover = book.active
+        cover.title = "Contents"
+        cover["A1"] = "Workbook Contents"
+        data = book.create_sheet("Data")
+        data["A1"] = "Back to Contents"
+        data["B1"] = "Europe Brent"
+        data["A2"] = "Date"
+        data["B2"] = "Price"
+        data["A3"] = "1987-05-15"
+        data["B3"] = "18.58"
+        blob = BytesIO()
+        book.save(blob)
+        found = screen({"phase": "open", "url": "https://stats.example/brent", "html": '<a href="/brent.xlsx">excel</a>'})
+        made = screen({"phase": "screen", "screen": found, "job": "brent", "save_path": "crawled_xls", "period_mode": "current"})
+        source = made["code"]
+        start = source.rfind("\n", 0, source.find("content = response.content")) + 1
+        chunk = source[start:source.find("frame = pd.DataFrame")]
+        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": ""}
+        exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
+        rows = namespace["records"]
+        self.assertEqual(rows[0]["Date"], "1987-05-15")
+        self.assertEqual(rows[0]["Price"], "18.58")
+
+    def test_long_query_url_is_opened_from_html(self):
+        url = "https://stats.example/view?" + "&".join(f"k{i}={i}" for i in range(80))
+        self.assertGreater(len(url), 500)
+        found = screen({"phase": "open", "url": url, "html": "<table><tr><th>값</th></tr><tr><td>1</td></tr></table>"})
+        self.assertEqual(found["url"], url)
+
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):
             screen({"phase": "open", "url": "http://localhost/admin"})

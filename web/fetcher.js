@@ -434,7 +434,13 @@ async function fetcherExtract(){
   const field = fetcherScreen.products?.field;
   const values = fetcherFieldValues();
   const pickedValue = field ? values[field] : null;
-  const products = Array.isArray(pickedValue) ? pickedValue : pickedValue ? [pickedValue] : [];
+  let products = Array.isArray(pickedValue) ? pickedValue : pickedValue ? [pickedValue] : [];
+  if(fetcherScreen.products?.flags){
+    const codes = new Set((fetcherScreen.products.options || []).map(option => option.code));
+    products = [...$("fetcherScreen").querySelectorAll("input[data-kind=check]:checked")]
+      .map(input => input.dataset.name)
+      .filter(name => codes.has(name));
+  }
   const picked = $("fetcherScreen").querySelector("[data-table][aria-pressed=true]");
   fetcherStatus("클릭한 조건으로 코드를 만드는 중…");
   const made = await api("nocode-fetcher", {
