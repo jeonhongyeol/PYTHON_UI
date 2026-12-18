@@ -2304,6 +2304,9 @@ else:
         if not grouped:
             raise ValueError("XML에서 반복되는 항목을 찾지 못했습니다.")
         nodes = max(grouped.values(), key=len)
+        leaves = [node for node in nodes if not list(node)]
+        if len(leaves) >= 2:
+            nodes = leaves
         fields = []
         seen = set()
         for node in nodes:

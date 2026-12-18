@@ -1280,6 +1280,34 @@ class FetcherScreenTests(unittest.TestCase):
             ("GBP", "893.70", "2026-12-18", "DKK"),
         ])
 
+    def test_same_tag_xml_keeps_the_leaf_rates(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<Envelope>
+  <Cube>
+    <Cube time="2026-12-17">
+      <Cube currency="USD" rate="695.13"/>
+      <Cube currency="AUD" rate="450.79"/>
+    </Cube>
+    <Cube time="2026-12-18">
+      <Cube currency="USD" rate="698.39"/>
+      <Cube currency="GBP" rate="893.70"/>
+    </Cube>
+  </Cube>
+</Envelope>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["time"], row["currency"], row["rate"]) for row in rows], [
+            ("2026-12-17", "USD", "695.13"),
+            ("2026-12-17", "AUD", "450.79"),
+            ("2026-12-18", "USD", "698.39"),
+            ("2026-12-18", "GBP", "893.70"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 
