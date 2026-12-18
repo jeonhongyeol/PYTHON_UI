@@ -1223,6 +1223,25 @@ class FetcherScreenTests(unittest.TestCase):
         ])
         self.assertEqual(rows[0]["flags"], '["P", "E"]')
 
+    def test_column_data_json_keeps_the_period_and_rate(self):
+        body = ('{"columns":[{"code":"Tid","text":"month","type":"t"},'
+                '{"code":"CPI","text":"CPI","type":"c"},{"code":"YOY","text":"Annual changes","type":"c"}],'
+                '"data":[{"key":["1980M01"],"values":["..",".."]},'
+                '{"key":["2026M11"],"values":["126.70","1.9"]}]}')
+        query = {"query": [{"code": "Tid", "selection": {"filter": "all", "values": ["*"]}}], "response": {"format": "json"}}
+        view = {"url": "https://stats.example/cpi", "api": {
+            "url": "https://stats.example/cpi", "method": "POST", "params": {}, "json": query, "media": "application/json"}}
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self.assertIn("JSON_BODY = ", made["code"])
+        self.assertIn("METHOD = 'POST'", made["code"])
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["month"], row["CPI"], row["Annual changes"]) for row in rows], [
+            ("1980M01", "..", ".."),
+            ("2026M11", "126.70", "1.9"),
+        ])
+
     def test_xml_rate_list_keeps_each_currency(self):
         body = """<?xml version="1.0" encoding="UTF-8"?>
 <Rates Date="2026-12-18">

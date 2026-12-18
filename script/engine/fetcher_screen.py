@@ -1,6 +1,7 @@
 """Click-built acquisition code. The page fetch happens only for the open and query phases."""
 import ast
 import ipaddress
+import json
 from calendar import monthrange
 import inspect
 from textwrap import dedent, indent
@@ -1038,6 +1039,7 @@ def _generate(body):
         raise ValueError("화면에서 파싱할 표를 확인하세요.")
     download = None if prefer_table else downloads[download_index]
     api = found.get("api") if source_mode == "auto" else None
+    json_body = None
     request = found.get("request") or {}
     period = found.get("period") if isinstance(found.get("period"), dict) else {}
     product = found.get("products") if isinstance(found.get("products"), dict) else {}
@@ -1045,6 +1047,7 @@ def _generate(body):
         url = _page_url(api.get("url"))
         method = "POST" if api.get("method") == "POST" else "GET"
         params = _fields(api.get("params"))
+        json_body = _json_document(api.get("json"))
         kind = "api"
     elif download:
         url = _page_url(download.get("url"))
@@ -1160,7 +1163,7 @@ def _generate(body):
     elif _csv_media(media) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments)
     else:
-        source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments)
+        source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -1618,7 +1621,21 @@ if next_link:
 '''
 
 
-def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode="one", meta_lines=None):
+def _json_document(value):
+    if value is None:
+        return None
+    if not isinstance(value, (dict, list)):
+        raise ValueError("JSON 본문을 확인하세요.")
+    try:
+        text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    except TypeError as exc:
+        raise ValueError("JSON 본문을 확인하세요.") from exc
+    if len(text) > 20000 or contains_secret(text):
+        raise ValueError("JSON 본문을 확인하세요.")
+    return json.loads(text)
+
+
+def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode="one", meta_lines=None, json_body=None):
     title = str(job).replace('"', "").replace("\n", " ")
     folder = str(save_path).rstrip("/\\")
     out = f"{folder}/{job}.{output}"
@@ -1647,6 +1664,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         f"OUTPUT = Path({out!r})",
         "# 저장 방식. one은 한 파일, year는 연도별, item은 항목별로 모읍니다.",
         f"SAVE = {save_mode!r}",
+        f"JSON_BODY = {json_body!r}",
         "",
     ]
     lines += [
@@ -1694,8 +1712,9 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "            response = requests.request(",
         '                "GET" if html_headers is not None else METHOD,',
         "                current_url,",
-        '                params=query if METHOD == "GET" else None,',
-        '                data=query if METHOD != "GET" else None,',
+        '                params=None if JSON_BODY or METHOD != "GET" else query,',
+        '                data=None if JSON_BODY or METHOD == "GET" else query,',
+        "                json=JSON_BODY,",
         "                headers=HEADERS,",
         "                timeout=60,",
         "                allow_redirects=False,",
@@ -2127,6 +2146,29 @@ else:
                 row["value"] = item
                 rows.append(row)
             document = rows
+        columns = document.get("columns") if isinstance(document, dict) else None
+        rows = document.get("data") if isinstance(document, dict) else None
+        if (isinstance(columns, list) and columns and all(isinstance(col, dict) for col in columns)
+                and isinstance(rows, list) and rows
+                and all(isinstance(row, dict) and isinstance(row.get("values"), list) for row in rows)):
+            names = []
+            seen = set()
+            for index, col in enumerate(columns):
+                name = str(col.get("text") or col.get("code") or "").strip() or f"col{index + 1}"
+                while name in seen:
+                    name += "_"
+                seen.add(name)
+                names.append(name)
+            table = []
+            for row in rows:
+                key = row.get("key") if isinstance(row.get("key"), list) else []
+                cells = key + row["values"]
+                if len(cells) != len(names):
+                    table = []
+                    break
+                table.append({name: cell for name, cell in zip(names, cells)})
+            if table:
+                document = table
         if isinstance(document, dict):
             arrays = [value for value in document.values() if isinstance(value, list)
                       and value and all(isinstance(row, dict) for row in value)]
