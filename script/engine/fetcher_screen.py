@@ -122,7 +122,7 @@ def _read_view(url, method, fields):
 
 
 def _api_media(media):
-    return media in {"text/csv", "application/csv"} or _json_media(media)
+    return media in {"text/csv", "application/csv", "text/tab-separated-values"} or _json_media(media)
 
 
 def _json_media(media):
@@ -196,10 +196,9 @@ def _fetch(url, method, fields):
             charset = response.headers.get_content_charset() or "utf-8"
             content_type = response.headers.get_content_type()
             attachment = response.headers.get_content_disposition() == "attachment"
-            structured = content_type in {
-                "text/csv", "application/csv", "application/json", "application/vnd.ms-excel",
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            } or content_type.endswith("+json")
+            structured = _api_media(content_type) or content_type in {
+                "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            }
             blob = b"" if attachment or structured else response.read(MAX_HTML + 1)
     except ValueError:
         raise
@@ -598,19 +597,19 @@ def _downloads(soup, url):
             continue
         label = link.get_text(" ", strip=True)[:40]
         absolute = urljoin(url, href)
-        lower = absolute.lower()
-        if not any(token in lower or token in label for token in ("excel", "xls", "xlsx", "csv", "엑셀")):
-            continue
         parts = urlsplit(absolute)
-        if (parts.hostname or "").lower() != (urlsplit(url).hostname or "").lower():
+        media = link.get("type", "").partition(";")[0].strip().lower()
+        hints = f"{parts.path} {link.get('download') or ''} {label}".casefold()
+        if not (_api_media(media)
+                or re.search(r"excel|xlsx?|\.csv|\.tsv|\bcsv\b|\btsv\b|엑셀", hints)):
             continue
-        params = [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=False) if NAME.fullmatch(key) and not contains_secret(key) and not contains_secret(value) and len(value) <= 300]
-        clean = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
         try:
-            _page_url(clean)
+            if _origin(absolute) != _origin(url):
+                continue
+            request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
             continue
-        found.append({"label": label or "파일", "url": clean, "method": "GET", "params": params})
+        found.append({"label": label or "파일", **request})
         if len(found) >= 4:
             break
     return found
@@ -963,11 +962,14 @@ def _generate(body):
     download_index = body.get("download", 0)
     if type(download_index) is not int or not 0 <= download_index < len(downloads):
         raise ValueError("받을 파일을 다시 선택하세요.")
-    prefer_table = body.get("source_mode") == "html"
+    source_mode = body.get("source_mode", "auto")
+    prefer_table = source_mode == "html"
+    if source_mode == "file" and not downloads[download_index]:
+        raise ValueError("화면에서 받을 파일을 확인하세요.")
     if prefer_table and not found.get("tables"):
         raise ValueError("화면에서 파싱할 표를 확인하세요.")
     download = None if prefer_table else downloads[download_index]
-    api = found.get("api") if not prefer_table else None
+    api = found.get("api") if source_mode == "auto" else None
     request = found.get("request") or {}
     period = found.get("period") if isinstance(found.get("period"), dict) else {}
     product = found.get("products") if isinstance(found.get("products"), dict) else {}
@@ -1048,7 +1050,7 @@ def _generate(body):
         if NAME.fullmatch(str(key)) and isinstance(pair, list) and len(pair) == 2:
             edges[str(key)] = [_value(pair[0]), _value(pair[1])]
     roles = {key: value for key, value in (period.get("roles") or {}).items() if isinstance(value, str) and NAME.fullmatch(value)}
-    selector = str(body.get("selector") or "")
+    selector = str(body.get("selector") or "") if kind == "html" else ""
     if len(selector) > 200:
         raise ValueError("표 선택자를 확인하세요.")
     items = _item_meta(product.get("options") or [], product_field)
@@ -1493,7 +1495,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
             "",
         ]
     lines += [
-        "# 비어 있으면 행이 가장 많은 표를 사용합니다.",
+        "# 비어 있으면 숫자 셀이 많은 표를 사용합니다.",
         f"SELECTOR = {selector!r}",
         "",
     ]
@@ -1655,7 +1657,11 @@ else:
                 record[key] = text
             records.append(record)
     elif not text.startswith("<"):
-        grid = [row for row in csv.reader(StringIO(text)) if row]
+        try:
+            dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
+        except csv.Error:
+            dialect = "excel"
+        grid = [row for row in csv.reader(StringIO(text), dialect) if row]
         while len(grid) > 2 and len(grid[0]) == 1 and len(grid[1]) == len(grid[2]) > 1:
             grid.pop(0)
         if not grid:
@@ -1667,8 +1673,8 @@ else:
         best = []
         best_score = (-1, -1)
         tables = soup.find_all("table")
-        if SELECTOR and not picked and len(tables) != 1:
-            raise ValueError("선택한 표를 찾지 못했습니다. 화면에서 표를 다시 선택하세요.")
+        if SELECTOR and len(picked) != 1:
+            raise ValueError("선택한 표를 정확히 하나 찾지 못했습니다. 화면에서 표를 다시 선택하세요.")
         for table in picked or tables:
     # TABLE_GRID
             score = 0

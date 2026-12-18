@@ -277,6 +277,32 @@ class PublicStatisticsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "항목"):
             screen({"phase": "screen", "screen": view, "save_mode": "item"})
 
+    def test_bls_producer_prices_html_grouped_table(self):
+        url = "https://www.bls.gov/news.release/ppi.t01.htm"
+        view = screen({"phase": "open", "url": url})
+        selector = "#ppi_nrtable1"
+        self.assertEqual(view["tables"][0]["selector"], selector)
+
+        def original(response):
+            table = BeautifulSoup(response.content, "html.parser").select_one(selector)
+            title, detail = table.select("thead tr")
+            top = [cell.get_text(" ", strip=True) for cell in title.find_all("th")]
+            sub = [cell.get_text(" ", strip=True) for cell in detail.find_all("th")]
+            columns = ([top[0], f"{top[1]} / {sub[0]}", f"{top[1]} / {sub[1]}", top[2],
+                        f"{top[3]} / {sub[2]}"] + [f"{top[4]} / {name}" for name in sub[3:]])
+            records = []
+            for row in table.select("tbody tr"):
+                cells = row.find_all(["td", "th"], recursive=False)
+                values = []
+                for cell in cells:
+                    values.append(cell.get_text(" ", strip=True))
+                    values.extend([""] * (int(cell.get("colspan", 1)) - 1))
+                if any(values):
+                    records.append(dict(zip(columns, values, strict=True)))
+            return columns, records
+
+        self.execute(view, original, job="bls_ppi", selector=selector)
+
     def test_usgs_csv_query(self):
         url = "https://earthquake.usgs.gov/fdsnws/event/1/query"
         fields = {"format": "csv", "starttime": "2024-01-01", "endtime": "2024-01-02", "minmagnitude": "5"}

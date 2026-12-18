@@ -35,7 +35,7 @@ function fetcherPaint(){
   if([...$("fetcherResponse").options].some(option => option.value === plan.response_kind)) $("fetcherResponse").value = plan.response_kind;
   const table = $("fetcherTable");
   const current = table.value;
-  table.replaceChildren(new Option("자동", ""), ...(plan.tables || []).map(item => new Option(`${item.selector} · ${item.rows}행`, item.selector)));
+  table.replaceChildren(new Option("자동", ""), ...(plan.tables || []).map(item => new Option(`${item.selector} · ${item.count ?? item.rows}행`, item.selector)));
   if([...table.options].some(option => option.value === (plan.selector || current))) table.value = plan.selector || current;
   $("fetcherColumns").replaceChildren(...(plan.columns || []).map(name => {
     const label = node("label", "");
@@ -273,11 +273,13 @@ function fetcherRenderScreen(){
     }
   }
   if(view.title) root.append(node("h4", view.title));
-  if(view.tables?.length && (view.api || view.downloads?.length)){
+  if(Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
     const label = node("label", "입수 방식 ");
     const select = document.createElement("select");
     select.id = "fetcherSourceMode";
-    select.append(new Option("자동 · API → 파일 → 표", "auto"), new Option("화면 표 사용", "html"));
+    select.append(new Option("자동 · API → 파일 → 표", "auto"));
+    if(view.downloads?.length) select.append(new Option("파일 다운로드 사용", "file"));
+    if(view.tables?.length) select.append(new Option("화면 표 사용", "html"));
     label.append(select);
     root.append(label);
   }
@@ -383,6 +385,8 @@ function fetcherRenderScreen(){
     button.onclick = () => {
       for(const item of root.querySelectorAll("[data-table]")) item.setAttribute("aria-pressed", "false");
       button.setAttribute("aria-pressed", "true");
+      const source = $("fetcherSourceMode");
+      if(source) source.value = "html";
     };
     root.append(button);
     const grid = document.createElement("table");

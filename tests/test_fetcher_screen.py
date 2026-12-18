@@ -331,6 +331,34 @@ class FetcherScreenTests(unittest.TestCase):
             with path.open(encoding="utf-8-sig", newline="") as handle:
                 self.assertEqual(list(csv.DictReader(handle)), [{"Year":year,"Value":value}])
 
+    def test_explicit_file_mode_preserves_repeated_parameters_and_delimited_fields(self):
+        html = """
+        <a href="/export?item=A&amp;item=B" download="prices.tsv">Download</a>
+        <table id="prices"><tr><th>Price</th></tr><tr><td>1</td></tr></table>
+        """
+        view = screen({"phase": "open", "url": "https://agency.example/prices", "html": html})
+        view["api"] = {"url": "https://agency.example/api", "method": "GET", "params": {}}
+        for separator in (";", "\t"):
+            with self.subTest(separator=separator):
+                made = screen({"phase": "screen", "screen": view, "source_mode": "file",
+                               "selector": "#prices", "save_path": "crawled"})
+                self.assertEqual(made["kind"], "file")
+                data = f'Date{separator}Price{separator}Label\n2025-01-02{separator}1,25{separator}"A, B"\n'
+                self.assertEqual(self._run(made["code"], data), [{"item": ["A", "B"]}])
+                with Path(self.folder, "crawled", "sample.csv").open(encoding="utf-8-sig", newline="") as handle:
+                    self.assertEqual(list(csv.DictReader(handle)),
+                                     [{"Date": "2025-01-02", "Price": "1,25", "Label": "A, B"}])
+
+    def test_explicit_html_table_fails_if_a_different_table_replaces_it(self):
+        template = '<table id="{name}"><tr><th>Price</th></tr><tr><td>1</td></tr></table>'
+        view = screen({"phase": "open", "url": "https://agency.example/prices",
+                       "html": template.format(name="wanted")})
+        made = screen({"phase": "screen", "screen": view, "source_mode": "html",
+                       "selector": "#wanted", "save_path": "crawled"})
+        with self.assertRaisesRegex(ValueError, "선택한 표"):
+            self._run(made["code"], template.format(name="unrelated"))
+        self.assertFalse(Path(self.folder, "crawled", "sample.csv").exists())
+
     def test_html_only_table_with_grouped_headers_and_footnotes(self):
         html = """
         <div><table><tr><td>other</td></tr></table></div>
