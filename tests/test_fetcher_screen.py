@@ -1183,6 +1183,46 @@ class FetcherScreenTests(unittest.TestCase):
             ("202402", "1.500", "2.5"),
         ])
 
+    def test_html_json_unwraps_a_single_rate(self):
+        body = ('{"periods":[{"name":"Dic.2021","values":["0.782835268325123"],"flags":["P","E"]},'
+                '{"name":"Nov.2026","values":["1.0813735988131"]}]}')
+
+        class Response:
+            def __init__(self):
+                self.headers = http.client.HTTPMessage()
+                self.headers["Content-Type"] = "text/html; charset=UTF-8"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def geturl(self):
+                return "https://stats.example/cpi.json"
+
+            def read(self, n):
+                return body.encode()
+
+        def opener(*args, **kwargs):
+            class Opener:
+                def open(self, request, timeout=None):
+                    return Response()
+            return Opener()
+
+        with patch("urllib.request.build_opener", opener):
+            view = screen({"phase": "open", "url": "https://stats.example/cpi.json"})
+        self.assertEqual(view["api"]["media"], "application/json")
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["name"], row["values"]) for row in rows], [
+            ("Dic.2021", "0.782835268325123"),
+            ("Nov.2026", "1.0813735988131"),
+        ])
+        self.assertEqual(rows[0]["flags"], '["P", "E"]')
+
     def test_xml_rate_list_keeps_each_currency(self):
         body = """<?xml version="1.0" encoding="UTF-8"?>
 <Rates Date="2026-12-18">

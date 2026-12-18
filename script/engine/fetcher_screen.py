@@ -252,7 +252,12 @@ def _fetch(url, method, fields):
                     else:
                         blob = sample + response.read(MAX_HTML + 1 - len(sample))
             else:
-                blob = response.read(MAX_HTML + 1)
+                sample = response.read(8192)
+                if sample.lstrip()[:1] in {b"{", b"["}:
+                    content_type = "application/json"
+                    blob = b""
+                else:
+                    blob = sample if len(sample) < 8192 else sample + response.read(MAX_HTML + 1 - len(sample))
     except ValueError:
         raise
     except PermissionError as exc:
@@ -2230,6 +2235,8 @@ else:
                         value = value["v"]
                     else:
                         break
+                while isinstance(value, list) and len(value) == 1 and not isinstance(value[0], (dict, list)):
+                    value = value[0]
                 if value is None:
                     text = ""
                 elif isinstance(value, (dict, list)):
