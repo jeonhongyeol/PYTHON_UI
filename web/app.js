@@ -125,6 +125,9 @@ async function refresh(){
   });
   const healthy=data.health&&data.health.ok;
   $("state").textContent=data.busy?"학습 중 · 질문 가능":data.error?"학습 오류":healthy?`오프라인 · v${data.health.version}`:"점검 필요";
+  if(!modelTouched&&data.model_installed&&data.model&&[...$("chatModel").options].some(option=>option.value===data.model))$("chatModel").value=data.model;
+  showActiveModel(data);
+  updateQuickModel();
   $("state").title=data.health?`프로그램 ${data.health.program_mb}MB · GGUF 제외`:"";
   $("contextCount").textContent=data.busy?`${data.progress}개 확인 중`:s.updated?`${s.python+s.json+s.csv}개 파일`:"학습 설정";
   $("stats").replaceChildren(...Object.entries({Python:s.python,JSON:s.json,CSV:s.csv,"함수":s.functions,"호출":s.calls})
@@ -2695,8 +2698,23 @@ $("chatSettingsToggle").onclick=()=>toggleChatSection("chatSettingsToggle","chat
 $("chatExtrasToggle").onclick=()=>toggleChatSection("chatExtrasToggle","chatExtras",$("chatExtras").hidden);
 $("quickSample").onclick=()=>$("sampleFile").click();
 $("quickModel").onclick=()=>toggleChatSection("chatSettingsToggle","chatInputSettings",$("chatInputSettings").hidden);
-function updateQuickModel(){const select=$("manualModel").value?$("manualModel"):$("chatModel");$("quickModel").textContent=select.value?select.selectedOptions[0].textContent.split(" · ")[0]:"모델 자동";}
-$("chatModel").addEventListener("change",updateQuickModel);
+let modelTouched=false, modelInfo={};
+function showActiveModel(info={}){
+  if(info.model)modelInfo=info;
+  const current=modelInfo;
+  const el=$("activeModel");
+  if(!el||!current.model)return;
+  const picked=$("chatModel")?.value||"";
+  const id=picked||current.model;
+  const row=(current.catalog||[]).find(item=>item.id===id);
+  const name=row?.name||(id===current.model?current.model_name:"")||id;
+  const installed=row?!!row.installed:id===current.model?!!current.model_installed:false;
+  el.textContent=(installed?"현재 모델 · ":"미설치 · ")+name;
+  el.classList.toggle("missing",!installed);
+  el.title=installed?"성능 설정에서 저장한 모델입니다. 다음 AI 요청에 사용됩니다.":"Model 폴더에 이 모델 파일이 없습니다.";
+}
+function updateQuickModel(){const select=$("manualModel").value?$("manualModel"):$("chatModel");$("quickModel").textContent=select.value?select.selectedOptions[0].textContent.split(" · ")[0]:"모델 자동";showActiveModel();}
+$("chatModel").addEventListener("change",()=>{modelTouched=true;updateQuickModel();});
 $("manualModel").addEventListener("change",updateQuickModel);
 const savedChatHeight=Number.parseFloat(sessionStorage.getItem("pynote-chat-height")||"");
 if(Number.isFinite(savedChatHeight))setChatHeight(savedChatHeight,false);
@@ -3226,12 +3244,32 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
   }
   $("perfError").textContent=data.warning;
   const catalog=data.catalog||[];
+  modelInfo=data;
+  $("perfModel").replaceChildren(...catalog.map(item=>{
+    const option=new Option((item.installed?"":"미설치 · ")+item.name,item.id);
+    option.disabled=!item.installed;
+    return option;
+  }));
+  if([...$("perfModel").options].some(option=>option.value===data.model))$("perfModel").value=data.model;
+  const markChosen=()=>{
+    const id=$("perfModel").value;
+    for(const row of $("perfModels").children)row.classList.toggle("chosen",row.dataset.id===id);
+  };
   $("perfModels").replaceChildren(...catalog.map(item=>{
     const row=document.createElement("li");
+    row.dataset.id=item.id;
     row.className=item.installed?"installed":"missing";
     row.append(node("strong",item.installed?"설치됨":"미설치"),node("span",item.name),node("small",item.in_settings?"성능 설정":"추가 다운로드"));
+    row.onclick=()=>{
+      if(!item.installed){$("perfError").textContent=item.name+" 파일이 없습니다. 모델 다운로드에서 받은 뒤 저장하세요.";return;}
+      $("perfModel").value=item.id;
+      $("perfError").textContent="저장하면 "+item.name+"이 다음 질문에 사용됩니다.";
+      markChosen();
+    };
     return row;
   }));
+  markChosen();
+  $("perfModel").onchange=markChosen;
   $("perfModelGuide").textContent=catalog.some(item=>!item.in_settings)
     ?"성능 설정에 없는 모델은 상단 모델 다운로드에서 추가로 받습니다. 설치됨과 미설치는 Model 폴더의 파일 크기로 구분합니다."
     :"설치됨과 미설치는 Model 폴더의 파일 크기로 구분합니다.";
@@ -3266,12 +3304,19 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
 $("perfCancel").onclick=()=>$("perfDialog").close();
 $("perfForm").onsubmit=async event=>{
   event.preventDefault();
-  const values=Object.fromEntries(Array.from(new FormData(event.target),([k,v])=>[k,Number(v)]));
+  const values=Object.fromEntries([...new FormData(event.target)].filter(([key])=>key in perfLabels).map(([key,value])=>[key,Number(value)]));
+  const picked=$("perfModel").selectedOptions[0];
+  const model=picked&&!picked.disabled?picked.value:"";
+  if(!model&&[...$("perfModel").options].some(option=>!option.disabled)){$("perfError").textContent="설치된 모델을 선택한 뒤 저장하세요.";return;}
   $("perfSave").disabled=true;
   try{
-    await api("engine-performance",{values});
+    const saved=await api("engine-performance",model?{values,model}:{values});
+    if(saved.model_installed&&[...$("chatModel").options].some(option=>option.value===saved.model))$("chatModel").value=saved.model;
+    modelTouched=false;
+    showActiveModel(saved);
+    updateQuickModel();
     $("perfDialog").close();
-    notice("저장했습니다. 다음 AI 요청부터 적용됩니다.");
+    notice(saved.model_name+"으로 저장했습니다. 다음 AI 요청부터 적용됩니다.");
   }catch(error){$("perfError").textContent=error.message;}
   finally{$("perfSave").disabled=false;}
 };

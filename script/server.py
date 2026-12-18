@@ -110,10 +110,13 @@ class Workspace:
         from app.runtime import snapshot
         display = "예시 · examples/das" if self.root == WEB.parent / "examples/das" else str(self.root)
         health = snapshot(HOME, self.root, self.web_dir, self.state_dir or (HOME / ".state"))
+        chosen = self.studio.active_model()
         return dict(app="pynote", root=display, stats=self.stats, busy=self.busy,
                     startup_warning=os.environ.get("PYNOTE_STARTUP_WARNING", ""),
                     error=self.error, progress=self.count, knowledge=self.knowledge_stats, topics=len(guide.TOPICS),
-                    local_model=bool(self.local.url), local_name=self.local.model, health=health)
+                    local_model=bool(self.local.url), local_name=self.local.model, health=health,
+                    model=chosen, model_name=self.studio.phi.profiles[chosen]["name"],
+                    model_installed=chosen in self.studio.phi.available())
 
     def diagnose(self):
         from app.runtime import repair_hint, snapshot

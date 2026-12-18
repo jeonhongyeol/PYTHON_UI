@@ -44,6 +44,7 @@ class Studio:
         common.parent.mkdir(parents=True, exist_ok=True)
         self.kv = self.phi.kv = kv_policy.Profiles(common.with_name("cache_profiles.sqlite3"))
         self.settings_path = common
+        self.model_choice_path = common.with_name("selected-model.json")
         self.performance_defaults = DEFAULTS
         if qwen35:
             self.settings_path = common.with_name("performance-qwen35-emergency.json")
@@ -62,6 +63,40 @@ class Studio:
         self.hub.success_cases = True
         self.web_dir = str(web_dir or "")
         self.model = "미설치"
+
+    def saved_model(self):
+        try:
+            data = json.loads(self.model_choice_path.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            return ""
+        model_id = data.get("id") if isinstance(data, dict) else ""
+        return model_id if model_id in self.phi.profiles else ""
+
+    def active_model(self):
+        installed = self.phi.available()
+        saved = self.saved_model()
+        if saved and saved in installed:
+            return saved
+        if QWEN35_ID in installed:
+            return QWEN35_ID
+        if "phi4-mini" in installed:
+            return "phi4-mini"
+        return saved or "phi4-mini"
+
+    def remember_model(self, model_id):
+        model_id = str(model_id or "")
+        if model_id not in self.phi.profiles:
+            raise ValueError("등록된 모델 종류를 선택하세요.")
+        if model_id not in self.phi.available():
+            raise ValueError("설치되지 않은 모델입니다. 모델 다운로드에서 받은 뒤 저장하세요.")
+        if self.phi.workflow_active or self.phi.active:
+            raise ValueError("AI 작업이 끝난 후 저장하세요.")
+        temporary = self.model_choice_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"id": model_id}), encoding="utf8")
+        temporary.replace(self.model_choice_path)
+        if self.phi.current != model_id:
+            self.phi.close(switching=True)
+            self.phi.current = model_id
 
     def _read_performance(self, path):
         try:
@@ -141,7 +176,8 @@ class Studio:
             team.style_path = source_label
             if model and not team.manual and model not in team.models:
                 raise ValueError(f"선택한 {model} 모델이 설치되어 있지 않습니다.")
-            primary = team.manual or model or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
+            saved = self.active_model()
+            primary = team.manual or model or (saved if saved in team.models else None) or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             team.preferred = primary
@@ -265,7 +301,8 @@ class Studio:
             team.style_path = path
             if model and not team.manual and model not in team.models:
                 raise ValueError("선택한 모델이 설치되어 있지 않습니다.")
-            primary = team.manual or model or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
+            saved = self.active_model()
+            primary = team.manual or model or (saved if saved in team.models else None) or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             team.preferred = primary
@@ -484,8 +521,13 @@ class Studio:
                 if needed >= limit * GIB:
                     warning = (warning + f" 기존 상한 {limit:g} GiB 유지 중 · Qwen3.5 9B 예상 추가 메모리 "
                                f"{needed / GIB:.2f} GiB로 로딩이 보류됩니다. 더 작은 모델을 선택하세요.").strip()
+            if "model" in body:
+                self.remember_model(body.get("model"))
+            chosen = self.active_model()
             return {"values": self.phi.settings, "options": OPTIONS, "defaults": self.performance_defaults,
                     "kv_model": QWEN35_ID if qwen else "phi4-mini",
+                    "model": chosen, "model_name": self.phi.profiles[chosen]["name"],
+                    "model_installed": chosen in self.phi.available(),
                     "catalog": download_catalog(self.phi.folder),
                     "ram": snapshot(), "peak": self.phi.peak, "warning": warning}
         if action == "engine-status":

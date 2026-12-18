@@ -11,7 +11,7 @@
 </head>
 <body class="ide">
 <header class="top">
-  <strong><img src="icon.svg" width="21" height="21" alt="">PyNote</strong>
+  <strong><img src="icon.svg" width="21" height="21" alt="">PyNote <span id="activeModel" role="status">현재 모델 확인 중</span></strong>
   <button id="toggleTree" aria-expanded="true" aria-controls="filetree">탐색기</button>
   <button id="quickOpen" title="Ctrl+P">파일 열기 <kbd>Ctrl P</kbd></button>
   <span id="projectName">프로젝트 불러오는 중</span>
@@ -27,6 +27,7 @@
 <dialog id="perfDialog" aria-labelledby="perfTitle">
   <form id="perfForm">
     <h2 id="perfTitle">성능 설정</h2>
+    <label class="perfChoice">사용할 모델<select id="perfModel" aria-label="사용할 모델"></select></label>
     <p id="perfStats"></p>
     <h3>모델 설치</h3>
     <ul id="perfModels"></ul>

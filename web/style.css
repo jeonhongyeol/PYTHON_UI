@@ -1,6 +1,8 @@
 body.ide{display:flex;flex-direction:column;height:100dvh;overflow:hidden;background:#181818;color:#cccccc;font:13px/1.45 ui-sans-serif,"Segoe UI","Malgun Gothic",sans-serif}
 body.ide header.top{height:42px;display:flex;align-items:center;gap:12px;padding:0 14px;background:#181818;border-bottom:1px solid #2b2b2b;color:#cccccc}
 body.ide header.top strong{font:600 13px/1 ui-sans-serif,"Segoe UI",sans-serif;letter-spacing:0}
+#activeModel{max-width:min(340px,46vw);margin-left:8px;padding:3px 10px;border-radius:999px;background:#f0c27a;color:#1b1408;border:1px solid #ffe3ad;font-size:13px;font-weight:800;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#activeModel.missing{background:#ffb020;color:#1b1408;border-color:#ffe3ad}
 #projectName{color:#9d9d9d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.ide #state{margin-left:auto}
 #workspace{--tree-w:268px;--chat-w:360px}
@@ -235,6 +237,9 @@ section{padding:22px 15px}.hero{width:84px}#assistantWelcome{margin-bottom:24px}
 #perfDialog p{color:#c8cdd4;line-height:1.65}
 #perfStats{padding:12px;background:#16181b;border:1px solid #454c56;border-radius:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 #perfDialog h3{margin:14px 0 8px;font-size:15px}
+#perfDialog .perfChoice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;color:#f1f3f5;font-weight:650}
+#perfDialog .perfChoice select{flex:1 1 220px;min-height:36px;background:#30343b;color:#f1f3f5;border:1px solid #8ec1ff;border-radius:6px;padding:7px 10px}
+#perfModels li.chosen{outline:2px solid #8ec1ff}
 #perfModels{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:6px}
 #perfModels li{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;background:#16181b;border-left:3px solid #6b4e16}
 #perfModels li.installed{border-left-color:#3d9a6a}
