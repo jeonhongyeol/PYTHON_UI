@@ -3277,28 +3277,28 @@ function displayKv(data){
   if(data.advice)report.prepend(node("p",data.advice));
 }
 function kvBusy(value){
-  for(const id of ["kvSave","kvModel","kvRun","kvFlash","kvType","kvCmd"])$(id).disabled=value;
+  for(const id of ["kvSave","kvAuto","kvModel","kvRun","kvFlash","kvType","kvCmd"])$(id).disabled=value;
   if(!value)$("kvType").disabled=$("kvFlash").value==="off";
 }
-async function readKv(save=false){
+async function readKv(save=false, automatic=false){
   const serial=++kvSerial, model=$("kvModel").value;
   kvBusy(true);
   $("kvStatus").textContent="확인 중…";
   try{
-    const data=await api("engine-kv",{model,...(save?{flash:$("kvFlash").value,cache:$("kvType").value}:{})});
+    const data=await api("engine-kv",{model,...(automatic?{automatic:true}:save?{flash:$("kvFlash").value,cache:$("kvType").value}:{})});
     if(serial!==kvSerial)return;
     $("kvModel").replaceChildren(...data.models.map(id=>new Option(id,id)));
     $("kvModel").value=model;
     $("kvFlash").value=data.flash;
     $("kvType").value=data.cache;
-    $("kvStatus").textContent=(save?"저장 완료 · ":"")+(data.ollama?"Ollama · ":"GGUF 최근 시작 · ")+data.status;
+    $("kvStatus").textContent=(save?"저장 완료 · ":"")+(data.automatic?"모델별 자동 설정 · ":"")+(data.ollama?"Ollama · ":"GGUF 최근 시작 · ")+data.status;
     kvEnvironment=data.env;
     $("kvCmd").hidden=!data.ollama;
     $("kvRun").hidden=data.ollama;
-    $("kvHelp").textContent=data.ollama?"서버 전체 설정입니다. 저장 후 시작 파일을 받아 기존 Ollama를 종료하고 파일을 실행하세요. Windows 전역 설정은 유지됩니다.":"이 모델 설정 저장을 누르면 다음 실행부터 반영됩니다. ?는 미확인입니다. 비교 시 설치한 모델을 세 번 순차 로드합니다. 설정은 자동으로 바뀌지 않습니다.";
+    $("kvHelp").textContent=data.ollama?"서버 전체 설정입니다. 저장 후 시작 파일을 받아 기존 Ollama를 종료하고 파일을 실행하세요. Windows 전역 설정은 유지됩니다.":"이 모델 설정 저장을 누르면 다음 실행부터 반영됩니다. ?는 미확인입니다. 비교 시 설치한 모델을 세 번 순차 로드합니다. Linux 자동 설정은 검증된 비교 결과를 다음 로드부터 사용합니다.";
     displayKv(data);
-    kvBusy(false);
   }catch(e){$("kvStatus").textContent=e.message;}
+  finally{if(serial===kvSerial)kvBusy(false);}
 }
 $("kvPanel").ontoggle=()=>{if($("kvPanel").open&&!kvRunning)readKv();};
 $("kvModel").onchange=()=>readKv();
@@ -3309,6 +3309,7 @@ $("kvFlash").onchange=$("kvType").onchange=()=>{
   $("kvStatus").textContent="변경 중 · 이 모델 설정 저장을 누르세요.";
 };
 $("kvSave").onclick=()=>readKv(true);
+$("kvAuto").onclick=()=>readKv(false,true);
 $("kvCmd").onclick=()=>{
   const lines=["@echo off","setlocal",...Object.entries(kvEnvironment).map(([key,value])=>'set "'+key+'='+value+'"'),"ollama serve","if errorlevel 1 pause","endlocal",""];
   downloadFile("pynote_ollama.cmd",lines.join("\r\n"),"text/plain");

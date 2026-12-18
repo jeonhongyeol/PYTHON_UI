@@ -11,6 +11,17 @@ from engine.phi import Phi
 
 
 class CacheTests(unittest.TestCase):
+    def test_automatic_pair_requires_comparable_verified_measurements(self):
+        from engine.kv_policy import automatic_pair
+        baseline = dict(flash="on", cache="f16", context=3072, threads=3,
+                        verified=True, correct=True, fallback=False, speed=10)
+        q8 = dict(baseline, cache="q8_0", speed=9)
+        self.assertEqual(automatic_pair("qwen3.5-9b", []), ("on", "f16"))
+        self.assertEqual(automatic_pair("qwen3.5-9b", [baseline, q8]), ("on", "q8_0"))
+        for bad in ({"threads": 2}, {"correct": False}, {"fallback": True}, {"speed": 8}):
+            self.assertEqual(automatic_pair("qwen3.5-9b", [baseline, {**q8, **bad}]), ("on", "f16"))
+
+
     def test_profiles(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "profiles.db"

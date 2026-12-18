@@ -385,7 +385,7 @@ class Phi:
             return json.loads(response.read(1_000_000))
 
     def start(self):
-        pair = self.cache_override or (self.kv.get(self.current) if self.kv else kv_policy.default_pair(self.current))
+        pair = self.cache_override or (self.kv.get(self.current, automatic=self.linux_low_ram) if self.kv else kv_policy.default_pair(self.current))
         self._start_worker(pair)
 
     def _start_worker(self, pair, fallback=False, legacy=False):
@@ -434,8 +434,11 @@ class Phi:
             self.used = time.monotonic()
             self.pressure_stop = False
             self.stop_reason = ""
+            thread_cap = self.threads
+            if self.linux_low_ram and model.stat().st_size < 2 * GIB:
+                thread_cap = min(thread_cap, 2)
             self.effective_threads = self.thread_budget.choose(
-                self.current, self.context, self.settings, self.threads, mem, reserve(mem,self.settings),
+                self.current, self.context, self.settings, thread_cap, mem, reserve(mem,self.settings),
                 getattr(_cpu_sample, "value", None), cpu_priority=self.linux_low_ram)
             args = [
                 str(binary),

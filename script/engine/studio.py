@@ -491,28 +491,33 @@ class Studio:
         if action in ("engine-kv", "engine-kv-test"):
             phi = self.phi
             ids = ["phi4-mini"] if phi.ollama else list(phi.profiles) + list(kv_policy.GEMMA)
-            model = body.get("model", QWEN35_ID if QWEN35_ID in phi.available() else "phi4-mini")
+            model = body.get("model", "phi4-mini" if phi.ollama else self.active_model())
             if model not in ids:
                 raise ValueError("등록된 모델 종류를 선택하세요.")
             if action == "engine-kv-test":
                 rows = kv_policy.compare(self,model)
                 return {"results":rows,"advice":kv_policy.advice(rows)}
-            if "flash" in body:
-                pair = kv_policy.validate(body.get("flash"),body.get("cache"))
+            reset = body.get("automatic") is True
+            if reset or "flash" in body:
+                pair = None if reset else kv_policy.validate(body.get("flash"),body.get("cache"))
                 if not phi.gate.acquire(False):
                     raise ValueError("작업 완료 후 다시 저장하세요.")
                 try:
                     if phi.active or phi.workflow_active:
                         raise ValueError("작업 완료 후 다시 저장하세요.")
-                    self.kv.save(model,pair)
+                    if reset:
+                        self.kv.reset(model)
+                    else:
+                        self.kv.save(model,pair)
                     if phi.current == model:
                         phi.close(switching=True)
                 finally:
                     phi.gate.release()
-            pair = self.kv.get(model)
+            pair = self.kv.get(model, automatic=phi.linux_low_ram and not phi.ollama)
             last = phi.startup.describe() if phi.startup and phi.startup_model == model else "실행 전 · 미확인"
             rows=self.kv.results(model)
             return {"models":ids,"flash":pair[0],"cache":pair[1],"results":rows,"advice":kv_policy.advice(rows),
+                    "automatic":phi.linux_low_ram and not phi.ollama and self.kv.preference(model) is None,
                     "status":kv_policy.ollama_status() if phi.ollama else last,
                     "ollama":phi.ollama,"env":kv_policy.ollama_env(pair)}
         if action == "engine-performance":
@@ -531,7 +536,7 @@ class Studio:
                 self.remember_model(body.get("model"))
             chosen = self.active_model()
             return {"values": self.phi.settings, "options": OPTIONS, "defaults": self.performance_defaults,
-                    "kv_model": QWEN35_ID if qwen else "phi4-mini",
+                    "kv_model": "phi4-mini" if self.phi.ollama else chosen,
                     "model": chosen, "model_name": self.phi.profiles[chosen]["name"],
                     "model_installed": chosen in self.phi.available(),
                     "catalog": download_catalog(self.phi.folder),
