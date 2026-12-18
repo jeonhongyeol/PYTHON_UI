@@ -2363,6 +2363,30 @@ else:
                     seen.add(name)
                     names.append(name)
                 document = [{name: "" if cell is None else str(cell) for name, cell in zip(names, row)} for row in matrix]
+        nested = {}
+        for row in document:
+            for key, value in row.items():
+                if isinstance(value, list) and len(value) > 1 and all(isinstance(item, dict) for item in value):
+                    nested[key] = nested.get(key, 0) + len(value)
+        if nested:
+            key = max(nested, key=nested.get)
+            if nested[key] > len(document):
+                rows = []
+                for row in document:
+                    children = row.get(key)
+                    if not isinstance(children, list) or not children or not all(isinstance(item, dict) for item in children):
+                        rows.append(row)
+                        continue
+                    parent = {name: value for name, value in row.items() if name != key and not isinstance(value, (dict, list))}
+                    for child in children:
+                        item = dict(child)
+                        for name, value in parent.items():
+                            label = name
+                            while label in item:
+                                label += "_"
+                            item[label] = value
+                        rows.append(item)
+                document = rows
 
         records = []
         for row in document:
