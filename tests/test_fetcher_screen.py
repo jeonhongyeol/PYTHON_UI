@@ -2,6 +2,7 @@ import ast
 import csv
 import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -93,11 +94,22 @@ class FetcherScreenTests(unittest.TestCase):
 
         module = types.ModuleType("requests")
         module.request = fake
-        sys.modules["requests"] = module
-        os.chdir("/tmp")
-        exec(made["code"], {"__name__": "__main__"})
-        with open("/tmp/crawled_screen/일일국제원유가격.csv", encoding="utf-8-sig") as handle:
-            rows = list(csv.DictReader(handle))
+        previous = sys.modules.get("requests")
+        origin = os.getcwd()
+        folder = tempfile.TemporaryDirectory()
+        try:
+            sys.modules["requests"] = module
+            os.chdir(folder.name)
+            exec(made["code"], {"__name__": "__main__"})
+            with open(os.path.join(folder.name, "crawled_screen", "일일국제원유가격.csv"), encoding="utf-8-sig") as handle:
+                rows = list(csv.DictReader(handle))
+        finally:
+            os.chdir(origin)
+            folder.cleanup()
+            if previous is None:
+                sys.modules.pop("requests", None)
+            else:
+                sys.modules["requests"] = previous
         self.assertEqual({row["year"] for row in rows}, {"2024", "2025", "2026"})
         self.assertIn("d", {row["term"] for row in rows})
         self.assertIn("w", {row["term"] for row in rows})
