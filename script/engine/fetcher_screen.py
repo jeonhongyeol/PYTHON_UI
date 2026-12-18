@@ -88,7 +88,7 @@ def _page_url(url):
 def _read_view(url, method, fields):
     html, final, content_type, attachment = _fetch(url, method, fields)
     is_api = _api_media(content_type)
-    is_file = attachment or content_type in {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-excel"}
+    is_file = attachment or content_type in _FILE_MEDIA
     view = _view("" if is_api or is_file else html, final)
     if html and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api")):
         if re.search(r"오류가 발생했습니다|잠시 후에 다시 시도", html):
@@ -122,6 +122,14 @@ def _read_view(url, method, fields):
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
     return view
+
+
+_FILE_MEDIA = {
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+    "application/zip",
+    "application/x-zip-compressed",
+}
 
 
 def _csv_media(media):
@@ -204,9 +212,7 @@ def _fetch(url, method, fields):
             charset = response.headers.get_content_charset() or "utf-8"
             content_type = response.headers.get_content_type()
             attachment = response.headers.get_content_disposition() == "attachment"
-            structured = _api_media(content_type) or content_type in {
-                "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            }
+            structured = _api_media(content_type) or content_type in _FILE_MEDIA
             blob = b"" if attachment or structured else response.read(MAX_HTML + 1)
     except ValueError:
         raise
@@ -1879,7 +1885,29 @@ next_page = None
 retry_size = None
 content = response.content
 headers = None
-if content.startswith(b"PK\\x03\\x04") or content.startswith(b"\\xd0\\xcf\\x11\\xe0"):
+text = None
+if content.startswith(b"PK\\x03\\x04"):
+    import zipfile
+    archive = zipfile.ZipFile(BytesIO(content))
+    names = archive.namelist()
+    tables = [name for name in names if name.lower().endswith((".csv", ".tsv")) and not name.endswith("/")]
+    if tables and not any(name == "[Content_Types].xml" or name.startswith("xl/") for name in names):
+        best_rows = -1
+        best_size = -1
+        for name in tables:
+            raw = archive.read(name)
+            try:
+                sample = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                sample = raw.decode("cp949", "replace")
+            rows = sum(
+                4 <= len(cell) <= 20 and cell[:4].isdigit()
+                for cell in (line.split(";")[0].split(",")[0].strip().strip('"') for line in sample.splitlines()))
+            if rows > best_rows or rows == best_rows and len(raw) > best_size:
+                best_rows = rows
+                best_size = len(raw)
+                text = sample.strip()
+if text is None and (content.startswith(b"PK\\x03\\x04") or content.startswith(b"\\xd0\\xcf\\x11\\xe0")):
     matches = []
     with pd.ExcelFile(BytesIO(content)) as workbook:
         for sheet in workbook.sheet_names:
@@ -1896,10 +1924,11 @@ if content.startswith(b"PK\\x03\\x04") or content.startswith(b"\\xd0\\xcf\\x11\\
         records = pd.read_excel(workbook, sheet_name=sheet, header=header,
                                 dtype=str, keep_default_na=False).to_dict("records")
 else:
-    try:
-        text = content.decode("utf-8-sig").strip()
-    except UnicodeDecodeError:
-        text = content.decode("cp949").strip()
+    if text is None:
+        try:
+            text = content.decode("utf-8-sig").strip()
+        except UnicodeDecodeError:
+            text = content.decode("cp949").strip()
     if not text:
         raise ValueError("응답이 비어 있습니다.")
     if text.startswith(("{", "[")):

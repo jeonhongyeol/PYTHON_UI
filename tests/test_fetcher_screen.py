@@ -192,7 +192,7 @@ class FetcherScreenTests(unittest.TestCase):
 
         class Response:
             def __init__(self, body):
-                self.content = body.encode()
+                self.content = body if isinstance(body, bytes) else body.encode()
 
             def raise_for_status(self):
                 pass
@@ -744,6 +744,31 @@ class FetcherScreenTests(unittest.TestCase):
         with open(os.path.join(self.folder, "crawled", "prices.csv"), encoding="utf-8-sig") as handle:
             rows = list(csv.DictReader(handle))
         self.assertEqual([(row["date"], row["value"]) for row in rows], [("2024", "1.5"), ("2023", "1.2")])
+
+    def test_zipped_csv_keeps_the_dated_table(self):
+        import io
+        import zipfile
+
+        url = "https://agency.example/series/csv?lang=en"
+        with patch("engine.fetcher_screen._fetch", return_value=("", url, "application/zip", False)):
+            view = screen({"phase": "open", "url": url})
+        self.assertEqual(view["downloads"][0]["media"], "application/zip")
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self.assertEqual(made["kind"], "file")
+        self.assertEqual([node.name for node in ast.walk(ast.parse(made["code"])) if isinstance(node, ast.FunctionDef)], ["process"])
+        blob = io.BytesIO()
+        with zipfile.ZipFile(blob, "w") as archive:
+            archive.writestr("characteristics.csv", "idBank;Last update\n001763852;15/01/2026\n" + ("note;padding\n" * 40))
+            archive.writestr(
+                "monthly_values.csv",
+                '"Label";"CPI"\n"Period";""\n"1990-01";"68.09"\n"1990-02";"68.23"\n"1990-03";"68.40"\n',
+            )
+        self._run(made["code"], blob.getvalue())
+        with Path(self.folder, "crawled", "cpi.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["period"], row["value"]) for row in rows], [
+            ("1990-01", "68.09"), ("1990-02", "68.23"), ("1990-03", "68.40"),
+        ])
 
     def test_sdmx_csv_media_keeps_the_time_and_value_columns(self):
         url = "https://agency.example/hicp"
