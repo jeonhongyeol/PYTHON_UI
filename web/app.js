@@ -28,7 +28,7 @@ function notice(text){
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>$("toast").hidden=true,4800);
 }
-const webPrefix=["/SITE_GUIDE/PYTHON_UI", "/PYNOTE"]
+const webPrefix=["/SITE_GUIDE/web/PYTHON_UI", "/SITE_GUIDE/PYTHON_UI", "/PYNOTE"]
   .find(prefix=>location.pathname.startsWith(prefix+"/"))||"";
 function apiBase(){
   if(webPrefix)return webPrefix;
