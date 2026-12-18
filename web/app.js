@@ -1523,6 +1523,18 @@ function finishChatWait(task){
   $("chatSend").disabled=false;
   $("chatSend").textContent="보내기";
 }
+function manualCandidateLocation(source, old){
+  if(typeof old!=="string"||!old.trim())return "원문 위치 확인 불가";
+  const ranges=new Set();
+  for(let at=source.indexOf(old);at!==-1;at=source.indexOf(old,at+1)){
+    const first=source.slice(0,at).split("\n").length;
+    const last=first+old.slice(0,-1).split("\n").length-1;
+    ranges.add(first===last?first+"행":first+"~"+last+"행");
+    if(ranges.size>5)return "동일 원문 후보 6곳 이상 · 직접 확인";
+  }
+  if(!ranges.size)return "질문 당시 원문에서 일치하는 위치를 찾지 못했습니다.";
+  return (ranges.size===1?"질문 당시 원문 ":"질문 당시 원문 후보 ")+[...ranges].join(", ");
+}
 function drawThread(forceBottom=false){
   const thread=$("thread");
   const oldTop=thread.scrollTop;
@@ -1585,6 +1597,8 @@ function drawThread(forceBottom=false){
       }
       for(const [i,item] of msg.manualCandidates.entries()){
         if(typeof item.new!=="string")continue;
+        const location=manualCandidateLocation(msg.manualBase||"",item.old);
+        section.append(node("p",[msg.target||msg.origin,location].filter(Boolean).join(" · ")));
         const old=node("details","");old.append(node("summary",`변경 ${i+1} · 원문 조각`),makeCodePanel(item.old||"",item.language||"python",true,false));
         section.append(old);
         section.append(node("small",`변경 ${i+1} · 받은 수정 코드`,"aiLabel"));
@@ -3111,7 +3125,7 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!data.network_review&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  const bot={role:"bot",manualCandidates:data.manual_candidates||[],manualBase:data.manual_base||"",errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
+  const bot={role:"bot",manualCandidates:data.manual_candidates||[],manualBase:data.manual_base||(data.manual_candidates?.length?(payload.editor_base||payload.code||""):""),errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
   agentMessages.push(bot);
   drawThread();
   // Both partial and full edits always require explicit review and apply.
