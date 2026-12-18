@@ -46,7 +46,13 @@ class Studio:
         self.settings_path = common
         self.model_choice_path = common.with_name("selected-model.json")
         self.performance_defaults = DEFAULTS
-        if qwen35:
+        if self.phi.linux_low_ram:
+            self.settings_path = common.with_name("performance-linux-low-ram.json")
+            self.performance_defaults = {
+                **DEFAULTS, "threads": 3, "start": 75, "stop": 90,
+                "reserve": 4, "limit": 6, "context": 3072,
+            }
+        elif qwen35:
             self.settings_path = common.with_name("performance-qwen35-emergency.json")
             self.performance_defaults = {
                 **DEFAULTS, "threads": 3, "start": 0, "stop": 0, "limit": 0, "reserve": 0.5,

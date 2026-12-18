@@ -2,6 +2,8 @@
 
 ## SITE_GUIDE 하위 폴더에서 PyNote 사용하기
 
+Linux 실행기는 메모리 절약 설정을 기본으로 사용합니다. 기본 CPU 스레드는 최대 3개이며, 컨텍스트는 3072, AI 앱 메모리 상한 설정은 6 GiB입니다. 모델을 올릴 여유가 부족하면 로딩을 보류합니다. 성능 설정에서 조정할 수 있고, `PYNOTE_LINUX_LOW_RAM=0 bash start_linux.sh --background --apache-socket`으로 이전 성능 설정을 선택할 수 있습니다.
+
 Linux의 설치 폴더를 `/das/SITE_GUIDE/web/PYTHON_UI`로 옮겨 실행해도 업무 루트는 `/das`입니다. Windows 실행기와 기존 설치 경로는 그대로 사용할 수 있습니다.
 
 ```bash

@@ -208,6 +208,7 @@ class Phi:
         self.stage = ""
         self.workflow_active = False
         self.settings = DEFAULTS.copy()
+        self.linux_low_ram = os.name != "nt" and os.environ.get("PYNOTE_LINUX_LOW_RAM") == "1"
         self.context = 4096
         self.threads = 1
         self.effective_threads = 1
@@ -265,7 +266,9 @@ class Phi:
             self.override.row = row
             self.context = min(4096, max(2048, row["context"]))
             self.threads = 1
-            if row["id"] == "gemma4-12b":
+            if self.linux_low_ram:
+                self.context = min(self.context, self.settings["context"])
+            elif row["id"] == "gemma4-12b":
                 self.settings = GEMMA12_SETTINGS.copy()
                 self.context = 2048
             self.peak = 0
@@ -433,7 +436,7 @@ class Phi:
             self.stop_reason = ""
             self.effective_threads = self.thread_budget.choose(
                 self.current, self.context, self.settings, self.threads, mem, reserve(mem,self.settings),
-                getattr(_cpu_sample, "value", None))
+                getattr(_cpu_sample, "value", None), cpu_priority=self.linux_low_ram)
             args = [
                 str(binary),
                 "-m",
@@ -451,9 +454,9 @@ class Phi:
                 "--threads-batch",
                 str(self.effective_threads),
                 "--batch-size",
-                "64" if self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
+                "64" if self.linux_low_ram or self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
                 "--ubatch-size",
-                "32" if self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
+                "32" if self.linux_low_ram or self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
                 "--poll",
                 "0",
                 "--poll-batch",

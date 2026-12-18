@@ -92,6 +92,7 @@ if [[ -x "$test_dir/venv/bin/python" && -z "${PYNOTE_PYTHON:-}" ]]; then
 python_bin="$(command -v -- "$python_bin")"
 export PATH="$(dirname -- "$python_bin"):$PATH"
 "$python_bin" -X utf8 script/windows_check.py --smoke
+export PYNOTE_LINUX_LOW_RAM="${PYNOTE_LINUX_LOW_RAM:-1}"
 server_command=("$python_bin" -X utf8 script/server.py
     --root "$project_dir" --output "$test_dir/output" --state "$test_dir/state" "$@")
 if [[ "$mode" == "--background" ]]; then
