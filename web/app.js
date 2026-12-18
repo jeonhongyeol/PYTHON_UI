@@ -1585,10 +1585,10 @@ function drawThread(forceBottom=false){
       }
       for(const [i,item] of msg.manualCandidates.entries()){
         if(typeof item.new!=="string")continue;
-        const old=node("details","");old.append(node("summary",`변경 ${i+1} · 원문 조각`),makeCodePanel(item.old||"",item.language||"python",true));
+        const old=node("details","");old.append(node("summary",`변경 ${i+1} · 원문 조각`),makeCodePanel(item.old||"",item.language||"python",true,false));
         section.append(old);
         section.append(node("small",`변경 ${i+1} · 받은 수정 코드`,"aiLabel"));
-        if(item.new) section.append(makeCodePanel(item.new,item.language||"python",true));
+        if(item.new) section.append(makeCodePanel(item.new,item.language||"python",true,false));
         else section.append(node("p","삭제 제안 · 기존 코드 위치를 직접 확인하세요."));
       }
       box.append(section);
