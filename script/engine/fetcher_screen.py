@@ -101,6 +101,9 @@ def _read_view(url, method, fields):
         view["period"]["spans"] = _period(view["request"]["fields"], limits)["spans"]
     if is_file or is_api:
         result = {**_response_request(final, method, fields), "media": content_type}
+        if _csv_media(content_type) and re.match(
+                r"\A\ufeff?[\w .-]+,[\w .-]+\r?\n\d{4}-\d{2}-\d{2},[^,\r\n]*\r?\n", html):
+            result["dated_pair"] = True
         if is_file and not (_json_media(content_type) or is_api and result["params"]):
             view["downloads"] = [{"label": "응답 파일", **result}]
         else:
@@ -238,7 +241,9 @@ def _fetch(url, method, fields):
             content_type = response.headers.get_content_type()
             attachment = response.headers.get_content_disposition() == "attachment"
             structured = _api_media(content_type) or content_type in _FILE_MEDIA or _xml_media(content_type)
-            if attachment or structured:
+            if _csv_media(content_type):
+                blob = response.read(8192)
+            elif attachment or structured:
                 blob = b""
             elif content_type == "text/plain":
                 sample = response.read(8192)
@@ -249,7 +254,7 @@ def _fetch(url, method, fields):
                     media = _plain_table(sample)
                     if media:
                         content_type = media
-                        blob = b""
+                        blob = sample
                     else:
                         blob = sample + response.read(MAX_HTML + 1 - len(sample))
             else:
@@ -747,7 +752,8 @@ def _tables(soup):
         if len(rows) < 2:
             continue
         tag_id = table.get("id") or ""
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", tag_id):
+        if (re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,198}", tag_id)
+                and len(soup.find_all(id=tag_id, limit=2)) == 1):
             selector = f"#{tag_id}"
         else:
             chain = []
@@ -756,6 +762,15 @@ def _tables(soup):
                     break
                 chain.append(f"{tag.name}:nth-of-type({len(tag.find_previous_siblings(tag.name)) + 1})")
             selector = " > ".join(reversed(chain))
+            if len(selector) > 200:
+                for depth in range(1, len(chain)):
+                    candidate = " > ".join(reversed(chain[:depth]))
+                    if len(candidate) > 200:
+                        break
+                    matches = soup.select(candidate, limit=2)
+                    if len(matches) == 1 and matches[0] is table:
+                        selector = candidate
+                        break
         preview = [row[:12] for row in rows[:8]]
         found.append({
             "selector": selector,
@@ -1161,7 +1176,8 @@ def _generate(body):
     if output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles)
     elif _csv_media(media) and output == "csv" and save_mode == "one" and len(jobs) == 1:
-        source = _compact_csv(job, save_path, url, method, jobs[0], page, comments)
+        source = _compact_csv(job, save_path, url, method, jobs[0], page, comments,
+                              dated_pair=(api or download or {}).get("dated_pair") is True)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
     if "***MASKED***" in source or contains_secret(save_path):
@@ -1793,13 +1809,14 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
     return "\n".join(lines)
 
 
-def _compact_csv(job, save_path, url, method, request_job, page, comments):
+def _compact_csv(job, save_path, url, method, request_job, page, comments, dated_pair=False):
     out = f"{save_path.rstrip('/')}/{job}.csv"
     lines = [
         f'"""{job} 자료를 조회해 CSV로 저장합니다."""',
         *comments,
         "",
         "import csv",
+        *(["import re"] if dated_pair else []),
         "from io import StringIO",
         "from pathlib import Path",
         "",
@@ -1829,8 +1846,7 @@ def _compact_csv(job, save_path, url, method, request_job, page, comments):
         "        raise ValueError('확인된 CSV 형식과 응답이 다릅니다.')",
         "",
         "    # 구분자와 헤더를 읽고 가격과 금리의 소수 자릿수를 보존합니다.",
-        indent(_CSV_GRID.rstrip(), "    "),
-        indent(_GRID_HEADERS, "    "),
+        indent(_DATED_PAIR if dated_pair else _CSV_GRID.rstrip() + "\n" + _GRID_HEADERS, "    "),
         "    if not records:",
         "        raise ValueError('저장할 데이터가 없습니다.')",
         "",
@@ -1878,6 +1894,13 @@ def _decode_lines(source, name="text", strip=True):
         'for encoding in ("utf-8-sig", "cp949"):',
         f'    try: {name} = {source}.decode(encoding); break',
         '    except UnicodeDecodeError: continue',
+        *([
+            f'if not {name}:',
+            f'    head = {source}[:4096].lower()',
+            '    if b"<meta" in head and any(label in head for label in (b"euc-kr", b"cp949", b"ks_c_5601")):',
+            '        # 오래된 한글 화면에 다른 인코딩의 스크립트가 섞인 경우',
+            f'        {name} = {source}.decode("cp949", "replace")',
+        ] if source == "content" else []),
         f'if not {name}:',
         '    best_score = None',
         '    for encoding in ("cp932", "cp1252"):',
@@ -1903,6 +1926,19 @@ def _reader_source():
             .replace("    # GRID_HEADERS", indent(_GRID_HEADERS, "    "))
             .replace("            # ZIP_DECODE", indent("\n".join(_decode_lines("raw", name="sample", strip=False)), "            "))
             .replace("        # TEXT_DECODE", indent("\n".join(_decode_lines("content")), "        ")))
+
+
+_DATED_PAIR = """reader = csv.reader(StringIO(text), strict=True)
+headers = next(reader)
+if len(headers) != 2 or len(set(headers)) != 2 or not all(headers):
+    raise ValueError('날짜와 값 두 열을 확인하세요.')
+records = []
+for row in reader:
+    if not row:
+        continue
+    if len(row) != 2 or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', row[0]):
+        raise ValueError(f'{reader.line_num}행의 날짜 또는 열 수를 확인하세요.')
+    records.append(row)"""
 
 
 _CSV_GRID = '''best_delimiter, best_width = ",", 0

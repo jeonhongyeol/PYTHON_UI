@@ -987,6 +987,41 @@ class FetcherScreenTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "기관이 오류 안내"):
                 screen({"phase": "open", "url": url})
 
+    def test_two_column_date_csv_uses_short_checked_reader(self):
+        url = "https://agency.example/rates.csv?id=R"
+        data = "day,rate\r\n2025-01-01,4.250\r\n2025-02-01,\r\n"
+        with patch("engine.fetcher_screen._fetch", return_value=(data, url, "text/csv", False)):
+            view = screen({"phase": "open", "url": url})
+        made = screen({"phase": "screen", "screen": view, "job": "sample", "save_path": "crawled"})
+        self.assertLess(len(made["code"].splitlines()), 100)
+        self._run(made["code"], data)
+        path = Path(self.folder, "crawled", "sample.csv")
+        self.assertEqual(path.read_text(encoding="utf-8-sig").splitlines(), data.splitlines())
+        with self.assertRaisesRegex(ValueError, "열 수"):
+            self._run(made["code"], data + "2025-03-01,3,4")
+
+    def test_legacy_disclosure_with_mixed_script_and_reused_id(self):
+        html = ('<meta charset="utf-8"><meta charset="euc-kr"><script>x</script>'
+                '<div id="rate"></div><table id="rate"><tr><th>공시월</th></tr>'
+                '<tr><td>12월</td></tr></table>')
+        view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
+        selector = view["tables"][0]["selector"]
+        self.assertNotEqual(selector, "#rate")
+        made = screen({"phase": "screen", "screen": view, "selector": selector,
+                       "job": "sample", "save_path": "crawled"})
+        self._run(made["code"], html.encode("cp949").replace(b">x<", b">\xff<"))
+        path = Path(self.folder, "crawled", "sample.csv")
+        self.assertEqual(path.read_text(encoding="utf-8-sig").splitlines(), ["공시월", "12월"])
+
+    def test_nested_disclosure_table_uses_unique_short_selector(self):
+        table = "<table><tr><th>금리</th></tr><tr><td>3.125</td></tr></table>"
+        html = "<div>" * 15 + "<article>" + table + "</article>" + "</div>" * 15 + table
+        view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
+        selector = view["tables"][0]["selector"]
+        self.assertLessEqual(len(selector), 200)
+        made = screen({"phase": "screen", "screen": view, "selector": selector, "save_path": "crawled"})
+        self._run(made["code"], html)
+
     def test_main_rate_menu_survives_large_site_navigation(self):
         links = "".join(f'<a href="/archive/{i}">통계자료 {i}</a>' for i in range(100))
         html = f'<nav>{links}<a href="/rate">금리 추이</a></nav>' + """
