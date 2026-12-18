@@ -1484,12 +1484,20 @@ def _meta_comments(found):
     return lines if wrote else []
 
 
+def _header_lines(page, url):
+    # A referer equal to the file address makes some agencies return an HTML page.
+    headers = {"User-Agent": "PyNote/1.0"}
+    if page and page != url:
+        headers["Referer"] = page
+    return [f"HEADERS = {headers!r}"]
+
+
 def _raw_json_source(job, folder, url, method, jobs, page, comments, roles):
     lines = [f'"""{job} · 조회별 원본 JSON 저장"""', *comments, "",
              "from datetime import date", "from pathlib import Path",
              "from tempfile import NamedTemporaryFile", "import re", "import requests", "",
              f"URL = {url!r}", f"METHOD = {method!r}", f"OUTPUT = Path({folder!r})",
-             f"HEADERS = {{'User-Agent': 'PyNote/1.0', 'Referer': {page!r}}}",
+             *_header_lines(page, url),
              f"DATASET = {job!r}", f"ROLES = {roles!r}", "", "def process():",
              "    JOBS = " + _hang(_pretty([_show_job(item) for item in jobs]), 4),
              indent(_RAW_JSON.strip(), "    "), "", "if __name__ == '__main__':", "    process()", ""]
@@ -1621,10 +1629,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "# 파일 주소, 요청 헤더, 저장 위치",
         f"URL = {url!r}",
         f"METHOD = {method!r}",
-        "HEADERS = {",
-        '    "User-Agent": "PyNote/1.0",',
-        f'    "Referer": {(page or url)!r},',
-        "}",
+        *_header_lines(page, url),
         f"OUTPUT = Path({out!r})",
         "# 저장 방식. one은 한 파일, year는 연도별, item은 항목별로 모읍니다.",
         f"SAVE = {save_mode!r}",
@@ -1769,7 +1774,7 @@ def _compact_csv(job, save_path, url, method, request_job, page, comments):
         "",
         f"URL = {url!r}",
         f"METHOD = {method!r}",
-        f"HEADERS = {{'User-Agent': 'PyNote/1.0', 'Referer': {page!r}}}",
+        *_header_lines(page, url),
         f"OUTPUT = Path({out!r})",
         "",
         "def process():",

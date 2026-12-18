@@ -974,6 +974,20 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(menu["label"], "금리 추이")
         self.assertEqual(menu["action"], "https://agency.example/rate")
 
+    def test_direct_file_does_not_send_its_own_address_as_referer(self):
+        direct = {
+            "url": "https://stats.example/prices.zip",
+            "downloads": [{"label": "응답 파일", "url": "https://stats.example/prices.zip", "method": "GET", "params": {}, "media": "application/zip"}],
+        }
+        made = screen({"phase": "screen", "screen": direct, "job": "prices", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("Referer", made["code"])
+        linked = {
+            "url": "https://stats.example/cpi",
+            "downloads": [{"label": "응답 파일", "url": "https://stats.example/cpi.csv", "method": "GET", "params": {}, "media": "text/csv"}],
+        }
+        made = screen({"phase": "screen", "screen": linked, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self.assertIn("'Referer': 'https://stats.example/cpi'", made["code"])
+
     def test_plain_text_table_is_read_as_a_delimited_file(self):
         body = "series_id\tyear\tperiod\tvalue\nCUSR0000SA0\t1947\tM01\t21.48\nCUSR0000SA0\t1947\tM02\t21.62\n"
         captured = {}
