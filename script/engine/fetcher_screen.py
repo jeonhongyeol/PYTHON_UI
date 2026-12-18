@@ -1970,7 +1970,44 @@ else:
             if len(arrays) == 1:
                 document = arrays[0]
             elif any(isinstance(value, (list, dict)) for value in document.values()):
-                raise ValueError("중첩 JSON의 배열을 특정할 수 없습니다. F12 표본에서 경로를 선택하세요.")
+                pending = [([], document)]
+                found = []
+                while pending:
+                    path, node = pending.pop(0)
+                    if isinstance(node, dict):
+                        period_map = (
+                            len(node) >= 3
+                            and all(not isinstance(item, (dict, list)) for item in node.values())
+                            and all(
+                                (key := str(name)) and 4 <= len(key) <= 20 and key[:4].isdigit()
+                                and sum(ch.isalpha() for ch in key) <= 9
+                                and (sum(ch.isdigit() for ch in key[4:]) == 0 or any(ch in " -/Qq" for ch in key[4:]))
+                                for name in node
+                            )
+                        )
+                        if period_map:
+                            found.append((path, node))
+                        else:
+                            for name, item in node.items():
+                                if isinstance(item, (dict, list)):
+                                    pending.append((path + [str(name)], item))
+                    elif isinstance(node, list):
+                        for item in node:
+                            if isinstance(item, (dict, list)):
+                                pending.append((path, item))
+                if not found:
+                    raise ValueError("중첩 JSON의 배열을 특정할 수 없습니다. F12 표본에서 경로를 선택하세요.")
+                width = max(len([part for part in path if part]) for path, node in found)
+                document = []
+                for path, node in found:
+                    labels = [part for part in path if part]
+                    for period, item in node.items():
+                        row = {}
+                        for index in range(width):
+                            row[f"series{index + 1}"] = labels[index] if index < len(labels) else ""
+                        row["period"] = str(period)
+                        row["value"] = item
+                        document.append(row)
             else:
                 document = [document]
         if isinstance(document, list) and document and not all(isinstance(row, dict) for row in document):

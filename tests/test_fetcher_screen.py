@@ -629,6 +629,24 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(rows[0]["value"], "100")
         self.assertEqual(rows[0]["country"], "Korea")
 
+    def test_period_keyed_json_becomes_one_row_per_year(self):
+        body = '{"values":{"PCPIPCH":{"KOR":{"1980":28.7,"2025":2.1,"2031":2},"USA":{"1980":13.5,"2024":3,"2025":2.4}}}}'
+        found = screen({"phase": "open", "url": "https://api.example/inflation?format=json", "html": body})
+        made = screen({"phase": "screen", "screen": found, "job": "inflation", "save_path": "crawled_json", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled_json", "inflation.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        korea = [(row["period"], row["value"]) for row in rows if row["series3"] == "KOR"]
+        self.assertEqual(korea, [("1980", "28.7"), ("2025", "2.1"), ("2031", "2")])
+        self.assertEqual([row["value"] for row in rows if row["series3"] == "USA" and row["period"] == "1980"], ["13.5"])
+
+    def test_nested_json_without_periods_still_needs_a_path(self):
+        body = '{"meta":{"note":{"text":"x"}},"other":{"a":1}}'
+        found = screen({"phase": "open", "url": "https://api.example/nested?format=json", "html": body})
+        made = screen({"phase": "screen", "screen": found, "job": "nested", "save_path": "crawled_json", "period_mode": "current"})
+        with self.assertRaises(ValueError):
+            self._run(made["code"], body)
+
     def test_workbook_uses_the_largest_sheet_below_its_title(self):
         import openpyxl
         from io import BytesIO
