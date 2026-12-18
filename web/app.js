@@ -552,8 +552,17 @@ for(const stop of [true,false]){
     }catch(err){$("qStatus").textContent=err.message;}
   };
 }
-$("studioNew").onclick=()=>{$("studioPlan").hidden=false;$("studioPatch").hidden=true;};
-$("studioEdit").onclick=()=>{$("studioPlan").hidden=true;$("studioPatch").hidden=false;};
+function showStudioTask(editing){
+  $("studioPlan").hidden=editing;
+  $("studioPatch").hidden=!editing;
+  for(const [id,active] of [["studioNew",!editing],["studioEdit",editing]]){
+    $(id).classList.toggle("solid", active);
+    $(id).setAttribute("aria-pressed", String(active));
+  }
+  $(editing?"studioCode":"sampleBody").focus();
+}
+$("studioNew").onclick=()=>showStudioTask(false);
+$("studioEdit").onclick=()=>showStudioTask(true);
 $("studioPlan").oninput=()=>{
   studioRevision++;
   $("collectSave").disabled=true;
@@ -565,6 +574,7 @@ $("monthReset").onclick=()=>{
   $("studioPlan").oninput();
 };
 $("studioDemo").onclick=()=>{
+  $("req").closest("details").open=true;
   $("monthReset").click();
   $("studioPlan").oninput();
   $("req").value="https://example.org/products?page=1";
@@ -575,15 +585,37 @@ $("studioDemo").onclick=()=>{
 $("studioPlan").onsubmit=async e=>{
   e.preventDefault();
   const seq=++studioRevision, question=$("studioAsk").value;
-  const result=await api("engine-source",{question,month_key:$("monthKey").value,month_from:$("monthFrom").value,month_to:$("monthTo").value,request:$("req").value,sample:$("sampleBody").value,path:$("dataPath").value,columns:$("dataCols").value});
+  const request=$("req").value.trim(), sample=$("sampleBody").value.trim();
+  const path=$("dataPath").value.trim(), columns=$("dataCols").value.trim();
+  const monthKey=$("monthKey").value, monthFrom=$("monthFrom").value, monthTo=$("monthTo").value;
+  if(!sample){$("sampleBody").focus();return notice("JSON 또는 HTML 응답을 붙여 넣으세요.");}
+  if(!request&&(question.trim()||monthKey||monthFrom||monthTo)){
+    $("req").closest("details").open=true;
+    $("req").focus();
+    return notice("API 처리 조건이나 월별 수집을 사용하려면 API 주소를 입력하세요.");
+  }
+  if(request && sample.startsWith("<") && !path){
+    $("dataPath").closest("details").open=true;
+    $("dataPath").focus();
+    return notice("API 응답이 HTML이면 반복 요소의 CSS 선택자를 입력하세요.");
+  }
+  const result=request
+    ?await api("engine-source",{question,month_key:monthKey,month_from:monthFrom,month_to:monthTo,request,sample,path,columns})
+    :await api(sample.startsWith("<")?"nocode-html":"nocode-json",{
+      [sample.startsWith("<")?"html":"text"]:sample,selector:path,
+      columns:columns?columns.split(",").map(column=>column.trim()).filter(Boolean):null
+    });
   if(seq!==studioRevision)return;
-  $("previewStats").textContent="생성 코드의 처리 조건과 정적 검사\n"+JSON.stringify([result.plan,result.stats],null,2);
+  $("previewStats").textContent=request
+    ?"생성 코드의 처리 조건과 정적 검사\n"+JSON.stringify([result.plan,result.stats],null,2)
+    :"응답 표본용 파싱 코드 · PyCharm에서 실제 응답으로 확인하세요.";
   $("studioOut").textContent=result.code;
   $("studioCodePreview").replaceChildren(codeAnswerPanel(result.code,"python"));
+  $("collectSave").textContent=request?"collect.py 저장":"parse_response.py 저장";
   $("collectSave").disabled=!!result.partial_sample;
-  if(!result.partial_sample){$("caseName").value=question;$("caseText").value=result.code;}
+  if(!result.partial_sample){$("caseName").value=question||"응답 표본 파싱";$("caseText").value=result.code;}
 };
-$("collectSave").onclick=()=>pySave("collect.py",$("studioOut").textContent);
+$("collectSave").onclick=()=>pySave($("req").value.trim()?"collect.py":"parse_response.py",$("studioOut").textContent);
 function invalidateEdit(){
   studioRevision++;
   $("studioSave").disabled=true;
@@ -610,15 +642,21 @@ $("studioScan").onclick=async()=>{
   const seq=studioRevision;
   const result=await api("engine-analyze",{code:sourceText()});
   if(seq!==studioRevision)return;
-  $("studioSymbol").replaceChildren(...result.symbols.filter(item=>item.kind!=="class").map(item=>
-    new Option(item.qualname+" ("+item.start+"–"+item.end+")",item.id)));
+  const options=result.symbols.filter(item=>item.kind!=="class").map(item=>
+    new Option(item.qualname+" ("+item.start+"–"+item.end+")",item.id));
+  $("studioSymbol").replaceChildren(...(options.length===1?options:[new Option("수정할 함수 또는 문장 선택",""),...options]));
 };
 $("studioPatch").onsubmit=async e=>{
   e.preventDefault();
   invalidateEdit();
-  const seq=studioRevision;
+  if(!$("studioSymbol").options.length)await $("studioScan").onclick();
+  if(!$("studioSymbol").value){
+    $("studioSymbol").focus();
+    return notice("수정할 함수 또는 문장을 선택하세요.");
+  }
+  const activeRevision=studioRevision;
   const result=await api("engine-edit",{...journalTags(),code:sourceText(),symbol:$("studioSymbol").value,question:$("changeTask").value});
-  if(seq!==studioRevision)return;
+  if(activeRevision!==studioRevision)return;
   studioProposal=result;
   $("studioDiff").textContent=[result.model,...result.checks,...result.sources,result.diff].join("\n");
   $("studioSave").disabled=false;
