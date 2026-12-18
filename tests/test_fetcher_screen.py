@@ -651,6 +651,16 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(korea, [("1980", "28.7"), ("2025", "2.1"), ("2031", "2")])
         self.assertEqual([row["value"] for row in rows if row["series3"] == "USA" and row["period"] == "1980"], ["13.5"])
 
+    def test_json_rate_keeps_the_source_decimal_text(self):
+        body = '{"currencyRatesList":[{"currency":{"isoCode":"USD","name":"US dollars"},"date":"2010-01-04T00:00:00","rate":517.170000}]}'
+        found = screen({"phase": "open", "url": "https://api.example/rates?format=json", "html": body})
+        made = screen({"phase": "screen", "screen": found, "job": "rates", "save_path": "crawled_json", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled_json", "rates.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["date"], "2010-01-04T00:00:00")
+        self.assertEqual(rows[0]["rate"], "517.170000")
+
     def test_nested_json_without_periods_still_needs_a_path(self):
         body = '{"meta":{"note":{"text":"x"}},"other":{"a":1}}'
         found = screen({"phase": "open", "url": "https://api.example/nested?format=json", "html": body})

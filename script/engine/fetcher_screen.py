@@ -2023,7 +2023,7 @@ else:
     if not text:
         raise ValueError("응답이 비어 있습니다.")
     if text.startswith(("{", "[")):
-        document = json.loads(text)
+        document = json.loads(text, parse_int=str, parse_float=str)
         if (isinstance(document, list) and len(document) == 2
                 and isinstance(document[0], dict) and isinstance(document[1], list)
                 and {"page", "pages"}.issubset(document[0])):
