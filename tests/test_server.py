@@ -49,7 +49,7 @@ class LinuxTests(unittest.TestCase):
         self.assertEqual(choices[0]["text"], "fetch_data(url)")
         update = self.app.handle("edit", {"code": code, "question": "API 타임아웃 25초로 변경"})
         self.assertIn("timeout=25", update["code"])
-        self.assertEqual(code, self.file.read_text())
+        self.assertEqual(code, self.file.read_bytes().decode("utf-8"))
         self.app.handle("forget", {})
         self.assertEqual(self.app.handle("search", {})["hits"], [])
         self.assertTrue(self.file.is_file())

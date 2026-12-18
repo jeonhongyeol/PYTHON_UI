@@ -15,9 +15,12 @@ EDIT_REQUEST = re.compile(
 READ_ONLY = re.compile(r"수정하지\s*말|변경하지\s*말|코드\s*변경\s*없이|설명만|분석만|검토만|리뷰만|적용하지\s*말|(?:수정|변경|추가|삭제|개선)\s*(?:방법|여부|이유|사항|가능성)|(?:수정|변경)할\s*부분.*(?:알려|설명)|(?:수정|변경).*어떻게")
 
 
+HARD_READ_ONLY = re.compile(r"수정하지\s*말|변경하지\s*말|코드\s*변경\s*없이|설명만|분석만|검토만|리뷰만|적용하지\s*말")
+
+
 def wants_edit(question):
-    # A question about an existing change is not an instruction to edit.
-    if READ_ONLY.search(question):
+    # Explicit editing wins over question words, but never over a prohibition.
+    if HARD_READ_ONLY.search(question):
         return False
     explicit = re.search(
         r"(?:수정|변경|추가|삭제|제거|개선|최적화|보완|적용|구현|작성|머지)\s*(?:해|하라|하세요|하여\s*줘|부탁)|"
@@ -26,6 +29,8 @@ def wants_edit(question):
     )
     if explicit:
         return True
+    if READ_ONLY.search(question):
+        return False
     if re.search(r"왜|원인|무엇|뭐|어떤|어디|어떻게|설명|분석|검토|확인|알려|가능한가|가능할까|되는지|맞는지|\?", question):
         return False
     return bool(EDIT_REQUEST.search(question))
@@ -37,16 +42,27 @@ def wants_merge(question):
     Clear explanations stay plain text. Ambiguous tasks receive the unified
     answer/changes schema, with an empty changes list when no edit is needed.
     """
-    if READ_ONLY.search(question):
+    if HARD_READ_ONLY.search(question):
         return False
     if wants_edit(question):
         return True
+    if READ_ONLY.search(question):
+        return False
     if re.search(r"(?:설명|분석|검토|리뷰|해석|비교)(?:\s*(?:해|하|부탁|좀)|\s*$)|"
-                 r"무슨\s*(?:뜻|역할)|어떤\s*(?:역할|의미)|왜\s|원인|어디(?:에|서)|"
+                 r"무슨\s*(?:뜻|역할)|어떤\s*(?:역할|의미)|왜\s|원인|어디(?:에|서)|어떻게|알려|"
                  r"(?:사용|작동|동작|처리|실행)\s*(?:방법|원리)|(?:뭐야|무엇인가|맞나요|맞는지|되는지)|"
                  r"\b(?:explain|describe|review)\b", question, re.I):
         return False
     return True
+
+
+def should_prepare_patch(question, intent="auto", merge_request=False):
+    """An explain-only question stays an answer. merge_request does not override it."""
+    if intent == "edit":
+        return True
+    if not wants_merge(question):
+        return False
+    return intent == "auto" or merge_request is True
 
 
 def reference_parts(source, question, budget):

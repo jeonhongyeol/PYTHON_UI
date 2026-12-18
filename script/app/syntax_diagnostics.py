@@ -2,7 +2,7 @@
 import ast
 import json
 import symtable
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from app.edit_rules import syntax_error, LIMIT
 
@@ -63,6 +63,7 @@ def diagnostics(source, path, *, names=False):
         "start": len(source[:start].encode("utf-16-le")) // 2,
         "end": len(source[:end].encode("utf-16-le")) // 2,
         "message": message, "detail": raw[:240],
+        "severity": "error", "kind": "syntax",
     }]}
 
 
@@ -144,7 +145,7 @@ def name_diagnostics(source):
                 "start": start, "end": start + len(name.encode("utf-16-le")) // 2,
                 "message": f"{name} 이름 미정의 가능성",
                 "detail": statement or "정의 또는 import를 확인하세요.",
-                "kind": "unresolved", "name": name,
+                "severity": "warning", "kind": "unresolved", "name": name,
             })
     if not imports:
         return result
@@ -168,3 +169,38 @@ def name_diagnostics(source):
     if syntax_error(candidate) is None:
         result["fix"] = {"offset": offsets[index], "text": addition, "imports": list(dict.fromkeys(imports))}
     return result
+
+
+def project_syntax(root, limit=200):
+    """Confirmed syntax errors in saved project files. Do not execute them."""
+    from app.edit_rules import LIMIT
+    from app.project import project_files
+
+    suffixes = {".py", ".pyw", ".pyi", ".json", ".ipynb"}
+    files = []
+    checked = 0
+    skipped = 0
+    for relative in project_files(root, suffixes=suffixes):
+        if checked + skipped >= limit:
+            break
+        path = Path(root) / relative
+        try:
+            if path.stat().st_size > LIMIT or not path.is_file():
+                skipped += 1
+                continue
+            text = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            skipped += 1
+            continue
+        try:
+            result = diagnostics(text, relative)
+        except ValueError:
+            skipped += 1
+            continue
+        checked += 1
+        if not result.get("supported"):
+            continue
+        errors = [item for item in result.get("errors") or [] if item.get("severity") == "error"]
+        if errors:
+            files.append({"path": relative, "errors": errors[:5]})
+    return {"checked": checked, "skipped": skipped, "files": files, "count": sum(len(item["errors"]) for item in files)}

@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
+from contextlib import closing
 
 class ChecklistOCR:
     def __init__(self, state):
@@ -11,7 +12,7 @@ class ChecklistOCR:
 
     def clear(self):
         if self.db.is_file():
-            with sqlite3.connect(self.db) as con:
+            with closing(sqlite3.connect(self.db)) as con, con:
                 con.execute('DELETE FROM images')
 
     def executable(self):
@@ -35,7 +36,7 @@ class ChecklistOCR:
         if not binary:
             return "", "Tesseract 미설치 (이미지 원본만 조회 가능)"
         self.db.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.db) as con:
+        with closing(sqlite3.connect(self.db)) as con, con:
             con.execute("CREATE TABLE IF NOT EXISTS images(path TEXT PRIMARY KEY, stamp TEXT, text TEXT)")
             stamp = f"{stat.st_size}:{stat.st_mtime_ns}:kor+eng:v2"
             row = con.execute("SELECT text FROM images WHERE path=? AND stamp=?", (str(path), stamp)).fetchone()
@@ -58,7 +59,7 @@ class ChecklistOCR:
             after = path.stat()
             if (after.st_size, after.st_mtime_ns) != (stat.st_size, stat.st_mtime_ns):
                 return "", "이미지가 변경되어 재학습 필요"
-            with sqlite3.connect(self.db) as con:
+            with closing(sqlite3.connect(self.db)) as con, con:
                 con.execute("INSERT OR REPLACE INTO images VALUES(?,?,?)", (str(path), stamp, text))
             return text, "OCR 완료"
         except (ImportError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -69,6 +70,6 @@ class ChecklistOCR:
             return ""
         stat = path.stat()
         stamp = f"{stat.st_size}:{stat.st_mtime_ns}:kor+eng:v2"
-        with sqlite3.connect(self.db) as con:
+        with closing(sqlite3.connect(self.db)) as con, con:
             row = con.execute("SELECT text FROM images WHERE path=? AND stamp=?", (str(path), stamp)).fetchone()
         return row[0] if row else ""

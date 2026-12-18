@@ -72,7 +72,7 @@ def continue_reply(runtime, model, system, prompt, error, trace):
             limited = True
         except InputContextError:
             # Retry once with less optional context, never trim explicit source.
-            for key in ("surrounding", "references", "sample", "examples", "conversation", "history_reference"):
+            for key in ("surrounding", "references", "examples", "conversation", "history_reference"):
                 continuation.pop(key, None)
             continuation["continuation"]["tail"] = anchor
             try:

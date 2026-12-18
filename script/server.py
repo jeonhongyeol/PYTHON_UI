@@ -8,7 +8,8 @@ import threading
 import time
 import sqlite3
 from dataclasses import asdict
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
+import socket
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -496,9 +497,21 @@ class Workspace:
             from engine.nocode_html import build
             from soupsieve import SelectorSyntaxError
             try:
-                return build(body.get("html", ""), body.get("selector", ""), body.get("mode", "auto"), body.get("fields"))
+                return build(body.get("html", ""), body.get("selector", ""), body.get("mode", "auto"), body.get("fields"), body.get("columns"), body.get("join") or "", body.get("on") or "")
             except SelectorSyntaxError as exc:
                 raise ValueError("CSS 선택자 문법을 확인하세요.") from exc
+        if action == "nocode-json":
+            from engine.nocode_json import build as build_json
+            return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
+        if action == "nocode-build":
+            from engine.nocode_codegen import build as build_job
+            return build_job(body, db_path=str(self.catalogue.db), root=self.root)
+        if action == "nocode-similar":
+            from engine.nocode_codegen import recommend
+            return recommend(body, db_path=str(self.catalogue.db), root=self.root)
+        if action == "nocode-merge":
+            from engine.nocode_codegen import merge_sources
+            return merge_sources(body.get("base", ""), body.get("generated", ""), body.get("selection"), str(body.get("path") or ""))
         if action == "common-recipes":
             from app.common_patterns import catalogue, library
             role = body.get("role", "PY")
@@ -525,18 +538,32 @@ class Workspace:
             code = body.get("code")
             result = diagnostics(code, body.get("path"), names=body.get("names") is True)
             if body.get("dependencies") is True and str(body.get("path", "")).lower().endswith(".py") and not any(e.get("kind") != "unresolved" for e in result["errors"]):
-                from app.ide_runtime import import_diagnostics, interpreter
+                from app.ide_runtime import environment_report, import_diagnostics, interpreter
                 from app.project import editor_file
                 editor_file(self.root, body["path"])
-                result["errors"].extend(import_diagnostics(code, self.root, body["path"]))
-                result["interpreter"] = interpreter()
-                result["dependencies_checked"] = True
+                chosen = self.runner.chosen()
+                result["errors"].extend(import_diagnostics(code, self.root, body["path"], executable=chosen))
+                result["interpreter"] = chosen
+                result["environment"] = environment_report(chosen)
+                result["dependencies_checked"] = chosen == interpreter()
+                if not result["dependencies_checked"]:
+                    result["dependency_note"] = "선택 환경은 실행하지 않고 패키지 메타데이터만 확인합니다. import 성공 여부는 미검증입니다."
             baseline = body.get("baseline")
             if baseline is not None:
                 if not isinstance(baseline, str) or len(baseline.encode("utf-8")) > LIMIT:
                     raise ValueError("변경점 기준 원문이 너무 큽니다.")
                 result["diff"] = unified(baseline, code) if baseline != code else ""
             return result
+        if action == "project-syntax":
+            from app.syntax_diagnostics import project_syntax
+            return project_syntax(self.root)
+        if action == "interpreters":
+            from app.ide_runtime import interpreter_choices
+            return {"items": interpreter_choices(self.root), "selected": self.runner.chosen()}
+        if action == "interpreter-select":
+            path = self.runner.use(body.get("path") or "")
+            from app.ide_runtime import environment_report
+            return {"selected": path, "environment": environment_report(path)}
         if action == "run-status":
             return self.runner.status()
         if action == "run-stop":
@@ -552,6 +579,8 @@ class Workspace:
             error = syntax_error(data["code"])
             if error:
                 raise error
+            from app.ide_runtime import run_guard
+            run_guard(self.runner, path, body.get("confirmed"), False)
             phi = self.studio.phi
             if not phi.gate.acquire(False):
                 raise ValueError("AI 작업이 진행 중입니다. 완료 후 실행하세요.")
@@ -626,7 +655,7 @@ class Workspace:
             if kind == "HTML/XML" and not raw_sample:
                 # Retain existing HTML task extraction, including inline suffix requests.
                 html_task, html_page = page_parts(question, "")
-                if html_task and html_page:
+                if html_page:
                     task, fragment = html_task, html_page
             if kind and fragment:
                 body = {**body, "sample": fragment}
@@ -641,7 +670,6 @@ class Workspace:
                         question += "\n" + guidance(kind, partial)
                 elif kind == "HTML/XML":
                     # Preserve fast deterministic extraction for HTML fragments.
-                    from engine.web_tasks import parse_html
                     if body.get("source_scope") in (None, "", "none") and not body.get("focus") and not body.get("mentions") and body.get("code_intent") != "edit":
                         parsed = parse_html(task, fragment)
                         if parsed:
@@ -753,7 +781,7 @@ class Workspace:
             request_id = body.get("request_id", "")
             if not isinstance(request_id, str) or len(request_id) > 80:
                 raise ValueError("AI 요청 ID를 확인하세요.")
-            from engine.file_merge import wants_edit, wants_merge
+            from engine.file_merge import should_prepare_patch, wants_edit, wants_merge
             from engine.code_context import selection_bounds, selection_context
             intent = body.get("code_intent", "auto")
             if intent not in ("auto", "explain", "edit"):
@@ -777,7 +805,7 @@ class Workspace:
                     explicit = {item["path"] for item in attached}
                     surroundings.extend(item for item in related
                                         if item["path"] not in explicit and code_reference(item["path"]) and safe(item["code"]))
-            edit_requested = body.get("merge_request") is True or intent == "edit" or (intent == "auto" and wants_merge(question))
+            edit_requested = should_prepare_patch(question, intent, body.get("merge_request") is True)
             if (intent != "edit" and not body.get("merge_request") and not attached
                     and not indexed_status and not body.get("console")):
                 markup = sample
@@ -1110,12 +1138,22 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(200, result)
 
 
+class ThreadingHTTPServer(_ThreadingHTTPServer):
+    # SO_REUSEADDR on Windows can let two servers bind the same port.
+    def server_bind(self):
+        if os.name == "nt":
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def bind_server(port, auto_port=False):
     import errno
     try:
         return ThreadingHTTPServer(("127.0.0.1", port), Handler)
     except OSError as exc:
-        if not auto_port or exc.errno not in (errno.EADDRINUSE, 10048):
+        occupied = exc.errno in (errno.EADDRINUSE, 10048) or getattr(exc, "winerror", None) in (10048, 10013)
+        if not auto_port or not occupied:
             raise
         return ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 
@@ -1189,7 +1227,8 @@ def main():
         try:
             server.serve_forever()
         finally:
-            workspace.runner.stop("PyNote 종료")
+            from app.ide_runtime import shutdown_runner
+            shutdown_runner(workspace.runner)
             workspace.stop_auto_learning()
             workspace.studio.phi.close()
 

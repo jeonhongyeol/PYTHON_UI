@@ -1,5 +1,7 @@
 """Process and system memory. Missing measurements stay null and never become zero."""
 import os
+import threading
+from pathlib import Path
 
 RESERVE = 3 * 1024 ** 3
 APP_TARGET = 512 * 1024 ** 2
@@ -20,6 +22,64 @@ def fits(available, model_bytes):
     if available is None or not isinstance(model_bytes, int):
         return False
     return available >= model_bytes + 1024 ** 3 + RESERVE
+
+
+def process_rss(pid):
+    """Resident set of one process. A missing process stays null."""
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        import psutil
+        return int(psutil.Process(pid).memory_info().rss)
+    except Exception:
+        status = Path(f"/proc/{pid}/status")
+        if not status.is_file():
+            return None
+        try:
+            for line in status.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024
+        except (OSError, ValueError, IndexError):
+            return None
+    return None
+
+
+class PeakRss:
+    """Keep the highest RSS seen while a process runs."""
+
+    def __init__(self, pid, interval=0.05):
+        self.pid = pid
+        self.interval = interval
+        self.peak = process_rss(pid)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while not self._stop.wait(self.interval):
+            self._note(process_rss(self.pid))
+
+    def _note(self, value):
+        if not isinstance(value, int):
+            return
+        self.peak = value if self.peak is None else max(self.peak, value)
+
+    def close(self):
+        self._stop.set()
+        self._thread.join(0.2)
+        self._note(process_rss(self.pid))
+        return self.peak
+
+
+def emergency_reason(reading):
+    """Only the 512 MiB emergency threshold, not a normal reserve target."""
+    free = reading.get("available")
+    commit = reading.get("commit_available")
+    if commit is not None and commit <= APP_TARGET:
+        return "Windows 커밋 메모리 긴급 보호"
+    if free is not None and free <= APP_TARGET:
+        return "시스템 RAM 긴급 보호"
+    return ""
 
 
 def lower_priority(process=None):

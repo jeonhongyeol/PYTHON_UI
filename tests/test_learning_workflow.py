@@ -17,7 +17,7 @@ from server import Workspace
 
 class LearningWorkflow(unittest.TestCase):
     def setUp(self):
-        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        base = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.root = base / "das"
         self.state = base / "state"
         for name in ("DEMO", "VALID/DEMO", "SITE_GUIDE/web/ASIL", "DL"):

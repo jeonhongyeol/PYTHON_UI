@@ -384,9 +384,12 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 
 /* Diagnostics are visual annotations only; never modify the source. */
 #codeHighlight .syntax-error,#thread .chatCode pre .syntax-error{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#ff626e;text-decoration-thickness:1.5px;text-underline-offset:2px}
+#codeHighlight .syntax-warn{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#e6b450;text-decoration-thickness:1.5px;text-underline-offset:2px}
 #linenos .errorLine{color:#ff737d;background:#49292e;border-radius:3px;font-weight:600}
+#linenos .warnLine{color:#e6b450;background:#3a3424;border-radius:3px;font-weight:600}
 #editorDiagnostic{max-width:60%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;padding:2px 5px;border:0;background:transparent;color:#a9c6ae;text-align:left}
 #editorDiagnostic.error{color:#ff8c95;background:#402529;cursor:pointer}
+#editorDiagnostic.warn{color:#e6b450;background:#3a3424;cursor:pointer}
 #editorDiagnostic:disabled{opacity:1}
 #thread .codeDiagnostic{font-size:11px;padding:6px 9px;color:#a9c6ae;background:#22272a;white-space:normal}
 #thread .codeDiagnostic.error{color:#ff9aa1;background:#3d2528}
@@ -605,7 +608,7 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 @media(forced-colors:active){[class*="syntax-csv-"]{color:CanvasText}}
 
 /* Main IDE diagnostics and execution console */
-#ideConsole[hidden],#problemList[hidden],#runOutput[hidden]{display:none!important}
+#ideConsole[hidden],#problemList[hidden],#runOutput[hidden],#runLocations[hidden]{display:none!important}
 #ideConsole{flex:0 0 auto;max-height:38vh;min-height:105px;display:flex;flex-direction:column;gap:4px;background:#19212c;border-top:1px solid #43566f;padding:5px 8px;overflow:hidden}
 #ideConsoleTools{display:flex;align-items:center;flex-wrap:wrap;gap:5px;font-size:11px}
 #ideConsoleTools button{border:1px solid #415571;border-radius:4px;padding:4px 6px}
@@ -616,6 +619,8 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 #problemList .ideProblem{display:block;width:100%;text-align:left;padding:6px 5px;color:#ff9ca6;border-bottom:1px solid #354252;font-size:12px}
 #problemList .ideProblem:hover{background:#344252}
 #runOutput{background:#111923;color:#dbe6ee;font:12px/1.5 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px}
+#runLocations{display:flex;flex-wrap:wrap;gap:4px}
+#runLocations button{border:1px solid #415571;border-radius:4px;padding:3px 6px;color:#dbe6ee;font:12px Consolas,monospace}
 #runPython{color:#80d9ad}
 
 /* No-code parser: one compact workflow in the main IDE. */
@@ -631,7 +636,11 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 .nocodeHead strong{font-size:16px}.nocodeHead small{color:#9ce1c8;margin-right:auto}
 #nocodeDialog details{margin:10px 0;border:1px solid #3e5064;padding:8px;border-radius:5px}
 #nocodeDialog summary{cursor:pointer;color:#b9c9dc}
-.nocodeField{display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:5px;margin:6px 0}
+.nocodeField{display:grid;grid-template-columns:1.1fr .7fr 1fr 1fr auto;gap:5px;margin:6px 0}
+.nocodeChecks{display:flex;flex-wrap:wrap;gap:8px 12px;margin:8px 0}
+.nocodeChecks label{display:flex;align-items:center;gap:4px;margin:0;font-size:12px}
+#nocodeSimilar{display:grid;gap:6px}
+#nocodeSimilar pre{white-space:pre-wrap;background:#111923;padding:8px;border-radius:5px}
 #nocodeResults{max-height:31vh;overflow:auto}
 #nocodeResults table{border-collapse:collapse;width:100%;font-size:12px}
 #nocodeResults th,#nocodeResults td{border:1px solid #3b4c60;padding:6px 8px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}

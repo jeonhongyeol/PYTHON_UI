@@ -141,6 +141,7 @@ async function refresh(){
     $("csv").checked=s.include_csv;
     $("limit").value=s.max_bytes/1000;
     initialized=true;
+    loadInterpreters();
   }
   for(const id of ["json","csv","limit","start","forget"]) $(id).disabled=data.busy;
   const projects=s.projects||[];
@@ -809,7 +810,8 @@ function renderSyntax(text,language,target,errors=[]){
     if(!value)return;
     if(kind||error){
       const span=document.createElement("span");
-      span.className=[kind?"syntax-"+kind:"",error?"syntax-error":""].filter(Boolean).join(" ");
+      const mark=error?(error.severity==="warning"?"syntax-warn":"syntax-error"):"";
+      span.className=[kind?"syntax-"+kind:"",mark].filter(Boolean).join(" ");
       span.textContent=value;
       if(error)span.title=error.message+" · "+error.detail;
       fragment.append(span);
@@ -866,32 +868,42 @@ function editorErrors(text){
 function paintGutter(text){
   const count=Math.max(1,text.split("\n").length);
   const errors=editorErrors(text);
-  const bad=new Set(errors.map(e=>e.line));
+  const bad=new Set(errors.filter(e=>e.severity!=="warning").map(e=>e.line));
+  const warned=new Set(errors.filter(e=>e.severity==="warning").map(e=>e.line));
   const changes=editorChanges(text);
-  if(!bad.size&&!changes.size){$("linenos").textContent=Array.from({length:count},(_,i)=>i+1).join("\n");return;}
+  if(!bad.size&&!warned.size&&!changes.size){$("linenos").textContent=Array.from({length:count},(_,i)=>i+1).join("\n");return;}
   const fragment=document.createDocumentFragment();
   let plain="";
   for(let i=1;i<=count;i++){
     if(i>1)plain+="\n";
     const change=changes.get(i)||(i===count&&changes.has(count+1)?"deleted":"");
-    if(bad.has(i)||change){
+    if(bad.has(i)||warned.has(i)||change){
       if(plain){fragment.append(document.createTextNode(plain));plain="";}
-      const span=node("span",String(i),[bad.has(i)?"errorLine":"",change?"changedLine change-"+change:""].filter(Boolean).join(" "));
-      span.title=[change==="added"?"추가된 행":change==="modified"?"수정된 행":change==="deleted"?"인접 삭제 위치":"",bad.has(i)?"오류 가능성":""].filter(Boolean).join(" · ");
+      const span=node("span",String(i),[bad.has(i)?"errorLine":"",warned.has(i)&&!bad.has(i)?"warnLine":"",change?"changedLine change-"+change:""].filter(Boolean).join(" "));
+      span.title=[change==="added"?"추가된 행":change==="modified"?"수정된 행":change==="deleted"?"인접 삭제 위치":"",bad.has(i)?"확정 오류":warned.has(i)?"경고":""].filter(Boolean).join(" · ");
       fragment.append(span);
     }else plain+=String(i);
   }
   if(plain)fragment.append(document.createTextNode(plain));
   $("linenos").replaceChildren(fragment);
 }
-function diagnosticStatus(label,error=null){
+function diagnosticSummary(items, supported){
+  const list=Array.isArray(items)?items:[];
+  const errors=list.filter(item=>item.severity!=="warning");
+  const warnings=list.filter(item=>item.severity==="warning");
+  if(errors.length)return {text:"확정 오류 "+errors.length+"개 · "+errors[0].line+"행 · "+errors[0].message, item:errors[0], confirmed:true};
+  if(warnings.length)return {text:"경고 "+warnings.length+"개 · "+warnings[0].line+"행 · "+warnings[0].message, item:warnings[0], confirmed:false};
+  return {text:supported?"검사 통과 · 실행 미검증":"", item:null, confirmed:false};
+}
+function diagnosticStatus(label,error=null,confirmed=false){
   const status=$("editorDiagnostic");
   status.hidden=!label;
   status.textContent=label;
-  status.classList.toggle("error",!!error);
+  status.classList.toggle("error",!!confirmed);
+  status.classList.toggle("warn",!!error&&!confirmed);
   status.disabled=!error;
   status.title=error?error.message+" · "+error.detail:"로컬 문법 검사 · 실행하지 않음";
-  $("codeview").setAttribute("aria-invalid",String(!!error));
+  $("codeview").setAttribute("aria-invalid",String(!!confirmed));
   const fix=editorDiagnostic?.path===openPath&&editorDiagnostic.text===editorText()?editorDiagnostic.fix:null;
   const button=$("fixImports");
   button.hidden=!fix||!fileEditable||fileClipped;
@@ -911,8 +923,8 @@ function scheduleSyntaxCheck(text){
     return;
   }
   if(editorDiagnostic?.path===openPath&&editorDiagnostic.text===text&&editorDiagnostic.baseline===baseline){
-    const e=editorDiagnostic.errors[0];
-    diagnosticStatus(e?e.line+"행 · "+e.message:editorDiagnostic.supported?"문법 오류 없음":"",e);
+    const summary=diagnosticSummary(editorDiagnostic.errors, editorDiagnostic.supported);
+    diagnosticStatus(summary.text, summary.item, summary.confirmed);
     return;
   }
   editorDiagnostic=null;
@@ -936,12 +948,12 @@ async function runSyntaxCheck(){
     const result=await api("syntax-check",body);
     if(job.serial!==diagnosticSerial||job.path!==openPath||job.text!==editorText()||syntaxComposing)return;
     const errors=Array.isArray(result.errors)?result.errors:[];
-    editorDiagnostic={path:job.path,text:job.text,baseline:job.baseline,errors,fix:result.fix||null,supported:result.supported,diff:result.diff||"",interpreter:result.interpreter||"",marks:changedLineMarks(result.diff||"")};
+    editorDiagnostic={path:job.path,text:job.text,baseline:job.baseline,errors,fix:result.fix||null,supported:result.supported,diff:result.diff||"",interpreter:result.interpreter||"",environment:result.environment||null,dependencyNote:result.dependency_note||"",marks:changedLineMarks(result.diff||"")};
     renderProblems();
     paintGutter(job.text);
     paintEditor(job.text);
-    const e=errors[0];
-    diagnosticStatus(e?errors.length+"개 문제 · "+e.line+"행 · "+e.message:result.supported?"검사 통과 · 실행 미검증":"",e);
+    const summary=diagnosticSummary(errors, result.supported);
+    diagnosticStatus(summary.text, summary.item, summary.confirmed);
   }catch{
     if(job.serial===diagnosticSerial)diagnosticStatus("문법 검사 실패");
   }finally{
@@ -1538,11 +1550,19 @@ function drawThread(forceBottom=false){
     }
     if(msg.manualCandidates?.length){
       const section=node("div","","manualReview");
-      section.append(node("strong","수동 병합용 수정 코드 · 자동 적용 안 함"),node("small","원본 위치 또는 문법 검증을 통과하지 못했습니다. 아래 코드를 직접 확인한 뒤 복사하세요.","aiLabel"));
+      section.append(node("strong","수동 병합용 수정 코드 · 자동 적용 안 함"),node("small","원본 위치 또는 문법 검증을 통과하지 못했습니다. 받은 수정 코드와 당시 원문을 복사해 직접 맞추세요.","aiLabel"));
+      if(typeof msg.manualBase==="string"&&msg.manualBase){
+        const copyBase=node("button","당시 원문 복사");
+        copyBase.type="button";
+        copyBase.onclick=async()=>{try{await navigator.clipboard.writeText(msg.manualBase);copyBase.textContent="복사 완료";}catch(e){notice(e.message);}};
+        section.append(copyBase);
+        if(msg.manualBase.length<=8000)section.append(makeCodePanel(msg.manualBase,"python",true));
+      }
       for(const [i,item] of msg.manualCandidates.entries()){
         if(typeof item.new!=="string")continue;
-        const old=node("details","");old.append(node("summary",`변경 ${i+1} · AI가 제시한 기존 코드`),makeCodePanel(item.old||"",item.language||"python",true));
+        const old=node("details","");old.append(node("summary",`변경 ${i+1} · 원문 조각`),makeCodePanel(item.old||"",item.language||"python",true));
         section.append(old);
+        section.append(node("small",`변경 ${i+1} · 받은 수정 코드`,"aiLabel"));
         if(item.new) section.append(makeCodePanel(item.new,item.language||"python",true));
         else section.append(node("p","삭제 제안 · 기존 코드 위치를 직접 확인하세요."));
       }
@@ -2016,7 +2036,9 @@ function applyMergeProposal(msg){
   if(!p||msg.applied)return;
   if(openPath!==p.target||!fileEditable||fileClipped||editorText()!==p.base){
     msg.manualCandidates=p.spans.map(item=>({old:item.old,new:item.new,language:"python"}));
-    msg.errorInfo={code:604,title:"수정안 병합 보류",action:"merge",hint:"생성된 수정 코드를 수동으로 확인할 수 있습니다."};
+    msg.manualBase=p.base||"";
+    msg.proposal="";
+    msg.errorInfo={code:604,title:"수정안 병합 보류",action:"merge",hint:"받은 수정 코드와 당시 원문을 복사해 직접 맞추세요. 자동 적용하지 않습니다."};
     msg.errorMessage="요청 당시 원문과 현재 편집 코드가 다릅니다.";
     msg.merge=null;msg.bubble=null;drawThread();
     return;
@@ -2071,32 +2093,94 @@ function jumpProblem(e){
   view.scrollTop=Math.max(0,(e.line-3)*height);
   syncCodeScroll();updateEditorPosition();
 }
-$("editorDiagnostic").onclick=()=>{showIdeConsole("problems");jumpProblem(editorErrors(editorText())[0]);};
+$("editorDiagnostic").onclick=()=>{
+  showIdeConsole("problems");
+  const items=editorErrors(editorText());
+  jumpProblem(items.find(item=>item.severity!=="warning")||items[0]);
+};
 let lastRun=null,runPoll=null,runStarting=false;
+async function loadInterpreters(){
+  const pick=$("interpreterPick");
+  if(!pick)return;
+  try{
+    const data=await api("interpreters");
+    const items=Array.isArray(data.items)?data.items:[];
+    pick.replaceChildren(...items.map(item=>{
+      const option=document.createElement("option");
+      option.value=item.path;
+      option.textContent=(item.version?item.version+" · ":"")+item.path;
+      option.selected=item.path===data.selected;
+      return option;
+    }));
+  }catch(error){notice(error.message);}
+}
 function showIdeConsole(tab){
   $("ideConsole").hidden=false;
+  loadInterpreters();
   $("problemList").hidden=tab!=="problems";
   $("runOutput").hidden=tab!=="output";
+  $("runLocations").hidden=tab!=="output"||!$("runLocations").childElementCount;
   $("showProblems").setAttribute("aria-pressed",String(tab==="problems"));
   $("showRunOutput").setAttribute("aria-pressed",String(tab==="output"));
   renderProblems();
+}
+function interpreterLabel(source){
+  const env=source?.environment;
+  if(!env||typeof env.version!=="string")return "Python: "+(source?.interpreter||"PyNote 실행 환경");
+  const packs=Array.isArray(env.packages)?env.packages.map(item=>item.name+" "+(item.present?item.version:"없음")).join(", "):"";
+  return ["Python "+env.version, env.path||source.interpreter, packs].filter(Boolean).join(" · ");
 }
 function renderProblems(){
   const panel=$("problemList");
   const current=editorDiagnostic?.path===openPath&&editorDiagnostic.text===editorText()?editorDiagnostic:null;
   panel.replaceChildren();
-  $("ideInterpreter").textContent="Python: "+(lastRun?.interpreter||current?.interpreter||"PyNote 실행 환경");
+  $("ideInterpreter").textContent=interpreterLabel(current||lastRun);
   if(!current){panel.append(node("small","현재 파일 검사 대기 중"));return;}
+  if(current.dependencyNote)panel.append(node("small",current.dependencyNote));
   if(!current.errors.length){panel.append(node("small",current.supported?"정적 검사 통과 · 실제 실행 결과는 별도 확인":"이 파일 형식은 정적 검사 대상이 아닙니다."));return;}
   for(const e of current.errors){
-    const code=e.code|| (e.kind==="unresolved"?603:603);
-    const button=node("button",`오류코드 ${code} · ${e.line}행 ${e.column}열 · ${e.message}`,"ideProblem");
+    const label=e.severity==="warning"?"경고":"확정 오류";
+    const button=node("button",`${label} · ${e.line}행 ${e.column}열 · ${e.message}`,"ideProblem"+(e.severity==="warning"?" warn":""));
     button.type="button";button.title=e.detail||"";
     button.onclick=()=>{if(current.path===openPath&&current.text===editorText())jumpProblem(e);};
     panel.append(button);
   }
 }
+$("interpreterPick").onchange=async()=>{
+  try{
+    const data=await api("interpreter-select",{path:$("interpreterPick").value});
+    editorDiagnostic=null;
+    scheduleSyntaxCheck(editorText());
+    $("ideInterpreter").textContent="Python: "+(data.selected||"");
+  }catch(error){notice(error.message);loadInterpreters();}
+};
 $("showProblems").onclick=()=>showIdeConsole("problems");
+$("checkProject").onclick=async()=>{
+  showIdeConsole("problems");
+  const panel=$("problemList");
+  panel.replaceChildren(node("small","프로젝트 문법 검사 중"));
+  try{
+    const result=await api("project-syntax");
+    const files=Array.isArray(result.files)?result.files:[];
+    panel.replaceChildren();
+    if(!files.length){
+      panel.append(node("small","확정 문법 오류 없음 · 검사 "+(result.checked||0)+"개 · 실행 미검증"));
+      return;
+    }
+    for(const file of files){
+      for(const error of file.errors||[]){
+        if(error.severity==="warning")continue;
+        const button=node("button",`확정 오류 · ${file.path} · ${error.line}행 · ${error.message}`,"ideProblem");
+        button.type="button";
+        button.onclick=()=>{openFile(file.path).then(()=>jumpProblem(error)).catch(failure=>notice(failure.message));};
+        panel.append(button);
+      }
+    }
+    if(!panel.childElementCount)panel.append(node("small","확정 문법 오류 없음 · 검사 "+(result.checked||0)+"개 · 실행 미검증"));
+  }catch(error){
+    panel.replaceChildren(node("small",error.message||"프로젝트 검사 실패"));
+  }
+};
 $("showRunOutput").onclick=()=>showIdeConsole("output");
 $("openRunConsole").onclick=()=>showIdeConsole("output");
 $("closeIdeConsole").onclick=()=>{$("ideConsole").hidden=true;};
@@ -2110,23 +2194,59 @@ $("checkCode").onclick=()=>{
   runSyntaxCheck();
 };
 function renderRun(data){
+  if(!data?.active)return;
   lastRun=data;
-  $("runState").textContent=(data.path||"")+" · "+(data.running?"실행 중":data.reason||("종료 코드 "+(data.exit_code??"-")));
+  const extra=data.read_error?data.read_error:(data.truncated?"출력이 잘렸습니다":"");
+  const failed=data.error_code===613;
+  const exitText=data.running?"실행 중":data.reason||("종료 코드 "+(data.exit_code??"-"));
+  const codeText=failed?"오류코드 613 · "+(data.error_title||"Python 실행 오류"):"";
+  $("runState").textContent=[data.path||"",exitText,codeText,extra].filter(Boolean).join(" · ");
+  $("runState").title=failed?(data.error_hint||""):"";
   $("ideInterpreter").textContent="Python: "+data.interpreter;
   const output=$("runOutput"),follow=output.scrollHeight-output.clientHeight-output.scrollTop<40;
-  output.textContent=data.output||"출력 대기 중";
+  output.textContent=data.running?(data.output||"출력 대기 중"):(data.output||"");
+  const places=$("runLocations");
+  places.replaceChildren();
+  for(const spot of Array.isArray(data.locations)?data.locations:[]){
+    if(!spot||typeof spot.path!=="string"||!Number.isInteger(spot.line)||spot.line<1)continue;
+    const button=node("button",spot.path+":"+spot.line,"runFrame");
+    button.type="button";
+    button.onclick=()=>openTrace(spot);
+    places.append(button);
+  }
+  places.hidden=!places.childElementCount||output.hidden;
   if(follow)output.scrollTop=output.scrollHeight;
   $("stopPython").disabled=!data.running;
   $("runPython").disabled=!!data.running;
-  $("askRunError").disabled=!!data.running||!data.output;
+  $("askRunError").disabled=!!data.running||!String(data.output||"").trim();
+}
+async function openTrace(spot){
+  if(!spot||typeof spot.path!=="string"||!Number.isInteger(spot.line)||spot.line<1)return;
+  if(openPath!==spot.path&&!await openFile(spot.path))return;
+  if(openPath!==spot.path)return;
+  const lines=editorText().split("\n");
+  if(spot.line>lines.length)return notice("그 행이 파일에 없습니다.");
+  const start=lines.slice(0,spot.line-1).join("\n").length+(spot.line>1?1:0);
+  const end=start+lines[spot.line-1].length;
+  jumpProblem({line:spot.line,start,end});
 }
 async function pollRun(){
   clearTimeout(runPoll);
-  try{const data=await api("run-status");renderRun(data);if(data.running)runPoll=setTimeout(pollRun,750);}
+  try{const data=await api("run-status");if(!data.active)return;renderRun(data);if(data.running)runPoll=setTimeout(pollRun,750);}
   catch(error){notice(error.message);}
 }
+async function restoreRun(){
+  try{
+    const data=await api("run-status");
+    if(!data.active)return;
+    renderRun(data);
+    if(data.running){showIdeConsole("output");pollRun();}
+  }catch(error){notice(error.message);}
+}
 $("runPython").onclick=async()=>{
-  if(runStarting||lastRun?.running)return;
+  if(runStarting)return;
+  if(lastRun?.running&&lastRun.path===openPath)return notice("이 파일은 이미 실행 중입니다.");
+  if(lastRun?.running)return notice("다른 실행 작업이 진행 중입니다.");
   if(!/\.py$/i.test(openPath)||!fileEditable||fileClipped)return notice("편집 가능한 Python 파일을 열어 주세요.");
   if(editorDirty)return notice("먼저 Ctrl+S로 저장한 뒤 실행하세요.");
   const path=openPath,revision=diskRevision;
@@ -2140,15 +2260,22 @@ $("runPython").onclick=async()=>{
   finally{runStarting=false;}
 };
 $("stopPython").onclick=async()=>{try{renderRun(await api("run-stop"));pollRun();}catch(error){notice(error.message);}};
+function runLogQuestion(output, errorCode){
+  const text=String(output??"");
+  if(!text.trim())return null;
+  const failed=errorCode===613||text.includes("Traceback (most recent call last)");
+  return {log:text.slice(-24000), question:failed?"실행 결과의 오류 원인을 확인하고 필요한 부분만 수정해줘.":"실행 결과를 확인해줘."};
+}
 $("askRunError").onclick=async()=>{
-  if(!lastRun?.output||lastRun.running)return;
+  const ask=runLogQuestion(lastRun?.output, lastRun?.error_code);
+  if(!ask||lastRun?.running)return;
   if(openPath!==lastRun.path&&!await openFile(lastRun.path))return;
   if(openPath!==lastRun.path)return;
   if(pinned)releasePin();
   clearAutoRowPrefix();pendingSelection=null;
   $("chatMode").value="ai";$("sourceScope").value="file";
-  $("pyLog").value=lastRun.output.slice(-24000);
-  $("prompt").value="실행 결과의 오류 원인을 확인하고 필요한 부분만 수정해줘.";
+  $("pyLog").value=ask.log;
+  $("prompt").value=ask.question;
   drawMentions();$("prompt").focus();
 };
 if(typeof ResizeObserver!=="undefined")new ResizeObserver(syncCodeScroll).observe($("codeSurface"));
@@ -2906,7 +3033,15 @@ $("composer").onsubmit=async e=>{
         if(payload.source_scope==="indexed"&&(!Number.isSafeInteger(request.selection?.from)||!Number.isSafeInteger(request.selection?.to)||request.selection.from<0||request.selection.to<=request.selection.from||request.selection.to>payload.code.length))throw Error("검색 구간 검증 실패");
         data.checkedMerge=checkedMerge(data,request);
       }
-      catch(error){data.manual_candidates=(data.merge_changes||[]).map(item=>({...item,language:"python"}));data.error_info={code:604,title:"수정안 병합 보류",action:"merge",hint:"대상 코드와 원문 범위를 확인하고 다시 요청하세요."};data.error_message=error.message;data.text=(data.text||"")+"\n병합 보류";}
+      catch(error){
+        data.manual_candidates=(data.merge_changes||[]).map(item=>({...item,language:"python"}));
+        data.manual_base=payload.editor_base||payload.code||"";
+        data.proposal="";
+        data.checkedMerge=undefined;
+        data.error_info={code:604,title:"수정안 병합 보류",action:"merge",hint:"받은 수정 코드와 당시 원문을 복사해 직접 맞추세요. 자동 적용하지 않습니다."};
+        data.error_message=error.message;
+        data.text=(data.text||"")+"\n병합 보류";
+      }
     }
     if(payload.manual_model===$("manualModel").value)$("manualModel").value="";
     updateQuickModel();
@@ -2922,7 +3057,7 @@ $("composer").onsubmit=async e=>{
   if(data.proposal&&consoleText===$("pyLog").value)$("pyLog").value="";
   if(pasted&&!data.proposal&&!$("prompt").value)$("prompt").value=question;
   if(data.draft) agentDraft=data.draft;
-  const bot={role:"bot",manualCandidates:data.manual_candidates||[],errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
+  const bot={role:"bot",manualCandidates:data.manual_candidates||[],manualBase:data.manual_base||"",errorInfo:data.error_info||data.metrics?.error_info,errorMessage:data.error_message||"",guideImages:data.guide_images,guideQuestions:data.guide_questions,origin:payload.focus, ai:data.answer_mode==="ai", model:data.model, metrics:data.metrics, sourceStatus:data.source_status, journalStatus:mode==="ai"?data.journal_status:"", language:data.language, text:data.text||"응답이 없습니다.", example:data.example||"", files:data.files, diff:data.diff||"", proposal:data.proposal||"", target:data.target||"", base:data.proposal&&data.target===payload.focus?payload.code:undefined, reviewOnly:pasted||data.review_only, applied:false, merge:data.checkedMerge};
   agentMessages.push(bot);
   drawThread();
   // Both partial and full edits always require explicit review and apply.
@@ -2982,6 +3117,7 @@ newChat();
 newAgentChat();
 lineNumbers(editorText());
 refresh().then(()=>loadTree(true)).catch(()=>{$("state").textContent="연결 실패";notice("Python 서버 상태를 확인하세요.");});
+restoreRun();
 
 let kvSerial=0, kvRunning=false, kvEnvironment=null;
 function displayKv(data){
@@ -3112,15 +3248,38 @@ $("perfForm").onsubmit=async event=>{
 };
 
 
-// Offline no-code parser. Invalidate results on every input change.
-let nocodeResult=null,nocodeSerial=0,nocodeBusy=false;
-function invalidateNocode(){
+// Offline code builder. Parsing and assembly do not load an AI model.
+let nocodeResult=null,nocodeSerial=0,nocodeJobSerial=0,nocodeBusy=false;
+function nocodeJobSnapshot(){
+  return JSON.stringify({
+    role:$("nocodeRole").value,
+    kind:nocodeKind(),
+    columns:nocodeColumns(),
+    method:$("nocodeMethod").value,
+    url:$("nocodeUrl").value,
+    html:$("nocodeHtml").value,
+    fetch:$("nocodeHtmlFetch").value,
+    selector:$("nocodeSelector").value,
+    steps:nocodeSteps(),
+    pandas:nocodePandas(),
+  });
+}
+function nocodeKind(){
+  const picked=$("nocodeKind").value;
+  if(picked!=="job")return picked;
+  const text=$("nocodeHtml").value.trim();
+  if(text.startsWith("<"))return "html";
+  if(text.startsWith("{")||text.startsWith("[")||text.startsWith("```"))return "json";
+  return nocodeResult?.kind==="html"?"html":"json";
+}
+function invalidateNocode(keepColumns=false){
   nocodeSerial++;
   nocodeResult=null;
-  for(const id of ["nocodeCsv","nocodePy","nocodeCopy"])$(id).disabled=true;
+  for(const id of ["nocodeCsv","nocodePy","nocodeCopy","nocodeUse"])$(id).disabled=true;
   $("nocodeResults").replaceChildren();
   $("nocodeCodeBox").hidden=true;
   $("nocodeCode").textContent="";
+  if(!keepColumns)$("nocodeColumns").replaceChildren();
   $("nocodeStatus").textContent="자동 분석 또는 결과 확인을 눌러 주세요.";
 }
 function addNocodeField(){
@@ -3132,42 +3291,314 @@ function addNocodeField(){
     row.append(input);
   }
   const remove=node("button","삭제");remove.type="button";
-  remove.onclick=()=>{row.remove();invalidateNocode();};
-  row.append(remove);$("nocodeFields").append(row);invalidateNocode();
+  remove.onclick=()=>{row.remove();invalidateNocode(true);};
+  row.append(remove);$("nocodeFields").append(row);invalidateNocode(true);
 }
-async function runNocode(auto){
-  if(nocodeBusy)return;
-  const html=$("nocodeHtml").value;
-  if(!html.trim()){invalidateNocode();$("nocodeStatus").textContent="HTML 원문을 붙여넣어 주세요.";return;}
-  if(auto){$("nocodeSelector").value="";$("nocodeMode").value="auto";}
-  const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()])));
-  invalidateNocode();
-  const serial=nocodeSerial;
-  nocodeBusy=true;
-  $("nocodeAnalyze").disabled=$("nocodePreview").disabled=true;
-  $("nocodeStatus").textContent="로컬 HTML 분석 중…";
-  try{
-    const result=await api("nocode-html",{html,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null});
-    if(serial!==nocodeSerial)return;
-    nocodeResult=result;
-    $("nocodeCandidates").replaceChildren(...[...new Set([result.selector,...result.candidates])].map(css=>new Option(css,css)));
-    $("nocodeCandidates").value=result.selector;
-    $("nocodeSelector").value=result.selector;
-    const table=node("table","");
+function addNocodeStep(call="click_element"){
+  if($("nocodeSteps").children.length>=20)return;
+  const row=node("div","","nocodeField");
+  const calls=document.createElement("select");
+  calls.dataset.field="call";
+  for(const name of ["click_element","set_input_value","select_dropdown_by_text","wait_for_page_load","wait_for_element_to_disappear","find_element","file_save"])calls.append(new Option(name,name));
+  calls.value=call;
+  const by=document.createElement("select");
+  by.dataset.field="by";
+  for(const [value,label] of [["id","ID"],["class","CLASS"],["css","CSS"],["name","NAME"],["xpath","XPATH"]])by.append(new Option(label,value));
+  const identifier=document.createElement("input");
+  identifier.dataset.field="identifier";identifier.placeholder="요소 ID 또는 CSS";identifier.setAttribute("aria-label","요소");
+  const value=document.createElement("input");
+  value.dataset.field="value";value.placeholder="입력값";value.setAttribute("aria-label","입력값");
+  const remove=node("button","삭제");remove.type="button";
+  remove.onclick=()=>row.remove();
+  row.append(calls,by,identifier,value,remove);
+  $("nocodeSteps").append(row);
+}
+function nocodeColumns(){
+  return [...$("nocodeColumns").querySelectorAll("input:checked")].map(input=>input.dataset.name).filter(Boolean);
+}
+function showNocode(result){
+  nocodeResult=result;
+  if(result.kind==="html"||result.kind==="json"||result.kind==="openapi"){
+    const options=[...new Set([result.selector,...(result.candidates||[])].filter(value=>value!==undefined&&value!==null&&value!==""))];
+    const described=new Map((result.candidate_info||[]).map(item=>[item.selector,item]));
+    $("nocodeCandidates").replaceChildren(...(options.length?options:[""]).map(css=>{
+      const info=described.get(css);
+      const rows=info&&Number.isInteger(info.rows)?` · 예상 ${info.rows}행`:"";
+      const label=info?`${info.kind} ${info.count}개${rows} · ${css}${info.name?" · name="+info.name:""}${info.attr?" · "+info.attr:""}${info.sample?" · "+info.sample:""}`:(css||"배열 전체");
+      return new Option(label,css);
+    }));
+    if(result.selector)$("nocodeCandidates").value=result.selector;
+    if(result.selector)$("nocodeSelector").value=result.selector;
+    const selected=new Set(result.columns||[]);
+    const suggestions=result.suggestions?.length?result.suggestions:(result.columns||[]).map(name=>({name}));
+    const known=new Map(suggestions.map(item=>[item.name,item]));
+    const ordered=[
+      ...(result.columns||[]).filter(name=>known.has(name)).map(name=>known.get(name)),
+      ...suggestions.filter(item=>!selected.has(item.name)),
+    ];
+    $("nocodeColumns").replaceChildren(...ordered.map(item=>{
+      const label=document.createElement("label");
+      const input=document.createElement("input");
+      input.type="checkbox";input.dataset.name=item.name;input.checked=!item.secret&&selected.has(item.name);
+      const up=document.createElement("button");
+      up.type="button";up.textContent="위로";up.setAttribute("aria-label",item.name+" 위로");
+      up.onclick=()=>{const prev=label.previousElementSibling;if(prev)label.parentElement.insertBefore(label,prev);invalidateNocode(true);};
+      label.append(input,document.createTextNode(item.name+(item.secret?" · 제외":"")),up);
+      input.onchange=()=>invalidateNocode(true);
+      return label;
+    }));
+  }
+  const table=node("table","");
+  if(result.columns?.length){
     const head=node("thead",""),tr=node("tr","");
     for(const [i,value] of result.columns.entries())tr.append(node("th",value,"syntax-csv-"+i%10));
     head.append(tr);table.append(head);
     const tbody=node("tbody","");
-    for(const values of result.rows){
+    for(const values of result.rows||[]){
       const row=node("tr","");
       for(const [i,value] of values.entries())row.append(node("td",String(value),"syntax-csv-"+i%10));
       tbody.append(row);
     }
-    table.append(tbody);$("nocodeResults").replaceChildren(table);
-    $("nocodeStatus").textContent="표본 "+result.count+"행 · "+result.columns.length+"열 · "+result.selector+" · AI 미사용"+(result.count>result.rows.length?" · 처음 "+result.rows.length+"행 표시, CSV는 전체":"");
-    $("nocodeCodeBox").hidden=false;
-    if(!renderSyntax(result.code,"Python",$("nocodeCode")))$("nocodeCode").textContent=result.code;
-    for(const id of ["nocodeCsv","nocodePy","nocodeCopy"])$(id).disabled=false;
+    table.append(tbody);
+  }
+  $("nocodeResults").replaceChildren(table);
+  const notes=(result.notes||[]).join(" · ");
+  const countLabel=result.kind==="json"?"확인된 완전한 레코드 "+(result.count??0)+"행":"표본 "+(result.count??0)+"행";
+  $("nocodeStatus").textContent=[countLabel,(result.columns||[]).length+"열",result.selector||result.mode||"",result.filename||"","AI 미사용",notes].filter(Boolean).join(" · ");
+  $("nocodeCodeBox").hidden=!result.code;
+  if(result.code){if(!renderSyntax(result.code,"Python",$("nocodeCode")))$("nocodeCode").textContent=result.code;}
+  else $("nocodeCode").textContent="";
+  for(const id of ["nocodeCsv","nocodePy","nocodeCopy","nocodeUse"])$(id).disabled=!result.code;
+  if(result.similar)showSimilar(result.similar);
+  if(result.method)$("nocodeMethod").value=result.method;
+  if(result.url)$("nocodeUrl").value=result.url;
+  if(Array.isArray(result.params))$("nocodeParams").value=result.params.join(", ");
+  if(result.kind==="json"||result.kind==="html"){
+    const join=$("nocodeJoin");
+    const others=(result.candidates||[]).filter(value=>value&&value!==result.selector);
+    if(result.join&&result.join!==result.selector&&!others.includes(result.join))others.push(result.join);
+    join.replaceChildren(new Option("이어 붙이지 않음",""), ...others.map(value=>new Option(value,value)));
+    join.value=[...join.options].some(option=>option.value===result.join)?result.join:"";
+    if(typeof result.on==="string")$("nocodeMergeOn").value=result.on;
+  }
+}
+function similarEvidence(item){
+  const rows=(item.evidence||[]).filter(row=>row&&typeof row.file==="string"&&row.file&&Number.isInteger(row.line)&&row.line>0);
+  if(!rows.length)return "";
+  return rows.map(row=>row.agency?row.agency+" · "+row.file+":"+row.line:row.file+":"+row.line).join(" · ");
+}
+function similarWays(item){
+  const rows=(item.ways||[]).filter(name=>typeof name==="string"&&name&&name!=="sum"&&name!=="pandas_sum"&&!name.endsWith(".sum"));
+  if(!rows.length)return "";
+  return rows.join(" · ");
+}
+function showSimilar(items){
+  $("nocodeSimilar").replaceChildren(...items.map(item=>{
+    const box=document.createElement("details");
+    const title=node("summary",(item.learned?"학습 "+item.agencies+"개 기관 · ":"공통 레시피 · ")+item.label);
+    const pre=node("pre",item.code);
+    const use=node("button","이 패턴 반영");
+    use.type="button";
+    use.onclick=()=>applyPattern(item);
+    box.append(title,pre,use);
+    if(typeof item.block==="string"&&item.block.trim()){
+      const insert=node("button","코드만 넣기");
+      insert.type="button";
+      insert.onclick=()=>placeInEditor(item.block,true);
+      box.append(insert,node("small","재사용 · "+item.block.trim()));
+    }
+    const ways=similarWays(item);
+    if(ways)box.append(node("small","처리 · "+ways));
+    const evidence=similarEvidence(item);
+    if(evidence)box.append(node("small","참고 · "+evidence));
+    return box;
+  }));
+}
+function openNocodeExtra(){
+  $("nocodeAdvanced").open=true;
+  $("nocodePandasAdvanced").open=true;
+}
+function applyPattern(item){
+  const code=item.code||"";
+  if(/requests\.(?:request\(\s*'POST'|post\b)/.test(code))$("nocodeMethod").value="POST";
+  if(/requests\.(?:request\(\s*'GET'|get\b)/.test(code))$("nocodeMethod").value="GET";
+  if(/drop_duplicates/.test(code))$("nocodeDedupe").checked=true;
+  if(/sort_values/.test(code)){
+    $("nocodeSort").checked=true;
+    const column=(code.match(/sort_values\(\s*(?:by=\[)?['"]([^'"\n]{1,40})['"]/)||[])[1];
+    if(column&&!/api[_-]?key|password|token|secret|cookie|bearer/i.test(column)){$("nocodeSortColumn").value=column;openNocodeExtra();}
+    if(/ascending\s*=\s*False/.test(code)){$("nocodeSortOrder").value="desc";openNocodeExtra();}
+  }
+  if(/to_numeric/.test(code))$("nocodeNumeric").checked=true;
+  if(/fillna/.test(code))$("nocodeFill").checked=true;
+  if(/to_datetime/.test(code))$("nocodeDates").checked=true;
+  const call=(code.match(/common\.([A-Za-z_]+)/)||[])[1];
+  if(call&&$("nocodeRole").value==="VALID"){
+    $("nocodeKind").value="job";
+    syncNocodeKind();
+    addNocodeStep(call);
+  }
+  let note="패턴을 조립 설정에 반영했습니다. 인증값과 기관 고유값은 넣지 않았습니다.";
+  if(/json_normalize|record_path/.test(code))note="중첩 목록은 추출 위치에서 그 경로를 고르세요.";
+  const flat=(code.match(/json_normalize\(\s*frame\[['"]([^'"\n]{1,40})['"]\]/)||[])[1];
+  if(flat&&!/api[_-]?key|password|token|secret|cookie|bearer/i.test(flat)){
+    $("nocodeFlattenColumn").value=flat;
+    openNocodeExtra();
+    note="추가 가공에 펼칠 JSON 열을 넣었습니다. 안의 목록은 추출 위치에서 고르세요.";
+  }
+  const on=(code.match(/\bon\s*=\s*['"]([A-Za-z_][A-Za-z0-9_]{0,40})['"]/)||[])[1];
+  if(/\bmerge\b/.test(code)||/\bconcat\b/.test(code)){
+    if(on)$("nocodeMergeOn").value=on;
+    openNocodeExtra();
+    note=on?"맞출 열에 "+on+"을 넣었습니다. 고급 설정에서 이어 붙일 위치를 고르세요.":"고급 설정에서 이어 붙일 위치를 고르세요.";
+  }
+  if(/groupby|value_counts/.test(code)){
+    const column=(code.match(/groupby\(\s*['"]([^'"\n]{1,40})['"]/)||[])[1];
+    const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
+    if(column&&!secret.test(column))$("nocodeCountColumn").value=column;
+    openNocodeExtra();
+    note="추가 가공에 건수 열을 넣었습니다.";
+  }
+  if(/str\.contains/.test(code)){
+    const column=(code.match(/\[['"]([^'"\n]{1,40})['"]\]/)||[])[1];
+    const text=(code.match(/str\.contains\(\s*['"]([^'"\n]{1,80})['"]/)||[])[1];
+    const secret=/api[_-]?key|password|token|secret|cookie|bearer/i;
+    if(column&&!secret.test(column))$("nocodeKeepColumn").value=column;
+    if(text&&!secret.test(text))$("nocodeKeepText").value=text;
+    openNocodeExtra();
+    note="추가 가공에 남길 행을 넣었습니다. 포함할 글자를 비우면 그 열이 빈 행을 뺍니다.";
+  }
+  $("nocodeStatus").textContent=note;
+}
+function nocodePandas(){
+  const pandas=["nocodeNumeric","nocodeDedupe","nocodeSort","nocodeFill","nocodeDates"].filter(id=>$(id).checked).map(id=>$(id).value);
+  const renameFrom=$("nocodeRenameFrom").value.trim(), renameTo=$("nocodeRenameTo").value.trim();
+  const rename=[];
+  if(renameFrom||renameTo){pandas.push("rename");rename.push({from:renameFrom,to:renameTo});}
+  const keepColumn=$("nocodeKeepColumn").value.trim(), keepText=$("nocodeKeepText").value.trim();
+  const keep=keepColumn||keepText?{column:keepColumn,text:keepText}:undefined;
+  const countColumn=$("nocodeCountColumn").value.trim();
+  const count=countColumn?{column:countColumn}:undefined;
+  const flattenColumn=$("nocodeFlattenColumn").value.trim();
+  const flatten=flattenColumn?{column:flattenColumn}:undefined;
+  const sortColumn=$("nocodeSortColumn").value.trim();
+  const descending=$("nocodeSortOrder").value==="desc";
+  if((sortColumn||descending)&&!pandas.includes("sort"))pandas.push("sort");
+  const sort=pandas.includes("sort")?{column:sortColumn,descending}:undefined;
+  const stripColumn=$("nocodeStripColumn").value.trim();
+  const strip=stripColumn?{column:stripColumn}:undefined;
+  const replaceColumn=$("nocodeReplaceColumn").value.trim();
+  const replaceOld=$("nocodeReplaceOld").value;
+  const replaceNew=$("nocodeReplaceNew").value;
+  const replaceText=replaceColumn||replaceOld||replaceNew?{column:replaceColumn,old:replaceOld,new:replaceNew}:undefined;
+  const splitColumn=$("nocodeSplitColumn").value.trim();
+  const splitSep=$("nocodeSplitSep").value;
+  const split=splitColumn||splitSep?{column:splitColumn,sep:splitSep}:undefined;
+  return {pandas, rename, keep, count, flatten, sort, strip, replace:replaceText, split};
+}
+async function placeInEditor(code, merge){
+  if(!code)return;
+  const view=$("codeview");
+  if(view.readOnly){notice("읽기 전용 편집기입니다. 코드를 복사해 사용하세요.");return;}
+  if(openPath&&!/\.py$/i.test(openPath)){
+    notice("Python 코드는 Python 파일에만 넣습니다. 복사하거나 새 파일로 저장하세요.");
+    return;
+  }
+  const before=view.value, start=view.selectionStart, end=view.selectionEnd;
+  const path=openPath, revision=diskRevision;
+  if(/\.py$/i.test(path)&&(before.trim()||start!==end)){
+    let merged;
+    try{
+      merged=await api("nocode-merge",{base:before, generated:code, path, revision, selection:start===end?null:{start,end,encoding:"utf16"}});
+    }catch(error){
+      notice("오류코드 "+(error.info?.code||699)+" · "+error.message);
+      return;
+    }
+    if(editorText()!==before||openPath!==path||diskRevision!==revision){
+      notice("편집기 내용이 바뀌어 병합을 보류했습니다.");
+      return;
+    }
+    const panel=$("editdiff");
+    panel.hidden=false;
+    const review=diffNode(merged.diff||"변경 없음",{target:path,after:false,expected:merged.code});
+    const apply=node("button", merged.preserved?"원본 유지":merged.held?"코드 복사":"검토 후 병합");
+    apply.type="button";
+    apply.onclick=async()=>{
+      if(editorText()!==before||openPath!==path||diskRevision!==revision){
+        notice("편집기 내용이 바뀌어 병합을 보류했습니다.");
+        return;
+      }
+      if(merged.preserved){
+        notice("문법 오류가 있는 원본은 그대로 둡니다.");
+        return;
+      }
+      if(merged.held){
+        try{await navigator.clipboard.writeText(code);}catch(error){notice(error.message);return;}
+        downloadFile("job.py", code, "text/plain;charset=utf-8");
+        notice("겹치는 이름이 있어 편집기는 유지했습니다. 코드를 복사하고 새 파일로 저장했습니다.");
+        return;
+      }
+      view.value=merged.code;
+      view.focus();
+      view.setSelectionRange(merged.code.length, merged.code.length);
+      view.dispatchEvent(new Event("input"));
+      lineNumbers(merged.code);
+      notice((merged.notes||[]).join(" ")||"검토한 병합을 편집기에 넣었습니다. 저장은 직접 하세요.");
+    };
+    panel.replaceChildren(review, apply);
+    if($("nocodeDialog").open)$("nocodeDialog").close();
+    notice((merged.notes||[]).join(" ")+" 편집기는 아직 바꾸지 않았습니다.");
+    return;
+  }
+  let next=code.replace(/\s+$/,"")+"\n", note="편집기에 넣었습니다. 검사 후 저장하고, 실행은 직접 하세요.";
+  try{
+    if(start!==end){
+      next=before.slice(0,start)+next+before.slice(end);
+    }else if(before.trim()){
+      const gap=before.endsWith("\n")?"\n":"\n\n";
+      next=before+gap+next;
+    }
+  }catch(error){
+    notice("오류코드 "+(error.info?.code||699)+" · "+error.message);
+    return;
+  }
+  view.value=next;
+  view.focus();
+  const pos=next.length;
+  view.setSelectionRange(pos,pos);
+  view.dispatchEvent(new Event("input"));
+  lineNumbers(next);
+  notice(note);
+}
+async function runNocode(auto){
+  if(nocodeBusy)return;
+  const text=$("nocodeHtml").value;
+  const kind=nocodeKind();
+  if(!text.trim()){invalidateNocode();$("nocodeStatus").textContent="HTML 또는 JSON 원문을 붙여넣어 주세요.";return;}
+  const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()]))).filter(field=>field.name);
+  const columnBox=$("nocodeColumns").querySelector("input");
+  const columns=auto||!columnBox?null:nocodeColumns();
+  invalidateNocode(true);
+  const serial=nocodeSerial;
+  nocodeBusy=true;
+  $("nocodeAnalyze").disabled=$("nocodePreview").disabled=true;
+  $("nocodeStatus").textContent=kind==="json"?"로컬 JSON 분석 중…":"로컬 HTML 분석 중…";
+  try{
+    if((kind==="json"||kind==="html")&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value){
+      $("nocodeStatus").textContent="맞출 열을 쓰려면 이어 붙일 위치를 고르세요.";
+      nocodeBusy=false;
+      $("nocodeAnalyze").disabled=$("nocodePreview").disabled=false;
+      return;
+    }
+    const payload={html:text,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null,columns};
+    if((kind==="json"||kind==="html")&&$("nocodeJoin").value){
+      payload.join=$("nocodeJoin").value;
+      const on=$("nocodeMergeOn").value.trim();
+      if(on)payload.on=on;
+    }
+    const result=await api(kind==="json"?"nocode-json":"nocode-html",payload);
+    if(serial!==nocodeSerial)return;
+    showNocode(result);
   }catch(error){
     if(serial===nocodeSerial)$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;
   }finally{
@@ -3175,8 +3606,27 @@ async function runNocode(auto){
     $("nocodeAnalyze").disabled=$("nocodePreview").disabled=false;
   }
 }
-$("nocodeOpen").onclick=()=>{$("nocodeDialog").showModal();$("nocodeHtml").focus();};
+function nocodeSteps(){
+  return [...$("nocodeSteps").children].map(row=>{
+    const data={};
+    for(const input of row.querySelectorAll("input,select"))data[input.dataset.field]=input.value.trim();
+    return data;
+  });
+}
+function syncNocodeKind(){
+  const job=$("nocodeKind").value==="job";
+  $("nocodeJob").hidden=!job;
+  $("nocodePasteLabel").textContent=job?"1. 표본 HTML / JSON 붙여넣기":$("nocodeKind").value==="json"?"1. JSON 붙여넣기":"1. HTML / Element 붙여넣기";
+  const valid=$("nocodeRole").value==="VALID";
+  $("nocodePyBox").hidden=valid;
+  $("nocodeValidBox").hidden=!valid;
+  if(valid&&!$("nocodeSteps").children.length){addNocodeStep("click_element");addNocodeStep("file_save");}
+}
+$("nocodeOpen").onclick=()=>{$("nocodeDialog").showModal();syncNocodeKind();$("nocodeHtml").focus();};
 $("nocodeClose").onclick=()=>$("nocodeDialog").close();
+$("nocodeKind").onchange=syncNocodeKind;
+$("nocodeRole").onchange=()=>{syncNocodeKind();nocodeJobSerial++;};
+$("nocodeHtmlFetch").onchange=()=>nocodeJobSerial++;
 $("nocodeFromEditor").onclick=()=>{
   const v=$("codeview");
   $("nocodeHtml").value=v.value.slice(v.selectionStart,v.selectionEnd)||v.value;
@@ -3185,20 +3635,102 @@ $("nocodeFromEditor").onclick=()=>{
 };
 $("nocodeHtml").oninput=()=>{
   $("nocodeCandidates").replaceChildren(new Option("자동 분석 후 선택",""));
+  $("nocodeJoin").replaceChildren(new Option("이어 붙이지 않음",""));
+  $("nocodeMergeOn").value="";
   $("nocodeSelector").value="";
   invalidateNocode();
 };
-$("nocodeSelector").oninput=invalidateNocode;
-$("nocodeMode").onchange=invalidateNocode;
-$("nocodeFields").oninput=invalidateNocode;
+$("nocodeSelector").oninput=()=>invalidateNocode(true);
+$("nocodeMode").onchange=()=>invalidateNocode(true);
+$("nocodeFields").oninput=()=>invalidateNocode(true);
 $("nocodeAddField").onclick=addNocodeField;
+$("nocodeAddStep").onclick=()=>addNocodeStep();
 $("nocodeCandidates").onchange=()=>{
   $("nocodeSelector").value=$("nocodeCandidates").value;
   $("nocodeMode").value="auto";
+  $("nocodeColumns").replaceChildren();
+  runNocode(false);
+};
+$("nocodeJoin").onchange=()=>{
+  $("nocodeColumns").replaceChildren();
+  runNocode(false);
+};
+$("nocodeMergeOn").onchange=()=>{
+  $("nocodeColumns").replaceChildren();
   runNocode(false);
 };
 $("nocodeAnalyze").onclick=()=>runNocode(true);
 $("nocodePreview").onclick=()=>runNocode(false);
-$("nocodeCsv").onclick=()=>{if(nocodeResult)downloadFile("result.csv","\ufeff"+nocodeResult.csv,"text/csv;charset=utf-8");};
-$("nocodePy").onclick=()=>{if(nocodeResult)downloadFile("parse_html.py",nocodeResult.code,"text/plain;charset=utf-8");};
-$("nocodeCopy").onclick=async()=>{if(nocodeResult){try{await navigator.clipboard.writeText(nocodeResult.code);notice("Python 코드 복사 완료");}catch(error){notice(error.message);}}};
+function nocodeCsvName(){
+  const name=String(nocodeResult?.filename||"");
+  return /^[\w.-]{1,80}$/.test(name)?(name.toLowerCase().endsWith(".csv")?name:name+".csv"):"result.csv";
+}
+$("nocodeCsv").onclick=()=>{if(nocodeResult?.csv)downloadFile(nocodeCsvName(),"\ufeff"+nocodeResult.csv,"text/csv;charset=utf-8");};
+$("nocodePy").onclick=()=>{if(nocodeResult?.code)downloadFile(nocodeResult.kind==="json"?"parse_json.py":nocodeResult.kind==="job"?"job.py":"parse_html.py",nocodeResult.code,"text/plain;charset=utf-8");};
+$("nocodeCopy").onclick=async()=>{if(nocodeResult?.code){try{await navigator.clipboard.writeText(nocodeResult.code);notice("Python 코드 복사 완료");}catch(error){notice(error.message);}}};
+$("nocodeUse").onclick=()=>{if(nocodeResult?.code)placeInEditor(nocodeResult.code,true);};
+$("nocodeRecommend").onclick=async()=>{
+  const serial=++nocodeJobSerial;
+  const snapshot=nocodeJobSnapshot();
+  try{
+    const payload={role:$("nocodeRole").value,question:$("nocodeParams").value||$("nocodeRole").value,url:$("nocodeUrl").value};
+    const agency=$("nocodeAgency").value.trim();
+    if(agency)payload.agency=agency;
+    const result=await api("nocode-similar",payload);
+    if(serial!==nocodeJobSerial||snapshot!==nocodeJobSnapshot()){
+      $("nocodeStatus").textContent="입력이 바뀌어 이전 추천은 표시하지 않습니다.";
+      return;
+    }
+    showSimilar(result.similar||[]);
+    $("nocodeStatus").textContent="유사 코드 "+(result.similar||[]).length+"건 · 값은 복사하지 않습니다 · AI 미사용";
+  }catch(error){
+    if(serial===nocodeJobSerial)$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;
+  }
+};
+$("nocodeAssemble").onclick=async()=>{
+  if(nocodeBusy)return;
+  const serial=++nocodeJobSerial;
+  const snapshot=nocodeJobSnapshot();
+  nocodeBusy=true;
+  $("nocodeAssemble").disabled=true;
+  $("nocodeStatus").textContent="업무 코드 조립 중…";
+  try{
+    const kind=$("nocodeRole").value==="VALID"?"valid":nocodeKind();
+    let parsed=nocodeResult;
+    const fields=[...$("nocodeFields").children].map(row=>Object.fromEntries([...row.querySelectorAll("input")].map(input=>[input.dataset.field,input.value.trim()]))).filter(field=>field.name);
+    const columns=nocodeColumns();
+    if(kind!=="valid"&&$("nocodeHtml").value.trim()){
+      const payload={html:$("nocodeHtml").value,selector:$("nocodeSelector").value,mode:$("nocodeMode").value,fields:fields.length?fields:null,columns:$("nocodeColumns").querySelector("input")?columns:null};
+      if((kind==="json"||kind==="html")&&$("nocodeMergeOn").value.trim()&&!$("nocodeJoin").value)throw new Error("맞출 열을 쓰려면 이어 붙일 위치를 고르세요.");
+      if((kind==="json"||kind==="html")&&$("nocodeJoin").value){
+        payload.join=$("nocodeJoin").value;
+        const on=$("nocodeMergeOn").value.trim();
+        if(on)payload.on=on;
+      }
+      parsed=await api(kind==="json"?"nocode-json":"nocode-html",payload);
+    }
+    if(serial!==nocodeJobSerial||snapshot!==nocodeJobSnapshot()){
+      $("nocodeStatus").textContent="입력이 바뀌어 이전 조립 결과는 표시하지 않습니다.";
+      return;
+    }
+    const result=await api("nocode-build",{
+      role:$("nocodeRole").value,method:$("nocodeMethod").value,url:$("nocodeUrl").value,
+      params:$("nocodeParams").value.split(",").map(item=>item.trim()).filter(Boolean),
+      job:$("nocodeJobName").value,date_format:$("nocodeDate").value,filename:$("nocodeFile").value,
+      base_day:$("nocodeBaseDay").value.trim(),day_shift:$("nocodeDayShift").value,query_range:$("nocodeQueryRange").value,day_repeat:$("nocodeDayRepeat").value,
+      html_fetch:$("nocodeHtmlFetch").value,
+      ...nocodePandas(),
+      columns:parsed?.columns||columns,sample_rows:(parsed?.rows||[]).slice(0,200),data_rows:parsed?.data_rows||parsed?.rows||[],sample_columns:parsed?.columns||[],
+      source:kind==="html"?"html":"json",html_code:kind==="html"?parsed?.code||"":"",json_code:kind==="json"?parsed?.code||"":"",
+      steps:$("nocodeRole").value==="VALID"?nocodeSteps():[],question:$("nocodeParams").value
+    });
+    if(serial!==nocodeJobSerial||snapshot!==nocodeJobSnapshot()){
+      $("nocodeStatus").textContent="입력이 바뀌어 이전 조립 결과는 표시하지 않습니다.";
+      return;
+    }
+    showNocode(result);
+  }catch(error){
+    if(serial===nocodeJobSerial)$("nocodeStatus").textContent="오류코드 "+(error.info?.code||699)+" · "+error.message;
+  }
+  finally{nocodeBusy=false;$("nocodeAssemble").disabled=false;}
+};

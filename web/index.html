@@ -65,7 +65,7 @@
   <div id="splitTree" class="split" role="separator" aria-orientation="vertical" aria-label="디렉터리 너비" tabindex="0"></div>
   <div id="editorpane">
     <div id="tabs" aria-label="열린 파일"></div>
-    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button hidden type="button" id="openFull">전체 편집</button><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button><button type="button" id="checkCode" title="전체 파일 정적 검사">검사</button><button type="button" id="runPython" title="저장된 Python 파일 실행">▶ 실행</button><button type="button" id="openRunConsole">콘솔</button><button type="button" id="nocodeOpen">자동 파싱</button></div>
+    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button hidden type="button" id="openFull">전체 편집</button><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button><button type="button" id="checkCode" title="전체 파일 정적 검사">검사</button><button type="button" id="runPython" title="저장된 Python 파일 실행">▶ 실행</button><button type="button" id="openRunConsole">콘솔</button><button type="button" id="nocodeOpen">자동 코드</button></div>
     <div id="finder" hidden>
       <input id="findInput" maxlength="256" placeholder="현재 파일에서 찾기">
       <button type="button" id="findNext">다음</button>
@@ -84,21 +84,97 @@
       <div id="commentList"></div>
     </dialog>
     <dialog id="nocodeDialog">
-      <div class="nocodeHead"><strong>HTML 자동 파싱</strong><small>AI 미사용</small><button type="button" id="nocodeClose">닫기</button></div>
-      <label for="nocodeHtml">1. HTML / Element 붙여넣기</label>
-      <textarea id="nocodeHtml" rows="7" spellcheck="false" placeholder="개발자 도구에서 복사한 HTML을 붙여넣으세요. 일부만 있어도 됩니다."></textarea>
+      <div class="nocodeHead"><strong>자동 코드 생성</strong><small>모델 없이 표를 CSV까지 저장 · 실행은 직접</small><button type="button" id="nocodeClose">닫기</button></div>
+      <label>작업<select id="nocodeKind"><option value="html">HTML 표 → CSV</option><option value="json">JSON → CSV</option><option value="job">입수·검증 코드</option></select></label>
+      <label id="nocodePasteLabel" for="nocodeHtml">1. HTML / JSON 붙여넣기</label>
+      <textarea id="nocodeHtml" rows="7" spellcheck="false" placeholder="개발자 도구에서 복사한 HTML 또는 JSON을 붙여넣으세요. 닫는 태그나 괄호가 없어도 됩니다."></textarea>
       <div class="nocodeRow"><button id="nocodeFromEditor" type="button">현재 코드 가져오기</button><button id="nocodeAnalyze" type="button" class="solid">자동 분석</button></div>
-      <label for="nocodeCandidates">2. 추출할 요소 선택</label>
+      <label for="nocodeCandidates">2. 추출 위치 · ID / CLASS / CSS / JSON 경로</label>
       <select id="nocodeCandidates"><option value="">자동 분석 후 선택</option></select>
-      <details><summary>고급 설정 · CSS 선택자 및 컬럼</summary>
-        <label>선택자<input id="nocodeSelector" placeholder="#tableId 또는 .class"></label>
-        <label>유형<select id="nocodeMode"><option value="auto">자동</option><option value="table">표</option><option value="option">옵션</option><option value="elements">요소별 컬럼</option></select></label>
+      <div id="nocodeColumns" class="nocodeChecks"></div>
+      <div id="nocodeJob" hidden>
+        <label>구분<select id="nocodeRole"><option value="PY">PY 입수</option><option value="VALID">VALID 검증</option></select></label>
+        <label>기관<input id="nocodeAgency" placeholder="근거에 있을 때만" aria-label="기관" spellcheck="false"></label>
+        <div id="nocodePyBox">
+          <label>메서드<select id="nocodeMethod"><option>GET</option><option>POST</option></select></label>
+          <label>HTML 입수<select id="nocodeHtmlFetch" aria-label="HTML 입수 방식"><option value="file">저장된 HTML 파일</option><option value="requests">requests HTML 응답</option></select></label>
+          <label>HTTPS 주소<input id="nocodeUrl" value="https://example.invalid/api" spellcheck="false"></label>
+          <label>요청 변수<input id="nocodeParams" placeholder="startDt, orgId · 값은 복사하지 않습니다"></label>
+        </div>
+        <div id="nocodeValidBox" hidden>
+          <div id="nocodeSteps"></div>
+          <button type="button" id="nocodeAddStep">검증 단계 추가</button>
+        </div>
+        <label>작업명<input id="nocodeJobName" value="sample"></label>
+        <label>날짜<select id="nocodeDate"><option value="%Y%m%d">YYYYMMDD</option><option value="%Y-%m-%d">YYYY-MM-DD</option><option value="%Y%m">YYYYMM</option><option value="%Y/%m/%d">YYYY/MM/DD</option></select></label>
+        <label>파일명<select id="nocodeFile"><option value="{job}_{day}">{작업}_{날짜}</option><option value="{day}_{job}">{날짜}_{작업}</option><option value="{job}">{작업}</option><option value="{day}">{날짜}</option></select></label>
+        <label>업무 기준일<input id="nocodeBaseDay" placeholder="비우면 실행일 · 20240229" aria-label="업무 기준일" spellcheck="false"></label>
+        <label>파일명 날짜<select id="nocodeDayShift" aria-label="파일명에 쓸 날짜"><option value="0">기준일</option><option value="-1">어제</option><option value="prev-month">전월 말일</option><option value="this-month">당월 말일</option><option value="prev-year">전년 같은 날</option></select></label>
+        <label>조회 기간<select id="nocodeQueryRange" aria-label="조회 시작일과 종료일"><option value="">사용 안 함</option><option value="month">기준월</option></select></label>
+        <label>반복<select id="nocodeDayRepeat" aria-label="조회 기간 반복"><option value="">사용 안 함</option><option value="daily">하루씩</option><option value="monthly">달마다</option></select></label>
+        <div class="nocodeChecks">
+          <label><input type="checkbox" id="nocodeNumeric" value="numeric">숫자 변환</label>
+          <label><input type="checkbox" id="nocodeDedupe" value="dedupe">중복 제거</label>
+          <label><input type="checkbox" id="nocodeSort" value="sort">첫 열 정렬</label>
+          <label><input type="checkbox" id="nocodeFill" value="fill">빈 값 채우기</label>
+          <label><input type="checkbox" id="nocodeDates" value="dates">날짜 변환</label>
+        </div>
+        <details id="nocodePandasAdvanced">
+          <summary>추가 가공 · 필요할 때만</summary>
+          <div class="nocodeChecks">
+            <span>앞뒤 공백</span>
+            <input id="nocodeStripColumn" placeholder="지울 열 이름 · 비우면 그대로" aria-label="앞뒤 공백을 지울 열" spellcheck="false">
+          </div>
+          <div class="nocodeChecks">
+            <span>글자 바꾸기</span>
+            <input id="nocodeReplaceColumn" placeholder="열 이름 · 비우면 바꾸지 않음" aria-label="글자를 바꿀 열" spellcheck="false">
+            <input id="nocodeReplaceOld" placeholder="찾을 글자" aria-label="찾을 글자" spellcheck="false">
+            <input id="nocodeReplaceNew" placeholder="바꿀 글자 · 비우면 삭제" aria-label="바꿀 글자" spellcheck="false">
+          </div>
+          <div class="nocodeChecks">
+            <span>글자 나누기</span>
+            <input id="nocodeSplitColumn" placeholder="열 이름 · 비우면 나누지 않음" aria-label="나눌 열" spellcheck="false">
+            <input id="nocodeSplitSep" placeholder="기준 한 글자" aria-label="나누는 기준 글자" maxlength="1" spellcheck="false">
+          </div>
+          <div class="nocodeChecks">
+            <span>정렬 열</span>
+            <input id="nocodeSortColumn" placeholder="열 이름 · 비우면 첫 열" aria-label="정렬 열 이름" spellcheck="false">
+            <select id="nocodeSortOrder" aria-label="정렬 방향"><option value="asc">오름차순</option><option value="desc">내림차순</option></select>
+          </div>
+          <div class="nocodeChecks">
+            <span>JSON 열 펼치기</span>
+            <input id="nocodeFlattenColumn" placeholder="객체가 들어 있는 열 · 비우면 펼치지 않음" aria-label="펼칠 JSON 열" spellcheck="false">
+          </div>
+          <div class="nocodeChecks">
+            <span>건수</span>
+            <input id="nocodeCountColumn" placeholder="셀 열 이름 · 비우면 세지 않음" aria-label="건수를 셀 열 이름" spellcheck="false">
+          </div>
+          <div class="nocodeChecks">
+            <span>남길 행</span>
+            <input id="nocodeKeepColumn" placeholder="열 이름" aria-label="남길 열 이름" spellcheck="false">
+            <input id="nocodeKeepText" placeholder="포함할 글자 · 비우면 빈 칸 제외" aria-label="포함할 글자" spellcheck="false">
+          </div>
+          <div class="nocodeField">
+            <input id="nocodeRenameFrom" placeholder="기존 열 이름" aria-label="기존 열 이름">
+            <input id="nocodeRenameTo" placeholder="바꿀 열 이름" aria-label="바꿀 열 이름">
+          </div>
+        </details>
+        <div class="nocodeRow"><button type="button" id="nocodeRecommend">유사 코드 추천</button><button type="button" id="nocodeAssemble" class="solid">업무 코드 만들기</button></div>
+        <div id="nocodeSimilar"></div>
+      </div>
+      <details id="nocodeAdvanced"><summary>고급 설정 · 선택자, 표 연결, 컬럼</summary>
+        <label for="nocodeJoin">이어 붙일 위치</label>
+        <select id="nocodeJoin"><option value="">이어 붙이지 않음</option></select>
+        <label for="nocodeMergeOn">맞출 열 이름</label>
+        <input id="nocodeMergeOn" placeholder="비우면 행을 이어 붙입니다" spellcheck="false">
+        <label>선택자 또는 JSON 경로<input id="nocodeSelector" placeholder="#id, .class, response.items"></label>
+        <label>유형<select id="nocodeMode"><option value="auto">자동</option><option value="table">표</option><option value="option">옵션</option><option value="elements">요소별 컬럼</option><option value="rows">행</option></select></label>
         <div id="nocodeFields"></div><button type="button" id="nocodeAddField">컬럼 추가</button>
       </details>
       <button type="button" id="nocodePreview" class="solid">3. 결과 확인</button>
       <p id="nocodeStatus" role="status"></p>
       <div id="nocodeResults"></div>
-      <div class="nocodeRow"><button type="button" id="nocodeCsv" disabled>CSV 다운로드</button><button type="button" id="nocodePy" disabled>Python 다운로드</button><button type="button" id="nocodeCopy" disabled>코드 복사</button></div>
+      <div class="nocodeRow"><button type="button" id="nocodeCsv" disabled>CSV 다운로드</button><button type="button" id="nocodePy" disabled>Python 다운로드</button><button type="button" id="nocodeCopy" disabled>코드 복사</button><button type="button" id="nocodeUse" disabled>편집기에 넣기</button></div>
       <details id="nocodeCodeBox" hidden><summary>생성된 Python 코드</summary><pre id="nocodeCode"></pre></details>
     </dialog>
     <div id="editorHints" hidden></div>
@@ -112,9 +188,11 @@
     </div>
     <div id="codewrap"><pre id="linenos" aria-hidden="true"></pre><div id="codeSurface"><div id="codePaint" aria-hidden="true" hidden><pre id="codeHighlight"></pre></div><textarea id="codeview" wrap="off" aria-label="프로젝트 코드 편집기" title="Ctrl+Space 제안 · Tab 입력 · Ctrl+/ 주석 전환" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="왼쪽 디렉터리에서 파일을 선택하세요."></textarea></div></div>
     <div id="ideConsole" hidden>
-      <div id="ideConsoleTools"><button type="button" id="showProblems">문제 목록</button><button type="button" id="showRunOutput">실행 결과</button><span id="runState" role="status"></span><button type="button" id="stopPython" disabled>■ 중지</button><button type="button" id="askRunError">AI에게 오류 질문</button><button type="button" id="closeIdeConsole" aria-label="콘솔 닫기">×</button></div>
+      <div id="ideConsoleTools"><button type="button" id="showProblems">문제 목록</button><button type="button" id="checkProject">프로젝트 검사</button><button type="button" id="showRunOutput">실행 결과</button><span id="runState" role="status"></span><button type="button" id="stopPython" disabled>■ 중지</button><button type="button" id="askRunError">AI에게 오류 질문</button><button type="button" id="closeIdeConsole" aria-label="콘솔 닫기">×</button></div>
+      <label>Python <select id="interpreterPick" aria-label="Python 인터프리터"></select></label>
       <small id="ideInterpreter"></small>
       <div id="problemList"></div>
+      <div id="runLocations" hidden></div>
       <pre id="runOutput" hidden></pre>
     </div>
     <div id="editorStatus"><span id="editorLanguage">일반 텍스트</span><button id="editorDiagnostic" type="button" hidden aria-live="polite" title="문법 오류 위치로 이동"></button><button type="button" id="fixImports" hidden title="확인된 import 추가 · AI 호출 없음">import 추가</button><span id="editorPosition">1행 : 1열</span></div>
@@ -402,6 +480,7 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <strong>Microsoft Phi-4-mini 3.8B · MIT</strong>
       <p>Ollama 옵션은 phi4-mini 단독 모드입니다. Microsoft 원본 저장소에 GGUF가 없어 로컬 파일 방식은 bartowski Q4_K_M 변환본(약 2.49GB)을 사용합니다.</p>
       <p>예제와 규칙 수정은 모델 없이 동작합니다. 규칙으로 처리하지 못하는 수정에 로컬 모델을 사용합니다.</p>
+      <p id="localGgufNote">실제 GGUF 품질, 토큰, 속도, 메모리는 사용자 PC에서만 확인합니다. Cursor와 GitHub Actions는 모델을 시작하지 않습니다. 명령: python script/local_gguf_check.py --run --model 모델.gguf</p>
       <div class="row"><button type="button" id="perfStudio">성능 설정</button>
       <button id="qStart">모델 준비</button><button id="qStop">중지</button><span id="qStatus"></span></div>
     </div>
