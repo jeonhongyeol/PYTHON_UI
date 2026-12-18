@@ -4,7 +4,9 @@ set -euo pipefail
 program_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 project_dir="$(cd -- "$program_dir/.." && pwd -P)"
 # SITE_GUIDE is the web service directory, while its parent is the work root.
-if [[ "${project_dir##*/}" == "SITE_GUIDE" ]]; then
+if [[ "$project_dir" == */SITE_GUIDE/web ]]; then
+    project_dir="$(cd -- "$project_dir/../.." && pwd -P)"
+elif [[ "${project_dir##*/}" == "SITE_GUIDE" ]]; then
     project_dir="$(cd -- "$project_dir/.." && pwd -P)"
 fi
 cd -- "$program_dir"

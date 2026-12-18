@@ -2,10 +2,10 @@
 
 ## SITE_GUIDE 하위 폴더에서 PyNote 사용하기
 
-Linux의 설치 폴더를 `/das/SITE_GUIDE/PYTHON_UI`로 옮겨 실행해도 업무 루트는 `/das`입니다. Windows 실행기와 기존 설치 경로는 그대로 사용할 수 있습니다.
+Linux의 설치 폴더를 `/das/SITE_GUIDE/web/PYTHON_UI`로 옮겨 실행해도 업무 루트는 `/das`입니다. Windows 실행기와 기존 설치 경로는 그대로 사용할 수 있습니다.
 
 ```bash
-cd /das/SITE_GUIDE/PYTHON_UI
+cd /das/SITE_GUIDE/web/PYTHON_UI
 bash start_linux.sh --background --apache-socket
 ```
 
