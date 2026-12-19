@@ -147,6 +147,24 @@ _FILE_MEDIA = {
 }
 
 
+def _file_tail(url, params=None):
+    """경로나 조회 값 끝에 있는 파일 이름을 돌려줍니다."""
+    parts = urlsplit(str(url or ""))
+    name = unquote(parts.path.rsplit("/", 1)[-1])
+    if re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", name, re.I):
+        return name
+    values = []
+    if isinstance(params, dict):
+        for value in params.values():
+            values.extend(value if isinstance(value, list) else [value])
+    values.extend(value for _, value in parse_qsl(parts.query, keep_blank_values=True))
+    for value in values:
+        tail = unquote(str(value or "")).split("?", 1)[0].rsplit("/", 1)[-1]
+        if re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", tail, re.I):
+            return tail
+    return name
+
+
 def _hint_media(download):
     """확장자 없는 주소도 조회 값이나 파일 이름으로 CSV·ZIP·엑셀을 가립니다."""
     if not isinstance(download, dict):
@@ -157,7 +175,7 @@ def _hint_media(download):
                 r"csv|tsv|xml|zip|xlsx?|sdmx", str(value or ""), re.I):
             hint = str(value).lower()
             break
-    path = urlsplit(str(download.get("url") or "")).path.lower()
+    path = _file_tail(download.get("url"), download.get("params")).lower()
     if hint == "csv" or path.endswith(".csv"):
         return "text/csv"
     if hint == "tsv" or path.endswith(".tsv"):
@@ -633,11 +651,11 @@ def _embedded(soup, url):
             return
         if absolute in seen_file or not _same_site(absolute, url):
             return
-        if not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", urlsplit(absolute).path, re.I):
+        if not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", _file_tail(absolute), re.I):
             add_menu(label, href)
             return
         seen_file.add(absolute)
-        name = urlsplit(absolute).path.rsplit("/", 1)[-1]
+        name = _file_tail(absolute)
         text = " ".join(str(label or name).split())[:85] or name
         if name and name not in text:
             room = max(0, 85 - len(name) - 1)
@@ -734,6 +752,12 @@ def _aside_form(fields):
     if not visible:
         return True
     words = re.compile(r"message|comment|feedback|rating|review|email|newsletter|subscribe|의견|평가", re.I)
+    if any("feedback" in str(item.get("name") or "").lower() for item in fields):
+        return True
+    names = {str(item.get("name") or "").lower() for item in visible}
+    if names and names <= {"name", "email", "description", "message", "comment", "feedback"} and names & {
+            "email", "description", "message", "comment", "feedback"}:
+        return True
     return all(
         item.get("kind") in {"text", "textarea"}
         and words.search(f"{item.get('name') or ''} {item.get('label') or ''}")
@@ -746,6 +770,8 @@ def _form(soup, url, html):
     best_score = 0
     for form in soup.find_all("form"):
         fields = _controls(form)
+        if _aside_form(fields):
+            continue
         visible = [item for item in fields if item["kind"] != "hidden"]
         search_only = len(visible) == 1 and visible[0].get("kind") == "text" and re.fullmatch(
             r"q|query|search|text|keyword|s", str(visible[0].get("name") or ""), re.I)
@@ -995,10 +1021,11 @@ def _downloads(soup, url):
             if absolute in seen or not _same_site(absolute, url):
                 continue
             hints = f"{parts.path} {link.get('download') or ''}"
-            workbook = bool(re.search(r"\.xlsx$", parts.path, re.I))
-            xml_data = parts.path.lower().endswith(".xml") and not re.search(
-                r"rss|atom|sitemap|feed", parts.path, re.I)
-            data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", parts.path, re.I))
+            tail = _file_tail(absolute)
+            workbook = bool(re.search(r"\.xlsx$", tail, re.I))
+            xml_data = tail.lower().endswith(".xml") and not re.search(
+                r"rss|atom|sitemap|feed", tail, re.I)
+            data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", tail, re.I))
             page_link = bool(re.search(r"\.(?:html?|shtml)$", parts.path, re.I))
             query_file = any(
                 key.lower() in {"filetype", "format", "type", "download"}
@@ -1042,7 +1069,7 @@ def _downloads(soup, url):
             break
     # 같은 이름의 파일이 여러 개면 초보자가 구분하도록 파일 이름을 붙인다.
     for item in found:
-        name = urlsplit(item["url"]).path.rsplit("/", 1)[-1]
+        name = _file_tail(item["url"], item.get("params"))
         kind = str((item.get("params") or {}).get("filetype") or (item.get("params") or {}).get("format") or "")
         if kind and kind.lower() not in item["label"].lower():
             name = f"{name} {kind}".strip()
@@ -1050,7 +1077,7 @@ def _downloads(soup, url):
             room = max(0, 85 - len(name) - 1)
             item["label"] = f"{item['label'][:room].rstrip()} {name}".strip()
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
-    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", urlsplit(x["url"]).path, re.I))
+    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", _file_tail(x["url"], x.get("params")), re.I))
 
 
 def _table_rows(table):

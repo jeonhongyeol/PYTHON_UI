@@ -2026,6 +2026,27 @@ class FetcherScreenTests(unittest.TestCase):
         ])
         self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
 
+    def test_query_file_name_lists_the_workbook_and_keeps_menus(self):
+        html = """
+        <form id="feedback-form-container">
+          <input type="hidden" name="feedback-form-type" value="footer">
+          <textarea name="description"></textarea>
+          <input name="name"><input name="email">
+        </form>
+        <a href="/economy/inflation">Inflation and price indices</a>
+        <a href="/file?uri=/economy/cpi/current/consumerpriceinflation.xlsx">xlsx (2.9 MB)</a>
+        <a href="/file?uri=/economy/cpi/current/cpirereferenceddata.xls">Re-referencing of the CPI</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.ons.example/economy/cpi", "html": html})
+        self.assertIsNone(view["request"])
+        self.assertEqual(view["menus"][0]["label"], "Inflation and price indices")
+        names = [str((item.get("params") or {}).get("uri") or "").rsplit("/", 1)[-1] for item in view["downloads"]]
+        self.assertEqual(names, ["consumerpriceinflation.xlsx", "cpirereferenceddata.xls"])
+        self.assertIn("consumerpriceinflation.xlsx", view["downloads"][0]["label"])
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+
     def test_feedback_form_does_not_hide_the_sales_menu(self):
         html = """
         <form><textarea name="message"></textarea></form>
