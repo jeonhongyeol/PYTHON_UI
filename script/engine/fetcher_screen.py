@@ -445,8 +445,16 @@ def _navigation(soup, url):
     parts = urlsplit(url)
     found = {}
     main_links = set()
+    subject = re.compile(
+        r"통계|데이터|금리|공시|물가|지표|환율|가격|統計|金利|物価|數據|статист|"
+        r"statist|statíst|estadíst|statyst|datensätze|\b(?:data|datasets?|indicators?|prices?|rates?|datos|inflation)\b",
+        re.I,
+    )
     for anchor in soup.select("a[href]"):
         label = anchor.get_text(" ", strip=True)
+        if not label:
+            image = anchor.find("img", alt=True)
+            label = (anchor.get("aria-label") or anchor.get("title") or (image["alt"] if image else "")).strip()
         href = anchor["href"].strip()
         if len(label) > 80 or not label or href.startswith("#"):
             continue
@@ -459,11 +467,12 @@ def _navigation(soup, url):
             continue
         if anchor.find_parent(["main", "article"]) or anchor.find_parent(attrs={"role": "main"}):
             main_links.add(target)
-        found.setdefault(target, {"action": target, "label": label, "method": "GET", "fields": {}})
+        if target not in found or (subject.search(label) and not subject.search(found[target]["label"])):
+            found[target] = {"action": target, "label": label, "method": "GET", "fields": {}}
 
     def priority(item):
         data_link = re.search(r"data|download|statistics|table|자료|통계|조회|금리|공시|추이", item["label"], re.I)
-        return item["action"] not in main_links, not data_link
+        return not subject.search(item["label"]), item["action"] not in main_links, not data_link
 
     return sorted(found.values(), key=priority)[:80]
 

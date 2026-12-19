@@ -1072,6 +1072,17 @@ class FetcherScreenTests(unittest.TestCase):
         made = screen({"phase": "screen", "screen": view, "selector": selector, "save_path": "crawled"})
         self._run(made["code"], html)
 
+    def test_header_statistics_survives_news_and_duplicate_links(self):
+        news = "".join(f'<a href="/news/{i}">News {i}</a>' for i in range(100))
+        html = f'<main>{news}<a href="/rates">Learn more</a></main>' + """
+            <nav><a href="/rates" aria-label="Interest Rates"></a>
+            <a href="/prices"><img alt="물가 지표"></a>
+            <a href="/series">統計</a><a href="/data">공공데이터목록</a></nav>"""
+        view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
+        labels = [item["label"] for item in view["menus"]]
+        self.assertEqual(set(labels[:4]), {"Interest Rates", "물가 지표", "統計", "공공데이터목록"})
+        self.assertEqual(len(labels), 80)
+
     def test_main_rate_menu_survives_large_site_navigation(self):
         links = "".join(f'<a href="/archive/{i}">통계자료 {i}</a>' for i in range(100))
         html = f'<nav>{links}<a href="/rate">금리 추이</a></nav>' + """
