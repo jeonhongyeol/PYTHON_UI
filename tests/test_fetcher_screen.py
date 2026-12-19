@@ -2658,6 +2658,46 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertNotIn("pandas", made["code"])
         self.assertIn("process()", made["code"])
 
+    def test_download_button_zip_keeps_xml_rates(self):
+        import io
+        import zipfile
+        xml = """<REFERENTNI_TECAJEVI_ESB>
+          <item><datum>18.12.2026</datum><oznaka_valute>USD</oznaka_valute><tecaj>1.0704</tecaj></item>
+          <item><datum>18.12.2026</datum><oznaka_valute>KRW</oznaka_valute><tecaj>1439.74</tecaj></item>
+        </REFERENTNI_TECAJEVI_ESB>"""
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("DailyECBReferenceRates_18122026.xml", xml)
+        page = "https://stats.example/rates"
+        html = """
+        <button onclick="downloadFile('https://stats.example/rates?p_p_resource_id=downloadDataURL');">Download latest data</button>
+        <table><tr><th>Label</th><th>Rate</th></tr><tr><td>USD</td><td>1.0704</td></tr></table>
+        """
+
+        def fake(url, method, fields, referer=None):
+            if (fields or {}).get("p_p_resource_id") == "downloadDataURL":
+                self.assertEqual(referer, page)
+                return buffer.getvalue(), url, "application/zip", True
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._zip_xml_only", return_value=True):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["media"], "application/zip")
+        self.assertTrue(view["downloads"][0]["zip_xml"])
+        self.assertIn("downloadDataURL", view["downloads"][0]["params"].get("p_p_resource_id", ""))
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled"})
+        self.assertIn("zipfile", made["code"])
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 240)
+        self._run(made["code"], buffer.getvalue())
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["oznaka_valute"], row["tecaj"], row["datum"]) for row in rows], [
+            ("USD", "1.0704", "18.12.2026"),
+            ("KRW", "1439.74", "18.12.2026"),
+        ])
+
     def test_icon_only_release_link_uses_the_nearby_title(self):
         releases = "".join(
             f'<li><div class="notice-title">Consumer Price Indices, release {index}</div>'

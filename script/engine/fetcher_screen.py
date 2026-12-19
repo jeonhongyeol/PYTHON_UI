@@ -1419,8 +1419,37 @@ def _downloads(soup, url):
         if name and name not in item["label"]:
             room = max(0, 85 - len(name) - 1)
             item["label"] = f"{item['label'][:room].rstrip()} {name}".strip()
+    seen_urls = {item["url"] for item in found}
+    for item in _onclick_downloads(soup, url):
+        if item["url"] in seen_urls:
+            continue
+        seen_urls.add(item["url"])
+        found.append(item)
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
     return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(x["url"], x.get("params")), re.I))
+
+
+def _onclick_downloads(soup, url):
+    """받기 단추가 스크립트로 여는 같은 사이트 주소를 파일 목록에 넣습니다."""
+    found = []
+    seen = set()
+    for element in soup.find_all(["button", "a", "input"]):
+        handler = element.get("onclick") or ""
+        match = re.search(r"""download\w*\(\s*['"]([^'"]+)['"]""", handler, re.I)
+        if not match:
+            continue
+        label = " ".join((element.get_text(" ", strip=True) or element.get("value") or "").split())
+        if not re.search(r"download|받기|내려받|excel|csv|zip|xml", label, re.I):
+            continue
+        try:
+            absolute = _page_url(urljoin(url, match.group(1).replace("&amp;", "&")))
+        except ValueError:
+            continue
+        if absolute in seen or not _same_site(absolute, url):
+            continue
+        seen.add(absolute)
+        found.append({"label": label[:85] or "파일", **_response_request(absolute, "GET", None)})
+    return found
 
 
 def _published_files(downloads, page):
@@ -1428,7 +1457,10 @@ def _published_files(downloads, page):
     kept = []
     for item in downloads:
         query = urlsplit(str(item.get("url") or "")).query
-        if item.get("media") or not _document_query(query):
+        path = urlsplit(str(item.get("url") or "")).path
+        hint = f"{item.get('label') or ''} {query}"
+        unnamed = "." not in path.rsplit("/", 1)[-1] and re.search(r"download|받기", hint, re.I)
+        if item.get("media") or not (_document_query(query) or unnamed):
             kept.append(item)
             continue
         try:
@@ -1437,15 +1469,45 @@ def _published_files(downloads, page):
         except ValueError:
             kept.append(item)
             continue
-        media = _download_media(final, content_type)
+        media = _download_media(final, (content_type or "").partition(";")[0].strip().lower())
         if media == "application/pdf" or str(body or "").lstrip().startswith("%PDF"):
             continue
         if media in {"text/html", "application/xhtml+xml"} and not attachment:
             continue
         if media in _FILE_MEDIA or _csv_media(media) or _xml_media(media) or attachment:
             item = {**item, "media": media}
+            if media in {"application/zip", "application/x-zip-compressed"} and _zip_xml_only(
+                    item["url"], item.get("method") or "GET", item.get("params") or {}, page):
+                item["zip_xml"] = True
         kept.append(item)
     return kept
+
+
+def _zip_xml_only(url, method, fields, page):
+    """ZIP 안에 CSV나 엑셀이 없고 XML만 있으면 그 XML을 표로 읽습니다."""
+    import urllib.request
+    import zipfile
+    from io import BytesIO
+
+    target = url
+    if method == "GET" and fields:
+        parts = urlsplit(url)
+        query = urlencode([(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key not in fields]
+                          + list(fields.items()), doseq=True)
+        target = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+    headers = {"User-Agent": "PyNote/1.0", "Accept": "*/*"}
+    if page:
+        headers["Referer"] = page
+    try:
+        request = urllib.request.Request(target, method="GET", headers=headers)
+        with urllib.request.urlopen(request, timeout=20) as response:
+            blob = response.read(8_000_000)
+        names = zipfile.ZipFile(BytesIO(blob)).namelist()
+    except Exception:
+        return False
+    tables = [name for name in names if name.lower().endswith((".csv", ".tsv", ".xls", ".xlsx"))]
+    xmls = [name for name in names if name.lower().endswith(".xml") and name != "[Content_Types].xml" and not name.startswith("xl/")]
+    return bool(xmls) and not tables
 
 
 def _table_rows(table):
@@ -2179,7 +2241,10 @@ def _generate(body):
     elif xml_file and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_xml(job, save_path, url, method, jobs[0], page, comments)
     elif (media in {"application/zip", "application/x-zip-compressed"} or path.endswith(".zip")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
-        source = _compact_zip(job, save_path, url, method, jobs[0], page, comments)
+        if (download or {}).get("zip_xml"):
+            source = _compact_zip_xml(job, save_path, url, method, jobs[0], page, comments)
+        else:
+            source = _compact_zip(job, save_path, url, method, jobs[0], page, comments)
     elif (media == "application/vnd.oasis.opendocument.spreadsheet" or path.endswith(".ods")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_ods(job, save_path, url, method, jobs[0], page, comments)
     elif (media in _FILE_MEDIA - {"application/zip", "application/x-zip-compressed", "application/vnd.oasis.opendocument.spreadsheet"} or path.endswith((".xlsx", ".xls"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
@@ -2923,6 +2988,66 @@ def _compact_xml(job, save_path, url, method, request_job, page, comments):
         "        raise ValueError('저장할 데이터가 없습니다.')",
         "",
         "    # 통화, 환율, 기준일처럼 읽은 열만 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        "        writer = csv.DictWriter(handle, fieldnames=list(records[0]), lineterminator='\\n')",
+        "        writer.writeheader()",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_zip_xml(job, save_path, url, method, request_job, page, comments):
+    """ZIP 안의 XML을 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 ZIP 안의 XML에서 읽어 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "import zipfile",
+        "from io import BytesIO",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 ZIP 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "    if not response.content.startswith(b'PK'):",
+        "        raise ValueError('확인된 ZIP 형식과 응답이 다릅니다.')",
+        "    archive = zipfile.ZipFile(BytesIO(response.content))",
+        "    xmls = [name for name in archive.namelist() if name.lower().endswith('.xml') and not name.endswith('/')]",
+        "    if not xmls:",
+        "        raise ValueError('ZIP 안에 XML이 없습니다.')",
+        "    chosen = max(xmls, key=lambda name: len(archive.read(name)))",
+        "    raw = archive.read(chosen)",
+        *["    " + line for line in _decode_lines("raw")],
+        "    print(f'고른 표 · {chosen}')",
+        indent(_xml_rows_source(), "    "),
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 읽은 행을 CSV 하나에 저장합니다.",
         "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
         '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
         "        writer = csv.DictWriter(handle, fieldnames=list(records[0]), lineterminator='\\n')",
