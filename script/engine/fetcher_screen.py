@@ -2741,12 +2741,24 @@ else:
                     name = f"{name}_{index}"
                 used.add(name)
                 record[name] = value
+            child = node
             cursor = parents.get(id(node))
             while cursor is not None:
                 for key, value in cursor.attrib.items():
+                    if not value or key.startswith("{http://www.w3.org/2001/XMLSchema-instance}") or key.startswith("{http://purl.org/dc/"):
+                        continue
                     name = key.rsplit("}", 1)[-1]
-                    if not record.get(name):
-                        record[name] = value
+                    if name in {"schemaLocation", "xsi"} or record.get(name):
+                        continue
+                    record[name] = value
+                for item in list(cursor):
+                    if item is child or list(item):
+                        continue
+                    text = (item.text or "").strip()
+                    name = item.tag.rsplit("}", 1)[-1]
+                    if text and not record.get(name):
+                        record[name] = text
+                child = cursor
                 cursor = parents.get(id(cursor))
             for name in record:
                 if name not in seen:

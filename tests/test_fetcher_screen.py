@@ -1539,6 +1539,28 @@ class FetcherScreenTests(unittest.TestCase):
             ("AUD", "1.6600", "0.0049", "2026-12-17T17:01:09.828Z", "2026-12-18T00:00:00.000Z"),
         ])
 
+    def test_xml_sibling_date_stays_with_each_rate(self):
+        body = """<?xml version="1.0" encoding="windows-1257"?>
+<CRates xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.bank.lv/vk/LBCurrencyRates.xsd" xmlns:dc="http://purl.org/dc/elements/1.1/" dc:description="ECB rates" dc:source="http://www.ecb.europa.eu">
+  <Date>20261218</Date>
+  <Currencies>
+    <Currency><ID>AUD</ID><Rate>1.65480</Rate></Currency>
+    <Currency><ID>USD</ID><Rate>1.07040</Rate></Currency>
+  </Currencies>
+</CRates>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(list(rows[0]), ["ID", "Rate", "Date"])
+        self.assertEqual([(row["ID"], row["Rate"], row["Date"]) for row in rows], [
+            ("AUD", "1.65480", "20261218"),
+            ("USD", "1.07040", "20261218"),
+        ])
+
     def test_rss_rate_items_keep_the_currency_and_change(self):
         body = """<?xml version="1.0" encoding="utf-8"?>
 <rss><channel>
