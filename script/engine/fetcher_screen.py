@@ -2025,14 +2025,26 @@ def _view(html, url, focus=()):
     }
 
 
+def _closed_dialog(element):
+    """닫힌 대화 상자의 제목은 화면 이름으로 쓰지 않습니다."""
+    for parent in element.parents:
+        classes = parent.get("class") or []
+        if "modal" in classes and "in" not in classes and "show" not in classes:
+            return True
+    return False
+
+
 def _title(soup, html):
     match = re.search(r"csvNm\s*=\s*['\"]([^'\"]+)", html)
     if match:
         return re.sub(r"\([^)]*\)\s*$", "", match.group(1)).strip() or match.group(1)
     for heading in soup.find_all(["h1", "h2", "h3"]):
         text = heading.get_text(" ", strip=True)
-        if text and not re.search(r"cookie|consent|쿠키|개인정보", text, re.I):
-            return text[:40]
+        if not text or re.search(r"cookie|consent|쿠키|개인정보", text, re.I):
+            continue
+        if _closed_dialog(heading):
+            continue
+        return text[:40]
     if soup.title and soup.title.get_text(strip=True):
         return soup.title.get_text(strip=True)[:40]
     return "sample"
@@ -3655,8 +3667,14 @@ def _navigation(soup, url, focus=()):
             if heading_text:
                 label = heading_text
         href = anchor["href"].strip()
-        if not label or href.startswith("#"):
+        if not label or not href:
             continue
+        if href.startswith("#"):
+            fragment = href[1:]
+            # 화면 안 이동 이름은 주소가 아니므로 메뉴에 넣지 않습니다.
+            if (not fragment or soup.find(id=fragment)
+                    or soup.find(attrs={"name": fragment})):
+                continue
         label = label[:80]
         target = _pxweb_folder(url, href) or urljoin(url, href)
         try:
@@ -6720,7 +6738,6 @@ def _compact_zip(job, save_path, url, method, request_job, page, comments):
                 "        raise ValueError('확인된 ZIP 형식과 응답이 다릅니다.')",
             ]
         ),
-        "",
         "    # ZIP 안에서 표 파일을 고릅니다. CSV가 있으면 CSV를, 없으면 숫자가 많은 엑셀을 씁니다.",
         "    archive = zipfile.ZipFile(BytesIO(content if "
         + ("True" if request_job.get("browser") else "False")
@@ -6732,12 +6749,12 @@ def _compact_zip(job, save_path, url, method, request_job, page, comments):
         "        best = (-1, -1)",
         "        raw = b''",
         "        for name in names:",
-        "            raw = archive.read(name)",
-        "            sample = raw[:8000].decode('utf-8', 'replace')",
-        "            dated = sum(4 <= len(cell) <= 20 and cell[:4].isdigit() for cell in (line.split(',')[0].strip().strip('\"') for line in sample.splitlines()))",
+        "            sample = archive.read(name)[:8000].decode('utf-8', 'replace')",
+        "            dated = sum(4 <= len(cell) <= 20 and cell[:4].isdigit() for line in sample.splitlines() for cell in (part.strip().strip('\"') for part in line.split(',')))",
         "            rank = (dated, len(raw))",
         "            if rank > best:",
-        "                chosen, best, raw = name, rank, raw",
+        "                chosen, best = name, rank",
+        "        raw = archive.read(chosen)",
         *["        " + line for line in _decode_lines("raw")],
         "        if not text or text.startswith(('<', '{', '[')):",
         "            raise ValueError('ZIP 안의 표 형식을 확인하세요.')",
@@ -7192,6 +7209,7 @@ for index, row in enumerate(grid):
             best = (start, index)
         start = None
 if start is not None and saw and (best is None or len(grid) - start > best[1] - best[0]): best = (start, len(grid))
+if best and grid and not is_period(str(grid[0][0]).strip()) and (plain := [row for row in grid[1:] if not is_period(str(row[0]).strip())]) and len(plain) > len(grid) - 1 - len(plain) and sum(any((token := str(cell).strip().replace(" ", "").replace(",", "").rstrip("%")) and any(ch.isdigit() for ch in token) and all(ch.isdigit() or ch in "+-." for ch in token) for cell in row[1:]) for row in plain) * 2 >= len(plain): best = None
 if best and best[1] - best[0] >= 3 and best[0] > 0:
     header_row = grid[best[0] - 1]
     body = grid[best[0]:best[1]]

@@ -902,6 +902,55 @@ class FetcherScreenTests(unittest.TestCase):
             ("1990-01", "68.09"), ("1990-02", "68.23"), ("1990-03", "68.40"),
         ])
 
+    def test_zipped_csv_prefers_the_dated_observation_file(self):
+        import io
+        import zipfile
+
+        url = "https://agency.example/bulk/cpi.zip"
+        with patch("engine.fetcher_screen._fetch", return_value=("", url, "application/zip", False)):
+            view = screen({"phase": "open", "url": url})
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled"})
+        blob = io.BytesIO()
+        with zipfile.ZipFile(blob, "w") as archive:
+            archive.writestr(
+                "All_Data.csv",
+                "Area Code,Area,Item,Year,Value\n"
+                "2,Afghanistan,Food index,2000,24.356\n"
+                "2,Afghanistan,Food index,2001,29.945\n"
+                "2,Afghanistan,Food index,2002,33.422\n",
+            )
+            archive.writestr(
+                "ItemCodes.csv",
+                "Item Code,Item\n23013,Food index\n23012,General index\n",
+            )
+        self._run(made["code"], blob.getvalue())
+        with Path(self.folder, "crawled", "cpi.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0], ["Area Code", "Area", "Item", "Year", "Value"])
+        self.assertEqual(rows[1], ["2", "Afghanistan", "Food index", "2000", "24.356"])
+        self.assertEqual(len(rows), 4)
+
+    def test_area_codes_do_not_cut_a_normalized_csv(self):
+        view = screen({"phase": "open", "url": "https://agency.example/cpi", "html": '<a href="/cpi.csv">csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled"})
+        body = (
+            "Area Code,Area,Year,Value\n"
+            "2,Afghanistan,2000,24.356\n"
+            "3,Albania,2001,29.945\n"
+            "4,Algeria,2002,33.422\n"
+            "5,Andorra,2003,39.968\n"
+            "5200,Americas,2000,54.461\n"
+            "5200,Americas,2001,56.757\n"
+            "5200,Americas,2002,57.394\n"
+        )
+        self._run(made["code"], body)
+        with Path(self.folder, "crawled", "cpi.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0], ["Area Code", "Area", "Year", "Value"])
+        self.assertEqual(rows[1], ["2", "Afghanistan", "2000", "24.356"])
+        self.assertEqual(rows[-1], ["5200", "Americas", "2002", "57.394"])
+        self.assertEqual(len(rows), 8)
+
     def test_odata_filter_keeps_the_value_rows(self):
         url = "https://agency.example/data?$filter=Category%20eq%20%27TOTAL%27"
         body = '{"odata.metadata":"https://agency.example/$metadata","value":[{"Period":"1996MM01","CPI":68.03},{"Period":"2025JJ00","CPI":134.56}]}'
@@ -3906,6 +3955,24 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("# 진입 경로", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
         self.assertNotIn("requests.request", made["code"])
+
+    def test_hash_route_menus_skip_in_page_anchors(self):
+        html = """
+        <html><head><title>FAOSTAT</title></head><body>
+        <div class="modal"><h2>Please sign in</h2></div>
+        <h2>Food and agriculture data</h2>
+        <a href="#data">Data</a>
+        <a href="#data/CP">Consumer Price Indices</a>
+        <a href="#home-card">Home card</a>
+        <div id="home-card">Updates</div>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://www.fao.org/faostat/en/#home", "html": html})
+        labels = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(view["title"], "Food and agriculture data")
+        self.assertEqual(labels["Data"], "https://www.fao.org/faostat/en/#data")
+        self.assertEqual(labels["Consumer Price Indices"], "https://www.fao.org/faostat/en/#data/CP")
+        self.assertNotIn("Home card", labels)
 
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"

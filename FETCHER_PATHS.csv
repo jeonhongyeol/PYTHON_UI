@@ -112,7 +112,7 @@
 111,IMF,https://www.imf.org/en/Data,데이터,xlsx,확인
 112,BIS,https://www.bis.org/statistics/index.htm,통계,csv,확인
 113,세계은행,https://data.worldbank.org/,지표의 Excel 또는 CSV,csv,
-114,FAO,https://www.fao.org/faostat/en/#home,데이터 다운로드,csv,
+114,FAO,https://www.fao.org/faostat/en/#home,데이터 다운로드,csv,확인
 115,ILO,https://ilostat.ilo.org/,데이터,csv,
 116,UNCTAD,https://unctadstat.unctad.org/,통계,xlsx,
 117,세계보건기구,https://www.who.int/data,데이터,csv,
