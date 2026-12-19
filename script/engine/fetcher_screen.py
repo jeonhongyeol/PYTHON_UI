@@ -656,9 +656,20 @@ def _attach_frame(view, html, page):
     return view
 
 
+def _firewall_block(html):
+    """웹 방화벽 차단 화면의 탐지 표를 자료로 읽지 않습니다."""
+    return bool(re.search(
+        r"Web firewall security policies|contrary to the Web firewall|웹\s*방화벽.{0,40}차단",
+        html or "",
+        re.I | re.S,
+    ))
+
+
 def _view(html, url, focus=()):
     from bs4 import BeautifulSoup
 
+    if _firewall_block(html):
+        raise ValueError("웹 방화벽이 화면을 차단했습니다. 공개 조회 주소와 이용 조건을 확인하세요.")
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup.find_all(["script", "style"]):
         tag.extract()

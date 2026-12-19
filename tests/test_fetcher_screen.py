@@ -1036,6 +1036,18 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIsNone(found["api"])
         self.assertEqual(found["downloads"], [])
 
+    def test_firewall_block_page_is_not_a_data_table(self):
+        html = """
+        <h2>The request / response that are contrary to the Web firewall security policies have been blocked.</h2>
+        <table>
+          <tr><td>Detect time</td><td>2026-12-19 14:42:29</td></tr>
+          <tr><td>Detect client IP</td><td>3.41.220.66</td></tr>
+          <tr><td>Detect URL</td><td>https://www.example/</td></tr>
+        </table>
+        """
+        with self.assertRaisesRegex(ValueError, "웹 방화벽"):
+            screen({"phase": "open", "url": "https://www.example/", "html": html})
+
     def test_error_notice_with_http_success_is_not_a_disclosure(self):
         url = "https://agency.example/rates"
         notice = "<b>접속하신 페이지에서 오류가 발생했습니다.</b><br>잠시 후에 다시 시도해주십시오."
