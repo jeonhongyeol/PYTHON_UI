@@ -3212,6 +3212,21 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["downloads"][0]["url"], "https://stats.example/cpi.xlsx")
         self.assertTrue(any("브라우저에서 그린 화면" in note for note in view["notes"]))
 
+    def test_file_download_column_reads_the_rendered_workbook(self):
+        url = "https://stats.example/cpi"
+        shell = (
+            "<html><body><a href='/home'>Home</a>"
+            "<p>File Download</p><div id='dataset1'></div>"
+            "<script src='/list.js'></script></body></html>"
+        )
+        rendered = '<a href="/cpi.xlsx">Click here to download file</a>'
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/cpi.xlsx")
+        self.assertTrue(any("브라우저에서 그린 화면" in note for note in view["notes"]))
+
     def test_script_rate_table_is_read_with_das_common(self):
         url = "https://bank.example/statistics/exchange-rate.html"
         shell = (

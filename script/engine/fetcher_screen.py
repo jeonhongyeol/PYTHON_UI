@@ -176,7 +176,7 @@ def _http_view(url, method, fields, focus=()):
         if (method == "GET" and not fields and not view.get("api")
                 and not _file_downloads(view.get("downloads") or [])
                 and (_wants_rendered_files(html, view) or _blank_script_labels(html)
-                     or _wants_rendered_table(html, view))):
+                     or _wants_rendered_table(html, view) or _wants_filled_downloads(html, view))):
             rendered = _render_html(final)
             if rendered and rendered != html and not _challenge_shell(rendered):
                 had_tables = bool(view.get("tables"))
@@ -2824,6 +2824,15 @@ def _wants_rendered_table(html, view):
     text = re.sub(r"<[^>]+>", " ", text)
     return bool(re.search(r"download|받기|다운로드", text, re.I)
                 and re.search(r"xlsx|\bxls\b|excel|엑셀|csv|zip", text, re.I))
+
+
+def _wants_filled_downloads(html, view):
+    """파일 받기 칸은 보이지만 첫 HTML에는 파일 주소가 없는지 봅니다."""
+    if view.get("tables") or _file_downloads(view.get("downloads") or []):
+        return False
+    text = re.sub(r"<script\b[^>]*>.*?</script>", " ", html or "", flags=re.I | re.S)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return bool(re.search(r"file download|파일 다운로드|click here to download", text, re.I))
 
 
 def _wants_rendered_files(html, view):
