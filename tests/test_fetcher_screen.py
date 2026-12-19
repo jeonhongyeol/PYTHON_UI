@@ -2026,6 +2026,37 @@ class FetcherScreenTests(unittest.TestCase):
         ])
         self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
 
+    def test_zip_link_with_spaces_is_listed(self):
+        html = """
+        <a href="/en/statistiques/fichier/9189497/Donn%C3%A9es Compl%C3%A9mentaires IR IPC novembre 2026.zip">Données (zip, 42 Ko)</a>
+        <a href="/en/statistiques">Statistics</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/en/statistiques/9189497", "html": html})
+        self.assertEqual(view["downloads"][0]["url"],
+                         "https://www.stats.example/en/statistiques/fichier/9189497/Donn%C3%A9es%20Compl%C3%A9mentaires%20IR%20IPC%20novembre%202026.zip")
+        self.assertIn("zip", view["downloads"][0]["label"].lower())
+
+    def test_web_manifest_is_not_followed_as_the_catalog(self):
+        page = "https://catalogue.stats.example/en/catalogue/recherche"
+        pages = {
+            page: (
+                '<html><head><link rel="manifest" href="/manifest.json"></head>'
+                '<body><div id="root"></div><script src="/assets/index.js"></script></body></html>',
+                page, "text/html", False),
+            "https://catalogue.stats.example/manifest.json": (
+                '{"name":"catalog"}',
+                "https://catalogue.stats.example/manifest.json", "application/json", False),
+            "https://catalogue.stats.example/assets/index.js": (
+                "console.log('catalog')",
+                "https://catalogue.stats.example/assets/index.js", "text/javascript", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["url"], page)
+        self.assertIsNone(view.get("api"))
+        self.assertEqual(view["downloads"], [])
+
     def test_script_json_lists_the_series_menu(self):
         html = """
         <html lang="en"><body>

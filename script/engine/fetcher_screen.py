@@ -68,7 +68,7 @@ def screen(body):
 def _page_url(url):
     if not isinstance(url, str):
         raise ValueError("화면 주소를 확인하세요.")
-    text = url.strip()
+    text = url.strip().replace(" ", "%20")
     parts = urlsplit(text)
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
         raise ValueError("http 또는 https 화면 주소만 불러옵니다.")
@@ -287,7 +287,7 @@ def _client_target(html, base):
     if not found:
         for match in re.finditer(r"""["'](/[A-Za-z0-9_./-]{2,})["']""", html):
             path = match.group(1)
-            if path.lower().endswith((".js", ".css", ".png", ".gif", ".jpg", ".ico", ".svg")):
+            if path.lower().endswith((".js", ".css", ".png", ".gif", ".jpg", ".ico", ".svg", "manifest.json")):
                 continue
             found.append(path)
     chosen = None
