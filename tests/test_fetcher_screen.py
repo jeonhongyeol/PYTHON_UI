@@ -2075,6 +2075,22 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(rows[-1]["Dollar australien (AUD)"], "1,6700")
         self.assertEqual(len(rows), 3)
 
+    def test_wordpress_json_does_not_replace_the_zip_download(self):
+        url = "https://stats.example/dataset/hotline"
+        html = """
+        <link rel="alternate" type="application/json" href="https://stats.example/wp-json/wp/v2/posts/1">
+        <a href="/uploads/Statistical-tables.zip">Tables</a>
+        """
+        with patch("engine.fetcher_screen._fetch", return_value=(html, url, "text/html", False)) as fetch:
+            view = screen({"phase": "open", "url": url})
+        fetch.assert_called_once_with(url, "GET", None)
+        self.assertIsNone(view.get("api"))
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/uploads/Statistical-tables.zip")
+        made = screen({"phase": "screen", "screen": view, "download": 0, "save_path": "crawled"})
+        self.assertNotIn("pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertIn("process()", made["code"])
+
     def test_zip_link_with_spaces_is_listed(self):
         html = """
         <a href="/en/statistiques/fichier/9189497/Donn%C3%A9es Compl%C3%A9mentaires IR IPC novembre 2026.zip">Données (zip, 42 Ko)</a>

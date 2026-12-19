@@ -342,7 +342,7 @@ def _advertised_api(html, base):
             continue
         try:
             candidate = _page_url(urljoin(base, link["href"]))
-            if _origin(candidate) == _origin(base):
+            if _origin(candidate) == _origin(base) and "/wp-json/" not in urlsplit(candidate).path.lower():
                 endpoints.add(candidate)
         except ValueError:
             continue
