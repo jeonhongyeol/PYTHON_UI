@@ -704,6 +704,30 @@ class FetcherScreenTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._run(made["code"], body)
 
+    def test_vertical_merge_does_not_repeat_the_footnote(self):
+        import openpyxl
+        from io import BytesIO
+
+        book = openpyxl.Workbook()
+        sheet = book.active
+        sheet["A1"] = "Division"
+        sheet["B1"] = "Index"
+        sheet["A2"] = "Total"
+        sheet["B2"] = 102.4
+        sheet["A3"] = "1) Recalculated from January 2026."
+        sheet.merge_cells("A3:A4")
+        blob = BytesIO()
+        book.save(blob)
+        found = screen({"phase": "open", "url": "https://stats.example/cpi", "html": '<a href="/cpi.xlsx">excel</a>'})
+        made = screen({"phase": "screen", "screen": found, "job": "cpi_merge", "save_path": "crawled_merge", "period_mode": "current"})
+        self.assertNotIn("read_only=True", made["code"])
+        self._run(made["code"], blob.getvalue())
+        with open(os.path.join(self.folder, "crawled_merge", "cpi_merge.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        notes = [row[0] for row in rows if row and row[0].startswith("1) Recalculated")]
+        self.assertEqual(notes, ["1) Recalculated from January 2026."])
+        self.assertIn("102.4", [cell for row in rows for cell in row])
+
     def test_workbook_uses_the_largest_sheet_below_its_title(self):
         import openpyxl
         from io import BytesIO
