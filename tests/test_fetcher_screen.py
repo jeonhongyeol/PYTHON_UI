@@ -2393,6 +2393,58 @@ class FetcherScreenTests(unittest.TestCase):
             ("US dollar", "USD", "18 Dec 2026", "1.0704"),
         ])
 
+    def test_language_switch_does_not_block_the_workbook_download(self):
+        html = """
+        <form class="language-switcher">
+          <label for="lang-switcher">Sprache wählen</label>
+          <select id="lang-switcher" name="language">
+            <option value="/de/prices">DE</option>
+            <option value="/fr/prices">FR</option>
+          </select>
+        </form>
+        <a href="/hub/api/dam/assets/37071049/master">xlsx</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/de/prices", "html": html})
+        self.assertIsNone(view["request"])
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/hub/api/dam/assets/37071049/master")
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertIn("process()", made["code"])
+        self.assertNotIn("language", made["code"])
+
+    def test_xlsx_label_lists_extensionless_dam_file(self):
+        html = """
+        <main>
+          <a href="/hub/api/dam/assets/37071049/master">Total index on every base year</a>
+          <ul>
+            <li>LIK, Total index on every base since 1914. This dataset presents the total index of consumer prices on every available base year and is recommended for indexing money values.
+              <a href="/hub/api/dam/assets/37071049/master">xlsx</a>
+            </li>
+          </ul>
+          <a href="/topics/prices">Prices</a>
+        </main>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/consumer-prices", "html": html})
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/hub/api/dam/assets/37071049/master")
+        self.assertEqual(view["downloads"][0].get("media"),
+                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+
+    def test_read_more_download_heading_survives_long_survey_menu(self):
+        links = "".join(f'<a href="/surveys/{i}">Statistics survey {i}</a>' for i in range(90))
+        html = links + """
+        <main>
+          <h2>Downloads / Links</h2>
+          <a href="/surveys/lik/downloads">Read more</a>
+        </main>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/surveys/lik", "html": html})
+        labels = [item["label"] for item in (view["menus"] or view["more_menus"])]
+        self.assertIn("Downloads / Links", labels)
+        self.assertTrue(any(item["action"].endswith("/surveys/lik/downloads")
+                            for item in (view["menus"] or view["more_menus"])))
+
     def test_excel_query_page_stays_a_menu(self):
         html = """
         <a href="/tables/today/?output=Excel">Latest exchange rates (Excel)</a>

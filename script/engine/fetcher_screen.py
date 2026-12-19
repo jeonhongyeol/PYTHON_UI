@@ -192,7 +192,8 @@ def _hint_media(download):
     if hint == "xlsx" or path.endswith(".xlsx") or bare and re.search(
             r"xlsx|(?<![a-z])excel(?![a-z])|엑셀", label, re.I):
         return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    if hint == "xls" or path.endswith(".xls"):
+    if hint == "xls" or path.endswith(".xls") or bare and re.search(
+            r"(?<![a-z])xls(?![a-z])", label, re.I):
         return "application/vnd.ms-excel"
     return ""
 
@@ -856,6 +857,11 @@ def _navigation(soup, url):
         if not label:
             image = anchor.find("img", alt=True)
             label = (anchor.get("aria-label") or anchor.get("title") or (image["alt"] if image else "")).strip()
+        if re.fullmatch(r"read more|weiter lesen|learn more|더 보기", label, re.I):
+            heading = anchor.find_previous(["h1", "h2", "h3", "h4"])
+            heading_text = heading.get_text(" ", strip=True) if heading else ""
+            if heading_text:
+                label = heading_text
         href = anchor["href"].strip()
         if not label or href.startswith("#"):
             continue
@@ -877,7 +883,20 @@ def _navigation(soup, url):
         data_link = re.search(r"data|download|statistics|table|자료|통계|조회|금리|공시|추이", item["label"], re.I)
         return not subject.search(item["label"]), item["action"] not in main_links, not data_link
 
-    return sorted(found.values(), key=priority)[:80]
+    ranked = sorted(found.values(), key=priority)
+    chosen = ranked[:80]
+    missing = [item for item in ranked[80:] if item["action"] in main_links and re.search(
+        r"data|download|statistics|table|자료|통계|조회|금리|공시|추이|price|index|xlsx|csv|detail|result", item["label"], re.I)]
+    if missing:
+        chosen = list(chosen)
+        for item in missing:
+            drop = next((index for index in range(len(chosen) - 1, -1, -1)
+                         if chosen[index]["action"] not in main_links), None)
+            if drop is None:
+                break
+            chosen[drop] = item
+        chosen = sorted(chosen, key=priority)
+    return chosen[:80]
 
 
 def _menu_label(html, end):
@@ -913,6 +932,10 @@ def _aside_form(fields):
     names = {str(item.get("name") or "").lower() for item in visible}
     if names and names <= {"name", "email", "description", "message", "comment", "feedback"} and names & {
             "email", "description", "message", "comment", "feedback"}:
+        return True
+    if len(visible) == 1 and visible[0].get("kind") == "select" and re.search(
+            r"language|lang|sprache|langue|idioma|언어",
+            f"{visible[0].get('name') or ''} {visible[0].get('label') or ''}", re.I):
         return True
     return all(
         item.get("kind") in {"text", "textarea"}
@@ -1174,7 +1197,21 @@ def _downloads(soup, url):
         try:
             absolute = urljoin(url, href).split("#", 1)[0]
             parts = urlsplit(absolute)
-            if absolute in seen or not _same_site(absolute, url):
+            if absolute in seen:
+                kind = label.strip().lower()
+                media_hint = {
+                    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "xls": "application/vnd.ms-excel",
+                    "csv": "text/csv",
+                    "zip": "application/zip",
+                    "xml": "application/xml",
+                }.get(kind)
+                if media_hint:
+                    for item in found:
+                        if item.get("url") == _page_url(absolute) and not item.get("media"):
+                            item["media"] = media_hint
+                continue
+            if not _same_site(absolute, url):
                 continue
             hints = f"{parts.path} {link.get('download') or ''}"
             tail = _file_tail(absolute)
@@ -1207,12 +1244,14 @@ def _downloads(soup, url):
                 r"(?<![a-z])(?:excel|xlsx?|csv|tsv|zip|sdmx)(?![a-z])|엑셀", label, re.I))
             pageish = (not parts.query and not data_file and not re.search(
                 r"download|export|file|excel|csv|zip|sdmx", parts.path, re.I))
+            short_file = bool(re.fullmatch(r"xlsx?|csv|tsv|zip|excel|엑셀", label, re.I))
             if not (file_hint or data_file and re.search(r"sdmx", f"{hints} {label}", re.I) or path_file
-                    or label_file and not pageish):
+                    or label_file and (short_file or not pageish)):
                 continue
             request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
             continue
+        short_kind = label.strip().lower()
         if re.fullmatch(
                 r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀|(?:excel|xlsx?|csv)\s+report|"
                 r"here|click here|by clicking here|ici|cliquez ici",
@@ -1222,6 +1261,16 @@ def _downloads(soup, url):
                 label = row.get_text(" ", strip=True)
         seen.add(absolute)
         item = {"label": " ".join(label.split())[:85] or "파일", **request}
+        # 짧은 파일 이름이나 잘리기 전 안내 글로 확장자 없는 받기의 형식을 남깁니다.
+        media_hint = {
+            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "xls": "application/vnd.ms-excel",
+            "csv": "text/csv",
+            "zip": "application/zip",
+            "xml": "application/xml",
+        }.get(short_kind) or _hint_media({**item, "label": " ".join(label.split())})
+        if media_hint and "." not in _file_tail(item["url"], item.get("params")):
+            item["media"] = media_hint
         popup_label = ""
         for parent in link.parents:
             if not _is_popup(parent):
@@ -1944,7 +1993,9 @@ def _generate(body):
         allowed = {str(option.get("code")) for option in product.get("options") or []}
         if products and not set(products).issubset(allowed):
             raise ValueError("화면에 있는 항목만 선택하세요.")
-    elif products and (not product_param or (download or api) and product_param not in params):
+    elif products and (download or api) and product_param not in params:
+        products = []
+    elif products and not product_param:
         raise ValueError("선택한 항목에 연결되는 요청 변수를 확인할 수 없습니다.")
     elif products and product.get("options"):
         allowed = {str(option.get("value")) for option in product["options"]}
