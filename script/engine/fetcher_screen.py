@@ -31,7 +31,7 @@ PERIOD_FIELDS = {
     "bw": "from_week", "aw": "to_week",
     "bd": "from_day", "ad": "to_day",
 }
-NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,40}\Z")
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$-]{0,180}\Z")
 QUERY = re.compile(r"\$?[A-Za-z_][A-Za-z0-9_.-]{0,40}\Z")
 JOB = re.compile(r"[A-Za-z가-힣_][A-Za-z0-9가-힣_]{0,40}\Z")
 LOAD_MENU = re.compile(
@@ -287,6 +287,8 @@ def _document_query(query):
         if text == "downloadresources" and (name == "ln" or name.endswith("_ln")):
             return True
         if text == "document" and name.endswith("javax.faces.resource"):
+            return True
+        if name == "downloadfile" and text.startswith("filetype"):
             return True
     return False
 
@@ -584,7 +586,7 @@ def _fields(value):
         raise ValueError("조회 항목을 확인하세요.")
     cleaned = {}
     for key, item in value.items():
-        if not isinstance(key, str) or not QUERY.fullmatch(key) or contains_secret(key):
+        if not isinstance(key, str) or not (QUERY.fullmatch(key) or NAME.fullmatch(key)) or contains_secret(key):
             raise ValueError("조회 항목 이름을 확인하세요.")
         if isinstance(item, list):
             if len(item) > MAX_OPTIONS:
@@ -597,7 +599,7 @@ def _fields(value):
 
 def _value(item):
     text = str(item)
-    if len(text) > 8000 or contains_secret(text):
+    if len(text) > 200_000 or contains_secret(text):
         raise ValueError("조회 값을 확인하세요. 인증값은 넣을 수 없습니다.")
     return text
 
@@ -647,6 +649,9 @@ def _view(html, url):
     if form and _aside_form(fields):
         form, fields = None, []
     downloads = _downloads(soup, url)
+    seen_downloads = {item["url"] for item in downloads}
+    downloads.extend(item for item in _choice_downloads(soup, url) if item["url"] not in seen_downloads)
+    downloads = downloads[:MAX_OPTIONS]
     embedded_menus, embedded_downloads = _embedded(soup, url)
     if embedded_downloads:
         seen = {item["url"] for item in downloads}
@@ -1149,7 +1154,7 @@ def _controls(form):
                 })
         else:
             value = (element.get_text() if kind == "textarea" else element.get("value") or "").strip()
-            limit = 8000 if kind == "hidden" else 300
+            limit = 200_000 if kind == "hidden" else 300
             if len(value) > limit or contains_secret(value):
                 continue
             field = _mark(element, {"name": name, "kind": "hidden" if kind == "hidden" else "text", "label": _label(form, element), "value": value, "options": []})
@@ -1163,7 +1168,10 @@ def _controls(form):
             item["value"] = item["options"][0]["value"]
     if submits:
         chosen = next((item for item in submits if re.search(
-            r"download|csv|excel|조회|받기", f"{item[0]} {item[1]}", re.I)), submits[0])
+            r"download|csv|excel|조회|받기|show\s*table|viewtable", f"{item[0]} {item[1]}", re.I)), None)
+        if chosen is None:
+            chosen = next((item for item in submits if not re.search(
+                r"select all|deselect|list view|switchlayout", f"{item[0]} {item[1]}", re.I)), submits[0])
         fields.append({"name": chosen[0], "kind": "hidden", "label": chosen[0], "value": chosen[1], "options": []})
     return fields
 
@@ -1303,6 +1311,40 @@ def _json_link(soup, url):
         except ValueError:
             continue
     return next(iter(endpoints.values())) if len(endpoints) == 1 else None
+
+
+def _choice_downloads(soup, url):
+    """저장 형식 선택값에 들어 있는 같은 사이트 파일 주소를 받습니다."""
+    found = []
+    seen = set()
+    for element in soup.find_all(["input", "option"]):
+        raw = (element.get("value") or "").strip()
+        if "downloadfile=" not in raw.lower():
+            continue
+        label = ""
+        ident = element.get("id") or ""
+        if ident:
+            tag = soup.find("label", attrs={"for": ident})
+            label = tag.get_text(" ", strip=True) if tag else ""
+        label = label or element.get_text(" ", strip=True) or raw
+        if not re.search(r"excel|xlsx?|csv|xml|zip|ods|엑셀", label, re.I):
+            continue
+        try:
+            absolute = _page_url(urljoin(url, raw).split("#", 1)[0])
+        except ValueError:
+            continue
+        if absolute in seen or not _same_site(absolute, url):
+            continue
+        seen.add(absolute)
+        item = {"label": " ".join(label.split())[:85] or "파일", **_response_request(absolute, "GET", None)}
+        if re.search(r"xlsx", label, re.I):
+            item["media"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        elif re.search(r"(?<![a-z])csv(?![a-z])", label, re.I):
+            item["media"] = "text/csv"
+        found.append(item)
+        if len(found) >= MAX_OPTIONS:
+            break
+    return found
 
 
 def _downloads(soup, url):
@@ -2248,7 +2290,17 @@ def _generate(body):
     elif (media == "application/vnd.oasis.opendocument.spreadsheet" or path.endswith(".ods")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_ods(job, save_path, url, method, jobs[0], page, comments)
     elif (media in _FILE_MEDIA - {"application/zip", "application/x-zip-compressed", "application/vnd.oasis.opendocument.spreadsheet"} or path.endswith((".xlsx", ".xls"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
-        source = _compact_book(job, save_path, url, method, jobs[0], page, comments)
+        replay = None
+        submitted = found.get("submitted") if isinstance(found.get("submitted"), dict) else {}
+        download_query = " ".join(
+            [urlsplit(url).query, *[f"{key}={value}" for key, value in (jobs[0].get("params") or {}).items()]]
+        ).lower()
+        if "downloadfile=" in download_query and submitted.get("method") == "POST":
+            replay = {
+                "url": _page_url(submitted.get("url")),
+                "fields": _fields(submitted.get("fields") or {}),
+            }
+        source = _compact_book(job, save_path, url, method, jobs[0], page, comments, replay)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
     if "***MASKED***" in source or contains_secret(save_path):
@@ -3063,7 +3115,7 @@ def _compact_zip_xml(job, save_path, url, method, request_job, page, comments):
     return "\n".join(lines)
 
 
-def _compact_book(job, save_path, url, method, request_job, page, comments):
+def _compact_book(job, save_path, url, method, request_job, page, comments, replay=None):
     """엑셀 파일에서 숫자가 많은 시트를 짧은 코드로 저장합니다."""
     out = f"{save_path.rstrip('/')}/{job}.csv"
     lines = [
@@ -3082,13 +3134,35 @@ def _compact_book(job, save_path, url, method, request_job, page, comments):
         f"OUTPUT = Path({out!r})",
         "",
         "def process():",
-        "    # 화면에서 고른 엑셀 파일을 한 번 요청합니다.",
-        "    response = requests.request(",
-        "        METHOD, URL,",
-        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
-        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
-        "        headers=HEADERS, timeout=60, allow_redirects=False,",
-        "    )",
+    ]
+    if replay:
+        lines.extend([
+            "    # 조회 화면을 다시 연 뒤 결과 파일을 받습니다.",
+            "    from bs4 import BeautifulSoup",
+            "    session = requests.Session()",
+            f"    form = session.get({replay['url']!r}, headers=HEADERS, timeout=60)",
+            "    form.raise_for_status()",
+            "    soup = BeautifulSoup(form.content, 'html.parser')",
+            f"    query = {replay['fields']!r}",
+            "    for hidden in soup.find_all('input', attrs={'type': 'hidden'}):",
+            "        name = hidden.get('name') or ''",
+            "        if name.startswith('__') and name in query:",
+            "            query[name] = hidden.get('value') or ''",
+            f"    posted = session.post({replay['url']!r}, data=query, headers=HEADERS, timeout=60)",
+            "    posted.raise_for_status()",
+            f"    response = session.get(URL, params={request_job['params']!r}, headers=HEADERS, timeout=60, allow_redirects=False)",
+        ])
+    else:
+        lines.extend([
+            "    # 화면에서 고른 엑셀 파일을 한 번 요청합니다.",
+            "    response = requests.request(",
+            "        METHOD, URL,",
+            f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+            f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+            "        headers=HEADERS, timeout=60, allow_redirects=False,",
+            "    )",
+        ])
+    lines.extend([
         "    response.raise_for_status()",
         "    if 300 <= getattr(response, 'status_code', 200) < 400:",
         "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
@@ -3173,7 +3247,7 @@ def _compact_book(job, save_path, url, method, request_job, page, comments):
         'if __name__ == "__main__":',
         "    process()",
         "",
-    ]
+    ])
     return "\n".join(lines)
 
 

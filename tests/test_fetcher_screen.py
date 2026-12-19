@@ -2714,6 +2714,32 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertLessEqual(len(labels), 80)
         self.assertNotIn("https://stats.example/release/89", actions.values())
 
+    def test_pxweb_query_keeps_long_state_and_excel_choice(self):
+        state = "A" * 9000
+        name = "ctl00$ContentPlaceHolderMain$VariableSelector1$VariableSelectorValueSelect$ValuesListBox"
+        html = f"""
+        <form method="post" action="/pxweb/en/table.px">
+          <input type="hidden" name="__VIEWSTATE" value="{state}">
+          <select name="{name}" multiple>
+            <option value="2026M11" selected>2026M11</option>
+          </select>
+          <input type="submit" name="ctl00$ContentPlaceHolderMain$ButtonViewTable" value="Show table">
+        </form>
+        """
+        view = screen({"phase": "open", "url": "https://data.example/pxweb/en/table.px", "html": html})
+        fields = {item["name"]: item for item in view["request"]["fields"]}
+        self.assertEqual(fields["__VIEWSTATE"]["value"], state)
+        self.assertEqual(fields[name]["value"], ["2026M11"])
+        result = """
+        <table><tr><th>month</th><th>index</th></tr><tr><td>2026M11</td><td>169.2</td></tr></table>
+        <input id="xlsx" type="radio" name="save" value="/pxweb/en/table.px/table/tableViewLayout1/?downloadfile=FileTypeExcelX">
+        <label for="xlsx">Excel (xlsx)</label>
+        """
+        shown = screen({"phase": "open", "url": "https://data.example/pxweb/en/table.px/table/tableViewLayout1/", "html": result})
+        self.assertEqual(shown["downloads"][0]["label"], "Excel (xlsx)")
+        self.assertIn("downloadfile", shown["downloads"][0]["params"])
+        self.assertEqual(shown["downloads"][0]["params"]["downloadfile"], "FileTypeExcelX")
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
