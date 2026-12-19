@@ -511,6 +511,11 @@ def _view(html, url):
     if form and _aside_form(fields):
         form, fields = None, []
     downloads = _downloads(soup, url)
+    embedded_menus, embedded_downloads = _embedded(soup, url)
+    if embedded_downloads:
+        seen = {item["url"] for item in downloads}
+        downloads.extend(item for item in embedded_downloads if item["url"] not in seen)
+        downloads = downloads[:MAX_OPTIONS]
     if not downloads and html.lstrip()[:1] in {"{", "["}:
         downloads = [{"label": "응답 파일", "url": url, "method": "GET", "params": {}}]
     api = _json_link(soup, url)
@@ -518,7 +523,7 @@ def _view(html, url):
     period = _period(fields, html)
     products = _products(fields, downloads, period)
     title = _title(soup, html)
-    menus = _menus(html, url) or _navigation(soup, url)
+    menus = _menus(html, url) or _navigation(soup, url) or embedded_menus
     visible = [item for item in fields if item.get("kind") != "hidden"]
     search_only = bool(form) and len(visible) == 1 and visible[0].get("kind") == "text" and (
         re.fullmatch(r"q|query|search|text|keyword|s|st", str(visible[0].get("name") or ""), re.I)
@@ -601,6 +606,77 @@ def _menus(html, url):
         if len(found) >= 80:
             break
     return list(found.values())
+
+
+def _embedded(soup, url):
+    """화면에 링크가 없고 메뉴와 파일 주소가 JSON에 있으면 그 목록을 읽습니다."""
+    menus, downloads = [], []
+    seen_menu, seen_file = set(), set()
+
+    def add_menu(label, href):
+        label = " ".join(str(label or "").split())[:80]
+        if not label or not href or str(href).startswith("#"):
+            return
+        try:
+            target = _page_url(urljoin(url, str(href)))
+        except ValueError:
+            return
+        if target in seen_menu or target == url or not _same_site(target, url):
+            return
+        seen_menu.add(target)
+        menus.append({"action": target, "label": label, "method": "GET", "fields": {}})
+
+    def add_file(label, href):
+        try:
+            absolute = _page_url(urljoin(url, str(href)).split("#", 1)[0])
+        except ValueError:
+            return
+        if absolute in seen_file or not _same_site(absolute, url):
+            return
+        if not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", urlsplit(absolute).path, re.I):
+            add_menu(label, href)
+            return
+        seen_file.add(absolute)
+        name = urlsplit(absolute).path.rsplit("/", 1)[-1]
+        text = " ".join(str(label or name).split())[:85] or name
+        if name and name not in text:
+            room = max(0, 85 - len(name) - 1)
+            text = f"{text[:room].rstrip()} {name}".strip()
+        downloads.append({"label": text or name, **_response_request(absolute, "GET", None)})
+
+    def walk(value):
+        if len(menus) >= 80 and len(downloads) >= MAX_OPTIONS:
+            return
+        if isinstance(value, dict):
+            link = value.get("Link") if isinstance(value.get("Link"), dict) else {}
+            title = value.get("Title") or value.get("Name") or value.get("FileName") or ""
+            if value.get("DocumentLink"):
+                add_file(title, value.get("DocumentLink"))
+            elif link.get("LinkURL"):
+                add_file(title, link.get("LinkURL"))
+            content = value.get("Content")
+            if isinstance(content, str) and "<a " in content:
+                from bs4 import BeautifulSoup
+                fragment = BeautifulSoup(content, "html.parser")
+                for item in _downloads(fragment, url):
+                    add_file(item.get("label"), item.get("url"))
+                for anchor in fragment.find_all("a", href=True):
+                    add_menu(anchor.get_text(" ", strip=True), anchor.get("href"))
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for node in soup.find_all(attrs={"data-value": True}):
+        raw = (node.get("data-value") or "").strip()
+        if raw[:1] not in "{[":
+            continue
+        try:
+            walk(json.loads(raw))
+        except json.JSONDecodeError:
+            continue
+    return menus[:80], downloads[:MAX_OPTIONS]
 
 
 def _navigation(soup, url):

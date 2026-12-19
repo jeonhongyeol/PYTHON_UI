@@ -1897,6 +1897,24 @@ class FetcherScreenTests(unittest.TestCase):
         view = screen({"phase": "open", "url": "https://www.agency.go.kr/", "html": html})
         self.assertEqual(view["menus"][0]["label"], "통계누리")
 
+    def test_embedded_menu_json_lists_the_csv_download(self):
+        html = """
+        <div id="newMenu" data-value='[{"Title":"CSV files for download","Link":{"LinkURL":"/csv/"}}]'></div>
+        <div id="pageViewData" data-value='{"PageBlocks":[{"BlockDocuments":[{"Name":"consumers-price-index.csv","DocumentLink":"/files/consumers-price-index.csv"}]}]}'></div>
+        """
+        home = screen({"phase": "open", "url": "https://stats.example/", "html": html})
+        self.assertEqual(home["menus"][0]["label"], "CSV files for download")
+        self.assertEqual(home["menus"][0]["action"], "https://stats.example/csv/")
+        page = screen({"phase": "open", "url": "https://stats.example/csv/", "html": html})
+        self.assertEqual(page["downloads"][0]["url"], "https://stats.example/files/consumers-price-index.csv")
+        self.assertIn("consumers-price-index.csv", page["downloads"][0]["label"])
+        long_html = """
+        <div data-value='{"PageBlocks":[{"BlockDocuments":[{"Name":"Consumers price index: September 2026 quarter – index numbers – CSV","DocumentLink":"/files/consumers-price-index-september-2026-quarter-index-numbers.csv"}]}]}'></div>
+        """
+        long_page = screen({"phase": "open", "url": "https://stats.example/csv/", "html": long_html})
+        self.assertIn("consumers-price-index-september-2026-quarter-index-numbers.csv", long_page["downloads"][0]["label"])
+        self.assertLessEqual(len(long_page["downloads"][0]["label"]), 85)
+
     def test_excel_guide_link_and_newsletter_do_not_hide_the_series_menu(self):
         html = """
         <form action="/searchresults"><input name="st" value=""></form>
