@@ -3831,6 +3831,57 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("# 진입 경로", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
 
+    def test_oecd_topic_and_download_list_the_csv(self):
+        home = "https://data-explorer.oecd.org/"
+        html = '<html><body><a role="link" tabindex="0">Prices</a></body></html>'
+        search = {"facets": {"Topic": {"buckets": [
+            {"val": "1|Economy#ECO#|Prices#ECO_PRI#", "count": 31},
+        ]}}}
+
+        class FakeResponse:
+            def read(self, _n):
+                return json.dumps(search).encode()
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_fetch(url, method, fields, referer=None):
+            return html, home, "text/html", False
+
+        csv_url = ("https://sdmx.oecd.org/public/rest/data/OECD.ECO.MPD,DSD_AN_HOUSE_PRICES@DF_HOUSE_PRICES,1.0/"
+                   ".Q.RHP.?startPeriod=2021-Q4&dimensionAtObservation=AllDimensions&format=csvfilewithlabels")
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch), patch(
+                "engine.fetcher_screen._render_html", return_value=html), patch(
+                "urllib.request.urlopen", return_value=FakeResponse()):
+            view = screen({"phase": "open", "url": home})
+        self.assertEqual(view["menus"][0]["label"], "Prices")
+        self.assertIn("ECO_PRI", view["menus"][0]["action"])
+
+        vis = home + "vis?df[id]=DSD_AN_HOUSE_PRICES"
+        vis_html = "<html><body><button>Download</button></body></html>"
+
+        def fake_vis(url, method, fields, referer=None):
+            return vis_html, vis, "text/html", False
+
+        downloads = [{
+            "label": "Filtered data in tabular text (CSV)",
+            "url": csv_url, "method": "GET", "params": {}, "media": "text/csv",
+        }]
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_vis), patch(
+                "engine.fetcher_screen._render_html", return_value=vis_html), patch(
+                "engine.fetcher_screen._oecd_downloads", return_value=downloads), patch(
+                "engine.fetcher_screen._published_files", side_effect=lambda items, page: items):
+            view = screen({"phase": "open", "url": vis})
+        self.assertEqual(view["downloads"][0]["label"], "Filtered data in tabular text (CSV)")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "oecd", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertIn("csvfilewithlabels", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

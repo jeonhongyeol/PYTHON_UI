@@ -285,6 +285,20 @@ def _http_view(url, method, fields, focus=()):
                     view["downloads"] = found
                     view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
                     view["notes"].insert(0, "엑셀과 CSV 단추가 격자 값을 파일로 만듭니다. 같은 조회 값을 받아 CSV로 저장합니다.")
+            if html and _oecd_explorer(final or url):
+                topics = _oecd_topics(html, final or url)
+                if topics:
+                    seen = {item.get("action") for item in topics}
+                    menus = topics + [item for item in (view.get("menus") or []) if item.get("action") not in seen]
+                    view["menus"] = menus[:80]
+                    if not view.get("downloads") and not any("메뉴를 누르면" in note for note in view.get("notes") or []):
+                        view["notes"].insert(0, "메뉴를 누르면 해당 화면을 불러옵니다.")
+                if not view.get("downloads") and urlsplit(final or url).path.startswith("/vis"):
+                    found = _oecd_downloads(final or url)
+                    if found:
+                        view["downloads"] = found
+                        view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
+                        view["notes"].insert(0, "Download 단추가 여는 CSV를 찾았습니다. 그 파일을 받아 저장합니다.")
             if not view.get("downloads") and html and _data_go_file(html, final or url):
                 found = _data_go_downloads(html, final or url)
                 if found:
@@ -2353,6 +2367,215 @@ def _data_go_file(html, url):
     """공공데이터 파일 화면의 다운로드 단추는 파일 주소를 나중에 만듭니다."""
     path = urlsplit(str(url or "")).path.lower()
     return _data_go_host(url) and path.endswith("/filedata.do") and "fn_fileDataDown" in (html or "")
+
+
+def _oecd_explorer(url):
+    """OECD Data Explorer 화면인지 봅니다."""
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    return host == "data-explorer.oecd.org"
+
+
+def _oecd_topics(html, page):
+    """주소 없이 열리는 주제 링크를 검색 결과 주소로 바꿉니다."""
+    if not _oecd_explorer(page) or "role=\"link\"" not in (html or "") and "role='link'" not in (html or ""):
+        return []
+    from bs4 import BeautifulSoup
+    from urllib.parse import quote
+    import json
+    import urllib.request
+
+    labels = []
+    for link in BeautifulSoup(html or "", "html.parser").find_all("a"):
+        if link.get("href") or link.get("role") != "link":
+            continue
+        label = " ".join(link.get_text(" ", strip=True).split())
+        if label and label not in labels:
+            labels.append(label)
+    if not labels:
+        return []
+    body = json.dumps({
+        "lang": "en", "rows": 0, "fl": ["Topic"],
+        "facets": {"datasourceId": ["dsDisseminateFinalDMZ", "dsDisseminateFinalCloud"]},
+    }).encode()
+    request = urllib.request.Request(
+        "https://dotstat-search.oecd.org/api/search?tenant=oecd", data=body, method="POST",
+        headers={"User-Agent": "Mozilla/5.0", "Referer": page, "Content-Type": "application/json",
+                 "Accept": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            payload = json.loads(response.read(500_000).decode("utf-8", "replace"))
+    except Exception:
+        return []
+    buckets = (((payload.get("facets") or {}).get("Topic") or {}).get("buckets") or [])
+    by_label = {}
+    for bucket in buckets:
+        value = str(bucket.get("val") or "")
+        leaf = value.rsplit("|", 1)[-1].split("#", 1)[0].strip()
+        if leaf and leaf not in by_label:
+            by_label[leaf] = (value, bucket.get("count") or 0)
+    found = []
+    for label in labels:
+        item = by_label.get(label)
+        if not item:
+            continue
+        value, count = item
+        query = "fs[0]=" + quote("Topic," + value, safe=",") + "&pg=0&fc=Topic&bp=true&snb=" + str(count)
+        try:
+            action = _page_url("https://data-explorer.oecd.org/?" + query)
+        except ValueError:
+            continue
+        found.append({"label": label[:80], "action": action, "method": "GET", "fields": {}})
+        if len(found) >= 80:
+            break
+    return found
+
+
+def _oecd_downloads(url):
+    """자료 화면의 Download 단추가 여는 CSV 주소를 읽습니다."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    binary = _chrome_binary()
+    if not binary or not _oecd_explorer(url):
+        return []
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import json, sys; from engine.fetcher_screen import _oecd_csv_links; "
+             "sys.stdout.write(json.dumps(_oecd_csv_links(sys.argv[1], sys.argv[2]) or []))",
+             binary, url],
+            cwd=root, env=env, capture_output=True, timeout=55, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if done.returncode:
+        return []
+    try:
+        found = json.loads(done.stdout.decode("utf-8", "replace") or "[]")
+    except ValueError:
+        return []
+    return found if isinstance(found, list) else []
+
+
+def _oecd_csv_links(binary, url):
+    """Download 메뉴의 CSV 링크를 모읍니다."""
+    import json
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    import urllib.request
+
+    target = _page_url(url)
+    profile = tempfile.mkdtemp(prefix="pynote-oecd-")
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    proc = subprocess.Popen(
+        [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+         "--disable-dev-shm-usage", "--window-size=1400,1000", f"--user-data-dir={profile}",
+         f"--remote-debugging-port={port}", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        version = None
+        for _ in range(40):
+            try:
+                version = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1))
+                break
+            except Exception:
+                time.sleep(0.25)
+        if not version:
+            return []
+        sock = _cdp_connect(version["webSocketDebuggerUrl"])
+        state = {"id": 0}
+
+        def call(method, params=None, session=None):
+            state["id"] += 1
+            payload = {"id": state["id"], "method": method, "params": params or {}}
+            if session:
+                payload["sessionId"] = session
+            _cdp_send(sock, json.dumps(payload))
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                raw = _cdp_recv(sock)
+                if not raw:
+                    continue
+                data = json.loads(raw)
+                if data.get("id") == state["id"]:
+                    return data
+            raise TimeoutError(method)
+
+        created = call("Target.createTarget", {"url": "about:blank"})
+        session = call("Target.attachToTarget", {
+            "targetId": created["result"]["targetId"], "flatten": True})["result"]["sessionId"]
+        call("Page.enable", session=session)
+        call("Runtime.enable", session=session)
+        call("Page.navigate", {"url": target}, session=session)
+        ready = False
+        for _ in range(30):
+            time.sleep(0.5)
+            result = call("Runtime.evaluate", {
+                "expression": "document.body && [...document.querySelectorAll('button')].some(b => (b.innerText||'').trim()==='Download')",
+                "returnByValue": True}, session=session)
+            if ((result.get("result") or {}).get("result") or {}).get("value"):
+                ready = True
+                break
+        if not ready:
+            return []
+        call("Runtime.evaluate", {"expression": """
+        (() => {
+          const hit = [...document.querySelectorAll('button')].find(b => (b.innerText||'').trim()==='Download');
+          if (hit) hit.click();
+          return Boolean(hit);
+        })()
+        """, "returnByValue": True}, session=session)
+        links = []
+        for _ in range(10):
+            time.sleep(0.4)
+            result = call("Runtime.evaluate", {"expression": """
+            [...document.querySelectorAll('a[href]')].map(a => [(a.innerText||'').trim(), a.href])
+              .filter(item => /csv/i.test(item[0]) && /format=csv/i.test(item[1]))
+            """, "returnByValue": True}, session=session)
+            links = ((result.get("result") or {}).get("result") or {}).get("value") or []
+            if links:
+                break
+        found = []
+        seen = set()
+        for label, href in links:
+            try:
+                absolute = _page_url(href)
+            except ValueError:
+                continue
+            if absolute in seen or not _same_site(absolute, target):
+                continue
+            seen.add(absolute)
+            found.append({
+                "label": " ".join(str(label).split())[:85] or "CSV",
+                **_response_request(absolute, "GET", None),
+                "media": "text/csv",
+            })
+        return found
+    except Exception:
+        return []
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        try:
+            import shutil
+            shutil.rmtree(profile, ignore_errors=True)
+        except Exception:
+            pass
 
 
 def _data_go_post(url, fields, page):
