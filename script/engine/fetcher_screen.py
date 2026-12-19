@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.safety import contains_secret
 
-MAX_HTML = 2_000_000
+MAX_HTML = 3_000_000
 _COOKIES = None
 _KR_SITE = {"go.kr", "or.kr", "co.kr", "ac.kr", "ne.kr", "re.kr", "pe.kr", "hs.kr", "ms.kr", "es.kr", "sc.kr", "kg.kr"}
 MAX_CALLS = 500
@@ -50,14 +50,14 @@ def screen(body):
         if isinstance(html, str) and html.strip():
             if len(html) > MAX_HTML:
                 raise ValueError("화면이 너무 깁니다.")
-            return _view(html, url)
-        return _read_view(url, "GET", None)
+            return _attach_route(_view(html, url), body)
+        return _attach_route(_read_view(url, "GET", None), body)
     if phase == "query":
         url = _page_url(body.get("url"))
         method = str(body.get("method") or "GET").upper()
         if method not in {"GET", "POST"}:
             raise ValueError("조회 방식을 확인하세요.")
-        return _read_view(url, method, _fields(body.get("fields")))
+        return _attach_route(_read_view(url, method, _fields(body.get("fields"))), body)
     if phase == "screen":
         return _generate(body)
     if phase == "valid":
@@ -507,10 +507,9 @@ def _title(soup, html):
     match = re.search(r"csvNm\s*=\s*['\"]([^'\"]+)", html)
     if match:
         return re.sub(r"\([^)]*\)\s*$", "", match.group(1)).strip() or match.group(1)
-    heading = soup.find(["h1", "h2", "h3"])
-    if heading:
+    for heading in soup.find_all(["h1", "h2", "h3"]):
         text = heading.get_text(" ", strip=True)
-        if text:
+        if text and not re.search(r"cookie|consent|쿠키|개인정보", text, re.I):
             return text[:40]
     if soup.title and soup.title.get_text(strip=True):
         return soup.title.get_text(strip=True)[:40]
@@ -838,7 +837,10 @@ def _downloads(soup, url):
                 continue
             hints = f"{parts.path} {link.get('download') or ''} {label}"
             workbook = bool(re.search(r"\.xlsx$", parts.path, re.I))
-            if not (_api_media(media) or media in _FILE_MEDIA or re.search(
+            xml_data = parts.path.lower().endswith(".xml") and not re.search(
+                r"rss|atom|sitemap|feed", parts.path, re.I)
+            data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", parts.path, re.I))
+            if not (_api_media(media) or media in _FILE_MEDIA or xml_data or data_file and re.search(r"sdmx", hints, re.I) or re.search(
                     r"(?<![a-z])(?:excel|xlsx?|csv|tsv)(?![a-z])|\.zip\b|엑셀", hints, re.I)):
                 continue
             request = _response_request(_page_url(absolute), "GET", None)
@@ -850,13 +852,22 @@ def _downloads(soup, url):
                 label = row.get_text(" ", strip=True)
         seen.add(absolute)
         item = {"label": " ".join(label.split())[:85] or "파일", **request}
+        popup_label = ""
+        for parent in link.parents:
+            if not _is_popup(parent):
+                continue
+            heading = parent.find(["h1", "h2", "h3", "h4", "legend"])
+            popup_label = " ".join((heading.get_text(" ", strip=True) if heading else parent.get("aria-label") or "팝업").split())[:40]
+            break
+        if popup_label:
+            item["popup_label"] = popup_label
         if workbook:
             item["workbook"] = True
         found.append(item)
         if len(found) >= MAX_OPTIONS:
             break
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
-    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|zip)$", x["url"], re.I))
+    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", urlsplit(x["url"]).path, re.I))
 
 
 def _table_rows(table):
@@ -1228,13 +1239,15 @@ def _apply_flags(jobs, options, chosen, product_mode):
     return jobs
 
 
-def _workbook_code(job, folder, url, page, params, label):
+def _workbook_code(job, folder, url, page, params, label, comments=None):
     filename = f"{job}.xlsx"
     jobs = [{"freq": "", "item": "", "params": params}]
     title = " ".join(str(label).split())[:100]
     if contains_secret(title):
         title = "통계 자료"
+    route = "\n".join(comments or [])
     source = f"""# 첨부파일 원본 저장 · {title}
+{route}
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZipFile
@@ -1307,7 +1320,7 @@ def _generate(body):
         if (_origin(url) != _origin(page) or file.get("method") != "GET"
                 or not urlsplit(url).path.lower().endswith(".xlsx")):
             raise ValueError("같은 사이트의 XLSX 첨부파일을 선택하세요.")
-        return _workbook_code(job, save_path, url, page, _fields(file.get("params")), file.get("label"))
+        return _workbook_code(job, save_path, url, page, _fields(file.get("params")), file.get("label"), _route_comments(found, file))
     prefer_table = source_mode == "html"
     if source_mode == "file" and not downloads[download_index]:
         raise ValueError("화면에서 받을 파일을 확인하세요.")
@@ -1430,15 +1443,18 @@ def _generate(body):
     if calls > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
     page = _page_url(found.get("url") or url)
-    comments = _request_comments(found, jobs, selector) + _meta_comments(found)
+    comments = _route_comments(found, download) + _request_comments(found, jobs, selector) + _meta_comments(found)
     media = (api or download or {}).get("media")
     if output == "json" and ((kind == "html" and found.get("tables")) or (media and not _json_media(media))):
         output = "csv"
+    xml_file = _xml_media(media) or urlsplit(url).path.lower().endswith(".xml")
     if output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles)
     elif _csv_media(media) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments,
                               dated_pair=(api or download or {}).get("dated_pair") is True)
+    elif xml_file and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_xml(job, save_path, url, method, jobs[0], page, comments)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
     if "***MASKED***" in source or contains_secret(save_path):
@@ -1701,6 +1717,62 @@ def _plan_lines(plan, unit_field, product_param):
             lines.append(f"{indent}params[{product_param!r}] = {plan['items'][0]!r}")
     item_text = "item" if len(plan["items"]) > 1 else repr(plan["items"][0])
     lines.append(f'{indent}JOBS.append({{"freq": freq, "item": {item_text}, "year": str(year), "params": params}})')
+    return lines
+
+
+def _attach_route(view, body):
+    route = _clean_route(body.get("route"))
+    if route:
+        view["route"] = route
+    return view
+
+
+def _clean_route(value):
+    if not isinstance(value, list):
+        return []
+    steps = []
+    for item in value[:8]:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind")
+        if kind not in {"open", "menu", "popup", "file"}:
+            continue
+        label = " ".join(str(item.get("label") or "").split())[:80]
+        url = str(item.get("url") or "").strip()
+        if url and not url.startswith(("http://", "https://")):
+            url = ""
+        if contains_secret(label) or contains_secret(url) or not (label or url):
+            continue
+        steps.append({"kind": kind, "label": label, "url": url})
+    return steps
+
+
+def _route_comments(found, download):
+    """클릭으로 도착한 화면의 순서를 초보자가 읽을 한글 주석으로 만듭니다."""
+    found = found if isinstance(found, dict) else {}
+    steps = _clean_route(found.get("route"))
+    lines = ["# 진입 경로. 처음 연 화면에서 아래 순서대로 이동합니다."]
+    if not steps:
+        url = str(found.get("url") or "")
+        lines.append(f"# 1. 화면을 엽니다. {url}".rstrip())
+    else:
+        verbs = {"open": "엽니다", "menu": "메뉴를 누릅니다", "popup": "팝업에서 고릅니다", "file": "파일을 받습니다"}
+        for index, step in enumerate(steps, 1):
+            verb = verbs[step["kind"]]
+            label, url = step["label"], step["url"]
+            if step["kind"] == "open" and label and url:
+                lines.append(f"# {index}. 시작 화면 {label}. {url}")
+            elif label and url:
+                lines.append(f"# {index}. {label} {verb}. {url}")
+            else:
+                lines.append(f"# {index}. {label or url} {verb}.")
+    if isinstance(download, dict):
+        popup = " ".join(str(download.get("popup_label") or "").split())[:40]
+        if popup and not any(step["kind"] == "popup" for step in steps):
+            lines.append(f"# 다운로드는 '{popup}' 팝업 안에 있습니다.")
+        if not found.get("tables"):
+            label = " ".join(str(download.get("label") or "파일").split())[:80]
+            lines.append(f"# 이 화면에는 통계표가 없습니다. '{label}' 파일을 받아 CSV로 저장합니다.")
     return lines
 
 
@@ -2064,6 +2136,66 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "    return saved",
         "",
         "if __name__ == '__main__':",
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _xml_rows_source():
+    start = _READER.index('elif text.lstrip().startswith("<?xml"):')
+    end = _READER.index('elif not text.startswith("<"):', start)
+    body = []
+    for line in _READER[start:end].splitlines()[1:]:
+        body.append(line[8:] if line.startswith("        ") else line.strip())
+    return "\n".join(body).rstrip()
+
+
+def _compact_xml(job, save_path, url, method, request_job, page, comments):
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 XML 파일에서 읽어 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 XML 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        *["    " + line for line in _decode_lines("response.content")],
+        '    if not text.lstrip().startswith("<?xml"):',
+        "        raise ValueError('확인된 XML 형식과 응답이 다릅니다.')",
+        "",
+        indent(_xml_rows_source(), "    "),
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 통화, 환율, 기준일처럼 읽은 열만 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        "        writer = csv.DictWriter(handle, fieldnames=list(records[0]), lineterminator='\\n')",
+        "        writer.writeheader()",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
         "    process()",
         "",
     ]
@@ -2676,34 +2808,37 @@ else:
         grouped = {}
         parents = {}
         pending = [root]
-        while pending:
-            parent = pending.pop(0)
+        index = 0
+        ordered = []
+        while index < len(pending):
+            parent = pending[index]
+            index += 1
             children = list(parent)
             for child in children:
                 grouped.setdefault(child.tag, []).append(child)
                 parents[id(child)] = parent
+                ordered.append(child)
             pending.extend(children)
         grouped = {tag: nodes for tag, nodes in grouped.items() if len(nodes) >= 2}
         if not grouped:
             raise ValueError("XML에서 반복되는 항목을 찾지 못했습니다.")
         number = lambda token: (body := str(token or "").strip().replace(" ", "").replace(",", "")) and (body := body[1:] if body[:1] in "+-" else body) and any(ch.isdigit() for ch in body) and all(ch.isdigit() or ch == "." for ch in body)
+        score = {}
+        for node in reversed(ordered):
+            children = list(node)
+            total = sum(number(value) for value in node.attrib.values())
+            if children:
+                total += sum(score[id(child)] for child in children)
+            elif number(node.text):
+                total += 1
+            score[id(node)] = total
         best = None
         best_rank = None
         for nodes in grouped.values():
-            numbers = 0
             fields = set()
             for node in nodes:
                 fields.update(child.tag for child in list(node))
-                pending = [node]
-                while pending:
-                    current = pending.pop()
-                    numbers += sum(number(value) for value in current.attrib.values())
-                    children = list(current)
-                    if children:
-                        pending.extend(children)
-                    elif number(current.text):
-                        numbers += 1
-            rank = (numbers, len(fields), len(nodes))
+            rank = (sum(score[id(node)] for node in nodes), len(fields), len(nodes))
             if best_rank is None or rank > best_rank:
                 best, best_rank = nodes, rank
         nodes = best
@@ -2719,6 +2854,21 @@ else:
                 if any(sum(child.tag == nodes[0].tag for child in parent) < 2 for parent in owners.values()):
                     break
                 nodes = list(owners.values())
+        counts = {}
+        for node in nodes:
+            seen_tags = {}
+            for child in list(node):
+                seen_tags[child.tag] = seen_tags.get(child.tag, 0) + 1
+            for tag, count in seen_tags.items():
+                counts[tag] = max(counts.get(tag, 0), count)
+        if counts and max(counts.values()) >= 3:
+            tag = max(counts, key=counts.get)
+            exploded = []
+            for node in nodes:
+                children = [child for child in list(node) if child.tag == tag]
+                exploded.extend(children or [node])
+            if len(exploded) >= 2:
+                nodes = exploded
         fields = []
         seen = set()
         rows = []
@@ -2751,9 +2901,13 @@ else:
                     if name in {"schemaLocation", "xsi"} or record.get(name):
                         continue
                     record[name] = value
-                for item in list(cursor):
-                    if item is child or list(item):
-                        continue
+                limited = []
+                if len(cursor) <= 40:
+                    for item in cursor:
+                        if item is child or list(item):
+                            continue
+                        limited.append(item)
+                for item in limited:
                     text = (item.text or "").strip()
                     name = item.tag.rsplit("}", 1)[-1]
                     if text and not record.get(name):

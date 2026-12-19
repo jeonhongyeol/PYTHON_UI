@@ -301,7 +301,8 @@ function fetcherRenderScreen(){
       fetcherArm(button, menu);
       button.onclick = () => {
         if($("fetcherDialog").dataset.mode === "valid" && validRecording) return;
-        fetcherLoad({phase:"query", url:menu.action, method:menu.method, fields:menu.fields}).catch(error => fetcherStatus(error.message));
+        const route = fetcherRouteSteps(menu.label, menu.action);
+        fetcherLoad({phase:"query", url:menu.action, method:menu.method, fields:menu.fields, route}).catch(error => fetcherStatus(error.message));
       };
       box.append(button);
     }
@@ -492,6 +493,7 @@ async function fetcherLoad(body, preserveForm=false){
       result.products=previous.products;
       result.codelist=previous.codelist;
     }
+    if(Array.isArray(body.route)) result.route = body.route;
     fetcherScreen = result;
     fetcherRenderScreen();
     fetcherStatus((result.notes || [])[0] || "화면을 불러왔습니다.");
@@ -520,10 +522,15 @@ async function fetcherExtract(){
   }
   if ($("fetcherAllItems").getAttribute("aria-pressed") === "true") products = null;
   const picked = $("fetcherScreen").querySelector("[data-table][aria-pressed=true]");
+  const download = fetcherScreen.downloads?.[Number($("fetcherDownloadChoice")?.value || 0)];
+  const route = [...(fetcherScreen.route || [])];
+  if(download && !route.some(step => step.kind === "file" || step.kind === "popup")){
+    route.push({kind: download.popup_label ? "popup" : "file", label: download.popup_label || download.label || "파일", url: download.url || ""});
+  }
   fetcherStatus("클릭한 조건으로 코드를 만드는 중…");
   const made = await api("nocode-fetcher", {
     phase:"screen",
-    screen:fetcherScreen,
+    screen:{...fetcherScreen, route},
     job:$("fetcherJob").value.trim(),
     save_path:$("fetcherOut").value.trim(),
     units,
@@ -547,10 +554,16 @@ async function fetcherExtract(){
   fetcherStatus(made.csv_name + "로 저장하는 process()를 만들었습니다.");
 }
 
+function fetcherRouteSteps(label, url){
+  const prior = fetcherScreen?.route || [];
+  return [...prior, {kind: prior.length ? "menu" : "open", label: label || "화면", url}];
+}
+
 $("fetcherGoBtn").onclick = () => {
   fetcherScreen = null;
   fetcherRenderScreen();
-  fetcherLoad({phase:"open", url:$("fetcherUrl").value.trim()}).catch(error => fetcherStatus(error.message));
+  const url = $("fetcherUrl").value.trim();
+  fetcherLoad({phase:"open", url, route:[{kind:"open", label:"시작 화면", url}]}).catch(error => fetcherStatus(error.message));
 };
 $("fetcherUrl").addEventListener("keydown", event => {
   if(event.key === "Enter"){
@@ -564,7 +577,7 @@ $("fetcherQueryBtn").onclick = () => {
     fetcherStatus("조회할 화면을 먼저 여세요.");
     return;
   }
-  fetcherLoad({phase:"query", url:request.action, method:request.method, fields:fetcherFieldValues()},true).catch(error => fetcherStatus(error.message));
+  fetcherLoad({phase:"query", url:request.action, method:request.method, fields:fetcherFieldValues(), route:fetcherScreen.route || []},true).catch(error => fetcherStatus(error.message));
 };
 $("fetcherExtractBtn").onclick = () => fetcherExtract().catch(error => fetcherStatus(error.message));
 $("fetcherPeriodAll").onclick = () => fetcherFlip($("fetcherPeriodAll"), "전체 기간", "현재 기간만");

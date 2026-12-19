@@ -952,7 +952,7 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("#   series: 대출 종류", made["code"])
         self.assertIn("#   B: 자동차대출", made["code"])
         self.assertNotIn("import pandas", made["code"])
-        self.assertLess(len(made["code"].splitlines()), 155)
+        self.assertLess(len(made["code"].splitlines()), 160)
         self.assertEqual(self._run(made["code"], "date,rate\n2025-01-01,4.250"), [{"series": "B"}])
         with Path(self.folder, "crawled", "sample.csv").open(encoding="utf-8-sig", newline="") as handle:
             self.assertEqual(list(csv.DictReader(handle)), [{"date": "2025-01-01", "rate": "4.250", "ITEM": "B"}])
@@ -1537,6 +1537,77 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual([(row["code"], row["rate"], row["diff"], row["date"], row["date_"]) for row in rows], [
             ("USD", "2.5857", "-0.0004", "2026-12-17T17:01:09.828Z", "2026-12-18T00:00:00.000Z"),
             ("AUD", "1.6600", "0.0049", "2026-12-17T17:01:09.828Z", "2026-12-18T00:00:00.000Z"),
+        ])
+
+    def test_popup_sdmx_download_without_a_table_stays_short(self):
+        html = """
+        <html><head><title>통계 첫 화면</title></head><body>
+          <h1>Our use of cookies</h1>
+          <h2>환율 SDMX</h2>
+          <div class="modal" id="files"><h3>다운로드</h3>
+            <a href="/eurofxref-sdmx.xml">SDMX</a>
+          </div>
+        </body></html>
+        """
+        route = [
+            {"kind": "open", "label": "통계 첫 화면", "url": "https://stats.example/stats"},
+            {"kind": "menu", "label": "SDMX", "url": "https://stats.example/sdmx"},
+        ]
+        view = screen({"phase": "open", "url": "https://stats.example/sdmx", "html": html, "route": route})
+        self.assertEqual(view["title"], "환율 SDMX")
+        self.assertEqual(view["tables"], [])
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/eurofxref-sdmx.xml")
+        self.assertEqual(view["downloads"][0]["popup_label"], "다운로드")
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 220)
+        self.assertNotIn("import pandas", made["code"])
+        self.assertIn("# 1. 시작 화면 통계 첫 화면. https://stats.example/stats", made["code"])
+        self.assertIn("# 2. SDMX 메뉴를 누릅니다. https://stats.example/sdmx", made["code"])
+        self.assertIn("# 다운로드는 '다운로드' 팝업 안에 있습니다.", made["code"])
+        self.assertIn("# 이 화면에는 통계표가 없습니다. 'SDMX' 파일을 받아 CSV로 저장합니다.", made["code"])
+        body = """<?xml version="1.0" encoding="UTF-8"?>
+<Envelope><Cube><Cube time="2026-12-18">
+  <Cube currency="USD" rate="1.0704"/>
+  <Cube currency="KRW" rate="1439.74"/>
+</Cube></Cube></Envelope>
+"""
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["time"], row["currency"], row["rate"]) for row in rows], [
+            ("2026-12-18", "USD", "1.0704"),
+            ("2026-12-18", "KRW", "1439.74"),
+        ])
+
+    def test_sdmx_observations_stay_rows_with_the_series_currency(self):
+        body = """<?xml version="1.0" encoding="UTF-8"?>
+<Data>
+  <Series CURRENCY="USD">
+    <Obs TIME_PERIOD="2026-12-17" OBS_VALUE="1.0700"/>
+    <Obs TIME_PERIOD="2026-12-18" OBS_VALUE="1.0704"/>
+    <Obs TIME_PERIOD="2026-12-19" OBS_VALUE="1.0710"/>
+  </Series>
+  <Series CURRENCY="KRW">
+    <Obs TIME_PERIOD="2026-12-18" OBS_VALUE="1439.74"/>
+    <Obs TIME_PERIOD="2026-12-19" OBS_VALUE="1440.10"/>
+    <Obs TIME_PERIOD="2026-12-20" OBS_VALUE="1441.00"/>
+  </Series>
+</Data>
+"""
+        view = {"url": "https://stats.example/fx.xml", "downloads": [{
+            "label": "SDMX", "url": "https://stats.example/fx.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 220)
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["CURRENCY"], row["TIME_PERIOD"], row["OBS_VALUE"]) for row in rows], [
+            ("USD", "2026-12-17", "1.0700"),
+            ("USD", "2026-12-18", "1.0704"),
+            ("USD", "2026-12-19", "1.0710"),
+            ("KRW", "2026-12-18", "1439.74"),
+            ("KRW", "2026-12-19", "1440.10"),
+            ("KRW", "2026-12-20", "1441.00"),
         ])
 
     def test_xml_sibling_date_stays_with_each_rate(self):
