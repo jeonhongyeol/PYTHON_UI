@@ -2323,6 +2323,30 @@ class FetcherScreenTests(unittest.TestCase):
             rows = list(csv.reader(handle))
         self.assertEqual(rows[2][:2], ["Retail and food services sales, total", "640890"])
 
+    def test_octet_stream_csv_name_is_read_as_csv(self):
+        from engine.fetcher_screen import _download_media
+        self.assertEqual(_download_media("https://stats.example/database/report.csv", "application/octet-stream"), "text/csv")
+        self.assertEqual(_download_media("https://stats.example/table.xlsx", "application/octet-stream"),
+                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertEqual(_download_media("https://stats.example/page", "application/octet-stream"), "application/octet-stream")
+
+    def test_semicolon_csv_keeps_commas_inside_cells(self):
+        body = (
+            "pathname;filesize;variables\n"
+            "adopt.px;12;Year [time], Country of birth [code], Age [code]\n"
+            "adopt.px;12;År [time], Födelseland [code], Ålder [code]\n"
+            "income.px;8;Year [time], Income [code]\n"
+        )
+        view = {"url": "https://stats.example/report.csv", "downloads": [{
+            "label": "report.csv", "url": "https://stats.example/report.csv", "method": "GET", "params": {}, "media": "text/csv"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "report", "save_path": "crawled"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "report.csv"), encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0], ["pathname", "filesize", "variables"])
+        self.assertEqual(rows[1], ["adopt.px", "12", "Year [time], Country of birth [code], Age [code]"])
+        self.assertEqual(len(rows), 4)
+
     def test_custom_element_json_keeps_the_short_statistics_menu(self):
         tiles = "".join(
             f'<news-tile link=\'{{"text":"Rates stay stable after release {index}","url":"/news/{index}"}}\'></news-tile>'

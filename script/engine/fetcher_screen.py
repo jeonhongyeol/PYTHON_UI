@@ -201,6 +201,26 @@ def _csv_media(media):
         isinstance(media, str) and media.endswith("+csv"))
 
 
+def _download_media(url, media):
+    """파일 이름만 있고 형식이 비어 있으면 확장자로 CSV·엑셀·XML·ZIP을 가립니다."""
+    if media not in {"", "application/octet-stream", "binary/octet-stream", "application/download"}:
+        return media
+    path = urlsplit(str(url or "")).path.lower()
+    if path.endswith(".csv"):
+        return "text/csv"
+    if path.endswith(".tsv"):
+        return "text/tab-separated-values"
+    if path.endswith(".xml"):
+        return "application/xml"
+    if path.endswith(".zip"):
+        return "application/zip"
+    if path.endswith(".xlsx"):
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if path.endswith(".xls"):
+        return "application/vnd.ms-excel"
+    return media
+
+
 def _xml_media(media):
     return media in {"application/xml", "text/xml"} or (
         isinstance(media, str) and media.endswith("+xml"))
@@ -449,7 +469,7 @@ def _fetch_once(url, method, fields, agent="PyNote/1.0"):
         with opener.open(request, timeout=20) as response:
             final = _page_url(response.geturl())
             charset = response.headers.get_content_charset() or "utf-8"
-            content_type = response.headers.get_content_type()
+            content_type = _download_media(final, response.headers.get_content_type())
             attachment = response.headers.get_content_disposition() == "attachment"
             structured = _api_media(content_type) or content_type in _FILE_MEDIA or _xml_media(content_type)
             if _csv_media(content_type):
@@ -3061,13 +3081,13 @@ for row in reader:
     records.append(row)"""
 
 
-_CSV_GRID = '''best_delimiter, best_width = ",", 0
+_CSV_GRID = '''best_delimiter, best_width, best_score = ",", 0, 0
 try: best_delimiter = csv.Sniffer().sniff(text[:8192], delimiters=",;\\t|").delimiter
 except csv.Error: pass
 for delimiter in dict.fromkeys((best_delimiter, ",", ";", "\\t", "|")):
     rows = [row for row in csv.reader(StringIO(text[:8192]), delimiter=delimiter) if any(str(cell).strip() for cell in row) and len(row) >= 2]
     width = max({len(row) for row in rows}, key=lambda size: (sum(len(row) == size for row in rows), size), default=0)
-    if sum(len(row) == width for row in rows) >= 2 and width > best_width: best_delimiter, best_width = delimiter, width
+    if (score := sum(len(row) == width for row in rows)) >= 2 and (score > best_score or (score == best_score and width > best_width)): best_delimiter, best_width, best_score = delimiter, width, score
 grid = [row for row in csv.reader(StringIO(text), delimiter=best_delimiter) if any(str(cell).strip() for cell in row)]
 is_period = lambda text: 4 <= len(text) <= 20 and all(ch.isalnum() or ch in " -/" for ch in text) and (
     (text[:4].isdigit() and sum(ch.isalpha() for ch in text) <= 9
