@@ -4045,6 +4045,7 @@ def _generate(body):
         raise ValueError("화면에서 받을 파일을 확인하세요.")
     if prefer_table and not found.get("tables"):
         raise ValueError("화면에서 파싱할 표를 확인하세요.")
+    file_rpa = source_mode == "rpa" and body.get("rpa_output") == "file"
     rpa = source_mode == "rpa"
     selenium = source_mode in {"selenium", "rpa"}
     if selenium:
@@ -4197,11 +4198,18 @@ def _generate(body):
         tables = found.get("tables") or []
         if selector and not any(t.get("selector") == selector for t in tables):
             raise ValueError("화면에서 결과 표를 선택하세요.")
-        if not tables and not request.get("fields"):
+        if not file_rpa and not tables and not request.get("fields") and not body.get("rpa_record"):
             raise ValueError("조회 양식이나 표가 있는 화면으로 이동하세요.")
         selector = selector or (tables[0]["selector"] if tables else "table")
+        label = None
+        if file_rpa:
+            label = _value(body.get("rpa_button") or "").strip()
+            if len(label) > 100 or any(ord(c) < 32 for c in label):
+                raise ValueError("원본 다운로드 버튼 이름을 확인하세요.")
+            output = "file"
         source = table_source(job, save_path, url, jobs, selector, save_mode, comments, dimensions,
-                              request.get("fields") or [])
+                              request.get("fields") or [], label, body.get("rpa_record") is True,
+                              body.get("rpa_desktop") is True)
         kind = "rpa"
     elif selenium:
         from .fetcher_selenium import table_source
@@ -4253,6 +4261,9 @@ def _generate(body):
     ast.parse(source)
     filename = "YYYYMM_항목_옵션.json" if output == "json" else f"{job}.csv"
     notes = list(found.get("notes") or [])
+    if file_rpa:
+        filename = job + ("_0001" if calls > 1 else "") + ".[원본 확장자]"
+        notes.insert(0, "원본은 조합마다 파일 하나씩 저장합니다. 파일 순서는 JOBS 순서입니다.")
     if body.get("period_mode", "all") == "all" and not years and len(date_sides) < 2:
         notes.append("화면에서 전 시계열 범위를 확인하지 못했습니다. 서버가 반환하는 범위를 검토하세요.")
     if dimensions:

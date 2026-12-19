@@ -8,6 +8,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Barrier, Thread
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "script"))
@@ -42,7 +43,13 @@ class RpaTests(unittest.TestCase):
         made = build("rates")
         self.assertEqual((made["calls"], made["kind"]), (2, "rpa"))
         code = made["code"]
-        self.assertIn("headless=True", code)
+        # Verify execution mode, even when the generated script accepts a CLI override.
+        helper = MagicMock()
+        for args, headless in [([], True), (["--desktop"], False)]:
+            with patch.dict(sys.modules, rpa_common=helper), patch.object(sys, "argv", ["fetcher.py", *args]):
+                helper.rpa_common.return_value.__enter__.return_value.collect.return_value = (["Rate"], [("3",)])
+                exec(code, {"__name__": "__main__", "__file__": __file__})  # noqa: S102
+                self.assertEqual(helper.rpa_common.call_args.kwargs["headless"], headless)
         self.assertNotIn("notForExport", code)
         self.assertIn("from rpa_common import rpa_common", code)
         self.assertEqual([n.name for n in ast.walk(ast.parse(code)) if isinstance(n, ast.FunctionDef)], ["process"])

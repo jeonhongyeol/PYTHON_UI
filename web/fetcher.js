@@ -317,7 +317,7 @@ function fetcherRenderScreen(){
   }
   if(view.capture) root.append(node("p", "조회 당시 조건 한 건으로 생성됩니다. 조건을 바꾸면 조회 API 분석을 다시 누르세요."));
   const hasWorkbook = view.downloads?.some(file => file.workbook);
-  if(view.request?.fields?.length || view.tables?.length || hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
+  if(view.downloads?.length || view.request?.fields?.length || view.tables?.length || view.menus?.length || view.clicks?.length){
     const label = node("label", "입수 방식 ");
     const select = document.createElement("select");
     select.id = "fetcherSourceMode";
@@ -326,12 +326,13 @@ function fetcherRenderScreen(){
     if(hasWorkbook) select.append(new Option("선택한 XLSX 원본 1개 저장 (모든 시트, CSV 변환 안 함)", "workbook"));
     if(view.tables?.length) select.append(new Option("화면 표 사용", "html"));
     if(view.tables?.length) select.append(new Option("셀리늄 · das_common 표 전체 입수 (GET · CSV)", "selenium"));
-    if(view.tables?.length || view.request?.fields?.length) select.append(new Option("RPA · 백그라운드 화면 조작 (표 → CSV)", "rpa"));
+    select.append(new Option("RPA · 백그라운드 화면 조작", "rpa"));
     select.addEventListener("change", () => {
       if($("fetcherDialog").dataset.mode !== "valid"){
         $("fetcherRpaMode").setAttribute("aria-pressed", String(select.value === "rpa"));
         $("fetcherAcquire").setAttribute("aria-pressed", String(select.value !== "rpa"));
       }
+      $("fetcherRpaOptions").hidden = select.value !== "rpa";
       const useBrowser = ["rpa", "selenium"].includes(select.value);
       if(useBrowser){
         for(const id of ["fetcherOutputCsv", "fetcherProductJoin"]){
@@ -345,7 +346,7 @@ function fetcherRenderScreen(){
     });
     label.append(select);
     root.append(label);
-    if($("fetcherRpaMode").getAttribute("aria-pressed") === "true" && (view.request?.fields?.length || view.tables?.length)){
+    if($("fetcherRpaMode").getAttribute("aria-pressed") === "true"){
       select.value = "rpa";
       select.dispatchEvent(new Event("change"));
     }else if(view.via === "selenium" && view.tables?.length){
@@ -625,7 +626,7 @@ $("fetcherLocalSource").onclick = () => {
 async function fetcherExtract(){
   fetcherAlternative = "";
   if(!fetcherScreen) throw new Error("먼저 이동으로 화면을 여세요.");
-  if($("fetcherRpaMode").getAttribute("aria-pressed") === "true" && $("fetcherSourceMode")?.value !== "rpa"){
+  if($("fetcherRpaMode").getAttribute("aria-pressed") === "true" && $("fetcherSourceMode") && $("fetcherSourceMode").value !== "rpa"){
     throw new Error("조회 조건이나 표가 있는 화면으로 이동하세요.");
   }
   const units = [...$("fetcherUnits").querySelectorAll("input:checked")].map(input => input.value);
@@ -656,7 +657,11 @@ async function fetcherExtract(){
     products,
     fields:values,
     download:Number($("fetcherDownloadChoice")?.value || 0),
-    source_mode:$("fetcherSourceMode")?.value || "auto",
+    source_mode:$("fetcherRpaMode").getAttribute("aria-pressed") === "true" ? "rpa" : ($("fetcherSourceMode")?.value || "auto"),
+    rpa_output:$("fetcherRpaOutput").value,
+    rpa_record:$("fetcherRpaRecord").checked,
+    rpa_desktop:$("fetcherRpaDesktop").checked,
+    rpa_button:$("fetcherRpaButton").value.trim(),
     product_mode:$("fetcherProductJoin").getAttribute("aria-pressed") === "true" ? "join" : "each",
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
     save_mode:$("fetcherSaveYear").getAttribute("aria-pressed") === "true" ? "year" : $("fetcherSaveItem").getAttribute("aria-pressed") === "true" ? "item" : "one",
@@ -779,7 +784,14 @@ async function validRecord(action){
   }
 }
 
+$("fetcherRpaOutput").onchange = () => {
+  const file = $("fetcherRpaOutput").value === "file";
+  $("fetcherRpaButton").hidden = !file;
+  fetcherStatus(file ? "원본 파일은 조회 조합마다 별도로 저장됩니다." : "결과 표를 CSV로 저장합니다.");
+};
+
 function fetcherMode(mode){
+  $("fetcherRpaOptions").hidden = mode !== "rpa";
   $("fetcherDialog").dataset.mode = mode === "rpa" ? "acquire" : mode;
   $("fetcherRpaMode").setAttribute("aria-pressed", String(mode === "rpa"));
   const source = $("fetcherSourceMode");

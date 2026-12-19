@@ -142,6 +142,15 @@ class BrowserTests(unittest.TestCase):
         wait.until(lambda _: helper.exists())
         self.assertEqual(helper.read_bytes(), (Path(__file__).resolve().parents[1] / "script/rpa_common.py").read_bytes())
 
+        find('#fetcherSteps button[data-step="1"]').click()
+        Select(find("#fetcherRpaOutput")).select_by_value("file")
+        find("#fetcherRpaButton").send_keys("Export")
+        find("#fetcherRpaRecord").click()
+        find("#fetcherExtractBtn").click()
+        wait.until(lambda _: "common.download(" in find("#fetcherCode").text)
+        self.assertIn("Export", find("#fetcherCode").text)
+        self.assertIn("True and not RECORD.exists()", find("#fetcherCode").text)
+
     def test_shared_reply_code(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait
