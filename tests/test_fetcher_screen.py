@@ -3780,6 +3780,57 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("# 진입 경로", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
 
+    def test_eurostat_bulk_browser_lists_sdmx_csv(self):
+        page = "https://ec.europa.eu/eurostat/databrowser/bulk?lang=en"
+        shell = """
+        <html><body>
+        <a href="#main-title">Skip to Content</a>
+        <div ui-view=""></div>
+        <script>
+        if ("Internet Explorer" === woothee.parse(navigator.userAgent).name) {
+          window.location.href = '/eurostat/databrowser/not_supported.html';
+        }
+        if (false && window.matchMedia("(max-width: 909px)").matches) {
+          window.location.href = '/eurostat/databrowser/not_mobile_supported.html';
+        }
+        </script>
+        </body></html>
+        """
+        rendered = """
+        <html><body><table>
+        <tr><th>Code</th><th>Download</th></tr>
+        <tr><td>aact_ali01</td><td>
+          <a href="https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/aact_ali01/?format=TSV&amp;compressed=true">tsv</a>
+          <a href="https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/aact_ali01/?format=SDMX-CSV&amp;compressed=true">sdmx-csv</a>
+        </td></tr>
+        </table></body></html>
+        """
+
+        def fake_fetch(url, method, fields, referer=None):
+            if "format=SDMX-CSV" in url or (isinstance(fields, dict) and fields.get("format") == "SDMX-CSV"):
+                return "DATAFLOW,OBS_VALUE\nESTAT:AACT_ALI01(1.0),188.62\n", url, "application/vnd.sdmx.data+csv", True
+            if "format=TSV" in url or (isinstance(fields, dict) and fields.get("format") == "TSV"):
+                return "DATAFLOW\tOBS_VALUE\nESTAT:AACT_ALI01(1.0)\t188.62\n", url, "text/tab-separated-values", True
+            if "not_mobile" in url or "not_supported" in url:
+                raise AssertionError(url)
+            return shell, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered):
+            view = screen({"phase": "open", "url": page})
+        labels = [item["label"] for item in view["downloads"]]
+        self.assertIn("sdmx-csv", labels)
+        chosen = next(item for item in view["downloads"] if item["label"] == "sdmx-csv")
+        self.assertEqual(chosen["params"]["format"], "SDMX-CSV")
+        self.assertTrue(str(chosen.get("media") or "").endswith("csv") or chosen.get("media") == "text/csv")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "eurostat", "save_path": "crawled",
+            "source_mode": "file", "download": labels.index("sdmx-csv"),
+        })
+        self.assertIn("gzip.decompress", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

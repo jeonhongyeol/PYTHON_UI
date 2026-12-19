@@ -107,7 +107,7 @@
 106,가스공사,https://www.kogas.or.kr/,가스 통계,xlsx,확인
 107,농산물유통정보,https://www.kamis.or.kr/,가격,xlsx,확인
 108,공공데이터포털,https://www.data.go.kr/,파일 데이터,csv,확인
-109,유로스타트,https://ec.europa.eu/eurostat/web/main/data/database,데이터베이스 다운로드,csv,
+109,유로스타트,https://ec.europa.eu/eurostat/web/main/data/database,데이터베이스 다운로드,csv,확인
 110,OECD,https://data-explorer.oecd.org/,데이터 다운로드,csv,
 111,IMF,https://www.imf.org/en/Data,데이터,xlsx,
 112,BIS,https://www.bis.org/statistics/index.htm,통계,csv,

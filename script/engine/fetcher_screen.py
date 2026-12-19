@@ -249,8 +249,10 @@ def _http_view(url, method, fields, focus=()):
             if endpoint and _same_site(endpoint, final):
                 _set_api(view, {**_response_request(endpoint, "GET", None), "media": "application/json"})
                 view["notes"].insert(0, "화면 스크립트가 부르는 공개 API를 읽습니다.")
-        if (method == "GET" and not fields and html and _script_shell(html)
-                and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api"))):
+        if (method == "GET" and not fields and html and not view.get("downloads")
+                and (_eurostat_browser(html, final) or (
+                    _script_shell(html)
+                    and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api"))))):
             rendered = _render_html(final)
             if rendered and rendered != html and not _challenge_shell(rendered):
                 html = rendered
@@ -360,7 +362,7 @@ def _hint_media(download):
     hint = ""
     for key, value in (download.get("params") or {}).items():
         if str(key).lower() in {"filetype", "format", "fileformat", "type", "download", "output"} and re.fullmatch(
-                r"csv|tsv|xml|zip|ods|xlsx?|sdmx", str(value or ""), re.I):
+                r"csv|tsv|xml|zip|ods|xlsx?|sdmx|sdmx-csv", str(value or ""), re.I):
             hint = str(value).lower()
             break
     path = _file_tail(download.get("url"), download.get("params")).lower()
@@ -371,7 +373,7 @@ def _hint_media(download):
     if hint == "zip" or path.endswith(".zip") or plain and re.search(
             r"(?<![a-z])zip(?![a-z])", label, re.I):
         return "application/zip"
-    if hint == "csv" or path.endswith(".csv") or bare and re.search(
+    if hint in {"csv", "sdmx-csv"} or path.endswith(".csv") or bare and re.search(
             r"(?<![a-z])csv(?![a-z])", f"{label} {address}", re.I):
         return "text/csv"
     if hint == "tsv" or path.endswith(".tsv"):
@@ -530,23 +532,51 @@ def _cookie_jar():
     return _COOKIES
 
 
+def _browser_gate(html, start):
+    """브라우저 확인 조건 안의 이동은 바로 따라가지 않습니다."""
+    head = (html or "")[max(0, start - 240):start]
+    found = list(re.finditer(r"\bif\s*\(", head, re.I))
+    if not found:
+        return False
+    return bool(re.search(
+        r"\bfalse\b|matchMedia|userAgent|Internet Explorer|not_supported|not_mobile",
+        head[found[-1].start():], re.I))
+
+
+def _eurostat_browser(html, url):
+    """유로스타트 데이터 브라우저는 첫 HTML에 받기 목록이 없습니다."""
+    parts = urlsplit(str(url or ""))
+    host = (parts.hostname or "").lower()
+    return (host == "ec.europa.eu" or host.endswith(".ec.europa.eu")) and parts.path.startswith(
+        "/eurostat/databrowser/") and "ui-view" in (html or "")
+
+
 def _client_target(html, base):
     if not html or len(html) > 12000:
         return None
     found = []
+    gated = False
     for match in re.finditer(
             r"""<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["'][^"']*url=([^"'>\s]+)""", html, re.I):
         found.append(match.group(1))
     for match in re.finditer(
             r"""(?:(?:document|window|top)\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']""", html, re.I):
+        if _browser_gate(html, match.start()):
+            gated = True
+            continue
         found.append(match.group(1))
     for match in re.finditer(
             r"""(?:(?:document|window|top)\.)?location\.replace\(\s*["']([^"']+)["']""", html, re.I):
+        if _browser_gate(html, match.start()):
+            gated = True
+            continue
         found.append(match.group(1))
     assigned = dict(re.findall(r"""(?:var|let|const)\s+(\w+)\s*=\s*["']([^"']+)["']""", html))
     for match in re.finditer(r"""(?:(?:document|window|top)\.)?location(?:\.href)?\s*=\s*(\w+)\b""", html):
-        if match.group(1) in assigned:
+        if match.group(1) in assigned and not _browser_gate(html, match.start()):
             found.append(assigned[match.group(1)])
+        elif match.group(1) in assigned:
+            gated = True
     posted = set()
     loose = dict(re.findall(r"""(\w+)\s*=\s*["']([^"']+)["']""", html))
     for match in re.finditer(r"""\.open\(\s*["']POST["']\s*,\s*([^,\)]+)""", html, re.I):
@@ -555,6 +585,8 @@ def _client_target(html, base):
             posted.add(arg.strip("\"'"))
         elif arg in loose:
             posted.add(loose[arg])
+    if not found and gated:
+        return None
     if not found:
         for match in re.finditer(r"""["'](/[A-Za-z0-9_./-]{2,})["']""", html):
             path = match.group(1)
@@ -736,6 +768,17 @@ def _fetch_once(url, method, fields, agent="PyNote/1.0", referer=None):
             structured = _api_media(content_type) or content_type in _FILE_MEDIA or _xml_media(content_type)
             if _csv_media(content_type):
                 blob = response.read(8192)
+                if blob[:2] == b"\x1f\x8b":
+                    import gzip
+                    blob += response.read(MAX_HTML + 1 - len(blob))
+                    if len(blob) > MAX_HTML:
+                        raise ValueError("화면이 너무 깁니다.")
+                    try:
+                        blob = gzip.decompress(blob)
+                    except OSError:
+                        pass
+                    if len(blob) > MAX_HTML:
+                        blob = blob[:MAX_HTML]
             elif attachment or structured:
                 blob = b""
             elif content_type == "text/plain":
@@ -3871,7 +3914,7 @@ def _downloads(soup, url):
             page_link = bool(re.search(r"\.(?:html?|shtml)$", parts.path, re.I))
             query_file = any(
                 key.lower() in {"filetype", "format", "type", "download", "output"}
-                and re.fullmatch(r"csv|tsv|xml|zip|ods|xlsx?|sdmx", value or "", re.I)
+                and re.fullmatch(r"csv|tsv|xml|zip|ods|xlsx?|sdmx|sdmx-csv", value or "", re.I)
                 for key, value in parse_qsl(parts.query, keep_blank_values=True))
             document_file = _document_query(parts.query)
             file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file or query_file or document_file
@@ -6689,6 +6732,7 @@ def _compact_csv(job, save_path, url, method, request_job, page, comments, dated
         *comments,
         "",
         "import csv",
+        "import gzip",
         *(["import re"] if dated_pair else []),
         "from io import StringIO",
         "from pathlib import Path",
@@ -6714,7 +6758,8 @@ def _compact_csv(job, save_path, url, method, request_job, page, comments, dated
         "    response.raise_for_status()",
         "    if 300 <= getattr(response, 'status_code', 200) < 400:",
         "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
-        *["    " + line for line in _decode_lines("response.content")],
+        "    payload = gzip.decompress(response.content) if response.content[:2] == b'\\x1f\\x8b' else response.content",
+        *["    " + line for line in _decode_lines("payload")],
         '    if not text or text.startswith(("<", "{", "[")):',
         "        raise ValueError('확인된 CSV 형식과 응답이 다릅니다.')",
         "",
