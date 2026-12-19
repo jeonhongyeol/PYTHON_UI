@@ -582,7 +582,7 @@ $("fetcherDiscover").onclick = () => {
 };
 $("fetcherInspect").onclick = () => {
   fetcherLoad({phase:"inspect_query", url:fetcherScreen?.url || $("fetcherUrl").value.trim(),
-    topic:$("fetcherTopic").value.trim(), fields:fetcherFieldValues()})
+    topic:$("fetcherTopic").value.trim(), prior:fetcherScreen?.route || [], fields:fetcherFieldValues()})
     .catch(error => fetcherStatus(error.message));
 };
 function fetcherRouteSteps(label, url){

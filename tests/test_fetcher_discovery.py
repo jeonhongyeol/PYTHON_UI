@@ -37,6 +37,9 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(calls.call_count, 3)
         self.assertEqual(result["trail"], ["금융통계", "대출금리"])
         self.assertEqual(result["tables"][0]["selector"], "#rates")
+        code = screen({"phase": "screen", "screen": result, "selector": "#rates", "job": "rates"})["code"]
+        self.assertIn("금융통계 메뉴를 누릅니다", code)
+        self.assertIn("대출금리 메뉴를 누릅니다", code)
         self.assertEqual([t["category"] for t in result["tables"]], ["수치", "안내"])
 
     def test_refuse_internal_mutation_and_loop(self):

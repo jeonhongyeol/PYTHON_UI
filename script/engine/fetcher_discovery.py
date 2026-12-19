@@ -81,6 +81,10 @@ def discover(body):
         raise ValueError("공개 화면을 열지 못했습니다.")
     _, view, path = best
     view["trail"] = path
+    view["route"] = [{"kind": "open", "label": "시작 화면", "url": start}]
+    view["route"].extend({"kind": "menu", "label": name} for name in path)
+    if path:
+        view["route"][-1]["url"] = view["url"]
     view["notes"].insert(
         0,
         "자료 후보를 찾았습니다. 미리보기를 확인하세요."
@@ -331,6 +335,10 @@ def _observe(browser, url, body):
         raise ValueError("분석할 화면이 너무 큽니다.")
     view = fs._view(html, fs._page_url(page.url))
     view["trail"] = trail
+    view["route"] = fs._clean_route(body.get("prior")) or [{"kind": "open", "label": "시작 화면", "url": url}]
+    view["route"].extend({"kind": "menu", "label": name} for name in trail)
+    if clicked:
+        view["route"].append({"kind": "query", "label": "조회", "url": view["url"]})
     for field in (view["request"] or {}).get("fields", []):
         if field["name"] in fields and field["kind"] != "hidden":
             field["value"] = fields[field["name"]]
