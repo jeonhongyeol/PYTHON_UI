@@ -1055,7 +1055,12 @@ class FetcherScreenTests(unittest.TestCase):
             '<a href="/api/rate/csv?date=2026-12-18">CSV</a>'
         )
 
-        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+        def fake(target, method, fields, referer=None):
+            if "/api/rate/csv" in target:
+                return "date,rate\n2026-12-18,1.07\n", target, "text/csv", True
+            return shell, url, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
                 "engine.fetcher_screen._render_html", return_value=rendered) as render:
             view = screen({"phase": "open", "url": url})
         render.assert_called_once_with(url)
@@ -3368,6 +3373,63 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("def process():", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
         self.assertIn("# 진입 경로", made["code"])
+
+    def test_date_form_download_buttons_post_the_query_day(self):
+        page = "https://bank.example/wg/rates"
+        html = """
+        <form id="commSearch"><input name="hiliteKeywords" value=""></form>
+        <form id="searchForm" method="POST" action="wg/rates">
+          <label for="searchdate">기준일</label>
+          <input type="text" id="searchdate" name="searchdate" value="2026-12-18">
+          <button type="button" id="search_a">조회</button>
+          <button type="button" onclick="fncDownload('Excel');return false;">엑셀다운로드</button>
+          <button type="button" onclick="fncDownload('Csv');return false;">CSV다운로드</button>
+        </form>
+        <script>
+        $("#search_a").click(function() {
+          $("#searchForm").attr('action','/wg/rates').submit();
+        });
+        function fncDownload(arg) {
+          if ( arg == 'Excel' ) {
+            //$("#searchForm").attr('action','exchangeExceldown').submit();
+            $("#searchForm").attr('action','/site/program/financial/exchangeExceldown').submit();
+          } else if ( arg == 'Csv' ) {
+            //$("#searchForm").attr('action','exchangeCsvdown').submit();
+            $("#searchForm").attr('action','/site/program/financial/exchangeCsvdown').submit();
+          }
+        }
+        </script>
+        <table><tr><th>통화코드</th><th>매매 기준율</th></tr><tr><td>USD</td><td>1349.9</td></tr></table>
+        """
+        view = screen({"phase": "open", "url": page, "html": html})
+        names = [item["name"] for item in view["request"]["fields"]]
+        self.assertIn("searchdate", names)
+        self.assertEqual(view["request"]["method"], "POST")
+        self.assertEqual(view["request"]["action"], page)
+        self.assertEqual([item["label"] for item in view["downloads"]], ["엑셀다운로드", "CSV다운로드"])
+        self.assertEqual(view["downloads"][0]["url"], "https://bank.example/site/program/financial/exchangeExceldown")
+        self.assertEqual(view["downloads"][0]["method"], "POST")
+        self.assertEqual(view["downloads"][0]["params"]["searchdate"], "2026-12-18")
+        self.assertEqual(view["downloads"][1]["url"], "https://bank.example/site/program/financial/exchangeCsvdown")
+        self.assertNotIn("https://bank.example/wg/Csv", [item["url"] for item in view["downloads"]])
+        made = screen({
+            "phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "download": 0,
+            "route": [
+                {"kind": "open", "label": "시작 화면", "url": "https://bank.example/"},
+                {"kind": "menu", "label": "환율정보", "url": page},
+                {"kind": "query", "label": "조회", "url": page},
+            ],
+        })
+        self.assertIn("METHOD = 'POST'", made["code"])
+        self.assertIn("'searchdate': '2026-12-18'", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn("def process():", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+        table = "<table><tr><th>통화코드</th><th>매매 기준율</th></tr><tr><td>USD</td><td>1349.9</td></tr></table>"
+        self._run(made["code"], table)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[1][:2], ["USD", "1349.9"])
 
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"

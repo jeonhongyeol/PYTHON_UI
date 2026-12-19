@@ -1779,12 +1779,15 @@ def _view(html, url, focus=()):
     if _firewall_block(html):
         raise ValueError("웹 방화벽이 화면을 차단했습니다. 공개 조회 주소와 이용 조건을 확인하세요.")
     soup = BeautifulSoup(html, "html.parser")
+    scripted_forms = _form_script_downloads(html, url)
     for tag in soup.find_all(["script", "style"]):
         tag.extract()
     form, fields = _form(soup, url, html)
     if form and _aside_form(fields):
         form, fields = None, []
     downloads = _downloads(soup, url)
+    seen_downloads = {item["url"] for item in downloads}
+    downloads.extend(item for item in scripted_forms if item["url"] not in seen_downloads)
     seen_downloads = {item["url"] for item in downloads}
     downloads.extend(item for item in _choice_downloads(soup, url) if item["url"] not in seen_downloads)
     downloads = downloads[:MAX_OPTIONS]
@@ -2630,6 +2633,9 @@ def _search_box(field, action):
     """검색칸 하나뿐인 양식은 메뉴를 가리지 않습니다."""
     name = str(field.get("name") or "")
     label = str(field.get("label") or "")
+    # searchdate처럼 날짜를 받는 칸은 사이트 검색칸이 아닙니다.
+    if re.search(r"date|일자|날짜|기준일", f"{name} {label}", re.I):
+        return False
     return bool(
         re.fullmatch(r"q|query|search|text|keyword|s|st", name, re.I)
         or re.search(r"search|query|keyword|suche", f"{name} {label}", re.I)
@@ -2685,7 +2691,32 @@ def _form(soup, url, html):
     if form.get("action") in (None, "", "#"):
         found = re.search(r"\.action\s*=\s*['\"]([^'\"]+)['\"]", script)
         action = urljoin(url, found.group(1) if found else urlsplit(url).path)
+    scripted = _script_form_action(html, form, url)
+    if scripted:
+        action = scripted
     return (method if method in {"GET", "POST"} else "POST", action), fields
+
+
+def _script_form_action(html, form, url):
+    """조회 단추가 양식 주소를 바로잡으면 그 주소를 조회에 씁니다."""
+    form_id = str(form.get("id") or form.get("name") or "")
+    if not form_id or not re.fullmatch(r"[A-Za-z_][\w:-]{0,80}", form_id):
+        return ""
+    script = re.sub(r"//.*?$", "", _script_text(html), flags=re.M)
+    pattern = (
+        rf"""(?:\$\(\s*['"]#{re.escape(form_id)}['"]\s*\)|"""
+        rf"""getElementById\(\s*['"]{re.escape(form_id)}['"]\s*\))"""
+        rf"""\s*\.attr\(\s*['"]action['"]\s*,\s*['"]([^'"]+)['"]"""
+    )
+    for action in re.findall(pattern, script):
+        path = action.split("#", 1)[0]
+        if not path.startswith("/") or re.search(r"down|excel|csv|zip", path, re.I):
+            continue
+        try:
+            return _page_url(urljoin(url, path))
+        except ValueError:
+            continue
+    return ""
 
 
 def _controls(form):
@@ -3134,6 +3165,84 @@ def _downloads(soup, url):
     return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(x["url"], x.get("params")), re.I))
 
 
+def _script_text(html):
+    return "\n".join(re.findall(r"<script\b[^>]*>(.*?)</script>", html or "", flags=re.I | re.S))
+
+
+def _function_body(script, name):
+    match = re.search(rf"function\s+{re.escape(name)}\s*\([^)]*\)\s*\{{", script or "")
+    if not match:
+        return ""
+    depth = 1
+    for index in range(match.end(), len(script)):
+        if script[index] == "{":
+            depth += 1
+        elif script[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return script[match.end():index]
+    return ""
+
+
+def _form_script_downloads(html, url):
+    """받기 단추가 조회 양식을 파일 주소로 보내면 그 요청을 목록에 넣습니다."""
+    from bs4 import BeautifulSoup
+
+    script = _script_text(html)
+    if ".submit" not in script or "action" not in script:
+        return []
+    soup = BeautifulSoup(html or "", "html.parser")
+    found = []
+    seen = set()
+    for element in soup.find_all(["button", "a", "input"]):
+        handler = element.get("onclick") or ""
+        call = re.search(r"""([A-Za-z_]\w*)\(\s*['"]([^'"]{1,40})['"]""", handler)
+        if not call:
+            continue
+        label = " ".join((element.get_text(" ", strip=True) or element.get("value") or "").split())
+        if not re.search(r"download|받기|내려받|excel|csv|zip|xml|엑셀", label, re.I):
+            continue
+        token = call.group(2).strip()
+        if "/" in token or token.lower().startswith("http") or "." in token:
+            continue
+        body = re.sub(r"//.*?$", "", _function_body(script, call.group(1)), flags=re.M)
+        if not body or ".submit" not in body:
+            continue
+        form = None
+        picked = re.search(r"""\$\(\s*['"]#([^'"]+)['"]\s*\)""", body) or re.search(
+            r"""getElementById\(\s*['"]([^'"]+)['"]""", body)
+        if picked:
+            form = soup.find("form", id=picked.group(1)) or soup.find("form", attrs={"name": picked.group(1)})
+        if form is None:
+            continue
+        branch = re.search(
+            rf"""==\s*['"]{re.escape(token)}['"][\s\S]{{0,500}}?action['"]\s*,\s*['"]([^'"]+)['"]""",
+            body)
+        action = branch.group(1) if branch else ""
+        if not action:
+            only = re.findall(r"""action['"]\s*,\s*['"]([^'"]+)['"]""", body)
+            action = only[0] if len(only) == 1 else ""
+        if not action:
+            continue
+        try:
+            absolute = _page_url(urljoin(url, action.replace("&amp;", "&")))
+        except ValueError:
+            continue
+        if absolute in seen or not _same_site(absolute, url):
+            continue
+        fields = {item["name"]: item.get("value") or "" for item in _controls(form) if item.get("name")}
+        method = (form.get("method") or "POST").upper()
+        if method not in {"GET", "POST"}:
+            method = "POST"
+        item = {"label": label[:85] or "파일", **_response_request(absolute, method, fields)}
+        media = _hint_media(item)
+        if media:
+            item["media"] = media
+        seen.add(absolute)
+        found.append(item)
+    return found
+
+
 def _onclick_downloads(soup, url):
     """받기 단추가 스크립트로 여는 같은 사이트 주소를 파일 목록에 넣습니다."""
     found = []
@@ -3146,8 +3255,12 @@ def _onclick_downloads(soup, url):
         label = " ".join((element.get_text(" ", strip=True) or element.get("value") or "").split())
         if not re.search(r"download|받기|내려받|excel|csv|zip|xml", label, re.I):
             continue
+        target = match.group(1).replace("&amp;", "&").strip()
+        # fncDownload('Csv')처럼 형식 이름만 넘기면 파일 주소가 아닙니다.
+        if not re.search(r"^(?:https?:)?/|[/?]|\.[A-Za-z]{2,4}(?:$|\?)", target):
+            continue
         try:
-            absolute = _page_url(urljoin(url, match.group(1).replace("&amp;", "&")))
+            absolute = _page_url(urljoin(url, target))
         except ValueError:
             continue
         if absolute in seen or not _same_site(absolute, url):
@@ -3219,12 +3332,10 @@ def _published_files(downloads, page):
         if media == "application/pdf" or str(body or "").lstrip().startswith("%PDF"):
             continue
         if media in {"text/html", "application/xhtml+xml"} and not attachment:
-            tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
-            if tail not in {"csv", "tsv", "xml", "zip", "xls", "xlsx", "ods", "sdmx"}:
-                continue
-            kept.append(item)
             continue
         if media in _FILE_MEDIA or _csv_media(media) or _xml_media(media) or attachment:
+            if media in {"", "application/octet-stream", "binary/octet-stream", "application/download"} and item.get("media"):
+                media = item["media"]
             item = {**item, "media": media}
             if media in {"application/zip", "application/x-zip-compressed"} and _zip_xml_only(
                     item["url"], item.get("method") or "GET", item.get("params") or {}, page):
