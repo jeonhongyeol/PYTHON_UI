@@ -521,3 +521,9 @@ Linux Python 3.13.5에서 Chrome 포함 277개 중 276개 통과, 3.14 전용 1�
 - TEST_RPA_CHROME=1로 tests.test_fetcher_rpa 실행. DISPLAY를 제거한 독립 Python 프로세스 두 개가 같은 로컬 HTTP 서버에서 서로 기다린 뒤 동시에 조회했다. 각 작업은 2상품 × 2페이지를 비동기 클릭으로 읽었다. 병합 셀, 중복 제거, 금리 원문, CSV 2개 각 6행 및 잠금 해제를 검증했다. 실제 폼 POST 두 건도 별도로 확인했다.
 - 같은 파일명을 두 작업이 예약할 경우 두 번째 쓰기를 거부하고 첫 번째 파일을 유지했다. 이 검사는 실제 FSB 공시나 서버의 동시 실행 한계 측정이 아니다.
 - 개발 중 전체 검사 702개 중 681개 통과, 21개 건너뜀. UI와 RPA·입수 관련 재검사 182개 중 179개 통과, 3개 건너뜀.
+
+### RPA 녹화·원본 파일·시각 조작
+
+- 실제 Chrome으로 로컬 HTTP 화면을 열고 iframe에서 조회를 눌러 새 팝업의 3.250을 대조했다. 원본 다운로드는 생성한 process()를 실행해 CSV가 서버에서 보낸 바이트와 일치하는지 확인했다. 차단 HTML을 잘못 받은 CSV는 거부했다.
+- Linux 독립 X11 화면에서 Chrome 미리보기 클릭 녹화와 재생, 헤드리스 좌표 및 OS 마우스, 영어 EXPORT, 한글 조회 OCR 클릭을 검증했다. TEST_RPA_CHROME=1, TEST_DESKTOP_RPA=1, TEST_KOR_RPA=1 조건에서 7건 통과. 실제 FSB 검사는 분리했다. Linux PyAutoGUI 의존 모듈 종료 시 ResourceWarning이 관찰됐다.
+- PYNOTE_LIVE=1 FsbLiveTests 실행. ratedepo_0100, ratcodi_0100, ratloanconf_0100, ratloanconf_0500, mobratcodi_0100 모두 upstream connect error로 화면 읽기 단계 실패. FSB 다운로드 0개. 원본 금리·행 수 및 전체 옵션은 확인하지 못했다.
