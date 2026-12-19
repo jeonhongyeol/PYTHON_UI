@@ -2740,6 +2740,26 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("downloadfile", shown["downloads"][0]["params"])
         self.assertEqual(shown["downloads"][0]["params"]["downloadfile"], "FileTypeExcelX")
 
+    def test_page_json_records_become_the_data_request(self):
+        html = """
+        <html><body>
+        <script id="__NEXT_DATA__" type="application/json">
+        {"props":{"pageProps":{"serverData":{"rates":{
+          "USD":[{"code":"USD","rate":"1.0704","imported":"2026-12-18"},{"code":"USD","rate":"1.0711","imported":"2026-12-17"}],
+          "GBP":[{"code":"GBP","rate":"0.83648","imported":"2026-12-18"},{"code":"GBP","rate":"0.83710","imported":"2026-12-17"}]
+        }}}}}
+        </script>
+        <p>환율</p>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://bank.example/en/currency-exchange", "html": html})
+        self.assertEqual(view["api"]["embed"], "json")
+        self.assertEqual(view["api"]["url"], "https://bank.example/en/currency-exchange")
+        made = screen({"phase": "screen", "screen": view, "job": "rates"})
+        self.assertIn("EMBED = 'json'", made["code"])
+        self.assertIn("__NEXT_DATA__", made["code"])
+        self.assertIn("def process():", made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

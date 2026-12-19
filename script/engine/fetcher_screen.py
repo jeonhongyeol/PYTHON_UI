@@ -117,7 +117,12 @@ def _read_view(url, method, fields):
     elif html:
         hinted = view.pop("api", None)
         candidate = _advertised_api(html, final)
-        if not candidate and hinted:
+        if hinted and hinted.get("embed") == "json":
+            view["api"] = hinted
+            view["notes"] = [note for note in view["notes"] if "JSON 주소 후보" not in note]
+            view["notes"].insert(0, "화면 JSON의 숫자 기록을 읽습니다.")
+            candidate = None
+        elif not candidate and hinted:
             query = urlencode(hinted["params"], doseq=True)
             candidate = hinted["url"] + ("?" + query if query else "")
         if candidate:
@@ -661,6 +666,8 @@ def _view(html, url):
         downloads = [{"label": "응답 파일", "url": url, "method": "GET", "params": {}}]
     api = _json_link(soup, url)
     tables = _tables(soup)
+    if not api and not downloads and not tables and _page_json_records(html) >= 2:
+        api = {"url": url, "method": "GET", "params": {}, "embed": "json"}
     period = _period(fields, html)
     products = _products(fields, downloads, period)
     title = _title(soup, html)
@@ -1290,6 +1297,78 @@ def _label(form, element):
     if parent:
         return parent.get_text(" ", strip=True)[:40]
     return element.get("name") or ""
+
+
+def _numeric_text(value):
+    text = str(value).strip().replace(",", "")
+    return bool(re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text))
+
+
+def _record_list(value):
+    return isinstance(value, list) and len(value) >= 2 and all(isinstance(row, dict) for row in value)
+
+
+def _merged_records(node):
+    """같은 모양의 기록 목록이 나란히 있으면 한 표로 모읍니다."""
+    if not isinstance(node, dict) or len(node) < 2:
+        return []
+    lists = [item for item in node.values() if _record_list(item)]
+    if len(lists) != len(node):
+        return []
+    rows = []
+    for key, items in node.items():
+        for item in items:
+            row = dict(item)
+            if not any(str(name).casefold() in {"code", "id", "currency", "name", "series"} for name in row):
+                row["series"] = str(key)
+            rows.append(row)
+    return rows
+
+
+def _numeric_rows(document):
+    """JSON 안에서 숫자가 있는 기록 행 수를 셉니다."""
+    best = 0
+    stack = [document]
+    steps = 0
+    while stack and steps < 4000:
+        steps += 1
+        node = stack.pop()
+        merged = _merged_records(node)
+        candidates = [merged] if merged else []
+        if _record_list(node):
+            candidates.append(node)
+        for rows in candidates:
+            numeric = sum(_numeric_text(cell) for row in rows for cell in row.values())
+            if numeric >= 4:
+                best = max(best, len(rows))
+        if isinstance(node, dict):
+            stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
+        elif isinstance(node, list):
+            stack.extend(item for item in node if isinstance(item, (dict, list)))
+    return best
+
+
+def _page_json_records(html):
+    """표와 파일 주소가 없을 때 화면 JSON의 숫자 기록을 찾습니다."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    scripts = []
+    node = soup.find("script", id="__NEXT_DATA__")
+    if node is not None:
+        scripts.append(node.string or node.get_text() or "")
+    for script in soup.find_all("script", attrs={"type": "application/json"}):
+        scripts.append(script.string or script.get_text() or "")
+    best = 0
+    for raw in scripts:
+        raw = str(raw).strip()
+        if raw[:1] not in "{[":
+            continue
+        try:
+            best = max(best, _numeric_rows(json.loads(raw)))
+        except json.JSONDecodeError:
+            continue
+    return best
 
 
 def _json_link(soup, url):
@@ -2302,7 +2381,8 @@ def _generate(body):
             }
         source = _compact_book(job, save_path, url, method, jobs[0], page, comments, replay)
     else:
-        source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
+        embed = api.get("embed") if isinstance(api, dict) else ""
+        source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body, embed)
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -2836,7 +2916,7 @@ def _json_document(value):
     return json.loads(text)
 
 
-def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode="one", meta_lines=None, json_body=None):
+def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode="one", meta_lines=None, json_body=None, embed=""):
     title = str(job).replace('"', "").replace("\n", " ")
     folder = str(save_path).rstrip("/\\")
     out = f"{folder}/{job}.{output}"
@@ -2866,6 +2946,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "# 저장 방식. one은 한 파일, year는 연도별, item은 항목별로 모읍니다.",
         f"SAVE = {save_mode!r}",
         f"JSON_BODY = {json_body!r}",
+        f"EMBED = {embed!r}",
         "",
     ]
     lines += [
@@ -3750,6 +3831,15 @@ else:
         # TEXT_DECODE
     if not text:
         raise ValueError("응답이 비어 있습니다.")
+    if EMBED == "json":
+        soup = BeautifulSoup(text, "html.parser")
+        node = soup.find("script", id="__NEXT_DATA__")
+        if node is None:
+            node = soup.find("script", attrs={"type": "application/json"})
+        raw = "" if node is None else (node.string or node.get_text() or "")
+        text = raw.strip()
+        if not text:
+            raise ValueError("화면의 JSON을 확인하세요.")
     if text.startswith(("{", "[")):
         document = json.loads(text, parse_int=str, parse_float=str)
         if (isinstance(document, list) and len(document) == 2
@@ -3957,7 +4047,18 @@ else:
                     steps += 1
                     node = stack.pop()
                     if isinstance(node, dict):
-                        stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
+                        lists = [item for item in node.values() if isinstance(item, list) and len(item) >= 2 and all(isinstance(row, dict) for row in item)]
+                        if len(node) >= 2 and len(lists) == len(node):
+                            merged = []
+                            for key, items in node.items():
+                                for item in items:
+                                    row = dict(item)
+                                    if not any(str(name).casefold() in {"code", "id", "currency", "name", "series"} for name in row):
+                                        row["series"] = str(key)
+                                    merged.append(row)
+                            tables.append(merged)
+                        else:
+                            stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
                     elif isinstance(node, list) and node and all(isinstance(row, dict) for row in node):
                         tables.append(node)
                     elif isinstance(node, list):
