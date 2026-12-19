@@ -250,6 +250,19 @@ class PublicStatisticsTests(unittest.TestCase):
 
         self.execute(view, original, job="boc_fx")
 
+    def test_trace_from_public_homepage(self):
+        for host, topic, label, source in [
+            ("www.clevelandfed.org", "All indicators > Median CPI", "Median CPI", "tables"),
+            ("www.jeju.go.kr", "재정공시 > 세입", "세입", "tables"),
+            ("www.gwangju.go.kr", "통계조사 > 인구통계", "인구통계", "downloads"),
+        ]:
+            with self.subTest(host=host):
+                result = screen({"phase": "discover", "url": f"https://{host}/", "topic": topic})
+                self.assertIn(label, " ".join(result["trail"]))
+                self.assertTrue(result[source])
+                if source == "tables":
+                    self.assertEqual(result[source][0]["category"], "수치")
+
     def test_attachment_only_pages_preserve_xlsx_bytes(self):
         import zipfile
         from contextlib import chdir

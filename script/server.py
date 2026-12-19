@@ -534,7 +534,7 @@ class Workspace:
             return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
         if action == "nocode-fetcher":
             from engine.fetcher_plan import plan as plan_fetcher
-            if body.get("phase") in {"open", "query"} and not (
+            if body.get("phase") in {"open", "query", "discover", "inspect_query"} and not (
                 body.get("phase") == "open" and str(body.get("html") or "").strip()
             ):
                 if os.environ.get("PYNOTE_FETCHER_ONLINE") != "1":
@@ -545,7 +545,7 @@ class Workspace:
                     process = subprocess.run(
                         [sys.executable, "-X", "utf8", "-m", "engine.fetcher_online"],
                         cwd=HOME / "script", input=json.dumps(body), encoding="utf-8",
-                        capture_output=True, timeout=35, check=True,
+                        capture_output=True, timeout=65 if body.get("phase") in {"discover", "inspect_query"} else 35, check=True,
                     )
                     result = json.loads(process.stdout)
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:

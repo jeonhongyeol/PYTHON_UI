@@ -273,6 +273,24 @@ function fetcherRenderScreen(){
     }
   }
   if(view.title) root.append(node("h4", view.title));
+  if(view.trail?.length) root.append(node("p", "탐색 경로 · " + view.trail.join(" → ")));
+  if(view.candidates?.length){
+    const label = node("label", "조회 API ");
+    const choices = document.createElement("select");
+    const conditions = node("p", "");
+    view.candidates.forEach((item, index) => choices.append(new Option(item.method + " " + item.url, index)));
+    const showRequest = () => {
+      view.api = view.candidates[Number(choices.value)];
+      conditions.textContent = "요청 조건 · " + JSON.stringify(view.api.json || view.api.params).slice(0, 400);
+    };
+    choices.onchange = showRequest;
+    showRequest();
+    label.append(choices);
+    root.append(label, conditions);
+  }else if(view.api){
+    root.append(node("p", "API 후보 · " + (view.api.method || "GET") + " " + view.api.url));
+  }
+  if(view.capture) root.append(node("p", "조회 당시 조건 한 건으로 생성됩니다. 조건을 바꾸면 조회 API 분석을 다시 누르세요."));
   const hasWorkbook = view.downloads?.some(file => file.workbook);
   if(hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
     const label = node("label", "입수 방식 ");
@@ -423,7 +441,8 @@ function fetcherRenderScreen(){
     root.append(button);
   }
   (view.tables || []).forEach((table, index) => {
-    const button = node("button", `${table.selector} · ${table.count}행`);
+    const button = node("button", `${table.category || "표"} · ${table.headers.slice(0,3).join(" / ")} · ${table.count}행`);
+    button.title = table.selector;
     button.type = "button";
     button.dataset.table = "1";
     button.dataset.selector = table.selector;
@@ -475,7 +494,9 @@ async function fetcherLoad(body, preserveForm=false){
   const previous=fetcherScreen;
   $("fetcherExtractBtn").disabled = true;
   $("fetcherQueryBtn").disabled = true;
-  fetcherStatus("화면을 불러오는 중…");
+  $("fetcherDiscover").disabled = $("fetcherInspect").disabled = true;
+  fetcherStatus(body.phase === "discover" ? "하위 메뉴에서 수치 자료를 찾는 중…" :
+    body.phase === "inspect_query" ? "브라우저에서 조회 요청을 분석하는 중…" : "화면을 불러오는 중…");
   try{
     const result = await api("nocode-fetcher", body);
     if(serial !== fetcherLoadSerial) return;
@@ -499,6 +520,7 @@ async function fetcherLoad(body, preserveForm=false){
     if(serial === fetcherLoadSerial) throw error;
   }finally{
     if(serial === fetcherLoadSerial){
+      $("fetcherDiscover").disabled = $("fetcherInspect").disabled = false;
       $("fetcherExtractBtn").disabled = !fetcherScreen;
       $("fetcherQueryBtn").disabled = !fetcherScreen?.request;
     }
@@ -547,6 +569,15 @@ async function fetcherExtract(){
   fetcherStatus(made.csv_name + "로 저장하는 process()를 만들었습니다.");
 }
 
+$("fetcherDiscover").onclick = () => {
+  fetcherLoad({phase:"discover", url:$("fetcherUrl").value.trim(), topic:$("fetcherTopic").value.trim()})
+    .catch(error => fetcherStatus(error.message));
+};
+$("fetcherInspect").onclick = () => {
+  fetcherLoad({phase:"inspect_query", url:fetcherScreen?.url || $("fetcherUrl").value.trim(),
+    topic:$("fetcherTopic").value.trim(), fields:fetcherFieldValues()})
+    .catch(error => fetcherStatus(error.message));
+};
 $("fetcherGoBtn").onclick = () => {
   fetcherScreen = null;
   fetcherRenderScreen();

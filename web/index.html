@@ -216,6 +216,11 @@
               <button type="button" id="fetcherExtractBtn" class="solid acquireOnly" disabled>Python 코드 만들기</button>
             </div>
             <div class="fetcherGo">
+              <input id="fetcherTopic" class="acquireOnly" aria-label="찾을 자료나 메뉴 경로" placeholder="찾을 자료 또는 메뉴 경로 (예: 통계 > 대출금리)">
+              <button type="button" class="acquireOnly" id="fetcherDiscover" title="입력 주소에서 최대 3단계까지 공개 메뉴를 따라갑니다">자료 자동 탐색</button>
+              <button type="button" class="acquireOnly" id="fetcherInspect" title="현재 화면의 조회 버튼을 브라우저에서 누르고 공개 수치 API를 찾습니다">조회 API 분석</button>
+            </div>
+            <div class="fetcherGo">
               <label>저장 경로<input id="fetcherOut" value="../crawled" spellcheck="false" aria-label="저장 경로"></label>
               <button type="button" id="fetcherPeriodAll" class="acquireOnly" aria-pressed="true">전체 기간</button>
               <button type="button" id="fetcherAllItems" class="acquireOnly" aria-pressed="true">전체 항목</button>

@@ -28,7 +28,7 @@ def main():
     sys.addaudithook(public_connect)
     try:
         body = json.load(sys.stdin)
-        if body.get("phase") not in {"open", "query"}:
+        if body.get("phase") not in {"open", "query", "discover", "inspect_query"}:
             raise ValueError("공개 화면 조회 단계만 지원합니다.")
         result = screen(body)
     except (ValueError, OSError) as exc:

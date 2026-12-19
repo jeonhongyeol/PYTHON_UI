@@ -1,4 +1,4 @@
-"""Click-built acquisition code. The page fetch happens only for the open and query phases."""
+"""Build acquisition code from public page inspection and selected controls."""
 import ast
 import ipaddress
 import json
@@ -44,6 +44,9 @@ def screen(body):
     if not isinstance(body, dict):
         raise ValueError("요청 형식을 확인하세요.")
     phase = body.get("phase")
+    if phase in {"discover", "inspect_query"}:
+        from .fetcher_discovery import discover, inspect_query
+        return (discover if phase == "discover" else inspect_query)(body)
     if phase == "open":
         html = body.get("html")
         url = _page_url(body.get("url") or "https://example.com/page")
@@ -89,13 +92,13 @@ def _page_url(url):
     return text
 
 
-def _read_view(url, method, fields):
+def _read_view(url, method, fields, focus=()):
     html, final, content_type, attachment = _fetch(url, method, fields)
     if method == "GET" and not fields:
         html, final, content_type, attachment = _follow_client(html, final, content_type, attachment)
     is_api = _api_media(content_type)
     is_file = attachment or content_type in _FILE_MEDIA or _xml_media(content_type)
-    view = _view("" if is_api or is_file else html, final)
+    view = _view("" if is_api or is_file else html, final, focus)
     if html and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api")):
         if re.search(r"오류가 발생했습니다|잠시 후에 다시 시도", html):
             raise ValueError("기관이 오류 안내 화면을 반환했습니다. 잠시 후 다시 조회하세요.")
@@ -455,7 +458,7 @@ def _value(item):
     return text
 
 
-def _view(html, url):
+def _view(html, url, focus=()):
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(html, "html.parser")
@@ -470,7 +473,31 @@ def _view(html, url):
     period = _period(fields, html)
     products = _products(fields, downloads, period)
     title = _title(soup, html)
-    menus = _menus(html, url) or _navigation(soup, url)
+    menus = _menus(html, url)
+    if not menus or focus:
+        menus.extend(_navigation(soup, url, focus))
+    for element in soup.select("[data-url], [data-href], button[onclick], a[onclick], a[href^='javascript:'], iframe[src], frame[src]"):
+        label = element.get_text(" ", strip=True) or element.get("title") or element.get("aria-label") or ""
+        path = element.get("data-url") or element.get("data-href")
+        if element.name in ("iframe", "frame"):
+            path = element.get("src")
+            label = label or "내부 화면"
+        if not path:
+            code = element.get("onclick") or element.get("href") or ""
+            match = re.search(r"""(?:location(?:\.href)?\s*=|location\.(?:assign|replace)\s*\(|window\.open\s*\()\s*['"]([^'"]+)['"]\s*(?:[,);]|$)""", code)
+            path = match[1] if match else None
+        if not path or not label or contains_secret(label):
+            continue
+        try:
+            target = _page_url(urljoin(url, path))
+            if _origin(target) != _origin(url) or target == url:
+                continue
+        except ValueError:
+            continue
+        if not any(m["action"] == target for m in menus):
+            menus.append({"label": label[:80], "action": target, "method": "GET", "fields": {}})
+        if len(menus) >= 100:
+            break
     notes = []
     if api:
         notes.append("HTML에서 JSON 주소 후보를 찾았습니다. 실제 응답과 조회 범위를 확인하세요.")
@@ -552,7 +579,7 @@ def _menus(html, url):
     return list(found.values())
 
 
-def _navigation(soup, url):
+def _navigation(soup, url, focus=()):
     parts = urlsplit(url)
     found = {}
     main_links = set()
@@ -584,7 +611,8 @@ def _navigation(soup, url):
 
     def priority(item):
         data_link = re.search(r"data|download|statistics|table|자료|통계|조회|금리|공시|추이", item["label"], re.I)
-        return not subject.search(item["label"]), item["action"] not in main_links, not data_link
+        hits = sum(term in item["label"].casefold() for term in focus)
+        return -hits, not subject.search(item["label"]), item["action"] not in main_links, not data_link
 
     return sorted(found.values(), key=priority)[:80]
 
@@ -915,6 +943,20 @@ def _measure_cells(rows):
     return score
 
 
+def _table_kind(rows):
+    header = " ".join(rows[0]).casefold()
+    if re.search(r"공시대상|공시기준|유의사항|안내사항|사이트 주소|문의처|연락처|update frequency|last updated.*link", header):
+        return "안내"
+    data = rows[1:]
+    measured = sum(_measure_cells([[], row[1:]]) > 0 for row in data)
+    if not measured:
+        return "안내" if not _measure_cells(rows) else "확인 필요"
+    metric = re.search(r"금리|환율|가격|수량|지수|단가|인구|세입|규모|통계|물가|시점|날짜|연도|일자|rate|price|index|date|value|yield|quantity|amount|cpi|20\d{2}", header)
+    if metric or (measured >= 2 and measured * 2 >= len(data)):
+        return "수치"
+    return "확인 필요"
+
+
 def _tables(soup):
     found = []
     for table in soup.find_all("table"):
@@ -973,8 +1015,10 @@ def _tables(soup):
             "rows": preview[1:6],
             "count": len(rows) - 1,
             "score": _measure_cells(rows),
+            "category": _table_kind(rows),
         })
-    found.sort(key=lambda item: (item["score"], item["count"]), reverse=True)
+    found.sort(key=lambda item: ({"수치": 2, "확인 필요": 1, "안내": 0}[item["category"]],
+                                 item["score"], item["count"]), reverse=True)
     return [{key: value for key, value in item.items() if key != "score"} for item in found[:4]]
 
 
@@ -1348,6 +1392,10 @@ def _generate(body):
         url, method, params, kind = _form_call(request)
     else:
         raise ValueError("조회 화면으로 이동한 뒤 추출하세요.")
+    if api and found.get("capture"):
+        # Replay exactly the observed query. Unrelated page forms must not add options.
+        body = dict(body, products=[], units=[], period_mode="current", save_mode="one", fields={})
+        period, product = {}, {}
     if "fields" in body:
         params.update({key: value for key, value in _fields(body["fields"]).items()
                        if kind == "html" or key in params})
@@ -1435,7 +1483,7 @@ def _generate(body):
     if output == "json" and ((kind == "html" and found.get("tables")) or (media and not _json_media(media))):
         output = "csv"
     if output == "json":
-        source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles)
+        source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles, json_body)
     elif _csv_media(media) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments,
                               dated_pair=(api or download or {}).get("dated_pair") is True)
@@ -1786,7 +1834,10 @@ def _header_lines(page, url):
     return [f"HEADERS = {headers!r}"]
 
 
-def _raw_json_source(job, folder, url, method, jobs, page, comments, roles):
+def _raw_json_source(job, folder, url, method, jobs, page, comments, roles, json_body=None):
+    reader = _RAW_JSON
+    if json_body is not None:
+        reader = reader.replace('data=params if METHOD == "POST" else None,', f"json={json_body!r},")
     lines = [f'"""{job} · 조회별 원본 JSON 저장"""', *comments, "",
              "from datetime import date", "from pathlib import Path",
              "from tempfile import NamedTemporaryFile", "import re", "import requests", "",
@@ -1794,7 +1845,7 @@ def _raw_json_source(job, folder, url, method, jobs, page, comments, roles):
              *_header_lines(page, url),
              f"DATASET = {job!r}", f"ROLES = {roles!r}", "", "def process():",
              "    JOBS = " + _hang(_pretty([_show_job(item) for item in jobs]), 4),
-             indent(_RAW_JSON.strip(), "    "), "", "if __name__ == '__main__':", "    process()", ""]
+             indent(reader.strip(), "    "), "", "if __name__ == '__main__':", "    process()", ""]
     return "\n".join(lines)
 
 

@@ -18,13 +18,17 @@ def check(version, maxsize):
 
 
 def check_packages():
+    import os
     import re
     from importlib.metadata import PackageNotFoundError, version
 
-    for name, minimum, maximum in (
+    packages = [
         ("beautifulsoup4", (4, 12), (5, 0)),
         ("ruff", (0, 14), None),
-    ):
+    ]
+    if os.environ.get("PYNOTE_FETCHER_ONLINE") == "1":
+        packages.extend([("playwright", (1, 51), (2, 0)), ("requests", (2, 32), (3, 0))])
+    for name, minimum, maximum in packages:
         try:
             installed = version(name)
         except PackageNotFoundError:
