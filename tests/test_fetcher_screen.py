@@ -3372,6 +3372,55 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("downLarge.do", made["code"])
         self.assertIn("def process():", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
+
+    def test_labor_tree_and_csv_download_make_acquisition_code(self):
+        listing = "https://laborstat.moel.go.kr/hmp/tblInfo/TblInfoList.do?menuId=0010001100101104&leftMenuId=0010001100101&bbsId="
+        folder = listing + "&vwCd=MT_LTITLE&treeId=118_159"
+        table = "https://stathtml.moel.go.kr/statHtml/statHtml.do?orgId=118&tblId=DT_118N_MON066&vwCd=MT_LTITLE&listId=DT_118N_MON066"
+        root = '<li class="tp_grp" id="118_159" iemgbn="1"><a href="#"><span>사업체노동력조사</span></a></li>'
+        child = '<li class="tp_arti" id="DT_118N_MON066" iemgbn="2"><a href="#" id="showTblInfo">산업/규모별 고용</a></li>'
+        form = """
+        <html><body><form>
+        <input type="hidden" name="orgId" value="118"/>
+        <input type="hidden" name="tblId" value="DT_118N_MON066"/>
+        <input type="hidden" name="dbUser" value="NSI_IN_118."/>
+        <select id="downLargeFileType" name="downLargeFileType"><option value="csv">CSV</option></select>
+        <select id="prdSe" name="prdSe"><option value="M">월</option></select>
+        </form></body></html>
+        """
+        periods = '<option value="202610">2026.10</option>'
+
+        def fake_fetch(target, method, fields, referer=None):
+            if "TblInfoList.do" in target:
+                return "<html><body><h1>통계별</h1><a href='/hmp/index.do'>고용노동통계</a></body></html>", target, "text/html", False
+            if target.endswith("TblInfoListManage.do"):
+                body = child if (fields or {}).get("treeId") == "118_159" else root
+                return body, target, "text/html", False
+            if "statHtml.do" in target:
+                return "<html><body><a href='#skip'>메뉴 바로가기</a></body></html>", target, "text/html", False
+            if target.endswith("directDownDiv.do"):
+                return form, target, "text/html", False
+            if target.endswith("directDownPrdDe.do"):
+                self.assertEqual((fields or {}).get("dbUser"), "NSI_IN_118.")
+                return periods, target, "text/html", False
+            raise AssertionError(target)
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch), patch(
+                "engine.fetcher_screen._render_html", return_value=None):
+            opened = screen({"phase": "open", "url": listing})
+            nested = screen({"phase": "open", "url": opened["menus"][0]["action"]})
+            view = screen({"phase": "open", "url": nested["menus"][0]["action"]})
+        self.assertEqual(opened["menus"][0]["label"], "사업체노동력조사")
+        self.assertIn("treeId=118_159", opened["menus"][0]["action"])
+        self.assertEqual(nested["menus"][0]["label"], "산업/규모별 고용")
+        self.assertEqual(nested["menus"][0]["action"], table)
+        self.assertEqual(view["downloads"][0]["params"]["prdDe"], "202610,")
+        self.assertEqual(view["downloads"][0]["kosis_file"], "https://stathtml.moel.go.kr/statHtml/downLarge.do")
+        made = screen({"phase": "screen", "screen": view, "job": "moel", "save_path": "crawled", "download": 0})
+        self.assertIn("makeLarge.do", made["code"])
+        self.assertIn("downLarge.do", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
         self.assertIn("# 진입 경로", made["code"])
 
     def test_date_form_download_buttons_post_the_query_day(self):

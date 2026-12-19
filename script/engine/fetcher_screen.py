@@ -264,7 +264,7 @@ def _http_view(url, method, fields, focus=()):
                 elif view.get("downloads"):
                     view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
         if method == "GET" and not fields:
-            tree = _kosis_tree_menus(final or url)
+            tree = _kosis_tree_menus(final or url) or _labor_tree_menus(final or url)
             if tree:
                 seen = {item.get("action") for item in tree}
                 menus = tree + [item for item in (view.get("menus") or []) if item.get("action") not in seen]
@@ -1936,6 +1936,16 @@ def _kosis_host(url):
     return host == "kosis.kr" or host.endswith(".kosis.kr")
 
 
+def _stat_html_host(url):
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    return _kosis_host(url) or host == "stathtml.moel.go.kr"
+
+
+def _labor_host(url):
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    return host == "laborstat.moel.go.kr"
+
+
 def _kosis_origin(url):
     parts = urlsplit(url)
     return urlunsplit((parts.scheme or "https", parts.netloc or "kosis.kr", "", "", ""))
@@ -2625,14 +2635,64 @@ def _kosis_table_ids(url):
     }
 
 
+def _labor_tree_menus(url):
+    """고용노동통계 목록의 나무 메뉴가 나중에 채워지면 그 폴더와 통계표를 메뉴에 넣습니다."""
+    if not _labor_host(url) or "TblInfoList.do" not in urlsplit(str(url or "")).path:
+        return []
+    query = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    tree_id = str(query.get("treeId") or "0").strip() or "0"
+    menu_id = str(query.get("menuId") or "")
+    view = str(query.get("vwCd") or ("MT_PTITLE" if menu_id.endswith("1102") else "MT_LTITLE"))
+    if not re.fullmatch(r"[A-Za-z0-9_]+", tree_id) or view not in {"MT_LTITLE", "MT_PTITLE"}:
+        return []
+    try:
+        html, _final, _kind, _attachment = _fetch(
+            "https://laborstat.moel.go.kr/hmp/tblInfo/TblInfoListManage.do",
+            "POST", {"treeId": tree_id, "vwCd": view}, referer=url)
+    except ValueError:
+        return []
+    from bs4 import BeautifulSoup
+
+    menus = []
+    base = urlsplit(url)
+    listing = urlunsplit((base.scheme, base.netloc, base.path, "", ""))
+    for item in BeautifulSoup(html or "", "html.parser").find_all("li"):
+        label = " ".join(item.get_text(" ", strip=True).split())[:80]
+        node = str(item.get("id") or "").strip()
+        kind = str(item.get("iemgbn") or "").strip()
+        if not label or not re.fullmatch(r"[A-Za-z0-9_]+", node):
+            continue
+        if kind == "1":
+            action = listing + "?" + urlencode({
+                "menuId": menu_id or "0010001100101104",
+                "leftMenuId": query.get("leftMenuId") or "0010001100101",
+                "bbsId": query.get("bbsId") or "",
+                "vwCd": view,
+                "treeId": node,
+            })
+        elif kind == "2":
+            action = ("https://stathtml.moel.go.kr/statHtml/statHtml.do?"
+                      + urlencode({"orgId": "118", "tblId": node, "vwCd": view, "listId": node}))
+        else:
+            continue
+        try:
+            action = _page_url(action)
+        except ValueError:
+            continue
+        menus.append({"label": label, "action": action, "method": "GET", "fields": {}})
+        if len(menus) >= 40:
+            break
+    return menus
+
+
 def _kosis_table_downloads(page, final):
     """통계표 화면의 직접 받기가 CSV를 만들면 그 조회 값을 받기 목록에 넣습니다."""
-    if not (_kosis_host(page) or _kosis_host(final)):
+    if not (_stat_html_host(page) or _stat_html_host(final)):
         return []
     ids = _kosis_table_ids(page) or _kosis_table_ids(final)
     if not ids or "statHtml" not in str(page) + str(final):
         return []
-    origin = _kosis_origin(page if _kosis_host(page) else final)
+    origin = _kosis_origin(page if _stat_html_host(page) else final)
     form_url = origin + "/statHtml/directDownDiv.do"
     try:
         html, _final, _kind, _attachment = _fetch(
@@ -2645,7 +2705,8 @@ def _kosis_table_downloads(page, final):
 
     soup = BeautifulSoup(html or "", "html.parser")
     form = soup.find("form")
-    if form is None or not soup.find("select", id="downLargeFileType"):
+    file_type = soup.find("select", id="downLargeFileType") or soup.find("select", attrs={"name": "downLargeFileType"})
+    if form is None or file_type is None:
         return []
     fields = {}
     for element in form.find_all(["input", "select"]):
@@ -2659,7 +2720,7 @@ def _kosis_table_downloads(page, final):
             continue
         else:
             fields[name] = element.get("value") or ""
-    kinds = {str(option.get("value") or "") for option in soup.select("#downLargeFileType option")}
+    kinds = {str(option.get("value") or "") for option in file_type.find_all("option")}
     if "csv" not in kinds:
         return []
     period = ""
