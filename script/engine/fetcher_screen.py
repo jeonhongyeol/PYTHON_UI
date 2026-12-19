@@ -6,11 +6,11 @@ from calendar import monthrange
 import inspect
 from textwrap import dedent, indent
 import re
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.safety import contains_secret
 
-MAX_HTML = 2_000_000
+MAX_HTML = 3_000_000
 _COOKIES = None
 _KR_SITE = {"go.kr", "or.kr", "co.kr", "ac.kr", "ne.kr", "re.kr", "pe.kr", "hs.kr", "ms.kr", "es.kr", "sc.kr", "kg.kr"}
 MAX_CALLS = 500
@@ -31,7 +31,7 @@ PERIOD_FIELDS = {
     "bw": "from_week", "aw": "to_week",
     "bd": "from_day", "ad": "to_day",
 }
-NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,40}\Z")
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.$-]{0,180}\Z")
 QUERY = re.compile(r"\$?[A-Za-z_][A-Za-z0-9_.-]{0,40}\Z")
 JOB = re.compile(r"[A-Za-z가-힣_][A-Za-z0-9가-힣_]{0,40}\Z")
 LOAD_MENU = re.compile(
@@ -53,14 +53,14 @@ def screen(body):
         if isinstance(html, str) and html.strip():
             if len(html) > MAX_HTML:
                 raise ValueError("화면이 너무 깁니다.")
-            return _view(html, url)
-        return _read_view(url, "GET", None)
+            return _attach_route(_view(html, url), body)
+        return _attach_route(_read_view(url, "GET", None), body)
     if phase == "query":
         url = _page_url(body.get("url"))
         method = str(body.get("method") or "GET").upper()
         if method not in {"GET", "POST"}:
             raise ValueError("조회 방식을 확인하세요.")
-        return _read_view(url, method, _fields(body.get("fields")))
+        return _attach_route(_read_view(url, method, _fields(body.get("fields"))), body)
     if phase == "screen":
         return _generate(body)
     if phase == "valid":
@@ -71,7 +71,7 @@ def screen(body):
 def _page_url(url):
     if not isinstance(url, str):
         raise ValueError("화면 주소를 확인하세요.")
-    text = url.strip()
+    text = url.strip().replace(" ", "%20")
     parts = urlsplit(text)
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username or parts.password:
         raise ValueError("http 또는 https 화면 주소만 불러옵니다.")
@@ -89,7 +89,7 @@ def _page_url(url):
         raise ValueError("주소에 인증값을 넣을 수 없습니다.")
     if len(text) > 2000 or re.search(r"[\s\\]", text):
         raise ValueError("화면 주소를 확인하세요.")
-    return text
+    return _plain_url(parts)
 
 
 def _read_view(url, method, fields, focus=()):
@@ -99,6 +99,8 @@ def _read_view(url, method, fields, focus=()):
     is_api = _api_media(content_type)
     is_file = attachment or content_type in _FILE_MEDIA or _xml_media(content_type)
     view = _view("" if is_api or is_file else html, final, focus)
+    if html and not is_api and not is_file:
+        view = _attach_frame(view, html, final)
     if html and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api")):
         if re.search(r"오류가 발생했습니다|잠시 후에 다시 시도", html):
             raise ValueError("기관이 오류 안내 화면을 반환했습니다. 잠시 후 다시 조회하세요.")
@@ -118,7 +120,12 @@ def _read_view(url, method, fields, focus=()):
     elif html:
         hinted = view.pop("api", None)
         candidate = _advertised_api(html, final)
-        if not candidate and hinted:
+        if hinted and hinted.get("embed") == "json":
+            view["api"] = hinted
+            view["notes"] = [note for note in view["notes"] if "JSON 주소 후보" not in note]
+            view["notes"].insert(0, "화면 JSON의 숫자 기록을 읽습니다.")
+            candidate = None
+        elif not candidate and hinted:
             query = urlencode(hinted["params"], doseq=True)
             candidate = hinted["url"] + ("?" + query if query else "")
         if candidate:
@@ -130,6 +137,16 @@ def _read_view(url, method, fields, focus=()):
                     view["notes"].append("화면에 표시된 주소에서 API 응답을 확인하지 못했습니다.")
             except ValueError:
                 view["notes"].append("화면에 표시된 API를 확인하지 못했습니다.")
+        if not view.get("downloads"):
+            scripted = _script_downloads(html, final)
+            if scripted:
+                view["downloads"] = scripted
+                view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
+                view["notes"].insert(0, "화면 스크립트가 파일 주소를 만듭니다. 그 파일을 받아 CSV로 저장합니다.")
+        view["downloads"] = _published_files(view.get("downloads") or [], final)
+        if view["downloads"] and not any("파일 주소" in note for note in view.get("notes") or []):
+            view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note and "결과 표" not in note]
+            view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
@@ -139,14 +156,91 @@ def _read_view(url, method, fields, focus=()):
 _FILE_MEDIA = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.ms-excel",
+    "application/vnd.oasis.opendocument.spreadsheet",
     "application/zip",
     "application/x-zip-compressed",
 }
 
 
+def _file_tail(url, params=None):
+    """경로나 조회 값 끝에 있는 파일 이름을 돌려줍니다."""
+    parts = urlsplit(str(url or ""))
+    name = unquote(parts.path.rsplit("/", 1)[-1])
+    if re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", name, re.I):
+        return name
+    values = []
+    if isinstance(params, dict):
+        for value in params.values():
+            values.extend(value if isinstance(value, list) else [value])
+    values.extend(value for _, value in parse_qsl(parts.query, keep_blank_values=True))
+    for value in values:
+        tail = unquote(str(value or "")).split("?", 1)[0].rsplit("/", 1)[-1]
+        if re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", tail, re.I):
+            return tail
+    return name
+
+
+def _hint_media(download):
+    """확장자 없는 주소도 조회 값이나 파일 이름으로 CSV·ZIP·엑셀을 가립니다."""
+    if not isinstance(download, dict):
+        return ""
+    hint = ""
+    for key, value in (download.get("params") or {}).items():
+        if str(key).lower() in {"filetype", "format", "type", "download", "output"} and re.fullmatch(
+                r"csv|tsv|xml|zip|ods|xlsx?|sdmx", str(value or ""), re.I):
+            hint = str(value).lower()
+            break
+    path = _file_tail(download.get("url"), download.get("params")).lower()
+    label = str(download.get("label") or "")
+    bare = "." not in path
+    address = urlsplit(str(download.get("url") or "")).path
+    if hint == "zip" or path.endswith(".zip"):
+        return "application/zip"
+    if hint == "csv" or path.endswith(".csv") or bare and re.search(
+            r"(?<![a-z])csv(?![a-z])", f"{label} {address}", re.I):
+        return "text/csv"
+    if hint == "tsv" or path.endswith(".tsv"):
+        return "text/tab-separated-values"
+    if hint in {"xml", "sdmx"} or path.endswith(".xml") or bare and re.search(
+            r"(?<![a-z])xml(?![a-z])", label, re.I):
+        return "application/xml"
+    if hint == "xlsx" or path.endswith(".xlsx") or bare and re.search(
+            r"xlsx|(?<![a-z])excel(?![a-z])|엑셀", label, re.I):
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if hint == "xls" or path.endswith(".xls") or bare and re.search(
+            r"(?<![a-z])xls(?![a-z])", label, re.I):
+        return "application/vnd.ms-excel"
+    if hint == "ods" or path.endswith(".ods") or bare and re.search(
+            r"(?<![a-z])ods(?![a-z])", label, re.I):
+        return "application/vnd.oasis.opendocument.spreadsheet"
+    return ""
+
+
 def _csv_media(media):
     return media in {"text/csv", "application/csv", "text/tab-separated-values"} or (
         isinstance(media, str) and media.endswith("+csv"))
+
+
+def _download_media(url, media):
+    """파일 이름만 있고 형식이 비어 있으면 확장자로 CSV·엑셀·XML·ZIP을 가립니다."""
+    if media not in {"", "application/octet-stream", "binary/octet-stream", "application/download"}:
+        return media
+    path = urlsplit(str(url or "")).path.lower()
+    if path.endswith(".csv"):
+        return "text/csv"
+    if path.endswith(".tsv"):
+        return "text/tab-separated-values"
+    if path.endswith(".xml"):
+        return "application/xml"
+    if path.endswith(".zip"):
+        return "application/zip"
+    if path.endswith(".xlsx"):
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if path.endswith(".xls"):
+        return "application/vnd.ms-excel"
+    if path.endswith(".ods"):
+        return "application/vnd.oasis.opendocument.spreadsheet"
+    return media
 
 
 def _xml_media(media):
@@ -179,9 +273,41 @@ def _json_media(media):
     return media == "application/json" or media.endswith("+json")
 
 
+def _plain_url(parts):
+    """기본 포트와 빈 포트는 빼고 주소를 다시 만듭니다."""
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    default = 443 if parts.scheme == "https" else 80
+    netloc = host if port in (None, default) else f"{host}:{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def _document_query(query):
+    """확장자 없이 문서를 내려 주는 조회인지 봅니다."""
+    for key, value in parse_qsl(query or "", keep_blank_values=True):
+        name = key.lower()
+        text = (value or "").lower()
+        if text == "downloadresources" and (name == "ln" or name.endswith("_ln")):
+            return True
+        if text == "document" and name.endswith("javax.faces.resource"):
+            return True
+        if name == "downloadfile" and text.startswith("filetype"):
+            return True
+    return False
+
+
 def _origin(url):
     parts = urlsplit(url)
-    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return parts.scheme, parts.hostname, port or (443 if parts.scheme == "https" else 80)
 
 
 def _site(host):
@@ -191,6 +317,21 @@ def _site(host):
     if len(labels) >= 2:
         return ".".join(labels[-2:])
     return host or ""
+
+
+def _same_site(left, right):
+    return _site(urlsplit(left).hostname) == _site(urlsplit(right).hostname)
+
+
+def _document_base(html, url):
+    """화면이 기준 주소를 따로 두면 상대 주소를 그 기준으로 풉니다."""
+    match = re.search(r"""<base\b[^>]*\bhref\s*=\s*['"]([^'"]+)['"]""", html or "", re.I)
+    if not match:
+        return url
+    try:
+        return _page_url(urljoin(url, match.group(1).strip()))
+    except ValueError:
+        return url
 
 
 def _cookie_jar():
@@ -222,7 +363,7 @@ def _client_target(html, base):
     if not found:
         for match in re.finditer(r"""["'](/[A-Za-z0-9_./-]{2,})["']""", html):
             path = match.group(1)
-            if path.lower().endswith((".js", ".css", ".png", ".gif", ".jpg", ".ico", ".svg")):
+            if path.lower().endswith((".js", ".css", ".png", ".gif", ".jpg", ".ico", ".svg", "manifest.json")):
                 continue
             found.append(path)
     chosen = None
@@ -275,7 +416,7 @@ def _advertised_api(html, base):
             continue
         try:
             candidate = _page_url(urljoin(base, link["href"]))
-            if _origin(candidate) == _origin(base):
+            if _origin(candidate) == _origin(base) and "/wp-json/" not in urlsplit(candidate).path.lower():
                 endpoints.add(candidate)
         except ValueError:
             continue
@@ -287,13 +428,23 @@ def _response_request(url, method, fields):
     if method == "GET":
         parts = urlsplit(url)
         params = {}
-        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+        kept = []
+        for part in parts.query.split("&"):
+            if not part:
+                continue
+            key, _, value = part.partition("=")
+            key = unquote(key)
+            # 숫자로 시작하는 캐시 값은 조회 항목 이름이 아니므로 주소에 그대로 남긴다.
+            if not QUERY.fullmatch(key):
+                kept.append(part)
+                continue
+            value = unquote(value.replace("+", " "))
             if key not in params:
                 params[key] = value
             else:
                 old = params[key]
                 params[key] = [*old, value] if isinstance(old, list) else [old, value]
-        url = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path, "&".join(kept), ""))
     return {"url": url, "method": method, "params": _fields(params)}
 
 
@@ -302,7 +453,7 @@ def _set_api(view, request):
     view["notes"].insert(0, "공개 API 응답을 확인했습니다. 이 요청을 우선 사용합니다.")
 
 
-def _fetch(url, method, fields):
+def _fetch(url, method, fields, referer=None):
     import time
     import urllib.error
 
@@ -312,7 +463,7 @@ def _fetch(url, method, fields):
     agent = "PyNote/1.0"
     for attempt in range(2):
         try:
-            return _fetch_once(url, method, fields, agent)
+            return _fetch_once(url, method, fields, agent, referer)
         except (urllib.error.URLError, TimeoutError, ConnectionResetError, http.client.IncompleteRead) as exc:
             code = getattr(exc, "code", None)
             reason = getattr(exc, "reason", exc)
@@ -347,7 +498,7 @@ def _fetch(url, method, fields):
             raise ValueError(f"화면을 불러오지 못했습니다{status}. {detail}{retry}") from exc
 
 
-def _fetch_once(url, method, fields, agent="PyNote/1.0"):
+def _fetch_once(url, method, fields, agent="PyNote/1.0", referer=None):
     import urllib.error
     import urllib.request
 
@@ -365,14 +516,17 @@ def _fetch_once(url, method, fields, agent="PyNote/1.0"):
         target = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
     elif method == "POST":
         data = urlencode(fields or {}, doseq=True).encode()
+    headers = {"User-Agent": agent, "Accept": "*/*"}
+    if referer:
+        headers["Referer"] = referer
     request = urllib.request.Request(
-        target, data=data, method=method, headers={"User-Agent": agent, "Accept": "*/*"})
+        target, data=data, method=method, headers=headers)
     opener = urllib.request.build_opener(Guard, urllib.request.HTTPCookieProcessor(_cookie_jar()))
     try:
         with opener.open(request, timeout=20) as response:
             final = _page_url(response.geturl())
             charset = response.headers.get_content_charset() or "utf-8"
-            content_type = response.headers.get_content_type()
+            content_type = _download_media(final, response.headers.get_content_type())
             attachment = response.headers.get_content_disposition() == "attachment"
             structured = _api_media(content_type) or content_type in _FILE_MEDIA or _xml_media(content_type)
             if _csv_media(content_type):
@@ -440,7 +594,7 @@ def _fields(value):
         raise ValueError("조회 항목을 확인하세요.")
     cleaned = {}
     for key, item in value.items():
-        if not isinstance(key, str) or not QUERY.fullmatch(key) or contains_secret(key):
+        if not isinstance(key, str) or not (QUERY.fullmatch(key) or NAME.fullmatch(key)) or contains_secret(key):
             raise ValueError("조회 항목 이름을 확인하세요.")
         if isinstance(item, list):
             if len(item) > MAX_OPTIONS:
@@ -453,9 +607,44 @@ def _fields(value):
 
 def _value(item):
     text = str(item)
-    if len(text) > 300 or contains_secret(text):
+    if len(text) > 200_000 or contains_secret(text):
         raise ValueError("조회 값을 확인하세요. 인증값은 넣을 수 없습니다.")
     return text
+
+
+def _attach_frame(view, html, page):
+    """본문에 표와 파일이 없고 같은 사이트 iframe이 있으면 그 화면의 표를 읽습니다."""
+    if not isinstance(view, dict) or view.get("tables") or view.get("downloads") or not html:
+        return view
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    for frame in soup.find_all("iframe", src=True)[:3]:
+        src = (frame.get("src") or "").strip()
+        if not src or src.startswith("#"):
+            continue
+        try:
+            target = _page_url(urljoin(page, src))
+        except ValueError:
+            continue
+        if not _same_site(target, page):
+            continue
+        try:
+            frame_html, final, content_type, attachment = _fetch(target, "GET", None, referer=page)
+        except ValueError:
+            continue
+        if attachment or not frame_html or _api_media(content_type) or content_type in _FILE_MEDIA:
+            continue
+        framed = _view(frame_html, final)
+        if not framed.get("tables"):
+            continue
+        view["tables"] = framed["tables"]
+        view["table_url"] = final
+        view["table_referer"] = page
+        view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
+        view["notes"].insert(0, "화면 안 표는 iframe에 있습니다. 그 표를 CSV로 저장합니다.")
+        break
+    return view
 
 
 def _view(html, url, focus=()):
@@ -465,11 +654,23 @@ def _view(html, url, focus=()):
     for tag in soup.find_all(["script", "style"]):
         tag.extract()
     form, fields = _form(soup, url, html)
+    if form and _aside_form(fields):
+        form, fields = None, []
     downloads = _downloads(soup, url)
+    seen_downloads = {item["url"] for item in downloads}
+    downloads.extend(item for item in _choice_downloads(soup, url) if item["url"] not in seen_downloads)
+    downloads = downloads[:MAX_OPTIONS]
+    embedded_menus, embedded_downloads = _embedded(soup, url)
+    if embedded_downloads:
+        seen = {item["url"] for item in downloads}
+        downloads.extend(item for item in embedded_downloads if item["url"] not in seen)
+        downloads = downloads[:MAX_OPTIONS]
     if not downloads and html.lstrip()[:1] in {"{", "["}:
         downloads = [{"label": "응답 파일", "url": url, "method": "GET", "params": {}}]
     api = _json_link(soup, url)
     tables = _tables(soup)
+    if not api and not downloads and not tables and _page_json_records(html) >= 2:
+        api = {"url": url, "method": "GET", "params": {}, "embed": "json"}
     period = _period(fields, html)
     products = _products(fields, downloads, period)
     title = _title(soup, html)
@@ -498,6 +699,21 @@ def _view(html, url, focus=()):
             menus.append({"label": label[:80], "action": target, "method": "GET", "fields": {}})
         if len(menus) >= 100:
             break
+    if not menus:
+        menus = embedded_menus
+    script_menus = _script_menus(html, url)
+    if script_menus:
+        series = [item for item in script_menus if re.search(r"/(?:time)?series/", item["action"], re.I)]
+        seen = set()
+        merged = []
+        for item in series + menus + script_menus:
+            if item["action"] in seen:
+                continue
+            seen.add(item["action"])
+            merged.append(item)
+        menus = merged[:80]
+    visible = [item for item in fields if item.get("kind") != "hidden"]
+    search_only = bool(form) and len(visible) == 1 and visible[0].get("kind") == "text" and _search_box(visible[0], form[1])
     notes = []
     if api:
         notes.append("HTML에서 JSON 주소 후보를 찾았습니다. 실제 응답과 조회 범위를 확인하세요.")
@@ -515,8 +731,8 @@ def _view(html, url, focus=()):
     return {
         "title": title,
         "url": url,
-        "menus": menus if not form else [],
-        "more_menus": menus if form else [],
+        "menus": menus if not form or search_only else [],
+        "more_menus": menus if form and not search_only else [],
         "request": {"method": form[0], "action": form[1], "fields": fields} if form else None,
         "downloads": downloads,
         "api": api,
@@ -534,10 +750,9 @@ def _title(soup, html):
     match = re.search(r"csvNm\s*=\s*['\"]([^'\"]+)", html)
     if match:
         return re.sub(r"\([^)]*\)\s*$", "", match.group(1)).strip() or match.group(1)
-    heading = soup.find(["h1", "h2", "h3"])
-    if heading:
+    for heading in soup.find_all(["h1", "h2", "h3"]):
         text = heading.get_text(" ", strip=True)
-        if text:
+        if text and not re.search(r"cookie|consent|쿠키|개인정보", text, re.I):
             return text[:40]
     if soup.title and soup.title.get_text(strip=True):
         return soup.title.get_text(strip=True)[:40]
@@ -579,9 +794,199 @@ def _menus(html, url):
     return list(found.values())
 
 
+def _embedded(soup, url):
+    """화면에 링크가 없고 메뉴와 파일 주소가 JSON에 있으면 그 목록을 읽습니다."""
+    menus, downloads = [], []
+    seen_menu, seen_file = set(), set()
+
+    def add_menu(label, href):
+        label = " ".join(str(label or "").split())[:80]
+        href = str(href or "").strip()
+        if not label or not href or href.startswith("#"):
+            return
+        # 화면 안 이동 이름은 주소가 아니므로 메뉴에 넣지 않습니다.
+        if not re.match(r"https?://|/|\./|\?", href) and "/" not in href:
+            return
+        try:
+            target = _page_url(urljoin(url, href))
+        except ValueError:
+            return
+        if target in seen_menu or target == url or not _same_site(target, url):
+            return
+        seen_menu.add(target)
+        menus.append({"action": target, "label": label, "method": "GET", "fields": {}})
+
+    def add_file(label, href):
+        try:
+            absolute = _page_url(urljoin(url, str(href)).split("#", 1)[0])
+        except ValueError:
+            return
+        if absolute in seen_file or not _same_site(absolute, url):
+            return
+        if not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(absolute), re.I):
+            add_menu(label, href)
+            return
+        seen_file.add(absolute)
+        name = _file_tail(absolute)
+        text = " ".join(str(label or name).split())[:85] or name
+        if name and name not in text:
+            room = max(0, 85 - len(name) - 1)
+            text = f"{text[:room].rstrip()} {name}".strip()
+        downloads.append({"label": text or name, **_response_request(absolute, "GET", None)})
+
+    def walk(value):
+        if len(menus) >= 400 and len(downloads) >= MAX_OPTIONS:
+            return
+        if isinstance(value, dict):
+            link = value.get("Link") if isinstance(value.get("Link"), dict) else {}
+            title = value.get("Title") or value.get("Name") or value.get("FileName") or ""
+            if value.get("DocumentLink"):
+                add_file(title, value.get("DocumentLink"))
+            elif link.get("LinkURL"):
+                add_file(title, link.get("LinkURL"))
+            nested = value.get("link") if isinstance(value.get("link"), dict) else {}
+            nested_href = nested.get("url") or nested.get("href") or nested.get("LinkURL")
+            if value.get("header") and nested_href:
+                add_file(value.get("header"), nested_href)
+            href = value.get("url") or value.get("href")
+            label = value.get("text") or value.get("title") or value.get("label") or title
+            if href and label:
+                add_file(label, href)
+            content = value.get("Content")
+            if isinstance(content, str) and "<a " in content:
+                from bs4 import BeautifulSoup
+                fragment = BeautifulSoup(content, "html.parser")
+                for item in _downloads(fragment, url):
+                    add_file(item.get("label"), item.get("url"))
+                for anchor in fragment.find_all("a", href=True):
+                    add_menu(anchor.get_text(" ", strip=True), anchor.get("href"))
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    def read_json(raw):
+        raw = str(raw or "").strip()
+        if raw[:1] not in "{[":
+            return
+        try:
+            walk(json.loads(raw))
+        except json.JSONDecodeError:
+            return
+
+    for node in soup.find_all(True):
+        if node.name != "a" and node.get("href") and not str(node.get("href")).lstrip().startswith(("{", "[")):
+            label = node.get("label") or node.get("aria-label") or node.get_text(" ", strip=True)
+            add_file(label, node.get("href"))
+        for key, raw in node.attrs.items():
+            if key in {"class", "style", "id"}:
+                continue
+            if isinstance(raw, list):
+                raw = " ".join(str(part) for part in raw)
+            read_json(raw)
+    subject = re.compile(
+        r"통계|데이터|금리|공시|물가|지표|환율|가격|統計|金利|物価|數據|статист|"
+        r"statist|statíst|estadíst|statyst|datensätze|\b(?:data|datasets?|indicators?|prices?|rates?|datos|inflation)\b",
+        re.I,
+    )
+
+    def rank(item):
+        label = item["label"]
+        data_link = re.search(r"\b(?:data|download|statistics|table)\b|자료|통계|조회|금리|공시|추이", label, re.I)
+        return not subject.search(label), len(label) > 32, not data_link
+
+    menus.sort(key=rank)
+    return menus[:80], downloads[:MAX_OPTIONS]
+
+
+def _script_menus(html, url):
+    """링크가 스크립트 JSON에만 있으면 제목과 주소를 메뉴로 읽습니다."""
+    from bs4 import BeautifulSoup
+
+    menus = []
+    seen = set()
+
+    def add(label, href):
+        label = " ".join(str(label or "").split())[:80]
+        if not label or not href or str(href).startswith("#"):
+            return
+        try:
+            target = _page_url(urljoin(url, str(href)))
+        except ValueError:
+            return
+        if target in seen or target == url or not _same_site(target, url):
+            return
+        seen.add(target)
+        menus.append({"action": target, "label": label, "method": "GET", "fields": {}})
+
+    def walk(value):
+        if len(menus) >= 80:
+            return
+        if isinstance(value, dict):
+            if value.get("title") and value.get("url"):
+                add(value.get("title"), value.get("url"))
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for script in BeautifulSoup(html or "", "html.parser").find_all("script"):
+        raw = (script.string or "").strip()
+        if raw[:1] not in "{[":
+            continue
+        try:
+            walk(json.loads(raw))
+        except json.JSONDecodeError:
+            continue
+        if len(menus) >= 80:
+            break
+    return menus
+
+
+def _pxweb_folder(url, href):
+    """통계표 목록의 나무 메뉴가 스크립트 호출이면 그 폴더 주소로 바꿉니다."""
+    match = re.search(
+        r"__doPostBack\(\s*['\"]([^'\"]*MenuNavigationTree)['\"]\s*,\s*['\"]([^'\"]+)['\"]",
+        href or "")
+    if not match:
+        return ""
+    token = match.group(2).replace("\\\\", "\\").split("\\")[-1]
+    if token[:1] in {"p", "P"}:
+        token = token[1:]
+    if not re.fullmatch(r"[A-Za-z0-9_]+", token):
+        return ""
+    parts = urlsplit(url)
+    root = re.match(r"(.*/pxweb/[^/]+/[^/]+/)", parts.path)
+    if not root:
+        return ""
+    return urlunsplit((parts.scheme, parts.netloc, root.group(1) + token + "/", "", ""))
+
+
+def _blank_link_label(anchor):
+    """글 없는 받기 아이콘은 옆 제목으로 메뉴 이름을 만듭니다."""
+    for parent in anchor.parents:
+        if parent.name not in {"li", "article", "tr", "div"}:
+            continue
+        for child in parent.find_all(True):
+            classes = " ".join(child.get("class") or [])
+            if not re.search(r"title|heading", classes, re.I):
+                continue
+            text = " ".join(child.get_text(" ", strip=True).split())
+            if text:
+                return text[:80]
+        if parent.name in {"li", "article", "tr"}:
+            text = " ".join(parent.get_text(" ", strip=True).split())
+            if 8 <= len(text) <= 180:
+                return text[:80]
+    return ""
+
+
 def _navigation(soup, url, focus=()):
     parts = urlsplit(url)
     found = {}
+    icons = []
     main_links = set()
     subject = re.compile(
         r"통계|데이터|금리|공시|물가|지표|환율|가격|統計|金利|物価|數據|статист|"
@@ -590,22 +995,38 @@ def _navigation(soup, url, focus=()):
     )
     for anchor in soup.select("a[href]"):
         label = anchor.get_text(" ", strip=True)
+        icon = False
         if not label:
             image = anchor.find("img", alt=True)
             label = (anchor.get("aria-label") or anchor.get("title") or (image["alt"] if image else "")).strip()
+        if not label:
+            label = _blank_link_label(anchor)
+            icon = bool(label)
+        if re.fullmatch(r"read more|weiter lesen|learn more|더 보기", label, re.I):
+            heading = anchor.find_previous(["h1", "h2", "h3", "h4"])
+            heading_text = heading.get_text(" ", strip=True) if heading else ""
+            if heading_text:
+                label = heading_text
         href = anchor["href"].strip()
-        if len(label) > 80 or not label or href.startswith("#"):
+        if not label or href.startswith("#"):
             continue
-        target = urljoin(url, href)
+        label = label[:80]
+        target = _pxweb_folder(url, href) or urljoin(url, href)
+        try:
+            target = _page_url(target)
+        except ValueError:
+            continue
         host = urlsplit(target).hostname
         if not host or _site(host) != _site(parts.hostname) or target == url:
             continue
-        try:
-            _page_url(target)
-        except ValueError:
+        if icon and re.search(r"\.(?:xlsx?|ods|csv|tsv|zip|xml|pdf)$", urlsplit(target).path, re.I):
             continue
         if anchor.find_parent(["main", "article"]) or anchor.find_parent(attrs={"role": "main"}):
             main_links.add(target)
+        if icon:
+            if target not in found and all(item["action"] != target for item in icons):
+                icons.append({"action": target, "label": label, "method": "GET", "fields": {}})
+            continue
         if target not in found or (subject.search(label) and not subject.search(found[target]["label"])):
             found[target] = {"action": target, "label": label, "method": "GET", "fields": {}}
 
@@ -614,7 +1035,30 @@ def _navigation(soup, url, focus=()):
         hits = sum(term in item["label"].casefold() for term in focus)
         return -hits, not subject.search(item["label"]), item["action"] not in main_links, not data_link
 
-    return sorted(found.values(), key=priority)[:80]
+    ranked = sorted(found.values(), key=priority)
+    chosen = ranked[:80]
+    missing = [item for item in ranked[80:] if item["action"] in main_links and re.search(
+        r"data|download|statistics|table|자료|통계|조회|금리|공시|추이|price|index|xlsx|csv|detail|result", item["label"], re.I)]
+    if missing:
+        chosen = list(chosen)
+        for item in missing:
+            drop = next((index for index in range(len(chosen) - 1, -1, -1)
+                         if chosen[index]["action"] not in main_links), None)
+            if drop is None:
+                break
+            chosen[drop] = item
+        chosen = sorted(chosen, key=priority)
+    chosen = chosen[:80]
+    if len(chosen) < 80:
+        seen = {item["action"] for item in chosen}
+        for item in icons:
+            if item["action"] in seen:
+                continue
+            chosen.append(item)
+            seen.add(item["action"])
+            if len(chosen) >= 80:
+                break
+    return chosen
 
 
 def _menu_label(html, end):
@@ -628,12 +1072,51 @@ def _menu_label(html, end):
     return label
 
 
+def _search_box(field, action):
+    """검색칸 하나뿐인 양식은 메뉴를 가리지 않습니다."""
+    name = str(field.get("name") or "")
+    label = str(field.get("label") or "")
+    return bool(
+        re.fullmatch(r"q|query|search|text|keyword|s|st", name, re.I)
+        or re.search(r"search|query|keyword|suche", f"{name} {label}", re.I)
+        or "search" in urlsplit(str(action or "")).path.lower()
+    )
+
+
+def _aside_form(fields):
+    """의견·평가만 받는 양식은 통계 조회로 보지 않습니다."""
+    visible = [item for item in fields if item.get("kind") != "hidden"]
+    if not visible:
+        return True
+    words = re.compile(r"message|comment|feedback|rating|review|email|newsletter|subscribe|의견|평가", re.I)
+    if any("feedback" in str(item.get("name") or "").lower() for item in fields):
+        return True
+    names = {str(item.get("name") or "").lower() for item in visible}
+    if names and names <= {"name", "email", "description", "message", "comment", "feedback"} and names & {
+            "email", "description", "message", "comment", "feedback"}:
+        return True
+    if len(visible) == 1 and visible[0].get("kind") == "select" and re.search(
+            r"language|lang|sprache|langue|idioma|언어",
+            f"{visible[0].get('name') or ''} {visible[0].get('label') or ''}", re.I):
+        return True
+    return all(
+        item.get("kind") in {"text", "textarea"}
+        and words.search(f"{item.get('name') or ''} {item.get('label') or ''}")
+        for item in visible
+    )
+
+
 def _form(soup, url, html):
     best = None
     best_score = 0
     for form in soup.find_all("form"):
         fields = _controls(form)
-        score = sum(1 for item in fields if item["kind"] != "hidden")
+        if _aside_form(fields):
+            continue
+        visible = [item for item in fields if item["kind"] != "hidden"]
+        search_only = len(visible) == 1 and visible[0].get("kind") == "text" and _search_box(
+            visible[0], form.get("action") or "")
+        score = (0 if search_only else 100) + len(visible) + sum(len(item.get("options") or []) for item in visible)
         if score > best_score:
             best, best_score = (form, fields), score
     if not best:
@@ -653,13 +1136,19 @@ def _form(soup, url, html):
 
 def _controls(form):
     fields = []
+    submits = []
     for element in form.find_all(["input", "select", "textarea"]):
         name = element.get("name") or ""
         if (element.has_attr("disabled") or element.find_parent("fieldset", disabled=True)
                 or not NAME.fullmatch(name) or contains_secret(name)):
             continue
         kind = (element.get("type") or element.name).lower()
-        if kind in {"submit", "button", "image", "file"}:
+        if kind in {"button", "image", "file"}:
+            continue
+        if kind == "submit":
+            value = (element.get("value") or "").strip()
+            if value and len(value) <= 80 and not contains_secret(value):
+                submits.append((name, value))
             continue
         if kind == "select":
             options = []
@@ -674,21 +1163,21 @@ def _controls(form):
                 if option.has_attr("selected"):
                     current = value
                     selected.append(value)
+                if len(options) >= MAX_OPTIONS:
+                    continue
                 options.append({"value": value, "label": label[:40], "id": _code(option.get("id")), "key": _code(option.get("data-key") or option.get("key"))})
-                if len(options) > MAX_OPTIONS:
-                    raise ValueError("화면 옵션이 너무 많습니다. 조건을 나누어 조회하세요.")
             if options and current is None:
                 current = options[0]["value"]
             fields.append(_mark(element, {"name": name, "kind": "select", "label": _label(form, element), "multiple": multiple, "value": selected if multiple else current or "", "options": options}))
         elif kind in {"radio", "checkbox"}:
             value = (element.get("value") or "").strip()
-            if not value or contains_secret(value) or len(value) > 80:
+            if not value or contains_secret(value) or len(value) > 300:
                 continue
             same = next((item for item in fields if item["name"] == name and item["kind"] == ("check" if kind == "checkbox" else "radio")), None)
             option = {"value": value, "label": _label(form, element) or value, "id": _code(element.get("id")), "key": _code(element.get("data-key") or element.get("key") or name), **_mark(element, {})}
             if same:
                 if len(same["options"]) >= MAX_OPTIONS:
-                    raise ValueError("화면 옵션이 너무 많습니다. 조건을 나누어 조회하세요.")
+                    continue
                 same["options"].append(option)
                 if element.has_attr("checked"):
                     same["value"] = value if kind == "radio" else sorted(set([*same["value"], value]))
@@ -702,7 +1191,8 @@ def _controls(form):
                 })
         else:
             value = (element.get_text() if kind == "textarea" else element.get("value") or "").strip()
-            if len(value) > 300 or contains_secret(value):
+            limit = 200_000 if kind == "hidden" else 300
+            if len(value) > limit or contains_secret(value):
                 continue
             field = _mark(element, {"name": name, "kind": "hidden" if kind == "hidden" else "text", "label": _label(form, element), "value": value, "options": []})
             if kind == "date":
@@ -713,6 +1203,13 @@ def _controls(form):
     for item in fields:
         if item["kind"] == "radio" and not item["value"] and item["options"]:
             item["value"] = item["options"][0]["value"]
+    if submits:
+        chosen = next((item for item in submits if re.search(
+            r"download|csv|excel|조회|받기|show\s*table|viewtable", f"{item[0]} {item[1]}", re.I)), None)
+        if chosen is None:
+            chosen = next((item for item in submits if not re.search(
+                r"select all|deselect|list view|switchlayout", f"{item[0]} {item[1]}", re.I)), submits[0])
+        fields.append({"name": chosen[0], "kind": "hidden", "label": chosen[0], "value": chosen[1], "options": []})
     return fields
 
 
@@ -766,6 +1263,9 @@ def _is_popup(element):
     if role in {"dialog", "alertdialog"}:
         return True
     blob = " ".join(element.get("class") or []) + " " + (element.get("id") or "")
+    # Drupal의 dialog-off-canvas는 본문 영역이라 팝업으로 보지 않는다.
+    if re.search(r"off-canvas", blob, re.I):
+        return False
     return bool(re.search(r"popup|modal|layer|dialog", blob, re.I))
 
 
@@ -829,6 +1329,78 @@ def _label(form, element):
     return element.get("name") or ""
 
 
+def _numeric_text(value):
+    text = str(value).strip().replace(",", "")
+    return bool(re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text))
+
+
+def _record_list(value):
+    return isinstance(value, list) and len(value) >= 2 and all(isinstance(row, dict) for row in value)
+
+
+def _merged_records(node):
+    """같은 모양의 기록 목록이 나란히 있으면 한 표로 모읍니다."""
+    if not isinstance(node, dict) or len(node) < 2:
+        return []
+    lists = [item for item in node.values() if _record_list(item)]
+    if len(lists) != len(node):
+        return []
+    rows = []
+    for key, items in node.items():
+        for item in items:
+            row = dict(item)
+            if not any(str(name).casefold() in {"code", "id", "currency", "name", "series"} for name in row):
+                row["series"] = str(key)
+            rows.append(row)
+    return rows
+
+
+def _numeric_rows(document):
+    """JSON 안에서 숫자가 있는 기록 행 수를 셉니다."""
+    best = 0
+    stack = [document]
+    steps = 0
+    while stack and steps < 4000:
+        steps += 1
+        node = stack.pop()
+        merged = _merged_records(node)
+        candidates = [merged] if merged else []
+        if _record_list(node):
+            candidates.append(node)
+        for rows in candidates:
+            numeric = sum(_numeric_text(cell) for row in rows for cell in row.values())
+            if numeric >= 4:
+                best = max(best, len(rows))
+        if isinstance(node, dict):
+            stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
+        elif isinstance(node, list):
+            stack.extend(item for item in node if isinstance(item, (dict, list)))
+    return best
+
+
+def _page_json_records(html):
+    """표와 파일 주소가 없을 때 화면 JSON의 숫자 기록을 찾습니다."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    scripts = []
+    node = soup.find("script", id="__NEXT_DATA__")
+    if node is not None:
+        scripts.append(node.string or node.get_text() or "")
+    for script in soup.find_all("script", attrs={"type": "application/json"}):
+        scripts.append(script.string or script.get_text() or "")
+    best = 0
+    for raw in scripts:
+        raw = str(raw).strip()
+        if raw[:1] not in "{[":
+            continue
+        try:
+            best = max(best, _numeric_rows(json.loads(raw)))
+        except json.JSONDecodeError:
+            continue
+    return best
+
+
 def _json_link(soup, url):
     endpoints = {}
     for link in soup.find_all("a", href=True):
@@ -850,6 +1422,40 @@ def _json_link(soup, url):
     return next(iter(endpoints.values())) if len(endpoints) == 1 else None
 
 
+def _choice_downloads(soup, url):
+    """저장 형식 선택값에 들어 있는 같은 사이트 파일 주소를 받습니다."""
+    found = []
+    seen = set()
+    for element in soup.find_all(["input", "option"]):
+        raw = (element.get("value") or "").strip()
+        if "downloadfile=" not in raw.lower():
+            continue
+        label = ""
+        ident = element.get("id") or ""
+        if ident:
+            tag = soup.find("label", attrs={"for": ident})
+            label = tag.get_text(" ", strip=True) if tag else ""
+        label = label or element.get_text(" ", strip=True) or raw
+        if not re.search(r"excel|xlsx?|csv|xml|zip|ods|엑셀", label, re.I):
+            continue
+        try:
+            absolute = _page_url(urljoin(url, raw).split("#", 1)[0])
+        except ValueError:
+            continue
+        if absolute in seen or not _same_site(absolute, url):
+            continue
+        seen.add(absolute)
+        item = {"label": " ".join(label.split())[:85] or "파일", **_response_request(absolute, "GET", None)}
+        if re.search(r"xlsx", label, re.I):
+            item["media"] = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        elif re.search(r"(?<![a-z])csv(?![a-z])", label, re.I):
+            item["media"] = "text/csv"
+        found.append(item)
+        if len(found) >= MAX_OPTIONS:
+            break
+    return found
+
+
 def _downloads(soup, url):
     found = []
     seen = set()
@@ -860,31 +1466,199 @@ def _downloads(soup, url):
         label = (link.get_text(" ", strip=True) or link.get("aria-label") or link.get("title") or "").strip()
         media = link.get("type", "").partition(";")[0].strip().lower()
         try:
-            absolute = urljoin(url, href).split("#", 1)[0]
+            absolute = _page_url(urljoin(url, href).split("#", 1)[0])
             parts = urlsplit(absolute)
-            if absolute in seen or _origin(absolute) != _origin(url):
+            if absolute in seen:
+                kind = label.strip().lower()
+                media_hint = {
+                    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "xls": "application/vnd.ms-excel",
+                    "csv": "text/csv",
+                    "zip": "application/zip",
+                    "xml": "application/xml",
+                    "ods": "application/vnd.oasis.opendocument.spreadsheet",
+                }.get(kind)
+                if media_hint:
+                    for item in found:
+                        if item.get("url") == _page_url(absolute) and not item.get("media"):
+                            item["media"] = media_hint
                 continue
-            hints = f"{parts.path} {link.get('download') or ''} {label}"
-            workbook = bool(re.search(r"\.xlsx$", parts.path, re.I))
-            if not (_api_media(media) or media in _FILE_MEDIA or re.search(
-                    r"(?<![a-z])(?:excel|xlsx?|csv|tsv)(?![a-z])|\.zip\b|엑셀", hints, re.I)):
+            if not _same_site(absolute, url):
+                continue
+            hints = f"{parts.path} {link.get('download') or ''}"
+            tail = _file_tail(absolute)
+            workbook = bool(re.search(r"\.xlsx$", tail, re.I))
+            feed = bool(re.search(r"rss|atom|sitemap|feed", f"{parts.path} {tail}", re.I))
+            xml_data = tail.lower().endswith(".xml") and not feed
+            data_file = bool(re.search(r"\.(?:xlsx?|ods|csv|tsv|zip)$", tail, re.I)) or xml_data
+            page_link = bool(re.search(r"\.(?:html?|shtml)$", parts.path, re.I))
+            query_file = any(
+                key.lower() in {"filetype", "format", "type", "download", "output"}
+                and re.fullmatch(r"csv|tsv|xml|zip|ods|xlsx?|sdmx", value or "", re.I)
+                for key, value in parse_qsl(parts.query, keep_blank_values=True))
+            document_file = _document_query(parts.query)
+            file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file or query_file or document_file
+            # 안내 화면 글에 Excel이 있어도 파일 주소가 아니면 메뉴로 둡니다.
+            if page_link and not file_hint:
+                continue
+            excel_page = any(
+                key.lower() == "output" and str(value or "").lower() == "excel"
+                for key, value in parse_qsl(parts.query, keep_blank_values=True))
+            if excel_page and not file_hint and not re.search(
+                    r"download|export|excel|xlsx?", parts.path, re.I):
+                continue
+            slug = parts.path.rstrip("/").rsplit("/", 1)[-1]
+            if (not file_hint and not parts.query and "." not in slug and "-" in slug
+                    and not re.search(r"download|export", parts.path, re.I)):
+                continue
+            path_file = bool(re.search(
+                r"(?<![a-z])(?:excel|xlsx?|ods|csv|tsv|zip|sdmx)(?![a-z])|엑셀", hints, re.I))
+            label_file = bool(re.search(
+                r"(?<![a-z])(?:excel|xlsx?|ods|csv|tsv|zip|sdmx)(?![a-z])|엑셀", label, re.I))
+            pageish = (not parts.query and not data_file and not re.search(
+                r"download|export|file|excel|csv|zip|sdmx", parts.path, re.I))
+            short_file = bool(re.fullmatch(r"xlsx?|ods|csv|tsv|zip|excel|엑셀", label, re.I))
+            if not (file_hint or data_file and re.search(r"sdmx", f"{hints} {label}", re.I) or path_file
+                    or label_file and (short_file or not pageish)):
                 continue
             request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
             continue
-        if re.fullmatch(r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀", label, re.I):
-            row = link.find_parent(["li", "tr"])
+        short_kind = label.strip().lower()
+        if re.fullmatch(
+                r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀|(?:excel|xlsx?|csv)\s+report|"
+                r"here|click here|by clicking here|ici|cliquez ici",
+                label, re.I):
+            row = link.find_parent(["li", "tr", "article", "p"])
             if row:
                 label = row.get_text(" ", strip=True)
         seen.add(absolute)
         item = {"label": " ".join(label.split())[:85] or "파일", **request}
+        # 짧은 파일 이름이나 잘리기 전 안내 글로 확장자 없는 받기의 형식을 남깁니다.
+        media_hint = {
+            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "xls": "application/vnd.ms-excel",
+            "csv": "text/csv",
+            "zip": "application/zip",
+            "xml": "application/xml",
+            "ods": "application/vnd.oasis.opendocument.spreadsheet",
+        }.get(short_kind) or _hint_media({**item, "label": " ".join(label.split())})
+        if media_hint and "." not in _file_tail(item["url"], item.get("params")):
+            item["media"] = media_hint
+        popup_label = ""
+        for parent in link.parents:
+            if not _is_popup(parent):
+                continue
+            heading = parent.find(["h1", "h2", "h3", "h4", "legend"])
+            popup_label = " ".join((heading.get_text(" ", strip=True) if heading else parent.get("aria-label") or "팝업").split())[:40]
+            break
+        if popup_label:
+            item["popup_label"] = popup_label
         if workbook:
             item["workbook"] = True
         found.append(item)
         if len(found) >= MAX_OPTIONS:
             break
+    # 같은 이름의 파일이 여러 개면 초보자가 구분하도록 파일 이름을 붙인다.
+    for item in found:
+        name = _file_tail(item["url"], item.get("params"))
+        if "." not in name:
+            name = ""
+        kind = str((item.get("params") or {}).get("filetype") or (item.get("params") or {}).get("format") or "")
+        if kind and kind.lower() not in item["label"].lower():
+            name = f"{name} {kind}".strip()
+        if name and name not in item["label"]:
+            room = max(0, 85 - len(name) - 1)
+            item["label"] = f"{item['label'][:room].rstrip()} {name}".strip()
+    seen_urls = {item["url"] for item in found}
+    for item in _onclick_downloads(soup, url):
+        if item["url"] in seen_urls:
+            continue
+        seen_urls.add(item["url"])
+        found.append(item)
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
-    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|zip)$", x["url"], re.I))
+    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(x["url"], x.get("params")), re.I))
+
+
+def _onclick_downloads(soup, url):
+    """받기 단추가 스크립트로 여는 같은 사이트 주소를 파일 목록에 넣습니다."""
+    found = []
+    seen = set()
+    for element in soup.find_all(["button", "a", "input"]):
+        handler = element.get("onclick") or ""
+        match = re.search(r"""download\w*\(\s*['"]([^'"]+)['"]""", handler, re.I)
+        if not match:
+            continue
+        label = " ".join((element.get_text(" ", strip=True) or element.get("value") or "").split())
+        if not re.search(r"download|받기|내려받|excel|csv|zip|xml", label, re.I):
+            continue
+        try:
+            absolute = _page_url(urljoin(url, match.group(1).replace("&amp;", "&")))
+        except ValueError:
+            continue
+        if absolute in seen or not _same_site(absolute, url):
+            continue
+        seen.add(absolute)
+        found.append({"label": label[:85] or "파일", **_response_request(absolute, "GET", None)})
+    return found
+
+
+def _published_files(downloads, page):
+    """확장자 없는 문서 받기는 실제 파일 형식을 보고 표 파일만 남깁니다."""
+    kept = []
+    for item in downloads:
+        query = urlsplit(str(item.get("url") or "")).query
+        path = urlsplit(str(item.get("url") or "")).path
+        hint = f"{item.get('label') or ''} {query}"
+        unnamed = "." not in path.rsplit("/", 1)[-1] and re.search(r"download|받기", hint, re.I)
+        if item.get("media") or not (_document_query(query) or unnamed):
+            kept.append(item)
+            continue
+        try:
+            body, final, content_type, attachment = _fetch(
+                item["url"], item.get("method") or "GET", item.get("params") or {}, referer=page)
+        except ValueError:
+            kept.append(item)
+            continue
+        media = _download_media(final, (content_type or "").partition(";")[0].strip().lower())
+        if media == "application/pdf" or str(body or "").lstrip().startswith("%PDF"):
+            continue
+        if media in {"text/html", "application/xhtml+xml"} and not attachment:
+            continue
+        if media in _FILE_MEDIA or _csv_media(media) or _xml_media(media) or attachment:
+            item = {**item, "media": media}
+            if media in {"application/zip", "application/x-zip-compressed"} and _zip_xml_only(
+                    item["url"], item.get("method") or "GET", item.get("params") or {}, page):
+                item["zip_xml"] = True
+        kept.append(item)
+    return kept
+
+
+def _zip_xml_only(url, method, fields, page):
+    """ZIP 안에 CSV나 엑셀이 없고 XML만 있으면 그 XML을 표로 읽습니다."""
+    import urllib.request
+    import zipfile
+    from io import BytesIO
+
+    target = url
+    if method == "GET" and fields:
+        parts = urlsplit(url)
+        query = urlencode([(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key not in fields]
+                          + list(fields.items()), doseq=True)
+        target = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+    headers = {"User-Agent": "PyNote/1.0", "Accept": "*/*"}
+    if page:
+        headers["Referer"] = page
+    try:
+        request = urllib.request.Request(target, method="GET", headers=headers)
+        with urllib.request.urlopen(request, timeout=20) as response:
+            blob = response.read(8_000_000)
+        names = zipfile.ZipFile(BytesIO(blob)).namelist()
+    except Exception:
+        return False
+    tables = [name for name in names if name.lower().endswith((".csv", ".tsv", ".xls", ".xlsx"))]
+    xmls = [name for name in names if name.lower().endswith(".xml") and name != "[Content_Types].xml" and not name.startswith("xl/")]
+    return bool(xmls) and not tables
 
 
 def _table_rows(table):
@@ -1022,6 +1796,148 @@ def _tables(soup):
     return [{key: value for key, value in item.items() if key != "score"} for item in found[:4]]
 
 
+def _script_file_urls(text, page, query):
+    aliases = dict(re.findall(
+        r"""(?:const|let|var)?\s*([A-Za-z_]\w*)\s*=\s*getParam\(\s*['"]([^'"]+)['"]\s*\)""", text))
+    found = []
+    token = r"""(?:'[^']*'|"[^"]*"|[A-Za-z_]\w*)"""
+    for match in re.finditer(token + r"(?:\s*\+\s*" + token + r")+", text):
+        parts = []
+        ready = True
+        for piece in re.split(r"\s*\+\s*", match.group(0)):
+            if piece[:1] in {"'", '"'}:
+                parts.append(piece[1:-1])
+                continue
+            value = query.get(aliases.get(piece, piece))
+            if not value or contains_secret(value):
+                ready = False
+                break
+            parts.append(value)
+        built = "".join(parts)
+        if not ready or not re.search(r"\.(?:xlsx|xls|csv|zip|xml)$", built, re.I) or ".." in built:
+            continue
+        try:
+            absolute = _page_url(urljoin(page, built))
+        except ValueError:
+            continue
+        if _same_site(absolute, page):
+            found.append(absolute)
+    return found
+
+
+def _script_downloads(html, url):
+    """화면에 파일 링크가 없고 스크립트가 주소를 만들면 그 파일을 목록에 넣습니다."""
+    from bs4 import BeautifulSoup
+
+    query = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    found = []
+    seen = set()
+    taken = 0
+    skip = ("jquery", "highcharts", "gtag", "googletagmanager", "font", "vendor")
+    base = _document_base(html, url)
+    for script in BeautifulSoup(html, "html.parser").find_all("script", src=True):
+        src = script.get("src") or ""
+        lower = src.lower()
+        if not src or any(token in lower for token in skip):
+            continue
+        absolute = urljoin(base, src)
+        if not _same_site(absolute, url):
+            continue
+        try:
+            text, _final, _kind, _attachment = _fetch(absolute, "GET", None)
+        except ValueError:
+            continue
+        taken += 1
+        for file_url in _script_file_urls(text[:200_000], url, query):
+            if file_url in seen:
+                continue
+            seen.add(file_url)
+            try:
+                _body, final, media, attachment = _fetch(file_url, "GET", None)
+            except ValueError:
+                continue
+            if not (attachment or media in _FILE_MEDIA or _xml_media(media) or _csv_media(media)):
+                continue
+            name = urlsplit(final).path.rsplit("/", 1)[-1] or "파일"
+            item = {"label": name, **_response_request(final, "GET", None)}
+            if name.lower().endswith(".xlsx"):
+                item["workbook"] = True
+            found.append(item)
+        if found or taken >= 8:
+            break
+    return found or _script_series_csv(html, url)
+
+
+def _linked_scripts(html, url):
+    """기준 주소의 스크립트와 그 스크립트가 바로 불러오는 파일을 읽습니다."""
+    from bs4 import BeautifulSoup
+
+    base = _document_base(html, url)
+    queue = []
+    for script in BeautifulSoup(html or "", "html.parser").find_all("script", src=True):
+        src = script.get("src") or ""
+        if src:
+            queue.append(urljoin(base, src))
+    texts = []
+    seen = set()
+    taken = 0
+    while queue and taken < 16:
+        absolute = queue.pop(0)
+        if absolute in seen or not _same_site(absolute, url):
+            continue
+        seen.add(absolute)
+        try:
+            text, final, _kind, _attachment = _fetch(absolute, "GET", None)
+        except ValueError:
+            continue
+        if (text or "").lstrip()[:1] == "<":
+            continue
+        taken += 1
+        texts.append(text[:200_000])
+        blob = "\n".join(texts)
+        if "/rest/data" in blob and "https://api." in blob:
+            break
+        for match in re.finditer(r"""(?:from|import)\s*\(?\s*['"](\./[^'"]+\.js)['"]""", text):
+            queue.append(urljoin(final, match.group(1)))
+    return texts
+
+
+def _script_series_csv(html, url):
+    """스크립트가 통계 조회 주소를 만들고 화면 주소가 계열을 가리키면 CSV를 목록에 넣습니다."""
+    bits = [bit for bit in urlsplit(url).path.split("/") if bit]
+    if len(bits) < 2:
+        return []
+    flow, key = bits[-2], bits[-1]
+    token = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\Z")
+    if (not token.fullmatch(flow) or not token.fullmatch(key) or not re.search(r"[0-9.]", key)
+            or re.search(r"\.(?:html?|shtml|php|jsp|aspx)$", key, re.I)):
+        return []
+    blob = "\n".join(_linked_scripts(html, url))
+    if "/rest/data" not in blob:
+        return []
+    hosts = []
+    for match in re.finditer(r"https://api\.[A-Za-z0-9.-]+", blob):
+        host = match.group(0).rstrip(".")
+        if re.search(r"preview|dev\.|\.internal", host, re.I):
+            continue
+        if _same_site(host, url) and host not in hosts:
+            hosts.append(host)
+    if not hosts:
+        return []
+    lang = re.search(r"""<html\b[^>]*\blang\s*=\s*['"]([A-Za-z]{2})""", html or "", re.I)
+    query = "format=csv" + (f"&lang={lang.group(1).lower()}" if lang else "")
+    for host in hosts[:2]:
+        try:
+            candidate = _page_url(f"{host}/rest/data/{flow}/{key}?{query}")
+            _body, final, media, attachment = _fetch(candidate, "GET", None)
+        except ValueError:
+            continue
+        if not (attachment or _csv_media(media)):
+            continue
+        return [{"label": f"{key} CSV", **_response_request(final, "GET", None)}]
+    return []
+
+
 def _limits_text(html, url):
     from bs4 import BeautifulSoup
 
@@ -1033,7 +1949,7 @@ def _limits_text(html, url):
         lower = src.lower()
         if not src or any(token in lower for token in ("jquery", "chart.js", "xeicon", "font")):
             continue
-        absolute = urljoin(url, src)
+        absolute = urljoin(_document_base(html, url), src)
         if urlsplit(absolute).hostname != host:
             continue
         try:
@@ -1272,13 +2188,15 @@ def _apply_flags(jobs, options, chosen, product_mode):
     return jobs
 
 
-def _workbook_code(job, folder, url, page, params, label):
+def _workbook_code(job, folder, url, page, params, label, comments=None):
     filename = f"{job}.xlsx"
     jobs = [{"freq": "", "item": "", "params": params}]
     title = " ".join(str(label).split())[:100]
     if contains_secret(title):
         title = "통계 자료"
+    route = "\n".join(comments or [])
     source = f"""# 첨부파일 원본 저장 · {title}
+{route}
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZipFile
@@ -1348,10 +2266,10 @@ def _generate(body):
         file = downloads[download_index] or {}
         url = _page_url(file.get("url"))
         page = _page_url(found.get("url") or url)
-        if (_origin(url) != _origin(page) or file.get("method") != "GET"
+        if (not _same_site(url, page) or file.get("method") != "GET"
                 or not urlsplit(url).path.lower().endswith(".xlsx")):
             raise ValueError("같은 사이트의 XLSX 첨부파일을 선택하세요.")
-        return _workbook_code(job, save_path, url, page, _fields(file.get("params")), file.get("label"))
+        return _workbook_code(job, save_path, url, page, _fields(file.get("params")), file.get("label"), _route_comments(found, file))
     prefer_table = source_mode == "html"
     if source_mode == "file" and not downloads[download_index]:
         raise ValueError("화면에서 받을 파일을 확인하세요.")
@@ -1384,7 +2302,7 @@ def _generate(body):
         kind = "html"
     elif found.get("tables") and found.get("url"):
         submitted = found.get("submitted") or {}
-        url = _page_url(submitted.get("url") or found["url"])
+        url = _page_url(submitted.get("url") or found.get("table_url") or found["url"])
         method = "POST" if submitted.get("method") == "POST" else "GET"
         params = _fields(submitted.get("fields"))
         kind = "html"
@@ -1456,7 +2374,9 @@ def _generate(body):
         allowed = {str(option.get("code")) for option in product.get("options") or []}
         if products and not set(products).issubset(allowed):
             raise ValueError("화면에 있는 항목만 선택하세요.")
-    elif products and (not product_param or (download or api) and product_param not in params):
+    elif products and (download or api) and product_param not in params:
+        products = []
+    elif products and not product_param:
         raise ValueError("선택한 항목에 연결되는 요청 변수를 확인할 수 없습니다.")
     elif products and product.get("options"):
         allowed = {str(option.get("value")) for option in product["options"]}
@@ -1477,18 +2397,42 @@ def _generate(body):
     calls = len(jobs)
     if calls > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
-    page = _page_url(found.get("url") or url)
-    comments = _request_comments(found, jobs, selector) + _meta_comments(found)
-    media = (api or download or {}).get("media")
+    page = _page_url(found.get("table_referer") or found.get("url") or url)
+    comments = _route_comments(found, download) + _request_comments(found, jobs, selector) + _meta_comments(found)
+    media = (api or download or {}).get("media") or _hint_media(download)
     if output == "json" and ((kind == "html" and found.get("tables")) or (media and not _json_media(media))):
         output = "csv"
+    path = urlsplit(url).path.lower()
+    xml_file = _xml_media(media) or path.endswith(".xml")
     if output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles, json_body)
-    elif _csv_media(media) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+    elif (_csv_media(media) or path.endswith((".csv", ".tsv"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments,
                               dated_pair=(api or download or {}).get("dated_pair") is True)
+    elif xml_file and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_xml(job, save_path, url, method, jobs[0], page, comments)
+    elif (media in {"application/zip", "application/x-zip-compressed"} or path.endswith(".zip")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        if (download or {}).get("zip_xml"):
+            source = _compact_zip_xml(job, save_path, url, method, jobs[0], page, comments)
+        else:
+            source = _compact_zip(job, save_path, url, method, jobs[0], page, comments)
+    elif (media == "application/vnd.oasis.opendocument.spreadsheet" or path.endswith(".ods")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_ods(job, save_path, url, method, jobs[0], page, comments)
+    elif (media in _FILE_MEDIA - {"application/zip", "application/x-zip-compressed", "application/vnd.oasis.opendocument.spreadsheet"} or path.endswith((".xlsx", ".xls"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        replay = None
+        submitted = found.get("submitted") if isinstance(found.get("submitted"), dict) else {}
+        download_query = " ".join(
+            [urlsplit(url).query, *[f"{key}={value}" for key, value in (jobs[0].get("params") or {}).items()]]
+        ).lower()
+        if "downloadfile=" in download_query and submitted.get("method") == "POST":
+            replay = {
+                "url": _page_url(submitted.get("url")),
+                "fields": _fields(submitted.get("fields") or {}),
+            }
+        source = _compact_book(job, save_path, url, method, jobs[0], page, comments, replay)
     else:
-        source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
+        embed = api.get("embed") if isinstance(api, dict) else ""
+        source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body, embed)
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
@@ -1752,6 +2696,68 @@ def _plan_lines(plan, unit_field, product_param):
     return lines
 
 
+def _attach_route(view, body):
+    route = _clean_route(body.get("route"))
+    if route:
+        view["route"] = route
+    return view
+
+
+def _clean_route(value):
+    if not isinstance(value, list):
+        return []
+    steps = []
+    for item in value[:8]:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("kind")
+        if kind not in {"open", "menu", "query", "popup", "file"}:
+            continue
+        label = " ".join(str(item.get("label") or "").split())[:80]
+        url = str(item.get("url") or "").strip()
+        if url and not url.startswith(("http://", "https://")):
+            url = ""
+        if contains_secret(label) or contains_secret(url) or not (label or url):
+            continue
+        steps.append({"kind": kind, "label": label, "url": url})
+    return steps
+
+
+def _route_comments(found, download):
+    """클릭으로 도착한 화면의 순서를 초보자가 읽을 한글 주석으로 만듭니다."""
+    found = found if isinstance(found, dict) else {}
+    steps = _clean_route(found.get("route"))
+    lines = ["# 진입 경로. 처음 연 화면에서 아래 순서대로 이동합니다."]
+    if not steps:
+        url = str(found.get("url") or "")
+        lines.append(f"# 1. 화면을 엽니다. {url}".rstrip())
+    else:
+        verbs = {"open": "엽니다", "menu": "메뉴를 누릅니다", "query": "조회합니다", "popup": "팝업에서 고릅니다", "file": "파일을 받습니다"}
+        for index, step in enumerate(steps, 1):
+            verb = verbs[step["kind"]]
+            label, url = step["label"], step["url"]
+            if step["kind"] == "open" and url:
+                if label in {"", "시작 화면"}:
+                    lines.append(f"# {index}. 시작 화면을 엽니다. {url}")
+                else:
+                    lines.append(f"# {index}. 시작 화면 {label}. {url}")
+            elif label and url:
+                if step["kind"] == "query" and label == "조회":
+                    lines.append(f"# {index}. 조회합니다. {url}")
+                else:
+                    lines.append(f"# {index}. {label} {verb}. {url}")
+            else:
+                lines.append(f"# {index}. {label or url} {verb}.")
+    if isinstance(download, dict):
+        popup = " ".join(str(download.get("popup_label") or "").split())[:40]
+        if popup and not any(step["kind"] == "popup" for step in steps):
+            lines.append(f"# 다운로드는 '{popup}' 팝업 안에 있습니다.")
+        if not found.get("tables"):
+            label = " ".join(str(download.get("label") or "파일").split())[:80]
+            lines.append(f"# 이 화면에는 통계표가 없습니다. '{label}' 파일을 받아 CSV로 저장합니다.")
+    return lines
+
+
 def _request_comments(found, jobs, selector):
     fields = (found.get("request") or {}).get("fields") or []
     labels = {field["name"]: field.get("label") for field in fields if isinstance(field, dict) and "name" in field}
@@ -1963,7 +2969,7 @@ def _json_document(value):
     return json.loads(text)
 
 
-def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode="one", meta_lines=None, json_body=None):
+def _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode="one", meta_lines=None, json_body=None, embed=""):
     title = str(job).replace('"', "").replace("\n", " ")
     folder = str(save_path).rstrip("/\\")
     out = f"{folder}/{job}.{output}"
@@ -1993,6 +2999,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "# 저장 방식. one은 한 파일, year는 연도별, item은 항목별로 모읍니다.",
         f"SAVE = {save_mode!r}",
         f"JSON_BODY = {json_body!r}",
+        f"EMBED = {embed!r}",
         "",
     ]
     lines += [
@@ -2115,6 +3122,454 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "    return saved",
         "",
         "if __name__ == '__main__':",
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _xml_rows_source():
+    start = _READER.index('elif text.lstrip().startswith("<?xml"):')
+    end = _READER.index('elif not text.startswith("<"):', start)
+    body = []
+    for line in _READER[start:end].splitlines()[1:]:
+        body.append(line[8:] if line.startswith("        ") else line.strip())
+    return "\n".join(body).rstrip()
+
+
+def _compact_xml(job, save_path, url, method, request_job, page, comments):
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 XML 파일에서 읽어 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 XML 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        *["    " + line for line in _decode_lines("response.content")],
+        "    head = text.lstrip()",
+        '    if not (head.startswith("<?xml") or (head.startswith("<") and not head.lower().startswith(("<!doctype html", "<html")))):',
+        "        raise ValueError('확인된 XML 형식과 응답이 다릅니다.')",
+        "",
+        indent(_xml_rows_source(), "    "),
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 통화, 환율, 기준일처럼 읽은 열만 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        "        writer = csv.DictWriter(handle, fieldnames=list(records[0]), lineterminator='\\n')",
+        "        writer.writeheader()",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_zip_xml(job, save_path, url, method, request_job, page, comments):
+    """ZIP 안의 XML을 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 ZIP 안의 XML에서 읽어 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "import zipfile",
+        "from io import BytesIO",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 ZIP 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "    if not response.content.startswith(b'PK'):",
+        "        raise ValueError('확인된 ZIP 형식과 응답이 다릅니다.')",
+        "    archive = zipfile.ZipFile(BytesIO(response.content))",
+        "    xmls = [name for name in archive.namelist() if name.lower().endswith('.xml') and not name.endswith('/')]",
+        "    if not xmls:",
+        "        raise ValueError('ZIP 안에 XML이 없습니다.')",
+        "    chosen = max(xmls, key=lambda name: len(archive.read(name)))",
+        "    raw = archive.read(chosen)",
+        *["    " + line for line in _decode_lines("raw")],
+        "    print(f'고른 표 · {chosen}')",
+        indent(_xml_rows_source(), "    "),
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 읽은 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        "        writer = csv.DictWriter(handle, fieldnames=list(records[0]), lineterminator='\\n')",
+        "        writer.writeheader()",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_book(job, save_path, url, method, request_job, page, comments, replay=None):
+    """엑셀 파일에서 숫자가 많은 시트를 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 엑셀 파일에서 읽어 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "from io import BytesIO",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+    ]
+    if replay:
+        lines.extend([
+            "    # 조회 화면을 다시 연 뒤 결과 파일을 받습니다.",
+            "    from bs4 import BeautifulSoup",
+            "    session = requests.Session()",
+            f"    form = session.get({replay['url']!r}, headers=HEADERS, timeout=60)",
+            "    form.raise_for_status()",
+            "    soup = BeautifulSoup(form.content, 'html.parser')",
+            f"    query = {replay['fields']!r}",
+            "    for hidden in soup.find_all('input', attrs={'type': 'hidden'}):",
+            "        name = hidden.get('name') or ''",
+            "        if name.startswith('__') and name in query:",
+            "            query[name] = hidden.get('value') or ''",
+            f"    posted = session.post({replay['url']!r}, data=query, headers=HEADERS, timeout=60)",
+            "    posted.raise_for_status()",
+            f"    response = session.get(URL, params={request_job['params']!r}, headers=HEADERS, timeout=60, allow_redirects=False)",
+        ])
+    else:
+        lines.extend([
+            "    # 화면에서 고른 엑셀 파일을 한 번 요청합니다.",
+            "    response = requests.request(",
+            "        METHOD, URL,",
+            f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+            f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+            "        headers=HEADERS, timeout=60, allow_redirects=False,",
+            "    )",
+        ])
+    lines.extend([
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "",
+        "    # 파일 대신 표가 있는 화면이 오면 숫자가 많은 표를 읽습니다.",
+        "    chosen = ''",
+        "    best = -1",
+        "    grid = []",
+        "    headers = None",
+        "    records = None",
+        "    if response.content.lstrip()[:1] == b'<':",
+        "        from bs4 import BeautifulSoup",
+        "        soup = BeautifulSoup(response.content, 'html.parser')",
+        "        for table in soup.find_all('table'):",
+        "            rows = []",
+        "            for tr in table.find_all('tr'):",
+        "                line = []",
+        "                for cell in tr.find_all(['td', 'th']):",
+        "                    line.append(cell.get_text(' ', strip=True))",
+        "                    line.extend([''] * (max(1, int(cell.get('colspan') or 1)) - 1))",
+        "                rows.append(line)",
+        "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if numbers > best:",
+        "                chosen, best, grid = 'HTML', numbers, rows",
+        "        if grid:",
+        "            headers, records = grid[0], grid[1:]",
+        "    # 숫자가 많은 시트를 고릅니다. 앞 시트에 숫자가 충분하면 그 시트를 남깁니다.",
+        "    elif URL.lower().split('?', 1)[0].endswith('.xlsx') or response.content.startswith(b'PK'):",
+        "        from openpyxl import load_workbook",
+        "        book = load_workbook(BytesIO(response.content), data_only=True)",
+        "        first = None",
+        "        for name in book.sheetnames:",
+        "            rows = [['' if cell is None else str(cell) for cell in row] for row in book[name].iter_rows(values_only=True)]",
+        "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if first is None and numbers:",
+        "                first = (name, numbers, rows)",
+        "            if numbers > best:",
+        "                chosen, best, grid = name, numbers, rows",
+        "        if first and first[1] * 2 >= best:",
+        "            chosen, best, grid = first",
+        "    else:",
+        "        import xlrd",
+        "        book = xlrd.open_workbook(file_contents=response.content)",
+        "        first = None",
+        "        for index in range(book.nsheets):",
+        "            sheet = book.sheet_by_index(index)",
+        "            rows = []",
+        "            for row_index in range(sheet.nrows):",
+        "                line = []",
+        "                for col_index in range(sheet.ncols):",
+        "                    cell = sheet.cell(row_index, col_index)",
+        "                    if cell.ctype == xlrd.XL_CELL_NUMBER:",
+        "                        value = cell.value",
+        "                        line.append(str(int(value)) if value == int(value) else format(value, 'f').rstrip('0').rstrip('.'))",
+        "                    else:",
+        "                        line.append(str(cell.value).strip())",
+        "                rows.append(line)",
+        "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if first is None and numbers:",
+        "                first = (sheet.name, numbers, rows)",
+        "            if numbers > best:",
+        "                chosen, best, grid = sheet.name, numbers, rows",
+        "        if first and first[1] * 2 >= best:",
+        "            chosen, best, grid = first",
+        "    print(f'고른 표 · {chosen}')",
+        "    if headers is None:",
+        "        width = max((len(row) for row in grid), default=0)",
+        "        headers = [f'col{index + 1}' for index in range(width)]",
+        "        records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 읽은 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def _compact_ods(job, save_path, url, method, request_job, page, comments):
+    """ODS 파일에서 숫자가 많은 시트를 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 ODS 파일에서 읽어 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "import zipfile",
+        "from io import BytesIO",
+        "from pathlib import Path",
+        "from xml.etree import ElementTree",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 ODS 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "",
+        "    # 숫자가 많은 시트를 고릅니다. 화면에 보이는 칸 글을 저장합니다.",
+        "    table = '{urn:oasis:names:tc:opendocument:xmlns:table:1.0}'",
+        "    office = '{urn:oasis:names:tc:opendocument:xmlns:office:1.0}'",
+        "    text = '{urn:oasis:names:tc:opendocument:xmlns:text:1.0}'",
+        "    root = ElementTree.fromstring(zipfile.ZipFile(BytesIO(response.content)).read('content.xml'))",
+        "    chosen, best, grid = '', -1, []",
+        "    for sheet in root.iter(table + 'table'):",
+        "        rows = []",
+        "        for row in sheet.findall(table + 'table-row'):",
+        "            line = []",
+        "            for cell in list(row):",
+        "                if cell.tag not in {table + 'table-cell', table + 'covered-table-cell'}:",
+        "                    continue",
+        "                repeat = int(cell.get(table + 'number-columns-repeated') or 1)",
+        "                value = ''",
+        "                if cell.tag == table + 'table-cell':",
+        "                    parts = [' '.join(''.join(item.itertext()).split()) for item in cell.findall(text + 'p')]",
+        "                    value = ' '.join(part for part in parts if part)",
+        "                    if not value:",
+        "                        value = cell.get(office + 'date-value') or cell.get(office + 'value') or ''",
+        "                if repeat > 512:",
+        "                    repeat = 512",
+        "                line.extend([value] * repeat)",
+        "            while line and not str(line[-1]).strip():",
+        "                line.pop()",
+        "            if not any(str(cell).strip() for cell in line):",
+        "                continue",
+        "            rows.extend([list(line) for _ in range(min(int(row.get(table + 'number-rows-repeated') or 1), 10000))])",
+        "        numbers = sum(str(cell).replace('.', '', 1).replace(',', '', 1).isdigit() for row in rows for cell in row)",
+        "        if numbers > best:",
+        "            chosen, best, grid = sheet.get(table + 'name') or 'ODS', numbers, rows",
+        "    print(f'고른 표 · {chosen}')",
+        "    width = max((len(row) for row in grid), default=0)",
+        "    headers = [f'col{index + 1}' for index in range(width)]",
+        "    records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 읽은 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_zip(job, save_path, url, method, request_job, page, comments):
+    """ZIP 안의 CSV나 엑셀을 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 ZIP 안의 표에서 읽어 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "import zipfile",
+        "from io import BytesIO, StringIO",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 ZIP 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "    if not response.content.startswith(b'PK'):",
+        "        raise ValueError('확인된 ZIP 형식과 응답이 다릅니다.')",
+        "",
+        "    # ZIP 안에서 표 파일을 고릅니다. CSV가 있으면 CSV를, 없으면 숫자가 많은 엑셀을 씁니다.",
+        "    archive = zipfile.ZipFile(BytesIO(response.content))",
+        "    names = [name for name in archive.namelist() if name.lower().endswith(('.csv', '.tsv')) and not name.endswith('/')]",
+        "    books = [name for name in archive.namelist() if name.lower().endswith(('.xls', '.xlsx')) and not name.endswith('/')]",
+        "    if names and not any(name == '[Content_Types].xml' or name.startswith('xl/') for name in archive.namelist()):",
+        "        chosen = names[0]",
+        "        best = (-1, -1)",
+        "        raw = b''",
+        "        for name in names:",
+        "            raw = archive.read(name)",
+        "            sample = raw[:8000].decode('utf-8', 'replace')",
+        "            dated = sum(4 <= len(cell) <= 20 and cell[:4].isdigit() for cell in (line.split(',')[0].strip().strip('\"') for line in sample.splitlines()))",
+        "            rank = (dated, len(raw))",
+        "            if rank > best:",
+        "                chosen, best, raw = name, rank, raw",
+        *["        " + line for line in _decode_lines("raw")],
+        "        if not text or text.startswith(('<', '{', '[')):",
+        "            raise ValueError('ZIP 안의 표 형식을 확인하세요.')",
+        "        # 구분자와 헤더를 읽고 가격과 금리의 소수 자릿수를 보존합니다.",
+        indent(_CSV_GRID.rstrip() + "\n" + _GRID_HEADERS, "        "),
+        "    elif books:",
+        "        chosen = books[0]",
+        "        best = -1",
+        "        grid = []",
+        "        for name in books:",
+        "            raw = archive.read(name)",
+        "            if name.lower().endswith('.xlsx'):",
+        "                from openpyxl import load_workbook",
+        "                sheet = load_workbook(BytesIO(raw), data_only=True).active",
+        "                rows = [['' if cell is None else str(cell) for cell in row] for row in sheet.iter_rows(values_only=True)]",
+        "            else:",
+        "                import xlrd",
+        "                sheet = xlrd.open_workbook(file_contents=raw).sheet_by_index(0)",
+        "                rows = []",
+        "                for row_index in range(sheet.nrows):",
+        "                    line = []",
+        "                    for col_index in range(sheet.ncols):",
+        "                        cell = sheet.cell(row_index, col_index)",
+        "                        if cell.ctype == xlrd.XL_CELL_NUMBER:",
+        "                            value = cell.value",
+        "                            line.append(str(int(value)) if value == int(value) else format(value, 'f').rstrip('0').rstrip('.'))",
+        "                        else:",
+        "                            line.append(str(cell.value).strip())",
+        "                    rows.append(line)",
+        "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if numbers > best:",
+        "                chosen, best, grid = name, numbers, rows",
+        "        print(f'고른 표 · {chosen}')",
+        "        width = max((len(row) for row in grid), default=0)",
+        "        headers = [f'col{index + 1}' for index in range(width)]",
+        "        records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
+        "    else:",
+        "        raise ValueError('ZIP 안에 CSV나 엑셀이 없습니다.')",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 조회와 검증을 통과한 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
         "    process()",
         "",
     ]
@@ -2253,13 +3708,13 @@ for row in reader:
     records.append(row)"""
 
 
-_CSV_GRID = '''best_delimiter, best_width = ",", 0
+_CSV_GRID = '''best_delimiter, best_width, best_score = ",", 0, 0
 try: best_delimiter = csv.Sniffer().sniff(text[:8192], delimiters=",;\\t|").delimiter
 except csv.Error: pass
 for delimiter in dict.fromkeys((best_delimiter, ",", ";", "\\t", "|")):
     rows = [row for row in csv.reader(StringIO(text[:8192]), delimiter=delimiter) if any(str(cell).strip() for cell in row) and len(row) >= 2]
     width = max({len(row) for row in rows}, key=lambda size: (sum(len(row) == size for row in rows), size), default=0)
-    if sum(len(row) == width for row in rows) >= 2 and width > best_width: best_delimiter, best_width = delimiter, width
+    if (score := sum(len(row) == width for row in rows)) >= 2 and (score > best_score or (score == best_score and width > best_width)): best_delimiter, best_width, best_score = delimiter, width, score
 grid = [row for row in csv.reader(StringIO(text), delimiter=best_delimiter) if any(str(cell).strip() for cell in row)]
 is_period = lambda text: 4 <= len(text) <= 20 and all(ch.isalnum() or ch in " -/" for ch in text) and (
     (text[:4].isdigit() and sum(ch.isalpha() for ch in text) <= 9
@@ -2287,12 +3742,13 @@ for index, row in enumerate(grid):
         if saw and (best is None or index - start > best[1] - best[0]):
             best = (start, index)
         start = None
-if start is not None and saw and (best is None or len(grid) - start > best[1] - best[0]):
-    best = (start, len(grid))
+if start is not None and saw and (best is None or len(grid) - start > best[1] - best[0]): best = (start, len(grid))
 if best and best[1] - best[0] >= 3 and best[0] > 0:
     header_row = grid[best[0] - 1]
     body = grid[best[0]:best[1]]
     width = max(len(row) for row in body)
+    names = {str(cell).strip() for cell in header_row[1:] if str(cell).strip()}
+    header_row = next((row for row in grid[:best[0] - 1] if len(names) <= 2 and sum(bool(str(cell).strip()) for cell in header_row[1:]) >= 2 and not is_period(str(row[0]).strip()) and len({str(cell).strip() for cell in row[1:] if str(cell).strip()}) > len(names)), header_row)
     if sum(bool(str(cell).strip()) for cell in header_row) < 2 or is_period(str(header_row[0]).strip()):
         headers = ["period"] + ["value" if i == 1 else f"value{i}" for i in range(1, width)]
     else:
@@ -2428,6 +3884,15 @@ else:
         # TEXT_DECODE
     if not text:
         raise ValueError("응답이 비어 있습니다.")
+    if EMBED == "json":
+        soup = BeautifulSoup(text, "html.parser")
+        node = soup.find("script", id="__NEXT_DATA__")
+        if node is None:
+            node = soup.find("script", attrs={"type": "application/json"})
+        raw = "" if node is None else (node.string or node.get_text() or "")
+        text = raw.strip()
+        if not text:
+            raise ValueError("화면의 JSON을 확인하세요.")
     if text.startswith(("{", "[")):
         document = json.loads(text, parse_int=str, parse_float=str)
         if (isinstance(document, list) and len(document) == 2
@@ -2635,7 +4100,18 @@ else:
                     steps += 1
                     node = stack.pop()
                     if isinstance(node, dict):
-                        stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
+                        lists = [item for item in node.values() if isinstance(item, list) and len(item) >= 2 and all(isinstance(row, dict) for row in item)]
+                        if len(node) >= 2 and len(lists) == len(node):
+                            merged = []
+                            for key, items in node.items():
+                                for item in items:
+                                    row = dict(item)
+                                    if not any(str(name).casefold() in {"code", "id", "currency", "name", "series"} for name in row):
+                                        row["series"] = str(key)
+                                    merged.append(row)
+                            tables.append(merged)
+                        else:
+                            stack.extend(item for item in node.values() if isinstance(item, (dict, list)))
                     elif isinstance(node, list) and node and all(isinstance(row, dict) for row in node):
                         tables.append(node)
                     elif isinstance(node, list):
@@ -2727,39 +4203,44 @@ else:
         grouped = {}
         parents = {}
         pending = [root]
-        while pending:
-            parent = pending.pop(0)
+        index = 0
+        ordered = []
+        while index < len(pending):
+            parent = pending[index]
+            index += 1
             children = list(parent)
             for child in children:
                 grouped.setdefault(child.tag, []).append(child)
                 parents[id(child)] = parent
+                ordered.append(child)
             pending.extend(children)
         grouped = {tag: nodes for tag, nodes in grouped.items() if len(nodes) >= 2}
         if not grouped:
             raise ValueError("XML에서 반복되는 항목을 찾지 못했습니다.")
-        number = lambda token: (body := str(token or "").strip().replace(" ", "").replace(",", "")) and (body := body[1:] if body[:1] in "+-" else body) and any(ch.isdigit() for ch in body) and all(ch.isdigit() or ch == "." for ch in body)
+        number = lambda token: (body := str(token or "").strip().replace(" ", "").replace(",", "")) != "" and (body := body[1:] if body[:1] in "+-" else body) != "" and any(ch.isdigit() for ch in body) and all(ch.isdigit() or ch == "." for ch in body)
+        score = {}
+        for node in reversed(ordered):
+            children = list(node)
+            total = sum(number(value) for value in node.attrib.values())
+            if children:
+                total += sum(score[id(child)] for child in children)
+            elif number(node.text):
+                total += 1
+            score[id(node)] = total
         best = None
         best_rank = None
         for nodes in grouped.values():
-            numbers = 0
             fields = set()
             for node in nodes:
                 fields.update(child.tag for child in list(node))
-                pending = [node]
-                while pending:
-                    current = pending.pop()
-                    numbers += sum(number(value) for value in current.attrib.values())
-                    children = list(current)
-                    if children:
-                        pending.extend(children)
-                    elif number(current.text):
-                        numbers += 1
-            rank = (numbers, len(fields), len(nodes))
+            rank = (sum(score[id(node)] for node in nodes), len(fields), len(nodes))
             if best_rank is None or rank > best_rank:
                 best, best_rank = nodes, rank
         nodes = best
         leaves = [node for node in nodes if not list(node)]
-        if len(leaves) >= 2:
+        nested_other = any(
+            child.tag != node.tag for node in nodes for child in list(node))
+        if len(leaves) >= 2 and (len(leaves) == len(nodes) or not nested_other):
             nodes = leaves
         else:
             while len(nodes) >= 2 and all(list(node) for node in nodes):
@@ -2770,17 +4251,56 @@ else:
                 if any(sum(child.tag == nodes[0].tag for child in parent) < 2 for parent in owners.values()):
                     break
                 nodes = list(owners.values())
+        counts = {}
+        for node in nodes:
+            seen_tags = {}
+            for child in list(node):
+                seen_tags[child.tag] = seen_tags.get(child.tag, 0) + 1
+            for tag, count in seen_tags.items():
+                counts[tag] = max(counts.get(tag, 0), count)
+        if counts and max(counts.values()) >= 2:
+            tag = max(counts, key=counts.get)
+            sample = next(child for node in nodes for child in list(node) if child.tag == tag)
+            local = tag.rsplit("}", 1)[-1]
+            paired = local in {"Obs", "Observation"} or "OBS_VALUE" in sample.attrib or "TIME_PERIOD" in sample.attrib
+            if max(counts.values()) >= 3 or paired:
+                exploded = [child for node in nodes for child in list(node) if child.tag == tag]
+                if len(exploded) >= 2:
+                    nodes = exploded
+        # 날짜 목록 안에 금리 묶음이 반복되면 그 묶음을 한 행으로 펼친다.
+        nested = {}
+        for node in nodes:
+            local = {}
+            for child in node.iter():
+                if child is node or not list(child):
+                    continue
+                local[child.tag] = local.get(child.tag, 0) + 1
+            for tag, count in local.items():
+                nested[tag] = max(nested.get(tag, 0), count)
+        choices = []
+        for tag, count in nested.items():
+            if count < 3:
+                continue
+            sample = next(child for node in nodes for child in node.iter() if child is not node and child.tag == tag and list(child))
+            leaves = sum(1 for item in list(sample) if not list(item) and number(item.text))
+            choices.append((leaves, count, tag))
+        if choices:
+            tag = max(choices)[2]
+            exploded = [child for node in nodes for child in node.iter() if child is not node and child.tag == tag]
+            if len(exploded) >= 2 and max(choices)[0] > 0:
+                nodes = exploded
         fields = []
         seen = set()
         rows = []
         for node in nodes:
             pairs = [(key, value) for key, value in node.attrib.items()]
-            for item in list(node):
-                nested = list(item)
-                if nested:
-                    pairs.extend((grand.tag, (grand.text or "").strip()) for grand in nested)
-                else:
+            for item in node.iter():
+                if item is node:
+                    continue
+                if not list(item):
                     pairs.append((item.tag, (item.text or "").strip()))
+                for key, value in item.attrib.items():
+                    pairs.append((key, value))
             record = {}
             used = set()
             for tag, value in pairs:
@@ -2792,12 +4312,35 @@ else:
                     name = f"{name}_{index}"
                 used.add(name)
                 record[name] = value
+            child = node
             cursor = parents.get(id(node))
             while cursor is not None:
                 for key, value in cursor.attrib.items():
+                    if not value or key.startswith("{http://www.w3.org/2001/XMLSchema-instance}") or key.startswith("{http://purl.org/dc/"):
+                        continue
                     name = key.rsplit("}", 1)[-1]
-                    if not record.get(name):
-                        record[name] = value
+                    if name in {"schemaLocation", "xsi"}:
+                        continue
+                    if name in record:
+                        if record[name] == value:
+                            continue
+                        index = 2
+                        while f"{name}_{index}" in record:
+                            index += 1
+                        name = f"{name}_{index}"
+                    record[name] = value
+                limited = []
+                if len(cursor) <= 40:
+                    for item in cursor:
+                        if item is child or list(item):
+                            continue
+                        limited.append(item)
+                for item in limited:
+                    text = (item.text or "").strip()
+                    name = item.tag.rsplit("}", 1)[-1]
+                    if text and not record.get(name):
+                        record[name] = text
+                child = cursor
                 cursor = parents.get(id(cursor))
             for name in record:
                 if name not in seen:

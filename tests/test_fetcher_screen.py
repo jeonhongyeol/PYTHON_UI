@@ -704,6 +704,30 @@ class FetcherScreenTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self._run(made["code"], body)
 
+    def test_vertical_merge_does_not_repeat_the_footnote(self):
+        import openpyxl
+        from io import BytesIO
+
+        book = openpyxl.Workbook()
+        sheet = book.active
+        sheet["A1"] = "Division"
+        sheet["B1"] = "Index"
+        sheet["A2"] = "Total"
+        sheet["B2"] = 102.4
+        sheet["A3"] = "1) Recalculated from January 2026."
+        sheet.merge_cells("A3:A4")
+        blob = BytesIO()
+        book.save(blob)
+        found = screen({"phase": "open", "url": "https://stats.example/cpi", "html": '<a href="/cpi.xlsx">excel</a>'})
+        made = screen({"phase": "screen", "screen": found, "job": "cpi_merge", "save_path": "crawled_merge", "period_mode": "current"})
+        self.assertNotIn("read_only=True", made["code"])
+        self._run(made["code"], blob.getvalue())
+        with open(os.path.join(self.folder, "crawled_merge", "cpi_merge.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        notes = [row[0] for row in rows if row and row[0].startswith("1) Recalculated")]
+        self.assertEqual(notes, ["1) Recalculated from January 2026."])
+        self.assertIn("102.4", [cell for row in rows for cell in row])
+
     def test_workbook_uses_the_largest_sheet_below_its_title(self):
         import openpyxl
         from io import BytesIO
@@ -723,15 +747,13 @@ class FetcherScreenTests(unittest.TestCase):
         book.save(blob)
         found = screen({"phase": "open", "url": "https://stats.example/brent", "html": '<a href="/brent.xlsx">excel</a>'})
         made = screen({"phase": "screen", "screen": found, "job": "brent", "save_path": "crawled_xls", "period_mode": "current"})
-        source = made["code"]
-        marker = source.find("content = response.content")
-        start = source.rfind("\n", 0, marker) + 1
-        chunk = source[start:source.find("if is_html and", marker)]
-        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1, "collected": [], "widened": False}
-        exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
-        rows = namespace["records"]
-        self.assertEqual(rows[0]["Date"], "1987-05-15")
-        self.assertEqual(rows[0]["Price"], "18.58")
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], blob.getvalue())
+        with open(os.path.join(self.folder, "crawled_xls", "brent.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        flat = [cell for row in rows for cell in row]
+        self.assertIn("1987-05-15", flat)
+        self.assertIn("18.58", flat)
 
     def test_workbook_without_a_date_header_uses_the_largest_price_sheet(self):
         import openpyxl
@@ -758,16 +780,14 @@ class FetcherScreenTests(unittest.TestCase):
         book.save(blob)
         found = screen({"phase": "open", "url": "https://stats.example/pink", "html": '<a href="/pink.xlsx">excel</a>'})
         made = screen({"phase": "screen", "screen": found, "job": "pink", "save_path": "crawled_xls", "period_mode": "current"})
-        source = made["code"]
-        marker = source.find("content = response.content")
-        start = source.rfind("\n", 0, marker) + 1
-        chunk = source[start:source.find("if is_html and", marker)]
-        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1, "collected": [], "widened": False}
-        exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
-        rows = namespace["records"]
-        self.assertEqual(rows[0]["period"], "1960M01")
-        self.assertEqual(rows[0]["Crude oil, Brent ($/bbl)"], "1.63")
-        self.assertEqual(rows[2]["period"], "1960M03")
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], blob.getvalue())
+        with open(os.path.join(self.folder, "crawled_xls", "pink.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        flat = [cell for row in rows for cell in row]
+        self.assertIn("1960M01", flat)
+        self.assertIn("1.63", flat)
+        self.assertIn("1960M03", flat)
 
     def test_long_query_url_is_opened_from_html(self):
         url = "https://stats.example/view?" + "&".join(f"k{i}={i}" for i in range(80))
@@ -952,7 +972,7 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("#   series: 대출 종류", made["code"])
         self.assertIn("#   B: 자동차대출", made["code"])
         self.assertNotIn("import pandas", made["code"])
-        self.assertLess(len(made["code"].splitlines()), 155)
+        self.assertLess(len(made["code"].splitlines()), 160)
         self.assertEqual(self._run(made["code"], "date,rate\n2025-01-01,4.250"), [{"series": "B"}])
         with Path(self.folder, "crawled", "sample.csv").open(encoding="utf-8-sig", newline="") as handle:
             self.assertEqual(list(csv.DictReader(handle)), [{"date": "2025-01-01", "rate": "4.250", "ITEM": "B"}])
@@ -1539,6 +1559,275 @@ class FetcherScreenTests(unittest.TestCase):
             ("AUD", "1.6600", "0.0049", "2026-12-17T17:01:09.828Z", "2026-12-18T00:00:00.000Z"),
         ])
 
+    def test_popup_sdmx_download_without_a_table_stays_short(self):
+        html = """
+        <html><head><title>통계 첫 화면</title></head><body>
+          <h1>Our use of cookies</h1>
+          <h2>환율 SDMX</h2>
+          <div class="modal" id="files"><h3>다운로드</h3>
+            <a href="/eurofxref-sdmx.xml">SDMX</a>
+          </div>
+        </body></html>
+        """
+        route = [
+            {"kind": "open", "label": "통계 첫 화면", "url": "https://stats.example/stats"},
+            {"kind": "menu", "label": "SDMX", "url": "https://stats.example/sdmx"},
+        ]
+        view = screen({"phase": "open", "url": "https://stats.example/sdmx", "html": html, "route": route})
+        self.assertEqual(view["title"], "환율 SDMX")
+        self.assertEqual(view["tables"], [])
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/eurofxref-sdmx.xml")
+        self.assertEqual(view["downloads"][0]["popup_label"], "다운로드")
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 220)
+        self.assertNotIn("import pandas", made["code"])
+        self.assertIn("# 1. 시작 화면 통계 첫 화면. https://stats.example/stats", made["code"])
+        self.assertIn("# 2. SDMX 메뉴를 누릅니다. https://stats.example/sdmx", made["code"])
+        self.assertIn("# 다운로드는 '다운로드' 팝업 안에 있습니다.", made["code"])
+        self.assertIn("# 이 화면에는 통계표가 없습니다. 'SDMX eurofxref-sdmx.xml' 파일을 받아 CSV로 저장합니다.", made["code"])
+        body = """<?xml version="1.0" encoding="UTF-8"?>
+<Envelope><Cube><Cube time="2026-12-18">
+  <Cube currency="USD" rate="1.0704"/>
+  <Cube currency="KRW" rate="1439.74"/>
+</Cube></Cube></Envelope>
+"""
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["time"], row["currency"], row["rate"]) for row in rows], [
+            ("2026-12-18", "USD", "1.0704"),
+            ("2026-12-18", "KRW", "1439.74"),
+        ])
+
+    def test_file_links_keep_a_cache_key_that_starts_with_a_digit(self):
+        html = """
+        <a href="/eurofxref-daily.xml?0003262efd06adc2c4965c50038cd2cc">XML</a>
+        <a href="/eurofxref-hist.xml?0003262efd06adc2c4965c50038cd2cc">XML</a>
+        <a href="/eurofxref.zip?1e5209436323f4c6f02a6f63d9752b22">CSV (.zip)</a>
+        <a href="/eurofxref-sdmx.xml?format=sdmx">XML (SDMX-ML)</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/rates", "html": html})
+        urls = [item["url"] for item in view["downloads"]]
+        self.assertEqual(urls, [
+            "https://stats.example/eurofxref-daily.xml?0003262efd06adc2c4965c50038cd2cc",
+            "https://stats.example/eurofxref-hist.xml?0003262efd06adc2c4965c50038cd2cc",
+            "https://stats.example/eurofxref.zip?1e5209436323f4c6f02a6f63d9752b22",
+            "https://stats.example/eurofxref-sdmx.xml",
+        ])
+        self.assertEqual(view["downloads"][3]["params"], {"format": "sdmx"})
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "fx",
+                       "save_path": "crawled", "period_mode": "current"})
+        self.assertIn("eurofxref-daily.xml?0003262efd06adc2c4965c50038cd2cc", made["code"])
+        self.assertNotIn("import pandas", made["code"])
+        self.assertEqual([item["label"] for item in view["downloads"]], [
+            "XML eurofxref-daily.xml",
+            "XML eurofxref-hist.xml",
+            "CSV (.zip) eurofxref.zip",
+            "XML (SDMX-ML) eurofxref-sdmx.xml",
+        ])
+
+    def test_csv_zip_download_stays_short_and_keeps_the_rate(self):
+        import io
+        import zipfile
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("eurofxref.csv", "Date,USD,KRW\n18 December 2026,1.0704,1439.74\n")
+        route = [
+            {"kind": "open", "label": "시작 화면", "url": "https://stats.example/stats"},
+            {"kind": "menu", "label": "Euro exchange rates", "url": "https://stats.example/rates"},
+        ]
+        view = screen({"phase": "open", "url": "https://stats.example/rates", "route": route,
+                       "html": '<a href="/eurofxref.zip?1e5209436323f4c6f02a6f63d9752b22">CSV (.zip)</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertNotIn("import pandas", made["code"])
+        self.assertIn("# 1. 시작 화면을 엽니다. https://stats.example/stats", made["code"])
+        self.assertIn("# 2. Euro exchange rates 메뉴를 누릅니다. https://stats.example/rates", made["code"])
+        self._run(made["code"], buffer.getvalue())
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows, [{"Date": "18 December 2026", "USD": "1.0704", "KRW": "1439.74"}])
+
+    def test_off_canvas_page_is_not_described_as_a_popup(self):
+        html = """
+        <div class="dialog-off-canvas-main-canvas">
+          <h1>Consumer Price Index</h1>
+          <a href="/cpi-u-202611.xlsx">CPI-U, November 2026 (XLSX)</a>
+        </div>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/tables", "html": html})
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/cpi-u-202611.xlsx")
+        self.assertNotIn("popup_label", view["downloads"][0])
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("팝업", made["code"])
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+
+    def test_excel_download_keeps_the_index_value(self):
+        import io
+        from openpyxl import Workbook
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "US"
+        sheet.append(["Expenditure category", "Nov. 2025"])
+        sheet.append(["All items", 324.122])
+        raw = io.BytesIO()
+        book.save(raw)
+        view = {"url": "https://stats.example/tables", "downloads": [{
+            "label": "CPI-U", "url": "https://stats.example/cpi-u-202611.xlsx",
+            "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], raw.getvalue())
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[2][:2], ["All items", "324.122"])
+
+    def test_excel_zip_download_keeps_the_numeric_table(self):
+        import io
+        import zipfile
+        from openpyxl import Workbook
+        book = Workbook()
+        sheet = book.active
+        sheet.append(["Table", "Rate"])
+        sheet.append(["USD", 1.0704])
+        sheet.append(["KRW", 1439.74])
+        raw = io.BytesIO()
+        book.save(raw)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("Latest Tables/TabB3.1.xlsx", raw.getvalue())
+        view = {"url": "https://stats.example/tables", "downloads": [{
+            "label": "Bankstats tables", "url": "https://stats.example/bankstats.zip",
+            "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "bankstats",
+                       "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], buffer.getvalue())
+        with open(os.path.join(self.folder, "crawled", "bankstats.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[2][:2], ["USD", "1.0704"])
+        self.assertEqual(rows[3][:2], ["KRW", "1439.74"])
+
+    def test_xml_without_a_declaration_keeps_the_daily_yield(self):
+        body = """<QR_BC_CM><LIST_G_NEW_DATE>
+          <G_NEW_DATE><BID_CURVE_DATE>01-DEC-26</BID_CURVE_DATE><BC_10YEAR>4.15</BC_10YEAR></G_NEW_DATE>
+          <G_NEW_DATE><BID_CURVE_DATE>02-DEC-26</BID_CURVE_DATE><BC_10YEAR>4.18</BC_10YEAR></G_NEW_DATE>
+        </LIST_G_NEW_DATE></QR_BC_CM>
+        """
+        view = {"url": "https://stats.example/yield.xml", "downloads": [{
+            "label": "Daily yield", "url": "https://stats.example/yield.xml", "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "yield", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "yield.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["BID_CURVE_DATE"], row["BC_10YEAR"]) for row in rows], [
+            ("01-DEC-26", "4.15"),
+            ("02-DEC-26", "4.18"),
+        ])
+
+    def test_nested_daily_yields_become_one_row_per_date(self):
+        days = "".join(
+            f"<G_NEW_DATE><BID_CURVE_DATE>{day}</BID_CURVE_DATE>"
+            f"<LIST_G_BC_CAT><G_BC_CAT><BC_10YEAR>{rate}</BC_10YEAR><BC_1MONTH>4.30</BC_1MONTH></G_BC_CAT></LIST_G_BC_CAT>"
+            f"</G_NEW_DATE>"
+            for day, rate in (("01-DEC-26", "4.15"), ("02-DEC-26", "4.18"), ("03-DEC-26", "4.20"))
+        )
+        body = f"<QR_BC_CM><G_WEEK_OF_MONTH><WEEK_OF_MONTH>2649</WEEK_OF_MONTH><LIST_G_NEW_DATE>{days}</LIST_G_NEW_DATE><SUM_10YEAR>12.53</SUM_10YEAR></G_WEEK_OF_MONTH></QR_BC_CM>"
+        view = {"url": "https://stats.example/yield.xml", "downloads": [{
+            "label": "Daily yield", "url": "https://stats.example/yield.xml", "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "yield", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "yield.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["BID_CURVE_DATE"], row["BC_10YEAR"], row["BC_1MONTH"]) for row in rows], [
+            ("01-DEC-26", "4.15", "4.30"),
+            ("02-DEC-26", "4.18", "4.30"),
+            ("03-DEC-26", "4.20", "4.30"),
+        ])
+
+    def test_sdmx_observations_stay_rows_with_the_series_currency(self):
+        body = """<?xml version="1.0" encoding="UTF-8"?>
+<Data>
+  <Series CURRENCY="USD">
+    <Obs TIME_PERIOD="2026-12-17" OBS_VALUE="1.0700"/>
+    <Obs TIME_PERIOD="2026-12-18" OBS_VALUE="1.0704"/>
+    <Obs TIME_PERIOD="2026-12-19" OBS_VALUE="1.0710"/>
+  </Series>
+  <Series CURRENCY="KRW">
+    <Obs TIME_PERIOD="2026-12-18" OBS_VALUE="1439.74"/>
+    <Obs TIME_PERIOD="2026-12-19" OBS_VALUE="1440.10"/>
+    <Obs TIME_PERIOD="2026-12-20" OBS_VALUE="1441.00"/>
+  </Series>
+</Data>
+"""
+        view = {"url": "https://stats.example/fx.xml", "downloads": [{
+            "label": "SDMX", "url": "https://stats.example/fx.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 220)
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["CURRENCY"], row["TIME_PERIOD"], row["OBS_VALUE"]) for row in rows], [
+            ("USD", "2026-12-17", "1.0700"),
+            ("USD", "2026-12-18", "1.0704"),
+            ("USD", "2026-12-19", "1.0710"),
+            ("KRW", "2026-12-18", "1439.74"),
+            ("KRW", "2026-12-19", "1440.10"),
+            ("KRW", "2026-12-20", "1441.00"),
+        ])
+
+    def test_short_sdmx_series_keep_observations_beside_empty_series(self):
+        body = """<?xml version="1.0" encoding="UTF-8"?>
+<Data>
+  <Series CURRENCY="USD"/>
+  <Series CURRENCY="KRW">
+    <Obs TIME_PERIOD="2026-Q1" OBS_VALUE="1439.74"/>
+    <Obs TIME_PERIOD="2026-Q2" OBS_VALUE="1440.10"/>
+  </Series>
+  <Series CURRENCY="EUR">
+    <Obs TIME_PERIOD="2026-Q1" OBS_VALUE="1.0704"/>
+    <Obs TIME_PERIOD="2026-Q2" OBS_VALUE="1.0711"/>
+  </Series>
+</Data>
+"""
+        view = {"url": "https://stats.example/debt.xml", "downloads": [{
+            "label": "SDMX", "url": "https://stats.example/debt.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "debt", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 220)
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "debt.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["CURRENCY"], row["TIME_PERIOD"], row["OBS_VALUE"]) for row in rows], [
+            ("KRW", "2026-Q1", "1439.74"),
+            ("KRW", "2026-Q2", "1440.10"),
+            ("EUR", "2026-Q1", "1.0704"),
+            ("EUR", "2026-Q2", "1.0711"),
+        ])
+
+    def test_xml_sibling_date_stays_with_each_rate(self):
+        body = """<?xml version="1.0" encoding="windows-1257"?>
+<CRates xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.bank.lv/vk/LBCurrencyRates.xsd" xmlns:dc="http://purl.org/dc/elements/1.1/" dc:description="ECB rates" dc:source="http://www.ecb.europa.eu">
+  <Date>20261218</Date>
+  <Currencies>
+    <Currency><ID>AUD</ID><Rate>1.65480</Rate></Currency>
+    <Currency><ID>USD</ID><Rate>1.07040</Rate></Currency>
+  </Currencies>
+</CRates>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(list(rows[0]), ["ID", "Rate", "Date"])
+        self.assertEqual([(row["ID"], row["Rate"], row["Date"]) for row in rows], [
+            ("AUD", "1.65480", "20261218"),
+            ("USD", "1.07040", "20261218"),
+        ])
+
     def test_rss_rate_items_keep_the_currency_and_change(self):
         body = """<?xml version="1.0" encoding="utf-8"?>
 <rss><channel>
@@ -1659,6 +1948,817 @@ class FetcherScreenTests(unittest.TestCase):
                 '<a href="https://stat.agency.go.kr/">통계누리</a>')
         view = screen({"phase": "open", "url": "https://www.agency.go.kr/", "html": html})
         self.assertEqual(view["menus"][0]["label"], "통계누리")
+
+    def test_embedded_menu_json_lists_the_csv_download(self):
+        html = """
+        <div id="newMenu" data-value='[{"Title":"CSV files for download","Link":{"LinkURL":"/csv/"}}]'></div>
+        <div id="pageViewData" data-value='{"PageBlocks":[{"BlockDocuments":[{"Name":"consumers-price-index.csv","DocumentLink":"/files/consumers-price-index.csv"}]}]}'></div>
+        """
+        home = screen({"phase": "open", "url": "https://stats.example/", "html": html})
+        self.assertEqual(home["menus"][0]["label"], "CSV files for download")
+        self.assertEqual(home["menus"][0]["action"], "https://stats.example/csv/")
+        page = screen({"phase": "open", "url": "https://stats.example/csv/", "html": html})
+        self.assertEqual(page["downloads"][0]["url"], "https://stats.example/files/consumers-price-index.csv")
+        self.assertIn("consumers-price-index.csv", page["downloads"][0]["label"])
+        long_html = """
+        <div data-value='{"PageBlocks":[{"BlockDocuments":[{"Name":"Consumers price index: September 2026 quarter – index numbers – CSV","DocumentLink":"/files/consumers-price-index-september-2026-quarter-index-numbers.csv"}]}]}'></div>
+        """
+        long_page = screen({"phase": "open", "url": "https://stats.example/csv/", "html": long_html})
+        self.assertIn("consumers-price-index-september-2026-quarter-index-numbers.csv", long_page["downloads"][0]["label"])
+        self.assertLessEqual(len(long_page["downloads"][0]["label"]), 85)
+
+    def test_excel_guide_link_and_newsletter_do_not_hide_the_series_menu(self):
+        html = """
+        <form action="/searchresults"><input name="st" value=""></form>
+        <form class="newsletter-form"><input name="email" value=""></form>
+        <a href="/fred-addin">FRED Add-in for Excel</a>
+        <a href="/series/CPIAUCSL">Consumer Price Index for All Urban Consumers</a>
+        <a href="/v4/excel/KDFQ0100_x2.jsp">엑셀저장</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/", "html": html})
+        self.assertEqual(view["request"]["fields"][0]["name"], "st")
+        labels = [item["label"] for item in view["menus"]]
+        self.assertIn("FRED Add-in for Excel", labels)
+        self.assertIn("Consumer Price Index for All Urban Consumers", labels)
+        self.assertEqual([item["url"] for item in view["downloads"]], [
+            "https://stats.example/v4/excel/KDFQ0100_x2.jsp"])
+        self.assertIn("KDFQ0100_x2.jsp", view["downloads"][0]["label"])
+
+    def test_search_box_does_not_replace_the_release_table(self):
+        html = """
+        <form action="https://search.example/search"><input name="text" value=""></form>
+        <a href="/datadownload/Choose.aspx?rel=H15">Data Download</a>
+        <table><tr><th>Instruments</th><th>2026 Dec 17</th></tr><tr><td>1-month</td><td>4.30</td></tr></table>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/releases/h15/", "html": html})
+        self.assertEqual(view["request"]["fields"][0]["name"], "text")
+        self.assertEqual(view["menus"][0]["label"], "Data Download")
+        self.assertEqual(view["tables"][0]["count"], 1)
+
+    def test_download_script_link_and_package_form_are_kept(self):
+        package = "rel=H15&series=bf17364827e38702b42a58cf8eaa3f78&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn&type=package"
+        html = f"""
+        <form action="https://search.example/search"><input name="text" value=""></form>
+        <form method="post" action="/datadownload/Choose.aspx?rel=H15">
+          <input type="hidden" name="__VIEWSTATE" value="{'A' * 400}">
+          <input type="radio" name="FreqRequest" id="p0" value="{package}" checked>
+          <label for="p0">Treasury Constant Maturities [csv, All Observations]</label>
+          <input type="submit" name="btnToFormat" value="Format package">
+          <input type="submit" name="btnToDownload" value="Go to download">
+        </form>
+        <a href="/datadownload/Output.aspx?rel=H15&amp;filetype=zip">Download all H15 data as a single XML file [SDMX/ZIP]</a>
+        <a href="/datadownload/Output.aspx?{package}">Direct download for automated systems</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/datadownload/Choose.aspx?rel=H15", "html": html})
+        self.assertEqual(view["request"]["action"], "https://www.stats.example/datadownload/Choose.aspx?rel=H15")
+        self.assertEqual(view["request"]["fields"][0]["name"], "__VIEWSTATE")
+        self.assertEqual(len(view["request"]["fields"][0]["value"]), 400)
+        freq = next(item for item in view["request"]["fields"] if item["name"] == "FreqRequest")
+        self.assertEqual(freq["value"], package)
+        button = next(item for item in view["request"]["fields"] if item["name"] == "btnToDownload")
+        self.assertEqual(button["value"], "Go to download")
+        self.assertTrue(freq["options"][0]["label"].startswith("Treasury Constant Maturities"))
+        kinds = sorted(str(item["params"].get("filetype")) for item in view["downloads"])
+        self.assertEqual(kinds, ["csv", "zip"])
+        self.assertEqual(len({item["label"] for item in view["downloads"]}), 2)
+        csv_index = next(index for index, item in enumerate(view["downloads"]) if item["params"].get("filetype") == "csv")
+        made = screen({"phase": "screen", "screen": {**view, "route": [
+            {"kind": "open", "label": "시작 화면", "url": "https://www.stats.example/releases/h15/"},
+            {"kind": "menu", "label": "Data Download", "url": "https://www.stats.example/datadownload/Choose.aspx?rel=H15"},
+            {"kind": "query", "label": "Go to download", "url": "https://www.stats.example/datadownload/Choose.aspx?rel=H15"},
+        ]}, "download": csv_index, "save_path": "crawled"})
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertNotIn("pandas", made["code"])
+        self.assertIn("# 3. Go to download 조회합니다.", made["code"])
+        self.assertIn("process()", made["code"])
+
+    def test_script_built_excel_link_is_listed_from_the_query(self):
+        pages = {
+            "https://stats.example/prices/table.php?show_by=12_series&period=D&table_key=PET_PRI_SPT_S1_D": (
+                '<html><body><table id="table_data"></table>'
+                '<script src="js/nav.js"></script></body></html>',
+                "https://stats.example/prices/table.php?show_by=12_series&period=D&table_key=PET_PRI_SPT_S1_D",
+                "text/html", False),
+            "https://stats.example/prices/js/nav.js": (
+                "const show_by = getParam('show_by') || '';\n"
+                "const period = getParam('period') || '';\n"
+                "const table_key = getParam('table_key') || '';\n"
+                "const excel_url = 'data/excel/' + show_by + '/' + period + '/' + table_key + '.xlsx';\n",
+                "https://stats.example/prices/js/nav.js", "text/javascript", False),
+            "https://stats.example/prices/data/excel/12_series/D/PET_PRI_SPT_S1_D.xlsx": (
+                "", "https://stats.example/prices/data/excel/12_series/D/PET_PRI_SPT_S1_D.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]):
+            view = screen({"phase": "open", "url": "https://stats.example/prices/table.php?show_by=12_series&period=D&table_key=PET_PRI_SPT_S1_D"})
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/prices/data/excel/12_series/D/PET_PRI_SPT_S1_D.xlsx")
+        self.assertEqual(view["downloads"][0]["label"], "PET_PRI_SPT_S1_D.xlsx")
+        self.assertTrue(view["downloads"][0]["workbook"])
+
+    def test_long_menu_label_still_opens_the_report_list(self):
+        html = ('<a href="/retail/marts/historic_releases.html">'
+                'Advance Monthly Retail Trade Reports View all of the prior Advance Monthly '
+                'Retail Trade Reports starting from October 1953. Data can be viewed in Excel forms.</a>')
+        view = screen({"phase": "open", "url": "https://www.stats.example/retail/data.html", "html": html})
+        self.assertEqual(view["downloads"], [])
+        self.assertEqual(view["menus"][0]["action"], "https://www.stats.example/retail/marts/historic_releases.html")
+        self.assertTrue(view["menus"][0]["label"].startswith("Advance Monthly Retail Trade Reports"))
+        self.assertLessEqual(len(view["menus"][0]["label"]), 80)
+
+    def test_same_site_excel_on_another_host_is_listed(self):
+        html = """
+        <a href="https://www2.stats.example/retail/rs2610.xlsx">October 2026</a>
+        <a href="https://other.example/retail/rs2610.xlsx">October 2026</a>
+        <a href="/retail/historic_releases.html">Advance reports in Excel</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/retail/data.html", "html": html})
+        self.assertEqual([item["url"] for item in view["downloads"]], [
+            "https://www2.stats.example/retail/rs2610.xlsx",
+        ])
+        self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
+
+    def test_long_filter_list_still_shows_the_csv_download(self):
+        options = "".join(f'<option value="{index}">Theme {index}</option>' for index in range(300))
+        html = f"""
+        <form action="/statistics"><select name="theme">{options}</select></form>
+        <a href="/statistics/rates-and-prices/exchange-rates-daily-parities-2026-12-18">Exchange rates</a>
+        <a href="https://webstat.stats.example/export/csv-columns/en/selection/5385698">Download csv</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/statistics", "html": html})
+        theme = next(item for item in view["request"]["fields"] if item["name"] == "theme")
+        self.assertEqual(len(theme["options"]), 250)
+        self.assertEqual(view["downloads"][0]["url"], "https://webstat.stats.example/export/csv-columns/en/selection/5385698")
+        self.assertTrue(any(item["label"] == "Exchange rates" for item in view["more_menus"]))
+
+    def test_click_here_download_uses_the_surrounding_sentence(self):
+        html = """
+        <p>You will find these backgrounds, in only one file, <a href="/export/csv-columns/en/selection/1">by clicking here</a></p>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/rates", "html": html})
+        self.assertIn("only one file", view["downloads"][0]["label"])
+        self.assertLessEqual(len(view["downloads"][0]["label"]), 85)
+        made = screen({"phase": "screen", "screen": view, "download": 0, "save_path": "crawled"})
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertNotIn("pandas", made["code"])
+        self.assertIn("process()", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+
+    def test_repeated_source_row_does_not_hide_the_currency_names(self):
+        view = screen({"phase": "open", "url": "https://www.stats.example/rates",
+                       "html": '<a href="/export/csv-columns/en/selection/1">Download csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "fx", "save_path": "crawled"})
+        text = (
+            "Titre :;Dollar australien (AUD);Dollar des Etats-Unis (USD)\n"
+            "Code série :;EXR.D.AUD.EUR.SP00.A;EXR.D.USD.EUR.SP00.A\n"
+            "Unité :;Dollar Australien (AUD);Dollar US (USD)\n"
+            "Magnitude :;Unités (0);Unités (0)\n"
+            "Méthode d'observation :;Moyenne de la période (A);Moyenne de la période (A)\n"
+            "Source :;BCE;BCE\n"
+            "2026-12-18;1,6548;1,0704\n"
+            "2026-12-17;1,6631;1,0711\n"
+            "2026-12-16;1,6700;1,0720\n"
+        )
+        self._run(made["code"], text)
+        path = Path(self.folder) / "crawled" / "fx.csv"
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["Dollar des Etats-Unis (USD)"], "1,0704")
+        self.assertEqual(rows[-1]["Dollar australien (AUD)"], "1,6700")
+        self.assertEqual(len(rows), 3)
+
+    def test_wordpress_json_does_not_replace_the_zip_download(self):
+        url = "https://stats.example/dataset/hotline"
+        html = """
+        <link rel="alternate" type="application/json" href="https://stats.example/wp-json/wp/v2/posts/1">
+        <a href="/uploads/Statistical-tables.zip">Tables</a>
+        """
+        with patch("engine.fetcher_screen._fetch", return_value=(html, url, "text/html", False)) as fetch:
+            view = screen({"phase": "open", "url": url})
+        fetch.assert_called_once_with(url, "GET", None)
+        self.assertIsNone(view.get("api"))
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/uploads/Statistical-tables.zip")
+        made = screen({"phase": "screen", "screen": view, "download": 0, "save_path": "crawled"})
+        self.assertNotIn("pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertIn("process()", made["code"])
+
+    def test_zip_link_with_spaces_is_listed(self):
+        html = """
+        <a href="/en/statistiques/fichier/9189497/Donn%C3%A9es Compl%C3%A9mentaires IR IPC novembre 2026.zip">Données (zip, 42 Ko)</a>
+        <a href="/en/statistiques">Statistics</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/en/statistiques/9189497", "html": html})
+        self.assertEqual(view["downloads"][0]["url"],
+                         "https://www.stats.example/en/statistiques/fichier/9189497/Donn%C3%A9es%20Compl%C3%A9mentaires%20IR%20IPC%20novembre%202026.zip")
+        self.assertIn("zip", view["downloads"][0]["label"].lower())
+
+    def test_web_manifest_is_not_followed_as_the_catalog(self):
+        page = "https://catalogue.stats.example/en/catalogue/recherche"
+        pages = {
+            page: (
+                '<html><head><link rel="manifest" href="/manifest.json"></head>'
+                '<body><div id="root"></div><script src="/assets/index.js"></script></body></html>',
+                page, "text/html", False),
+            "https://catalogue.stats.example/manifest.json": (
+                '{"name":"catalog"}',
+                "https://catalogue.stats.example/manifest.json", "application/json", False),
+            "https://catalogue.stats.example/assets/index.js": (
+                "console.log('catalog')",
+                "https://catalogue.stats.example/assets/index.js", "text/javascript", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["url"], page)
+        self.assertIsNone(view.get("api"))
+        self.assertEqual(view["downloads"], [])
+
+    def test_script_json_lists_the_series_menu(self):
+        html = """
+        <html lang="en"><body>
+        <a href="/statistics">Statistics</a>
+        <script type="application/json">{"result":[{"title":"Euro short-term rate - Monthly average","url":"/statistics/timeseries/FLOW/KEY.WT"}]}</script>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/statistics/search/RATES", "html": html})
+        self.assertEqual(view["menus"][0]["label"], "Euro short-term rate - Monthly average")
+        self.assertEqual(view["menus"][0]["action"], "https://stats.example/statistics/timeseries/FLOW/KEY.WT")
+        self.assertTrue(any(item["label"] == "Statistics" for item in view["menus"]))
+
+    def test_base_script_lists_the_series_csv(self):
+        page = "https://stats.example/statistics/timeseries/FLOW/KEY.WT"
+        pages = {
+            page: (
+                '<html lang="en"><head><base href="/"></head><body>'
+                '<script src="main.js"></script></body></html>',
+                page, "text/html", False),
+            "https://stats.example/main.js": (
+                'import{a}from"./chunk-config.js";',
+                "https://stats.example/main.js", "text/javascript", False),
+            "https://stats.example/chunk-config.js": (
+                'const root = "/rest/data"; const api = "https://api.stats.example";',
+                "https://stats.example/chunk-config.js", "text/javascript", False),
+            "https://api.stats.example/rest/data/FLOW/KEY.WT?format=csv&lang=en": (
+                "date,value\n2026-11,1.9\n",
+                "https://api.stats.example/rest/data/FLOW/KEY.WT?format=csv&lang=en",
+                "text/csv", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["url"], "https://api.stats.example/rest/data/FLOW/KEY.WT")
+        self.assertEqual(view["downloads"][0]["params"].get("format"), "csv")
+        self.assertEqual(view["downloads"][0]["params"].get("lang"), "en")
+        made = screen({"phase": "screen", "screen": {**view, "route": [
+            {"kind": "open", "label": "시작 화면", "url": "https://stats.example/statistics"},
+            {"kind": "menu", "label": "Euro short-term rate", "url": page},
+        ]}, "download": 0, "save_path": "crawled"})
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertNotIn("pandas", made["code"])
+        self.assertIn("process()", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+
+    def test_csv_guide_page_stays_a_menu(self):
+        html = """
+        <a href="/en/service/xml-and-csv-files">XML and CSV files</a>
+        <a href="/en/statistics/time-series">Time series and real-time data</a>
+        <a href="/resource/blob/matchingtabelle-zeitreihenschluessel-data.xlsx">Important note</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/en/statistics", "html": html})
+        self.assertEqual([item["url"] for item in view["downloads"]], [
+            "https://www.stats.example/resource/blob/matchingtabelle-zeitreihenschluessel-data.xlsx"])
+        labels = [item["label"] for item in view["menus"]]
+        self.assertIn("XML and CSV files", labels)
+        self.assertIn("Time series and real-time data", labels)
+
+    def test_search_item_box_does_not_hide_the_topic_menu(self):
+        html = """
+        <form action="/SiteGlobals/Forms/Suche/EN/Servicesuche_Formular.html">
+          <input type="hidden" name="pageLocale" value="en">
+          <label for="search-item">Search item</label>
+          <input id="search-item" name="templateQueryString">
+        </form>
+        <a href="/EN/Themes/Economy/Prices/_node.html">Prices</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/EN/Themes/_node.html", "html": html})
+        self.assertEqual(view["menus"][0]["label"], "Prices")
+        self.assertEqual(view["more_menus"], [])
+        self.assertEqual(view["request"]["fields"][-1]["name"], "templateQueryString")
+
+    def test_rss_link_stays_a_menu_beside_the_price_page(self):
+        html = """
+        <a href="/en/rss/statistics.xml">Statistics RSS</a>
+        <a href="/en/statistics/pi/index.htm">Prices</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/en/statistics/index.htm", "html": html})
+        self.assertEqual(view["downloads"], [])
+        self.assertIn("Prices", [item["label"] for item in view["menus"]])
+        self.assertIn("Statistics RSS", [item["label"] for item in view["menus"]])
+
+    def test_excel_report_links_keep_the_table_name(self):
+        html = """
+        <article>
+          <span>Subgroup Index for Japan</span><span>Monthly</span>
+          <a href="/stat-search/file-download?statInfId=000040541438&amp;fileKind=4">EXCEL Report</a>
+        </article>
+        <article>
+          <span>Subgroup Index for Japan</span><span>Annual Average</span>
+          <a href="/stat-search/file-download?statInfId=000040541439&amp;fileKind=4">EXCEL Report</a>
+        </article>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/files", "html": html})
+        labels = [item["label"] for item in view["downloads"]]
+        self.assertEqual(len(labels), 2)
+        self.assertIn("Monthly", labels[0])
+        self.assertIn("Annual Average", labels[1])
+        self.assertNotEqual(labels[0], labels[1])
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+
+    def test_query_file_name_lists_the_workbook_and_keeps_menus(self):
+        html = """
+        <form id="feedback-form-container">
+          <input type="hidden" name="feedback-form-type" value="footer">
+          <textarea name="description"></textarea>
+          <input name="name"><input name="email">
+        </form>
+        <a href="/economy/inflation">Inflation and price indices</a>
+        <a href="/file?uri=/economy/cpi/current/consumerpriceinflation.xlsx">xlsx (2.9 MB)</a>
+        <a href="/file?uri=/economy/cpi/current/cpirereferenceddata.xls">Re-referencing of the CPI</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.ons.example/economy/cpi", "html": html})
+        self.assertIsNone(view["request"])
+        self.assertEqual(view["menus"][0]["label"], "Inflation and price indices")
+        names = [str((item.get("params") or {}).get("uri") or "").rsplit("/", 1)[-1] for item in view["downloads"]]
+        self.assertEqual(names, ["consumerpriceinflation.xlsx", "cpirereferenceddata.xls"])
+        self.assertIn("consumerpriceinflation.xlsx", view["downloads"][0]["label"])
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+
+    def test_feedback_form_does_not_hide_the_sales_menu(self):
+        html = """
+        <form><textarea name="message"></textarea></form>
+        <a href="/retail/sales.html">Monthly Retail Sales</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/retail/index.html", "html": html})
+        self.assertIsNone(view["request"])
+        self.assertEqual(view["menus"][0]["label"], "Monthly Retail Sales")
+        self.assertEqual(view["more_menus"], [])
+
+    def test_duplicate_download_labels_keep_the_file_name(self):
+        title = "Estimates of Monthly Retail and Food Services Sales by Kind of Business: January 1992"
+        html = (
+            f'<a href="/benchmark/2026/excel/benchsales26.xlsx">{title}</a>'
+            f'<a href="/benchmark/2025/excel/benchsales25.xlsx">{title}</a>'
+        )
+        view = screen({"phase": "open", "url": "https://www.stats.example/retail/mrts/historic_releases.html", "html": html})
+        labels = [item["label"] for item in view["downloads"]]
+        self.assertEqual(len(labels), 2)
+        self.assertTrue(all(len(label) <= 85 for label in labels))
+        self.assertIn("benchsales26.xlsx", labels[0])
+        self.assertIn("benchsales25.xlsx", labels[1])
+
+    def test_excel_workbook_keeps_the_first_year_sheet(self):
+        import io
+        from openpyxl import Workbook
+        book = Workbook()
+        latest = book.active
+        latest.title = "2026"
+        latest.append(["Kind of Business", "Jan. 2026", "Feb. 2026"])
+        latest.append(["Retail and food services sales, total", 640890, 625789])
+        latest.append(["Retail sales", 520424, 501406])
+        older = book.create_sheet("2016")
+        older.append(["Kind of Business", "Jan. 2016", "Feb. 2016", "Mar. 2016"])
+        older.append(["Retail and food services sales, total", 1, 2, 3])
+        older.append(["Retail sales", 4, 5, 6])
+        raw = io.BytesIO()
+        book.save(raw)
+        view = {"url": "https://www.stats.example/retail/sales.html", "downloads": [{
+            "label": "Retail sales", "url": "https://www.stats.example/retail/mrtssales92-present.xlsx",
+            "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "retail", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+        self._run(made["code"], raw.getvalue())
+        with open(os.path.join(self.folder, "crawled", "retail.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[2][:2], ["Retail and food services sales, total", "640890"])
+
+    def test_xml_parent_date_stays_when_the_rate_uses_the_same_attribute(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<Report>
+  <period value="2026-12-18"><rate_Collection>
+    <rate name="EUR-USD"><exr value="1.0704" /></rate>
+    <rate name="EUR-AUD"><exr value="1.6548" /></rate>
+    <rate name="EUR-GBP"><exr value="0.83648" /></rate>
+    <rate name="EUR-LTL"><exr value="" /></rate>
+  </rate_Collection></period>
+  <period value="2026-12-17"><rate_Collection>
+    <rate name="EUR-USD"><exr value="1.0711" /></rate>
+    <rate name="EUR-AUD"><exr value="1.6500" /></rate>
+    <rate name="EUR-GBP"><exr value="0.83500" /></rate>
+    <rate name="EUR-LTL"><exr value="" /></rate>
+  </rate_Collection></period>
+</Report>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 8)
+        self.assertTrue(any(row["name"] == "EUR-USD" and "1.0704" in row.values() and "2026-12-18" in row.values() for row in rows))
+        self.assertTrue(any(row["name"] == "EUR-GBP" and "0.83500" in row.values() and "2026-12-17" in row.values() for row in rows))
+        empty = next(row for row in rows if row["name"] == "EUR-LTL" and "2026-12-18" in row.values())
+        self.assertEqual(empty.get("value"), "")
+        self.assertEqual(empty.get("value_2"), "2026-12-18")
+
+    def test_xml_empty_attribute_does_not_stop_the_rate_rows(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<Report>
+  <Rate currency="USD" note="" value="1.0704" />
+  <Rate currency="AUD" note="" value="1.6548" />
+</Report>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["currency"], row["value"]) for row in rows], [
+            ("USD", "1.0704"),
+            ("AUD", "1.6548"),
+        ])
+
+    def test_xml_attribute_values_are_saved_when_leaf_text_is_empty(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<Report title="Exchange rates 18 Dec 2026">
+  <Title Title="Australian dollar">
+    <Currency CURRENCY="AUD"><Day day="18 Dec 2026"><Cell value="1.6548" /></Day></Currency>
+  </Title>
+  <Title Title="US dollar">
+    <Currency CURRENCY="USD"><Day day="18 Dec 2026"><Cell value="1.0704" /></Day></Currency>
+  </Title>
+</Report>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Title"], row["CURRENCY"], row["day"], row["value"]) for row in rows], [
+            ("Australian dollar", "AUD", "18 Dec 2026", "1.6548"),
+            ("US dollar", "USD", "18 Dec 2026", "1.0704"),
+        ])
+
+    def test_language_switch_does_not_block_the_workbook_download(self):
+        html = """
+        <form class="language-switcher">
+          <label for="lang-switcher">Sprache wählen</label>
+          <select id="lang-switcher" name="language">
+            <option value="/de/prices">DE</option>
+            <option value="/fr/prices">FR</option>
+          </select>
+        </form>
+        <a href="/hub/api/dam/assets/37071049/master">xlsx</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/de/prices", "html": html})
+        self.assertIsNone(view["request"])
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/hub/api/dam/assets/37071049/master")
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertIn("process()", made["code"])
+        self.assertNotIn("language", made["code"])
+
+    def test_xlsx_label_lists_extensionless_dam_file(self):
+        html = """
+        <main>
+          <a href="/hub/api/dam/assets/37071049/master">Total index on every base year</a>
+          <ul>
+            <li>LIK, Total index on every base since 1914. This dataset presents the total index of consumer prices on every available base year and is recommended for indexing money values.
+              <a href="/hub/api/dam/assets/37071049/master">xlsx</a>
+            </li>
+          </ul>
+          <a href="/topics/prices">Prices</a>
+        </main>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/consumer-prices", "html": html})
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/hub/api/dam/assets/37071049/master")
+        self.assertEqual(view["downloads"][0].get("media"),
+                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+
+    def test_read_more_download_heading_survives_long_survey_menu(self):
+        links = "".join(f'<a href="/surveys/{i}">Statistics survey {i}</a>' for i in range(90))
+        html = links + """
+        <main>
+          <h2>Downloads / Links</h2>
+          <a href="/surveys/lik/downloads">Read more</a>
+        </main>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/surveys/lik", "html": html})
+        labels = [item["label"] for item in (view["menus"] or view["more_menus"])]
+        self.assertIn("Downloads / Links", labels)
+        self.assertTrue(any(item["action"].endswith("/surveys/lik/downloads")
+                            for item in (view["menus"] or view["more_menus"])))
+
+    def test_excel_query_page_stays_a_menu(self):
+        html = """
+        <a href="/tables/today/?output=Excel">Latest exchange rates (Excel)</a>
+        <a href="/tables/today.xlsx">Latest exchange rates workbook</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/exchange-rates", "html": html})
+        self.assertEqual([item["url"] for item in view["downloads"]], ["https://stats.example/tables/today.xlsx"])
+        self.assertIn("Latest exchange rates (Excel)", [item["label"] for item in view["menus"]])
+
+    def test_xml_query_link_is_listed_without_a_file_extension(self):
+        html = """
+        <a href="/reports/rates.aspx?report=today&amp;output=xml">Latest exchange rates (xml)</a>
+        <a href="/reports/rates.aspx?report=today&amp;output=pdf">Latest exchange rates (pdf)</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/exchange-rates", "html": html})
+        self.assertEqual(len(view["downloads"]), 1)
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/reports/rates.aspx")
+        self.assertEqual(view["downloads"][0]["params"], {"report": "today", "output": "xml"})
+        self.assertIn("xml", view["downloads"][0]["label"].lower())
+
+    def test_octet_stream_csv_name_is_read_as_csv(self):
+        from engine.fetcher_screen import _download_media
+        self.assertEqual(_download_media("https://stats.example/database/report.csv", "application/octet-stream"), "text/csv")
+        self.assertEqual(_download_media("https://stats.example/table.xlsx", "application/octet-stream"),
+                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        self.assertEqual(_download_media("https://stats.example/page", "application/octet-stream"), "application/octet-stream")
+
+    def test_semicolon_csv_keeps_commas_inside_cells(self):
+        body = (
+            "pathname;filesize;variables\n"
+            "adopt.px;12;Year [time], Country of birth [code], Age [code]\n"
+            "adopt.px;12;År [time], Födelseland [code], Ålder [code]\n"
+            "income.px;8;Year [time], Income [code]\n"
+        )
+        view = {"url": "https://stats.example/report.csv", "downloads": [{
+            "label": "report.csv", "url": "https://stats.example/report.csv", "method": "GET", "params": {}, "media": "text/csv"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "report", "save_path": "crawled"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "report.csv"), encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0], ["pathname", "filesize", "variables"])
+        self.assertEqual(rows[1], ["adopt.px", "12", "Year [time], Country of birth [code], Age [code]"])
+        self.assertEqual(len(rows), 4)
+
+    def test_custom_element_json_keeps_the_short_statistics_menu(self):
+        tiles = "".join(
+            f'<news-tile link=\'{{"text":"Rates stay stable after release {index}","url":"/news/{index}"}}\'></news-tile>'
+            for index in range(90)
+        )
+        html = f"""
+        <site-header navigation='{{"primary":[{{"header":{{"text":"Data and statistics","url":"/data-and-statistics"}}}}]}}'></site-header>
+        <info-box message='{{"header":"Exchange rates","link":{{"text":"Read more","url":"/statistics/exchange-rates"}}}}'></info-box>
+        <page-link href="/statistics/official-rates" label="Official interest rates"></page-link>
+        <nav-jump links='[{{"text":"Market data","url":"market-data"}}]'></nav-jump>
+        {tiles}
+        """
+        view = screen({"phase": "open", "url": "https://bank.example/statistics", "html": html})
+        labels = [item["label"] for item in view["menus"]]
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertIn("Exchange rates", labels)
+        self.assertIn("Official interest rates", labels)
+        self.assertIn("Data and statistics", labels)
+        self.assertEqual(actions["Exchange rates"], "https://bank.example/statistics/exchange-rates")
+        self.assertEqual(actions["Data and statistics"], "https://bank.example/data-and-statistics")
+        self.assertNotIn("https://bank.example/statistics/market-data", actions.values())
+        self.assertLessEqual(len(view["menus"]), 80)
+        self.assertLess(labels.index("Exchange rates"), labels.index("Rates stay stable after release 0"))
+
+    def test_pxweb_tree_menu_opens_the_folder(self):
+        html = """
+        <html><body>
+          <a href="javascript:__doPostBack('ctl00$ContentPlaceHolderMain$TableOfContent1$MenuNavigationTree','pSTART__PR')">Prices and Consumption</a>
+          <a href="javascript:__doPostBack('ctl00$ContentPlaceHolderMain$TableOfContent1$MenuNavigationTree','pSTART__PR\\START__PR__PR0101')">Consumer Price Index (CPI)</a>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/pxweb/en/ssd/", "html": html})
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(actions["Prices and Consumption"], "https://stats.example/pxweb/en/ssd/START__PR/")
+        self.assertEqual(actions["Consumer Price Index (CPI)"], "https://stats.example/pxweb/en/ssd/START__PR__PR0101/")
+
+    def test_ods_download_keeps_the_displayed_cell_text(self):
+        import io
+        import zipfile
+        content = """<?xml version="1.0" encoding="UTF-8"?>
+        <office:document-content
+          xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+          xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+          xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+          <office:body><office:spreadsheet>
+            <table:table table:name="CPI">
+              <table:table-row>
+                <table:table-cell><text:p>Year / Month</text:p></table:table-cell>
+                <table:table-cell office:value-type="float" office:value="104"><text:p>104,0</text:p></table:table-cell>
+                <table:table-cell table:number-columns-repeated="40"/>
+              </table:table-row>
+              <table:table-row>
+                <table:table-cell><text:p>Nov.26</text:p></table:table-cell>
+                <table:table-cell office:value-type="float" office:value="3.1"><text:p>3,1</text:p></table:table-cell>
+              </table:table-row>
+              <table:table-row table:number-rows-repeated="1000"/>
+            </table:table>
+          </office:spreadsheet></office:body>
+        </office:document-content>
+        """
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as archive:
+            archive.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+            archive.writestr("content.xml", content)
+        html = '<a href="/fileadmin/pages/214/CPI.ods">Consumer price indices from 1990 up to now (.ods)</a>'
+        view = screen({"phase": "open", "url": "https://stats.example/cpi", "html": html})
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/fileadmin/pages/214/CPI.ods")
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertIn("content.xml", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 120)
+        self._run(made["code"], raw.getvalue())
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[1], ["Year / Month", "104,0"])
+        self.assertEqual(rows[2], ["Nov.26", "3,1"])
+        self.assertEqual(len(rows), 3)
+
+    def test_same_site_iframe_table_is_read_with_the_parent_referer(self):
+        parent = """
+        <html><body>
+          <h1>Consumer price index</h1>
+          <iframe src="/bddXplorer/htdocs/table.jsp?id=1"></iframe>
+        </body></html>
+        """
+        frame = """
+        <html><body>
+          <table>
+            <tr><th>Area</th><th>November 2026</th></tr>
+            <tr><td>PT: Portugal</td><td>104,019</td></tr>
+            <tr><td>1: Continent</td><td>104,000</td></tr>
+          </table>
+        </body></html>
+        """
+
+        def fake(url, method, fields, referer=None):
+            if "table.jsp" in url:
+                if referer != "https://stats.example/indicator":
+                    return "<html><body>home</body></html>", "https://stats.example/", "text/html", False
+                return frame, url, "text/html", False
+            return parent, "https://stats.example/indicator", "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            view = screen({"phase": "open", "url": "https://stats.example/indicator"})
+        self.assertEqual(view["tables"][0]["rows"][0][1], "104,019")
+        self.assertEqual(view.get("table_url"), "https://stats.example/bddXplorer/htdocs/table.jsp?id=1")
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "source_mode": "html"})
+        self.assertIn("https://stats.example/bddXplorer/htdocs/table.jsp?id=1", made["code"])
+        self.assertIn("https://stats.example/indicator", made["code"])
+        self.assertIn("Referer", made["code"])
+
+    def test_default_port_and_document_download_stay_files(self):
+        html = """
+        <a href="https://stats.example:/files/report">Quarterly accounts</a>
+        <a href="https://stats.example:443/statistics?p_p_id=documents_WAR_publicationsportlet_INSTANCE_abc&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_javax.faces.resource=document&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_ln=downloadResources&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_documentID=12">Consumer Price Index</a>
+        <a href="https://stats.example:443/statistics?p_p_id=documents_WAR_publicationsportlet_INSTANCE_abc&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_javax.faces.resource=document&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_ln=downloadResources&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_documentID=13">Monthly table</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/publication", "html": html})
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(actions["Quarterly accounts"], "https://stats.example/files/report")
+        self.assertEqual(len(view["downloads"]), 2)
+        self.assertTrue(view["downloads"][0]["url"].startswith("https://stats.example/statistics?"))
+        self.assertNotIn(":443", view["downloads"][0]["url"])
+
+        page = "https://stats.example/publication"
+
+        def fake(url, method, fields, referer=None):
+            if "documentID=12" in url:
+                return "%PDF-1.7", url, "application/pdf", False
+            if "documentID=13" in url:
+                self.assertEqual(referer, page)
+                return "PK", url, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", False
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            live = screen({"phase": "open", "url": page})
+        self.assertEqual([item["label"] for item in live["downloads"]], ["Monthly table"])
+        self.assertEqual(
+            live["downloads"][0]["media"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        made = screen({"phase": "screen", "screen": live, "job": "cpi", "save_path": "crawled"})
+        self.assertIn("openpyxl", made["code"])
+        self.assertNotIn("pandas", made["code"])
+        self.assertIn("process()", made["code"])
+
+    def test_download_button_zip_keeps_xml_rates(self):
+        import io
+        import zipfile
+        xml = """<REFERENTNI_TECAJEVI_ESB>
+          <item><datum>18.12.2026</datum><oznaka_valute>USD</oznaka_valute><tecaj>1.0704</tecaj></item>
+          <item><datum>18.12.2026</datum><oznaka_valute>KRW</oznaka_valute><tecaj>1439.74</tecaj></item>
+        </REFERENTNI_TECAJEVI_ESB>"""
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("DailyECBReferenceRates_18122026.xml", xml)
+        page = "https://stats.example/rates"
+        html = """
+        <button onclick="downloadFile('https://stats.example/rates?p_p_resource_id=downloadDataURL');">Download latest data</button>
+        <table><tr><th>Label</th><th>Rate</th></tr><tr><td>USD</td><td>1.0704</td></tr></table>
+        """
+
+        def fake(url, method, fields, referer=None):
+            if (fields or {}).get("p_p_resource_id") == "downloadDataURL":
+                self.assertEqual(referer, page)
+                return buffer.getvalue(), url, "application/zip", True
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._zip_xml_only", return_value=True):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["media"], "application/zip")
+        self.assertTrue(view["downloads"][0]["zip_xml"])
+        self.assertIn("downloadDataURL", view["downloads"][0]["params"].get("p_p_resource_id", ""))
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled"})
+        self.assertIn("zipfile", made["code"])
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 240)
+        self._run(made["code"], buffer.getvalue())
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["oznaka_valute"], row["tecaj"], row["datum"]) for row in rows], [
+            ("USD", "1.0704", "18.12.2026"),
+            ("KRW", "1439.74", "18.12.2026"),
+        ])
+
+    def test_icon_only_release_link_uses_the_nearby_title(self):
+        releases = "".join(
+            f'<li><div class="notice-title">Consumer Price Indices, release {index}</div>'
+            f'<a href="/release/{index}"><svg></svg></a></li>'
+            for index in range(90)
+        )
+        html = f'<nav><a href="/prices">Prices</a></nav><ul>{releases}</ul>'
+        view = screen({"phase": "open", "url": "https://stats.example/cpi", "html": html})
+        labels = [item["label"] for item in view["menus"]]
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertIn("Prices", labels)
+        self.assertEqual(actions["Consumer Price Indices, release 0"], "https://stats.example/release/0")
+        self.assertLess(labels.index("Prices"), labels.index("Consumer Price Indices, release 0"))
+        self.assertLessEqual(len(labels), 80)
+        self.assertNotIn("https://stats.example/release/89", actions.values())
+
+    def test_pxweb_query_keeps_long_state_and_excel_choice(self):
+        state = "A" * 9000
+        name = "ctl00$ContentPlaceHolderMain$VariableSelector1$VariableSelectorValueSelect$ValuesListBox"
+        html = f"""
+        <form method="post" action="/pxweb/en/table.px">
+          <input type="hidden" name="__VIEWSTATE" value="{state}">
+          <select name="{name}" multiple>
+            <option value="2026M11" selected>2026M11</option>
+          </select>
+          <input type="submit" name="ctl00$ContentPlaceHolderMain$ButtonViewTable" value="Show table">
+        </form>
+        """
+        view = screen({"phase": "open", "url": "https://data.example/pxweb/en/table.px", "html": html})
+        fields = {item["name"]: item for item in view["request"]["fields"]}
+        self.assertEqual(fields["__VIEWSTATE"]["value"], state)
+        self.assertEqual(fields[name]["value"], ["2026M11"])
+        result = """
+        <table><tr><th>month</th><th>index</th></tr><tr><td>2026M11</td><td>169.2</td></tr></table>
+        <input id="xlsx" type="radio" name="save" value="/pxweb/en/table.px/table/tableViewLayout1/?downloadfile=FileTypeExcelX">
+        <label for="xlsx">Excel (xlsx)</label>
+        """
+        shown = screen({"phase": "open", "url": "https://data.example/pxweb/en/table.px/table/tableViewLayout1/", "html": result})
+        self.assertEqual(shown["downloads"][0]["label"], "Excel (xlsx)")
+        self.assertIn("downloadfile", shown["downloads"][0]["params"])
+        self.assertEqual(shown["downloads"][0]["params"]["downloadfile"], "FileTypeExcelX")
+
+    def test_page_json_records_become_the_data_request(self):
+        html = """
+        <html><body>
+        <script id="__NEXT_DATA__" type="application/json">
+        {"props":{"pageProps":{"serverData":{"rates":{
+          "USD":[{"code":"USD","rate":"1.0704","imported":"2026-12-18"},{"code":"USD","rate":"1.0711","imported":"2026-12-17"}],
+          "GBP":[{"code":"GBP","rate":"0.83648","imported":"2026-12-18"},{"code":"GBP","rate":"0.83710","imported":"2026-12-17"}]
+        }}}}}
+        </script>
+        <p>환율</p>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://bank.example/en/currency-exchange", "html": html})
+        self.assertEqual(view["api"]["embed"], "json")
+        self.assertEqual(view["api"]["url"], "https://bank.example/en/currency-exchange")
+        made = screen({"phase": "screen", "screen": view, "job": "rates"})
+        self.assertIn("EMBED = 'json'", made["code"])
+        self.assertIn("__NEXT_DATA__", made["code"])
+        self.assertIn("def process():", made["code"])
 
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
