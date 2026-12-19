@@ -2026,6 +2026,64 @@ class FetcherScreenTests(unittest.TestCase):
         ])
         self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
 
+    def test_script_json_lists_the_series_menu(self):
+        html = """
+        <html lang="en"><body>
+        <a href="/statistics">Statistics</a>
+        <script type="application/json">{"result":[{"title":"Euro short-term rate - Monthly average","url":"/statistics/timeseries/FLOW/KEY.WT"}]}</script>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/statistics/search/RATES", "html": html})
+        self.assertEqual(view["menus"][0]["label"], "Euro short-term rate - Monthly average")
+        self.assertEqual(view["menus"][0]["action"], "https://stats.example/statistics/timeseries/FLOW/KEY.WT")
+        self.assertTrue(any(item["label"] == "Statistics" for item in view["menus"]))
+
+    def test_base_script_lists_the_series_csv(self):
+        page = "https://stats.example/statistics/timeseries/FLOW/KEY.WT"
+        pages = {
+            page: (
+                '<html lang="en"><head><base href="/"></head><body>'
+                '<script src="main.js"></script></body></html>',
+                page, "text/html", False),
+            "https://stats.example/main.js": (
+                'import{a}from"./chunk-config.js";',
+                "https://stats.example/main.js", "text/javascript", False),
+            "https://stats.example/chunk-config.js": (
+                'const root = "/rest/data"; const api = "https://api.stats.example";',
+                "https://stats.example/chunk-config.js", "text/javascript", False),
+            "https://api.stats.example/rest/data/FLOW/KEY.WT?format=csv&lang=en": (
+                "date,value\n2026-11,1.9\n",
+                "https://api.stats.example/rest/data/FLOW/KEY.WT?format=csv&lang=en",
+                "text/csv", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["url"], "https://api.stats.example/rest/data/FLOW/KEY.WT")
+        self.assertEqual(view["downloads"][0]["params"].get("format"), "csv")
+        self.assertEqual(view["downloads"][0]["params"].get("lang"), "en")
+        made = screen({"phase": "screen", "screen": {**view, "route": [
+            {"kind": "open", "label": "시작 화면", "url": "https://stats.example/statistics"},
+            {"kind": "menu", "label": "Euro short-term rate", "url": page},
+        ]}, "download": 0, "save_path": "crawled"})
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertNotIn("pandas", made["code"])
+        self.assertIn("process()", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+
+    def test_csv_guide_page_stays_a_menu(self):
+        html = """
+        <a href="/en/service/xml-and-csv-files">XML and CSV files</a>
+        <a href="/en/statistics/time-series">Time series and real-time data</a>
+        <a href="/resource/blob/matchingtabelle-zeitreihenschluessel-data.xlsx">Important note</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/en/statistics", "html": html})
+        self.assertEqual([item["url"] for item in view["downloads"]], [
+            "https://www.stats.example/resource/blob/matchingtabelle-zeitreihenschluessel-data.xlsx"])
+        labels = [item["label"] for item in view["menus"]]
+        self.assertIn("XML and CSV files", labels)
+        self.assertIn("Time series and real-time data", labels)
+
     def test_search_item_box_does_not_hide_the_topic_menu(self):
         html = """
         <form action="/SiteGlobals/Forms/Suche/EN/Servicesuche_Formular.html">

@@ -247,6 +247,17 @@ def _same_site(left, right):
     return _site(urlsplit(left).hostname) == _site(urlsplit(right).hostname)
 
 
+def _document_base(html, url):
+    """화면이 기준 주소를 따로 두면 상대 주소를 그 기준으로 풉니다."""
+    match = re.search(r"""<base\b[^>]*\bhref\s*=\s*['"]([^'"]+)['"]""", html or "", re.I)
+    if not match:
+        return url
+    try:
+        return _page_url(urljoin(url, match.group(1).strip()))
+    except ValueError:
+        return url
+
+
 def _cookie_jar():
     global _COOKIES
     import http.cookiejar
@@ -545,6 +556,17 @@ def _view(html, url):
     products = _products(fields, downloads, period)
     title = _title(soup, html)
     menus = _menus(html, url) or _navigation(soup, url) or embedded_menus
+    script_menus = _script_menus(html, url)
+    if script_menus:
+        series = [item for item in script_menus if re.search(r"/(?:time)?series/", item["action"], re.I)]
+        seen = set()
+        merged = []
+        for item in series + menus + script_menus:
+            if item["action"] in seen:
+                continue
+            seen.add(item["action"])
+            merged.append(item)
+        menus = merged[:80]
     visible = [item for item in fields if item.get("kind") != "hidden"]
     search_only = bool(form) and len(visible) == 1 and visible[0].get("kind") == "text" and _search_box(visible[0], form[1])
     notes = []
@@ -696,6 +718,51 @@ def _embedded(soup, url):
         except json.JSONDecodeError:
             continue
     return menus[:80], downloads[:MAX_OPTIONS]
+
+
+def _script_menus(html, url):
+    """링크가 스크립트 JSON에만 있으면 제목과 주소를 메뉴로 읽습니다."""
+    from bs4 import BeautifulSoup
+
+    menus = []
+    seen = set()
+
+    def add(label, href):
+        label = " ".join(str(label or "").split())[:80]
+        if not label or not href or str(href).startswith("#"):
+            return
+        try:
+            target = _page_url(urljoin(url, str(href)))
+        except ValueError:
+            return
+        if target in seen or target == url or not _same_site(target, url):
+            return
+        seen.add(target)
+        menus.append({"action": target, "label": label, "method": "GET", "fields": {}})
+
+    def walk(value):
+        if len(menus) >= 80:
+            return
+        if isinstance(value, dict):
+            if value.get("title") and value.get("url"):
+                add(value.get("title"), value.get("url"))
+            for item in value.values():
+                walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    for script in BeautifulSoup(html or "", "html.parser").find_all("script"):
+        raw = (script.string or "").strip()
+        if raw[:1] not in "{[":
+            continue
+        try:
+            walk(json.loads(raw))
+        except json.JSONDecodeError:
+            continue
+        if len(menus) >= 80:
+            break
+    return menus
 
 
 def _navigation(soup, url):
@@ -1047,6 +1114,10 @@ def _downloads(soup, url):
             # 안내 화면 글에 Excel이 있어도 파일 주소가 아니면 메뉴로 둡니다.
             if page_link and not file_hint:
                 continue
+            slug = parts.path.rstrip("/").rsplit("/", 1)[-1]
+            if (not file_hint and not parts.query and "." not in slug and "-" in slug
+                    and not re.search(r"download|export", parts.path, re.I)):
+                continue
             path_file = bool(re.search(
                 r"(?<![a-z])(?:excel|xlsx?|csv|tsv|zip|sdmx)(?![a-z])|엑셀", hints, re.I))
             label_file = bool(re.search(
@@ -1251,12 +1322,13 @@ def _script_downloads(html, url):
     seen = set()
     taken = 0
     skip = ("jquery", "highcharts", "gtag", "googletagmanager", "font", "vendor")
+    base = _document_base(html, url)
     for script in BeautifulSoup(html, "html.parser").find_all("script", src=True):
         src = script.get("src") or ""
         lower = src.lower()
         if not src or any(token in lower for token in skip):
             continue
-        absolute = urljoin(url, src)
+        absolute = urljoin(base, src)
         if not _same_site(absolute, url):
             continue
         try:
@@ -1281,7 +1353,77 @@ def _script_downloads(html, url):
             found.append(item)
         if found or taken >= 8:
             break
-    return found
+    return found or _script_series_csv(html, url)
+
+
+def _linked_scripts(html, url):
+    """기준 주소의 스크립트와 그 스크립트가 바로 불러오는 파일을 읽습니다."""
+    from bs4 import BeautifulSoup
+
+    base = _document_base(html, url)
+    queue = []
+    for script in BeautifulSoup(html or "", "html.parser").find_all("script", src=True):
+        src = script.get("src") or ""
+        if src:
+            queue.append(urljoin(base, src))
+    texts = []
+    seen = set()
+    taken = 0
+    while queue and taken < 16:
+        absolute = queue.pop(0)
+        if absolute in seen or not _same_site(absolute, url):
+            continue
+        seen.add(absolute)
+        try:
+            text, final, _kind, _attachment = _fetch(absolute, "GET", None)
+        except ValueError:
+            continue
+        if (text or "").lstrip()[:1] == "<":
+            continue
+        taken += 1
+        texts.append(text[:200_000])
+        blob = "\n".join(texts)
+        if "/rest/data" in blob and "https://api." in blob:
+            break
+        for match in re.finditer(r"""(?:from|import)\s*\(?\s*['"](\./[^'"]+\.js)['"]""", text):
+            queue.append(urljoin(final, match.group(1)))
+    return texts
+
+
+def _script_series_csv(html, url):
+    """스크립트가 통계 조회 주소를 만들고 화면 주소가 계열을 가리키면 CSV를 목록에 넣습니다."""
+    bits = [bit for bit in urlsplit(url).path.split("/") if bit]
+    if len(bits) < 2:
+        return []
+    flow, key = bits[-2], bits[-1]
+    token = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}\Z")
+    if (not token.fullmatch(flow) or not token.fullmatch(key) or not re.search(r"[0-9.]", key)
+            or re.search(r"\.(?:html?|shtml|php|jsp|aspx)$", key, re.I)):
+        return []
+    blob = "\n".join(_linked_scripts(html, url))
+    if "/rest/data" not in blob:
+        return []
+    hosts = []
+    for match in re.finditer(r"https://api\.[A-Za-z0-9.-]+", blob):
+        host = match.group(0).rstrip(".")
+        if re.search(r"preview|dev\.|\.internal", host, re.I):
+            continue
+        if _same_site(host, url) and host not in hosts:
+            hosts.append(host)
+    if not hosts:
+        return []
+    lang = re.search(r"""<html\b[^>]*\blang\s*=\s*['"]([A-Za-z]{2})""", html or "", re.I)
+    query = "format=csv" + (f"&lang={lang.group(1).lower()}" if lang else "")
+    for host in hosts[:2]:
+        try:
+            candidate = _page_url(f"{host}/rest/data/{flow}/{key}?{query}")
+            _body, final, media, attachment = _fetch(candidate, "GET", None)
+        except ValueError:
+            continue
+        if not (attachment or _csv_media(media)):
+            continue
+        return [{"label": f"{key} CSV", **_response_request(final, "GET", None)}]
+    return []
 
 
 def _limits_text(html, url):
@@ -1295,7 +1437,7 @@ def _limits_text(html, url):
         lower = src.lower()
         if not src or any(token in lower for token in ("jquery", "chart.js", "xeicon", "font")):
             continue
-        absolute = urljoin(url, src)
+        absolute = urljoin(_document_base(html, url), src)
         if urlsplit(absolute).hostname != host:
             continue
         try:
