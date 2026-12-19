@@ -8,10 +8,11 @@
   <link rel="stylesheet" href="style.css">
   <script src="config.js"></script>
   <script src="app.js" defer></script>
+  <script src="fetcher.js" defer></script>
 </head>
 <body class="ide">
 <header class="top">
-  <strong><img src="icon.svg" width="21" height="21" alt="">PyNote</strong>
+  <strong><img src="icon.svg" width="21" height="21" alt="">PyNote <span id="activeModel" role="status">현재 모델 확인 중</span></strong>
   <button id="toggleTree" aria-expanded="true" aria-controls="filetree">탐색기</button>
   <button id="quickOpen" title="Ctrl+P">파일 열기 <kbd>Ctrl P</kbd></button>
   <span id="projectName">프로젝트 불러오는 중</span>
@@ -27,7 +28,11 @@
 <dialog id="perfDialog" aria-labelledby="perfTitle">
   <form id="perfForm">
     <h2 id="perfTitle">성능 설정</h2>
+    <label class="perfChoice">사용할 모델<select id="perfModel" aria-label="사용할 모델"></select></label>
     <p id="perfStats"></p>
+    <h3>모델 설치</h3>
+    <ul id="perfModels"></ul>
+    <p id="perfModelGuide"></p>
     <details id="kvPanel">
       <summary>모델별 메모리 설정 · Flash Attention / KV</summary>
       <div class="kvInputs">
@@ -38,6 +43,7 @@
       <p id="kvStatus" role="status"></p>
       <div class="row">
         <button type="button" id="kvSave">이 모델 설정 저장</button>
+        <button type="button" id="kvAuto">모델 기본 설정 복원</button>
         <button type="button" id="kvRun">3가지 설정 비교</button>
         <button type="button" id="kvStop" hidden>비교 중지</button>
         <button type="button" id="kvCmd" hidden>Ollama 시작 파일 받기</button>
@@ -65,7 +71,7 @@
   <div id="splitTree" class="split" role="separator" aria-orientation="vertical" aria-label="디렉터리 너비" tabindex="0"></div>
   <div id="editorpane">
     <div id="tabs" aria-label="열린 파일"></div>
-    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button hidden type="button" id="openFull">전체 편집</button><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button><button type="button" id="checkCode" title="전체 파일 정적 검사">검사</button><button type="button" id="runPython" title="저장된 Python 파일 실행">▶ 실행</button><button type="button" id="openRunConsole">콘솔</button><button type="button" id="nocodeOpen">자동 코드</button></div>
+    <div class="tab"><button type="button" id="pinSource" title="선택한 코드 또는 현재 파일을 질문 대상으로 고정">질문 고정</button><span id="tabName">파일 없음</span><button hidden type="button" id="openFull">전체 편집</button><button type="button" id="showComments">주석</button><button type="button" id="showDiff">변경점</button><button type="button" id="clearChangeMarks" title="현재 코드를 변경 추적 기준으로 설정">표시 초기화</button><button type="button" id="saveFile" disabled>저장</button><button type="button" id="checkCode" title="전체 파일 정적 검사">검사</button><button type="button" id="runPython" title="저장된 Python 파일 실행">▶ 실행</button><button type="button" id="openRunConsole">콘솔</button><button type="button" id="nocodeOpen">자동 코드</button><button type="button" id="fetcherOpen">입수 코드</button></div>
     <div id="finder" hidden>
       <input id="findInput" maxlength="256" placeholder="현재 파일에서 찾기">
       <button type="button" id="findNext">다음</button>
@@ -85,13 +91,9 @@
     </dialog>
     <dialog id="nocodeDialog">
       <div class="nocodeHead"><strong>자동 코드 생성</strong><small>모델 없이 표를 CSV까지 저장 · 실행은 직접</small><button type="button" id="nocodeClose">닫기</button></div>
-      <label>작업<select id="nocodeKind"><option value="html">HTML 표 → CSV</option><option value="json">JSON → CSV</option><option value="job">입수·검증 코드</option></select></label>
-      <label id="nocodePasteLabel" for="nocodeHtml">1. HTML / JSON 붙여넣기</label>
-      <textarea id="nocodeHtml" rows="7" spellcheck="false" placeholder="개발자 도구에서 복사한 HTML 또는 JSON을 붙여넣으세요. 닫는 태그나 괄호가 없어도 됩니다."></textarea>
-      <div class="nocodeRow"><button id="nocodeFromEditor" type="button">현재 코드 가져오기</button><button id="nocodeAnalyze" type="button" class="solid">자동 분석</button></div>
-      <label for="nocodeCandidates">2. 추출 위치 · ID / CLASS / CSS / JSON 경로</label>
-      <select id="nocodeCandidates"><option value="">자동 분석 후 선택</option></select>
-      <div id="nocodeColumns" class="nocodeChecks"></div>
+      <label id="nocodePasteLabel" for="nocodeHtml">HTML 또는 JSON 원문</label>
+      <textarea id="nocodeHtml" rows="7" spellcheck="false" placeholder="HTML 또는 JSON을 붙여 넣으면 파싱 코드와 결과를 보여줍니다."></textarea>
+      <div class="nocodeRow"><button id="nocodeFromEditor" type="button">현재 코드 가져오기</button><button id="nocodeAnalyze" type="button" class="solid">자동 파싱 및 코드 생성</button></div>
       <div id="nocodeJob" hidden>
         <label>구분<select id="nocodeRole"><option value="PY">PY 입수</option><option value="VALID">VALID 검증</option></select></label>
         <label>기관<input id="nocodeAgency" placeholder="근거에 있을 때만" aria-label="기관" spellcheck="false"></label>
@@ -162,7 +164,12 @@
         <div class="nocodeRow"><button type="button" id="nocodeRecommend">유사 코드 추천</button><button type="button" id="nocodeAssemble" class="solid">업무 코드 만들기</button></div>
         <div id="nocodeSimilar"></div>
       </div>
-      <details id="nocodeAdvanced"><summary>고급 설정 · 선택자, 표 연결, 컬럼</summary>
+      <details id="nocodeAdvanced"><summary>추출 결과 조정 및 입수·검증 옵션</summary>
+      <label>작업 방식<select id="nocodeKind"><option value="auto">자동 감지</option><option value="html">HTML 표 → CSV</option><option value="json">JSON → CSV</option><option value="job">입수·검증 코드</option></select></label>
+      <label for="nocodeCandidates">자동으로 고른 추출 위치 · 변경 가능</label>
+      <select id="nocodeCandidates"><option value="">자동 분석 후 선택</option></select>
+      <div id="nocodeColumns" class="nocodeChecks"></div>
+
         <label for="nocodeJoin">이어 붙일 위치</label>
         <select id="nocodeJoin"><option value="">이어 붙이지 않음</option></select>
         <label for="nocodeMergeOn">맞출 열 이름</label>
@@ -170,12 +177,128 @@
         <label>선택자 또는 JSON 경로<input id="nocodeSelector" placeholder="#id, .class, response.items"></label>
         <label>유형<select id="nocodeMode"><option value="auto">자동</option><option value="table">표</option><option value="option">옵션</option><option value="elements">요소별 컬럼</option><option value="rows">행</option></select></label>
         <div id="nocodeFields"></div><button type="button" id="nocodeAddField">컬럼 추가</button>
+      <button type="button" id="nocodePreview">조정한 설정으로 다시 생성</button>
       </details>
-      <button type="button" id="nocodePreview" class="solid">3. 결과 확인</button>
       <p id="nocodeStatus" role="status"></p>
       <div id="nocodeResults"></div>
       <div class="nocodeRow"><button type="button" id="nocodeCsv" disabled>CSV 다운로드</button><button type="button" id="nocodePy" disabled>Python 다운로드</button><button type="button" id="nocodeCopy" disabled>코드 복사</button><button type="button" id="nocodeUse" disabled>편집기에 넣기</button></div>
       <details id="nocodeCodeBox" hidden><summary>생성된 Python 코드</summary><pre id="nocodeCode"></pre></details>
+    </dialog>
+    <dialog id="fetcherDialog" data-mode="acquire" aria-labelledby="fetcherTitle">
+      <header class="fetcherBar">
+        <strong id="fetcherTitle">PyNote 입수 코드</strong>
+        <label>작업명<input id="fetcherJob" value="sample" spellcheck="false" aria-label="작업명"></label>
+        <span class="fetcherBadge">LOCAL ONLY</span>
+        <button type="button" id="fetcherClose">닫기</button>
+      </header>
+      <div class="fetcherFrame">
+        <nav id="fetcherSteps" aria-label="입수 단계">
+          <button type="button" data-step="1">1. 요청 입력</button>
+          <button type="button" data-step="2">2. 방식</button>
+          <button type="button" data-step="3">3. 옵션·저장</button>
+          <button type="button" data-step="4">4. 미리보기</button>
+          <button type="button" data-step="5">5. 코드</button>
+        </nav>
+        <div id="fetcherMain">
+          <section data-step="1">
+            <h3>화면에서 골라 코드 만들기</h3>
+            <label>생성할 코드<select id="fetcherGenerateMode" class="acquireOnly" aria-label="생성할 코드"><option value="acquire">입수 코드 · 파일 1개</option><option value="both">입수 + 검증 코드 · 파일 2개</option><option value="valid">검증 코드 · 파일 1개</option></select></label>
+            <p>기관 화면 주소를 열고 메뉴, 기간, 옵션, 결과 표를 클릭하면 <code>process()</code> 하나에 조회와 저장이 들어갑니다. 특정 사이트 전용 코드는 만들지 않고, 연 화면의 요청과 선택값만 사용합니다. 화면에 보이는 옵션 이름은 코드 위 주석 메타로 들어갑니다. 저장은 파일 하나, 연도별, 항목별 중에서 고릅니다.</p>
+            <div class="fetcherGo">
+              <button type="button" id="fetcherAcquire" aria-pressed="true">신규·검증 입수</button>
+              <button type="button" id="fetcherValidMode">클릭 동작 녹화</button>
+              <button type="button" id="fetcherRecord" class="validOnly">재생</button>
+              <button type="button" id="fetcherPause" class="validOnly" aria-pressed="true">정지</button>
+            </div>
+            <div class="fetcherGo">
+              <input id="fetcherUrl" spellcheck="false" placeholder="https://example.com/page" aria-label="화면 주소">
+              <button type="button" id="fetcherGoBtn" title="서버에서 공개 화면 조회를 허용한 경우에만 사용합니다.">이동</button>
+              <button type="button" id="fetcherQueryBtn" disabled>조회</button>
+              <button type="button" id="fetcherExtractBtn" class="solid acquireOnly" disabled>Python 코드 만들기</button>
+            </div>
+            <details id="fetcherFallback" class="acquireOnly">
+              <summary>접속이 안 될 때 · 원본 파일 분석</summary>
+              <p id="fetcherFailure" role="alert"></p>
+              <p>같은 기관에서 확보한 원본 파일을 선택하면 자동으로 분석합니다.</p>
+              <div class="fetcherGo">
+                <button id="fetcherLocalSource" type="button">정상 파일 불러오기</button>
+              </div>
+              <details><summary>선택 사항 · 금감원 저축은행 비교공시 (FSB와 범위가 다를 수 있음)</summary>
+              <div class="fetcherGo">
+                <button id="fetcherDeposit" type="button">금감원 정기예금 코드</button>
+                <button id="fetcherCredit" type="button">금감원 개인신용대출 코드</button>
+              </div>
+              <p>금감원 API는 발급 키가 필요합니다. 키는 PyCharm 실행 환경의 FINLIFE_API_KEY에만 입력하세요.</p>
+              </details>
+            </details>
+            <div class="fetcherGo">
+              <input id="fetcherTopic" class="acquireOnly" aria-label="찾을 자료나 메뉴 경로" placeholder="찾을 자료 또는 메뉴 경로 (예: 통계 > 대출금리)">
+              <button type="button" class="acquireOnly" id="fetcherDiscover" title="입력 주소에서 최대 3단계까지 공개 메뉴를 따라갑니다">자료 자동 탐색</button>
+              <button type="button" class="acquireOnly" id="fetcherInspect" title="현재 화면의 조회 버튼을 브라우저에서 누르고 공개 수치 API를 찾습니다">조회 API 분석</button>
+            </div>
+            <div class="fetcherGo">
+              <label>저장 경로<input id="fetcherOut" value="../crawled" spellcheck="false" aria-label="저장 경로"></label>
+              <button type="button" id="fetcherPeriodAll" class="acquireOnly" aria-pressed="true">전체 기간</button>
+              <button type="button" id="fetcherAllItems" class="acquireOnly" aria-pressed="true">전체 항목</button>
+              <button type="button" id="fetcherProductJoin" class="acquireOnly" aria-pressed="true">옵션 한 번에</button>
+              <button type="button" id="fetcherSaveOne" class="acquireOnly" aria-pressed="true">파일 하나</button>
+              <button type="button" id="fetcherSaveYear" class="acquireOnly" aria-pressed="false">연도별 파일</button>
+              <button type="button" id="fetcherSaveItem" class="acquireOnly" aria-pressed="false">항목별 파일</button>
+              <button type="button" id="fetcherOutputCsv" class="acquireOnly" aria-pressed="true">CSV 저장</button>
+            </div>
+            <div id="fetcherUnits" class="fetcherChecks acquireOnly"></div>
+            <div id="fetcherScreen"></div>
+            <pre id="fetcherValidLive" class="validOnly"></pre>
+            <h3>F12에서 복사한 요청 또는 파일 본문</h3>
+            <p>cURL, 주소, HTML, JSON, XML, CSV를 붙여넣습니다. Excel은 파일로 불러옵니다. 저장은 CSV 하나입니다.</p>
+            <label for="fetcherRequest">요청 · HTML · JSON · XML · CSV</label>
+            <textarea id="fetcherRequest" rows="8" spellcheck="false" placeholder="curl 'https://example.com/api?orgId=11' 또는 표가 있는 HTML"></textarea>
+            <label for="fetcherSample">응답 표본 또는 select HTML</label>
+            <textarea id="fetcherSample" rows="5" spellcheck="false" placeholder="응답 JSON/XML/HTML. select의 id가 요청 파라미터와 같으면 반복 값으로 씁니다."></textarea>
+            <div class="fetcherRow"><label class="fetcherFile">파일<input id="fetcherFile" type="file" accept=".csv,.xlsx,.xlsm,.xml,.html,.htm,.json,text/csv,text/html,application/json"></label><button type="button" id="fetcherAnalyze" class="solid">분석</button></div>
+          </section>
+          <section data-step="2" hidden>
+            <h3>감지된 입수 방식</h3>
+            <p id="fetcherMode">분석 결과가 여기에 표시됩니다.</p>
+            <label>응답을 CSV로 읽는 방법<select id="fetcherResponse" aria-label="응답 형식"><option value="json">JSON 목록</option><option value="html">HTML 표</option><option value="xml">XML 반복 노드</option><option value="csv">CSV 원문</option><option value="xlsx">Excel 첫 시트</option></select></label>
+            <p>받은 형식이 CSV, Excel, XML, HTML이어도 코드는 마지막에 CSV로 저장합니다.</p>
+          </section>
+          <section data-step="3" hidden>
+            <h3>반복할 파라미터</h3>
+            <p>선택한 값마다 API를 호출하고, 행을 모아 CSV 하나로 저장합니다. 직접 넣은 값은 줄 또는 쉼표로 구분합니다.</p>
+            <div id="fetcherLoopList"></div>
+            <div class="fetcherRow"><input id="fetcherLoopName" placeholder="파라미터 이름" aria-label="추가할 파라미터 이름" spellcheck="false"><button type="button" id="fetcherAddLoop">파라미터 추가</button></div>
+          </section>
+          <section data-step="4" hidden>
+            <h3>저장할 열</h3>
+            <label>표<select id="fetcherTable" aria-label="HTML 표"><option value="">자동</option></select></label>
+            <div id="fetcherColumns" class="fetcherChecks"></div>
+            <div id="fetcherPreview"></div>
+          </section>
+          <section data-step="5" hidden>
+            <h3 id="fetcherCodeTitle">입수.py</h3>
+            <p id="fetcherLint"></p>
+            <pre id="fetcherCode"></pre>
+            <section id="fetcherValidResult" hidden><h3>VALID/검수_입수.py</h3><pre id="fetcherValidCode"></pre><button type="button" id="fetcherValidDownload">검수 Python 다운로드</button></section>
+            <div class="fetcherRow"><button type="button" id="fetcherCopy">코드 복사</button><button type="button" id="fetcherDownload">Python 다운로드</button><button type="button" id="fetcherUse" class="solid">편집기에 넣기</button></div>
+          </section>
+        </div>
+        <aside id="fetcherSide" aria-label="감지 요약">
+          <h3>감지 요약</h3>
+          <dl>
+            <dt>방식</dt><dd id="fetcherSideKind">대기</dd>
+            <dt>출력</dt><dd>CSV</dd>
+            <dt>호출</dt><dd id="fetcherSideCalls">1건</dd>
+            <dt>마스킹</dt><dd id="fetcherSideSecrets">없음</dd>
+          </dl>
+          <ul id="fetcherNotes"></ul>
+        </aside>
+      </div>
+      <footer class="fetcherFoot">
+        <button type="button" id="fetcherPrev">이전</button>
+        <p id="fetcherStatus" role="status"></p>
+        <button type="button" id="fetcherNext" class="solid">다음</button>
+      </footer>
     </dialog>
     <div id="editorHints" hidden></div>
     <div id="welcome" hidden>
@@ -311,7 +434,7 @@
     <button id="settings" data-view="learn" aria-label="학습 설정"><i data-i="settings"></i></button>
   </header>
   <section id="chat">
-    <div id="welcome">
+    <div id="assistantWelcome">
       <svg class="hero" viewBox="0 0 130 96" fill="none" stroke="#154c41" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
         <ellipse cx="66" cy="84" rx="47" ry="6" fill="#dcebe5" stroke="none"/>
         <g transform="rotate(-8 60 48)">
@@ -420,6 +543,12 @@
   </section>
   <section id="studio" hidden>
     <h1>업무 코드</h1>
+    <div class="row studioActions" aria-label="업무 선택">
+      <button id="studioNew" class="solid" type="button" aria-pressed="true">새 코드</button>
+      <button id="studioEdit" type="button" aria-pressed="false">기존 코드 수정</button>
+      <button type="button" data-view="chat">코드 도우미</button>
+    </div>
+    <details class="studioSettings"><summary>업무 모듈과 모델 설정</summary>
     <p id="engineState">모델 상태를 확인하는 중입니다.</p>
     <details id="library"><summary>Python 업무 모듈 검색</summary>
       <p>첫 번째 인자는 데이터입니다. 나머지 인자는 사전으로 전달합니다. 예시</p>
@@ -484,40 +613,45 @@ print(run("DF-11", df, {"key": "price", "values": [10000]}))</pre>
       <div class="row"><button type="button" id="perfStudio">성능 설정</button>
       <button id="qStart">모델 준비</button><button id="qStop">중지</button><span id="qStatus"></span></div>
     </div>
-    <div class="row"><button id="studioNew" class="solid">새 코드</button><button id="studioEdit">기존 코드 수정</button></div>
+    </details>
     <form id="studioPlan" class="panel">
-      <p>개발 전용 · 입력한 표본 구조와 Python 문법만 확인합니다. 실제 API 호출과 데이터 처리는 실행 환경에서 진행하세요.</p>
-      <label>HTTPS 주소 또는 F12 Copy as cURL (bash) · 인증 정보 제거<textarea id="req" rows="2" required></textarea></label>
-      <label>JSON 또는 HTML 응답 표본<textarea id="sampleBody" rows="5" required></textarea></label>
-      <input id="dataPath" placeholder="JSON 목록 경로(data.items) 또는 HTML CSS 선택자">
-      <input id="dataCols" placeholder="출력 열을 쉼표로 구분 (생략 시 전체)">
+      <h2>응답에서 Python 코드 만들기</h2>
+      <p>JSON이나 HTML을 붙여 넣으면 파싱 코드를 만듭니다. API 요청 코드까지 필요하면 아래 옵션에 주소를 넣으세요.</p>
+      <label>JSON 또는 HTML 응답 표본<textarea id="sampleBody" rows="5" required placeholder='예시 · [{"상품":"연필","가격":1000}]'></textarea></label>
+      <details><summary>API 요청 및 추출 옵션 · 필요한 경우만</summary>
+      <label>API 주소 또는 F12 Copy as cURL (bash)<textarea id="req" rows="2" placeholder="예시 · https://example.org/api/items · 인증 정보는 제외"></textarea></label>
+      <label>추출 위치<input id="dataPath" placeholder="JSON 목록 경로 또는 HTML CSS 선택자 · 비우면 자동"></label>
+      <label>출력 열<input id="dataCols" placeholder="상품, 가격 · 비우면 전체"></label>
       <details id="monthlyOptions"><summary>월별 수집 · 모델 없이 Python 생성</summary>
       <p>YYYYMM 또는 YYYY-MM 값이 있는 URL 또는 JSON POST를 사용하세요. 예시 요청은 “2024년 1월부터 현재까지 월별 CSV 저장”입니다. 저장을 요청하면 다른 환경에서 실행할 때 월별 파일을 만듭니다.</p>
       <input id="monthKey" placeholder="월 파라미터 이름 (후보가 하나면 자동)">
       <div class="row"><label>시작월<input id="monthFrom" type="month"></label>
       <label>종료월<input id="monthTo" type="month"></label>
       <button type="button" id="monthReset">월 설정 지우기</button></div></details>
-      <textarea id="studioAsk" rows="2" required placeholder="가격 1만원 이상 내림차순 정렬"></textarea>
-      <div class="row"><button class="solid">Python 코드 작성</button><button type="button" id="studioDemo">예제 채우기</button>
+      <label>API 처리 조건<textarea id="studioAsk" rows="2" placeholder="예시 · 가격 1만원 이상 내림차순 정렬 · 선택"></textarea></label>
+      </details>
+      <div class="row"><button class="solid">Python 코드 작성</button><button type="button" id="studioDemo">예제로 시작</button>
       <button type="button" id="collectSave" disabled>collect.py 저장</button></div>
       <pre id="previewStats"></pre><pre id="studioOut" hidden></pre><div id="studioCodePreview"></div>
     </form>
     <form id="studioPatch" class="panel" hidden>
-      <label>UTF-8 Python 파일<input id="pyInput" type="file" accept=".py"></label>
+      <h2>기존 Python 코드 수정</h2>
+      <p>파일을 선택하거나 코드를 붙여 넣고 원하는 변경을 적으세요. 수정 후보가 하나면 자동으로 선택합니다.</p>
+      <label>UTF-8 Python 파일 · 선택<input id="pyInput" type="file" accept=".py"></label>
       <textarea id="studioCode" rows="10" spellcheck="false" required placeholder="코드를 붙여넣거나 파일을 선택하세요"></textarea>
       <button type="button" id="studioScan">구조 분석</button>
-      <select id="studioSymbol" required aria-label="수정 범위"></select>
+      <select id="studioSymbol" aria-label="수정 범위"></select>
       <textarea id="changeTask" rows="2" required placeholder="변수 total을 amount로 변경"></textarea>
       <div class="row"><button class="solid">차이 검토</button><button type="button" id="studioSave" disabled>승인 후 사본 저장</button>
       <button type="button" id="undoCopy" disabled>수정 전 사본 받기</button></div>
       <pre id="studioDiff"></pre>
     </form>
-    <div class="panel">
+    <details class="panel"><summary>성공 사례 저장 및 검색</summary>
       <label>성공 사례 · 검토한 코드만 이 PC에 보관<input id="caseName" maxlength="500" placeholder="작업 설명 또는 검색어"></label>
       <textarea id="caseText" rows="3" maxlength="8000" placeholder="독립적으로 컴파일 가능한 코드 (8,000자 이내)"></textarea>
       <div class="row"><button id="remember">성공 확인</button><button id="removeCase">같은 코드 삭제</button><button id="related">관련 코드 검색</button></div>
       <pre id="caseResults"></pre>
-    </div>
+    </details>
   </section>
 </main>
 </div>

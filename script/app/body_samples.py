@@ -166,3 +166,19 @@ def matches(name, question):
             re.IGNORECASE,
         )
     )
+
+
+def enclosing_function(source, line):
+    """Return the exact source of the innermost function covering a learned row."""
+    tree = parse_source(source)
+    functions = [
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.lineno <= line <= node.end_lineno
+    ]
+    if not functions:
+        return None
+    fn = min(functions, key=lambda node: node.end_lineno - node.lineno)
+    start = min([fn.lineno, *(item.lineno for item in fn.decorator_list)])
+    code = "".join(source.splitlines(keepends=True)[start - 1:fn.end_lineno])
+    return {"name": fn.name, "start": start, "end": fn.end_lineno, "code": code}

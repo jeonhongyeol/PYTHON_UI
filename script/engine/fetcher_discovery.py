@@ -1,0 +1,370 @@
+"""Bounded public navigation. Only the isolated online worker runs this module."""
+
+import json
+import re
+import shutil
+import time
+from urllib.parse import parse_qsl, urlsplit
+
+from . import fetcher_screen as fs
+
+SUBJECT = re.compile(
+    r"통계|지표|자료|가격|지수|물가|금리|공시|환율|조회|인구|세입|내부 화면|statistics|data|prices?|rates?|indicators?|cpi|yield|inflation|統計",
+    re.IGNORECASE,
+)
+UNSAFE = re.compile(
+    r"로그인|신청|삭제|가입|로그아웃|결제|등록하기|login|logout|delete|register|subscribe|payment|checkout|remove|upload|update|insert|submitorder",
+    re.IGNORECASE,
+)
+QUERY = re.compile(
+    r"^(?:조회(?:하기)?|검색(?:하기)?|결과보기|search|query|view data|show results|apply filters)$",
+    re.IGNORECASE,
+)
+
+
+def _score(view):
+    if view.get("api"):
+        return 4
+    if any(re.search(r"\.(csv|tsv|xlsx?|zip)$", x["url"], re.IGNORECASE) for x in view["downloads"]):
+        return 3
+    if any(t["category"] == "수치" for t in view["tables"]):
+        return 2
+    if view["downloads"] or view["period"]["units"] or view["products"]["options"]:
+        return 1
+    return 0
+
+
+def discover(body):
+    start = fs._page_url(body.get("url"))
+    stages = [x.strip().casefold() for x in str(body.get("topic") or "")[:100].split(">") if x.strip()]
+    terms = stages[-1].split() if stages else []
+    queue = [(0, start, [])]
+    seen = set()
+    best = None
+    deadline = time.monotonic() + 70
+    while queue and len(seen) < 7 and time.monotonic() < deadline:
+        queue.sort(key=lambda entry: entry[0], reverse=True)
+        _, url, path = queue.pop(0)
+        key = url.split("#")[0]
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            focus = stages[min(len(path), len(stages) - 1)].split() if stages else []
+            view = fs._read_view(url, "GET", None, focus)
+        except ValueError:
+            if not path:
+                raise
+            continue
+        seen.add(view["url"].split("#")[0])
+        score = _score(view)
+        matches = sum(term in " ".join(path).casefold() for term in terms)
+        rank = (matches == len(terms), score, matches)
+        if best is None or rank > best[0]:
+            best = rank, view, path
+        if score >= 2 and (not terms or matches == len(terms)):
+            break
+        if len(path) >= 3:
+            continue
+        for menu in view["menus"] or view["more_menus"]:
+            label, target = menu["label"], menu["action"]
+            if menu["method"] != "GET" or fs._origin(target) != fs._origin(view["url"]):
+                continue
+            if UNSAFE.search(label + " " + target) or fs.contains_secret(label):
+                continue
+            if re.search(r"\.(?:pdf|docx?|hwp|xlsx?|csv|zip)(?:$|[?#])", target, re.IGNORECASE):
+                continue
+            hits = sum(term in label.casefold() for term in focus)
+            if hits or SUBJECT.search(label):
+                queue.append((hits * 10 + len(path), target, path + [label]))
+    if not best:
+        raise ValueError("공개 화면을 열지 못했습니다.")
+    _, view, path = best
+    view["trail"] = path
+    view["route"] = [{"kind": "open", "label": "시작 화면", "url": start}]
+    view["route"].extend({"kind": "menu", "label": name} for name in path)
+    if path:
+        view["route"][-1]["url"] = view["url"]
+    view["notes"].insert(
+        0,
+        "자료 후보를 찾았습니다. 미리보기를 확인하세요."
+        if _score(view) >= 2
+        else "자료를 확정하지 못했습니다. 하위 메뉴를 선택하거나 조회 분석을 사용하세요.",
+    )
+    return view
+
+
+def _numeric_records(value):
+    if isinstance(value, dict):
+        return max((_numeric_records(x) for x in value.values() if isinstance(x, (dict, list))), default=0)
+    if not isinstance(value, list):
+        return 0
+    score = 0
+    for row in value[:100]:
+        if not isinstance(row, dict):
+            continue
+        if any(
+            not re.fullmatch(r"id|code|date|year|month|day|status|count|seq|page|no", key, re.IGNORECASE)
+            and re.fullmatch(r"[+-]?[0-9,]+(?:\.\d+)?%?", str(x).strip())
+            for key, x in row.items()
+        ):
+            score += 1
+    return score
+
+
+def _candidate(url, method, payload, media, data):
+    if re.search(
+        r"analytics|telemetry|tracking|heartbeat|autocomplete|suggestions?", urlsplit(url).path, re.IGNORECASE
+    ):
+        return None
+    if fs._json_media(media):
+        score = _numeric_records(json.loads(data))
+    elif fs._csv_media(media):
+        score = int(bool(fs._plain_table(data[:8192]) and re.search(rb"\d", data)))
+    else:
+        return None
+    if not score:
+        return None
+    if method == "GET":
+        api = fs._response_request(url, method, None)
+    elif isinstance(payload, dict):
+        api = fs._response_request(url, method, {})
+        api["json"] = fs._json_document(payload)
+    else:
+        api = fs._response_request(url, method, fs._fields(dict(parse_qsl(payload, keep_blank_values=True))))
+    api["media"] = media
+    return score, api
+
+
+def inspect_query(body):
+    try:
+        import requests  # noqa: F401
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as exc:
+        raise ValueError(
+            "동적 조회 분석에는 현재 파이썬 환경에 playwright, requests 설치와 Chrome 또는 Edge가 필요합니다."
+        ) from exc
+    url = fs._page_url(body.get("url"))
+    try:
+        with sync_playwright() as pw:
+            binary = next(
+                (shutil.which(b) for b in ("chromium", "google-chrome", "msedge") if shutil.which(b)), None
+            )
+            options = {"executable_path": binary} if binary else {"channel": "msedge"}
+            try:
+                browser = pw.chromium.launch(**options)
+            except Error:
+                browser = pw.chromium.launch(channel="chrome")
+            try:
+                return _observe(browser, url, body)
+            finally:
+                browser.close()
+    except Error as exc:
+        raise ValueError(
+            "브라우저 분석에 실패했습니다. Chrome 또는 Edge 설치와 공개 주소를 확인하세요."
+        ) from exc
+
+
+def _read_public(url, method, data, headers):
+    import requests
+
+    with requests.Session() as session:
+        session.trust_env = False
+        with session.request(
+            method, url, headers=headers, data=data, stream=True, allow_redirects=False, timeout=5
+        ) as response:
+            if response.status_code != 200:
+                raise ValueError("공개 응답을 확인할 수 없습니다.")
+            blob = bytearray()
+            for chunk in response.iter_content(65536):
+                blob.extend(chunk)
+                if len(blob) > 4_000_000:
+                    raise ValueError("동적 응답 크기 초과")
+            return response.headers.get("Content-Type", "application/octet-stream"), bytes(blob)
+
+
+def _observe(browser, url, body):
+    # The browser has no network. Python re-fetches only permitted resources
+    # through the online worker's socket audit hook, never copying credentials.
+    ctx = browser.new_context(offline=True, service_workers="block", accept_downloads=False)
+    page = ctx.new_page()
+    page.set_default_timeout(4000)
+    captured = []
+    state = {"count": 0, "query": False, "bytes": 0}
+    deadline = time.monotonic() + 38
+
+    def relay(route):
+        req = route.request
+        try:
+            target = fs._page_url(req.url)
+            if (
+                fs._origin(target) != fs._origin(url)
+                or UNSAFE.search(target)
+                or req.resource_type not in {"document", "script", "stylesheet", "xhr", "fetch"}
+                or req.method not in {"GET", "POST"}
+                or state["count"] >= 60
+                or state["bytes"] > 16_000_000
+                or time.monotonic() > deadline
+            ):
+                return route.abort()
+            payload = None
+            data = None
+            headers = {"User-Agent": "PyNote/1.0"}
+            if re.search(
+                r"(?:[?&])(?:sid|sessionid|session|access_key|signature|auth)=", target, re.IGNORECASE
+            ):
+                return route.abort()
+            if req.method == "POST":
+                path = urlsplit(target).path
+                if not (
+                    state["query"]
+                    and re.search(
+                        "search|query|list|select|stats|lookup|inquiry|retrieve", path, re.IGNORECASE
+                    )
+                ):
+                    return route.abort()
+                content_type = req.headers.get("content-type", "").split(";")[0]
+                data = req.post_data or ""
+                if len(data) > 20000 or fs.contains_secret(data):
+                    return route.abort()
+                if content_type == "application/json":
+                    payload = fs._json_document(json.loads(data))
+                    if not isinstance(payload, dict) or not payload:
+                        return route.abort()
+                elif content_type == "application/x-www-form-urlencoded":
+                    pairs = parse_qsl(data, keep_blank_values=True)
+                    if len(dict(pairs)) != len(pairs):
+                        return route.abort()
+                    fs._fields(dict(pairs))
+                    payload = data
+                else:
+                    return route.abort()
+                headers["Content-Type"] = content_type
+                data = data.encode()
+            state["count"] += 1
+            mime, blob = _read_public(target, req.method, data, headers)
+            state["bytes"] += len(blob)
+            if req.resource_type in {"fetch", "xhr"}:
+                try:
+                    item = _candidate(target, req.method, payload, mime.split(";")[0].lower(), blob)
+                    if item:
+                        captured.append((state["query"], *item))
+                except (ValueError, RecursionError):
+                    pass
+        except (ValueError, OSError, RecursionError):
+            return route.abort()
+        return route.fulfill(status=200, content_type=mime, body=blob)
+
+    ctx.route("**/*", relay)
+    page.goto(url, wait_until="domcontentloaded", timeout=20000)
+    page.wait_for_timeout(600)
+    trail = []
+    requested = [x.strip() for x in str(body.get("topic") or "")[:100].split(">") if x.strip()]
+    for depth in range(3):
+        if requested and depth >= len(requested):
+            break
+        if not requested and (
+            (depth > 0 and captured) or page.get_by_role("button", name=QUERY).count() or page.locator("table tr td").count()
+        ):
+            break
+        label = requested[depth] if requested else ""
+        if UNSAFE.search(label) or fs.contains_secret(label) or QUERY.fullmatch(label):
+            break
+        controls = page.locator("a, button, [role=menuitem], [role=tab], [onclick]")
+        controls = controls.filter(has_text=re.compile(re.escape(label), re.IGNORECASE) if label else SUBJECT)
+        choices = []
+        for element in controls.all()[:20]:
+            if not element.is_visible() or not element.is_enabled():
+                continue
+            name = " ".join(element.inner_text().split())
+            if not name or len(name) > 70 or name in trail or UNSAFE.search(name) or fs.contains_secret(name):
+                continue
+            if QUERY.fullmatch(name):
+                continue
+            if element.evaluate("el => !!el.closest('form') && el.type === 'submit'"):
+                continue
+            choices.append((name, element))
+        if not choices:
+            break
+        name, button = min(choices, key=lambda item: (item[0].casefold() != label.casefold(), len(item[0])))
+        captured.clear()
+        button.click()
+        trail.append(name)
+        page.wait_for_timeout(550)
+    fields = fs._fields(body.get("fields"))
+    for control in page.locator("select[name], input[name]").all()[:80]:
+        name = control.get_attribute("name")
+        if name not in fields or not control.is_visible() or not control.is_enabled():
+            continue
+        kind = control.evaluate("e => e.type")
+        value = fields[name]
+        if kind in ("select-one", "select-multiple"):
+            control.select_option(value)
+        elif kind in ("text", "date", "month", "number", "search") and isinstance(value, str):
+            control.fill(value)
+        elif kind in ("radio", "checkbox"):
+            picked = control.input_value() in (value if isinstance(value, list) else [value])
+            if picked or kind == "checkbox":
+                control.set_checked(picked)
+    # Prefer the statistics form over the site-wide search button.
+    buttons = page.get_by_role("button", name=QUERY).or_(page.get_by_role("link", name=QUERY))
+    clicked = False
+    targets = buttons.all()[:8]
+    targets.sort(
+        key=lambda button: button.evaluate("""el => {
+        const form = el.closest('form');
+        if (form?.querySelector('select, input[type=date], input[type=month]')) return 0;
+        if (el.closest('header, nav, [role=search]')) return 2;
+        return 1;
+    }""")
+    )
+    for button in targets:
+        if button.is_visible() and button.is_enabled():
+            state["query"] = True
+            button.click()
+            clicked = True
+            break
+    # Allow a delayed XHR to arrive, then wait briefly for parallel series.
+    for _ in range(16):
+        page.wait_for_timeout(250)
+        if any(item[0] == clicked for item in captured):
+            page.wait_for_timeout(550)
+            break
+    html = page.content()
+    if len(html) > fs.MAX_HTML:
+        raise ValueError("분석할 화면이 너무 큽니다.")
+    view = fs._view(html, fs._page_url(page.url))
+    view["trail"] = trail
+    view["route"] = fs._clean_route(body.get("prior")) or [{"kind": "open", "label": "시작 화면", "url": url}]
+    view["route"].extend({"kind": "menu", "label": name} for name in trail)
+    if clicked:
+        view["route"].append({"kind": "query", "label": "조회", "url": view["url"]})
+    for field in (view["request"] or {}).get("fields", []):
+        if field["name"] in fields and field["kind"] != "hidden":
+            field["value"] = fields[field["name"]]
+    view["api"] = None
+    view["notes"] = []
+    matching = [entry for entry in captured if entry[0] == clicked]
+    if matching:
+        options = []
+        for _, _, candidate in sorted(matching, key=lambda entry: entry[1], reverse=True):
+            if candidate not in options:
+                options.append(candidate)
+        view["candidates"] = options[:10]
+        api = options[0]
+        fs._set_api(view, api)
+        view["capture"] = True
+        view["notes"].insert(
+            0,
+            ("조회 후" if clicked else "화면 로드 중")
+            + f" 수치 API 후보 {len(options)}건을 확인했습니다. 요청 조건을 검토하세요.",
+        )
+    else:
+        view["notes"].append(
+            "조회 후 수치 API를 확인하지 못했습니다."
+            if clicked
+            else "조회 버튼과 수치 API를 찾지 못했습니다."
+        )
+        if view["tables"]:
+            view["notes"].append("동적 표는 브라우저 없이 다시 조회할 수 있는지 확인하세요.")
+    return view

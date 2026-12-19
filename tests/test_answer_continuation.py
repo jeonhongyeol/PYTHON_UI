@@ -21,6 +21,37 @@ class AnswerContinuationTests(unittest.TestCase):
         runtime.chat_metrics = {}
         return runtime
 
+    def test_assistant_roles_resume_and_drop_only_optional_notes(self):
+        from engine.team import Team
+        runtime = self.runtime()
+        runtime.available.return_value = ["test"]
+        runtime.project_style = None
+        team = Team(runtime, "코드 작성")
+        for role in ("A 한국어 답변", "E 분석", "D 코드·주석"):
+            runtime.run.side_effect = [self.error("print("), "print(1)"]
+            self.assertEqual(team.call(role, ["test"], "system", {"request": "작성"}), "print(1)")
+        runtime.run.side_effect = self.error("partial note")
+        self.assertEqual(team.call("B Python 설계", ["test"], "system", {}), "")
+
+    def test_studio_does_not_publish_unmatched_code_as_a_draft(self):
+        from contextlib import nullcontext
+        from engine.studio import Studio
+        from engine.team import CODE
+        studio = Studio.__new__(Studio)
+        runtime = studio.phi = self.runtime()
+        runtime.workflow.return_value = nullcontext()
+        runtime.available.return_value = [CODE]
+        runtime.project_style = None
+        studio.catalogue = []
+        studio.knowledge = Mock()
+        studio.knowledge.lookup.return_value = []
+        runtime.run.side_effect = [self.error("print("), "bad", "bad"]
+        result = studio.answer("파이썬 코드 작성해줘")
+        self.assertEqual(result["metrics"]["finish_reason"], "length")
+        self.assertNotIn("example", result)
+        self.assertNotIn("bad", result["text"])
+        self.assertIn("print(", result["text"])
+
     def test_three_parts_preserve_code_and_whitespace(self):
         first = "\x60\x60\x60python\ndef collect():\n    rows = []\n"
         runtime = self.runtime()

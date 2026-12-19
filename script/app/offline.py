@@ -48,6 +48,18 @@ def network_guard(event, args):
             raise PermissionError("오프라인 작업 중 외부 DNS 조회를 차단했습니다.")
 
 
-def enforce_offline():
+def enforce_offline(local_socket=None):
     """Enable once in the server process, not in the separate installer."""
-    sys.addaudithook(network_guard)
+    if local_socket is None:
+        sys.addaudithook(network_guard)
+        return
+
+    import socket
+
+    def guard(event, args):
+        if (event == "socket.bind" and args[0].family == socket.AF_UNIX
+                and args[1] == local_socket):
+            return
+        network_guard(event, args)
+
+    sys.addaudithook(guard)

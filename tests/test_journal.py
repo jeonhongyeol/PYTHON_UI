@@ -152,13 +152,15 @@ class JournalTests(unittest.TestCase):
             self.assertFalse(self.log.save({"question": text}, {"text": "답변"}))
 
     def test_privacy(self):
-        self.log.save({"question": "password=abc"}, {"text": "민감"})
+        # A short hex string can occur in the random journal ID.
+        marker = "journalPrivateTestValue"
+        self.log.save({"question": f"password={marker}"}, {"text": "민감"})
         self.log.save(
             {"question": "수정", "console": "private console"}, {"text": "확인"}
         )
         text = str(self.log.detail(self.log.search()[0]["id"]))
         self.assertEqual(len(self.log.search()), 1)
-        self.assertNotIn("abc", text)
+        self.assertNotIn(marker, text)
         self.assertNotIn("private console", text)
 
     def test_restart(self):

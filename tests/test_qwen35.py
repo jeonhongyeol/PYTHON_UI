@@ -75,6 +75,16 @@ class Qwen35Tests(unittest.TestCase):
                 run.return_value = "답변입니다."
                 studio.chat("코드를 설명해 주세요.", model="phi4-mini")
                 self.assertEqual(run.call_args.kwargs["model"], "phi4-mini")
+            saved = studio.dispatch("engine-performance", {"model": "phi4-mini"})
+            self.assertEqual(saved["model"], "phi4-mini")
+            self.assertEqual(saved["model_installed"], True)
+            again = Studio(self.base, self.base)
+            self.assertEqual(again.dispatch("engine-performance", {})["model"], "phi4-mini")
+            with patch.object(again.phi, "run", return_value="답변입니다.") as run:
+                again.chat("코드를 설명해 주세요.")
+                self.assertEqual(run.call_args.kwargs["model"], "phi4-mini")
+            with self.assertRaisesRegex(ValueError, "설치되지 않은 모델"):
+                studio.dispatch("engine-performance", {"model": "lfm3-1.7b"})
 
     def test_emergency_profile_keeps_other_files_and_accepts_custom_values(self):
         old = self.base / "performance-qwen35-v2.json"

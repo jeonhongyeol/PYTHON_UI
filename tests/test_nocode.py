@@ -4076,6 +4076,19 @@ class OfflineVerificationTests(unittest.TestCase):
             thread.start()
             try:
                 url = f"http://127.0.0.1:{server.server_address[1]}/"
+                if os.environ.get("TEST_CHROME") == "1":
+                    from selenium import webdriver
+                    from selenium.webdriver.support.ui import WebDriverWait
+                    options = webdriver.ChromeOptions()
+                    options.add_argument("--headless=new")
+                    with webdriver.Chrome(options=options) as browser:
+                        browser.get(url)
+                        WebDriverWait(browser, 10).until(
+                            lambda driver: driver.find_elements("css selector", "#interpreterPick option")
+                        )
+                        for name in ("localGgufNote", "nocodePreview"):
+                            self.assertTrue(browser.find_element("id", name))
+                    return
                 result = subprocess.run(
                     [chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--disable-dev-shm-usage",
                      "--disable-background-networking", "--disable-extensions", "--no-first-run",

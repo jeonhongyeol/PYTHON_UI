@@ -69,7 +69,7 @@ def compact_guidance(system, question):
         ("PyNote 한국어 코드 도우미.", "surrounding은",
          "request 우선. 이 코드는 source를 뜻한다. 원문 함수·변수·조건·흐름을 근거로 답한다. "),
         ("한국어 코드 편집기.", "전체 파일 모드에서는",
-         'request 우선. JSON만 {"message":"짧은 한국어 설명","changes":[{"old":"원문","new":"수정 코드"}]}. old는 source_parts의 유일한 원문 그대로. 들여쓰기·줄바꿈 보존. '),
+         'request 우선. JSON만 {"message":"원인·변경 이유·확인 방법을 한국어로","changes":[{"old":"원문","new":"수정 코드"}]}. old는 source_parts의 유일한 원문 그대로. 들여쓰기·줄바꿈 보존. '),
     )
     for start, end, short in replacements:
         if system.startswith(start) and end in system:
@@ -234,7 +234,7 @@ class Team:
         label = role + " · " + model
         chunk = payload.get("chunk")
         if isinstance(chunk, dict):
-            label += f" · 분할 {chunk['index']}구간 ({chunk['lines']}) · {chunk['progress']}% 처리"
+            label += f" · 분할 {chunk['index']}구간 ({chunk['lines']}) · 원문 {chunk['progress']}% 지점부터"
         self.runtime.stage = label
         started = time.monotonic()
         if cost(payload) > self.runtime.context * 2 // 3:
@@ -287,7 +287,10 @@ class Team:
         try:
             reply = self.runtime.run(system, prompt, model=model, limit=limit)
         except ResponseLimitError as exc:
-            if role.startswith("AI 채팅") and not isinstance(chunk, dict):
+            if role in {"A 요청 해석", "B Python 설계", "E 고급 분석", "E 실패 분석"} and not self.runtime.cancel.is_set():
+                self.trace.append(role + " · 출력 한도로 보조 메모 생략")
+                return ""
+            if (role.startswith("AI 채팅") or role in {"D 코드·주석", "A 한국어 답변", "E 분석"}) and not isinstance(chunk, dict):
                 from engine.answer_continuation import continue_reply
                 reply = continue_reply(self.runtime, model, system, prompt, exc, self.trace)
             else:

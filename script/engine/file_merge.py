@@ -48,6 +48,8 @@ def wants_merge(question):
         return True
     if READ_ONLY.search(question):
         return False
+    if re.search(r"확인\s*(?:해|하|부탁|좀|$)|점검해|개선점|부족한\s*부분|(?:오류|에러)\s*로그야", question):
+        return False
     if re.search(r"(?:설명|분석|검토|리뷰|해석|비교)(?:\s*(?:해|하|부탁|좀)|\s*$)|"
                  r"무슨\s*(?:뜻|역할)|어떤\s*(?:역할|의미)|왜\s|원인|어디(?:에|서)|어떻게|알려|"
                  r"(?:사용|작동|동작|처리|실행)\s*(?:방법|원리)|(?:뭐야|무엇인가|맞나요|맞는지|되는지)|"
@@ -160,6 +162,51 @@ def collect_changes(source, reply, references, *, selection=None, chunk=None):
     return message, operations
 
 
+def align_patch_indent(source, path, operations):
+    """Align a single complete-line replacement without guessing block nesting."""
+    if len(operations) != 1 or PurePosixPath(path).suffix.lower() not in {".py", ".pyw", ".pyi"}:
+        return operations, False
+    start, end, old, new = operations[0]
+    if (not old.strip() or not new.strip() or not 0 <= start < end <= len(source)
+            or source[start:end] != old or (start and source[start-1] != "\n")
+            or (end < len(source) and source[end-1] != "\n" and source[end] != "\n")):
+        return operations, False
+    if "\t" in old + new or any(quote * 3 in old + new for quote in ("'", '"')):
+        return operations, False
+    try:
+        compile(source, path, "exec")
+    except SyntaxError:
+        return operations, False
+    try:
+        compile(source[:start] + new + source[end:], path, "exec")
+    except IndentationError:
+        pass
+    except SyntaxError:
+        return operations, False
+    else:
+        return operations, False
+    from textwrap import dedent
+    old_lines = [line for line in old.splitlines() if line.strip()]
+    new_lines = [line for line in new.splitlines() if line.strip()]
+    old_indent = len(old_lines[0]) - len(old_lines[0].lstrip(" "))
+    new_indent = len(new_lines[0]) - len(new_lines[0].lstrip(" "))
+    if not old_indent or old_indent == new_indent:
+        return operations, False
+    # The first statement must be the outermost line in each fragment.
+    if any(len(line) - len(line.lstrip(" ")) < indent
+           for lines, indent in ((old_lines, old_indent), (new_lines, new_indent)) for line in lines):
+        return operations, False
+    try:
+        ast.parse(dedent(old))
+        ast.parse(dedent(new))
+        aligned = "".join(" " * old_indent + line[new_indent:] if line.strip() else line
+                          for line in new.splitlines(keepends=True))
+        compile(source[:start] + aligned + source[end:], path, "exec")
+    except (SyntaxError, ValueError):
+        return operations, False
+    return [(start, end, old, aligned)], True
+
+
 def preserve_patch_layout(source, path, operations, request=""):
     """Restore original spelling inside validated edits, not outside them.
 
@@ -211,6 +258,7 @@ def finalize_changes(source, path, message, operations, *, request=""):
     """Apply all validated ranges together, then check the complete result once."""
     if len(operations) > MAX_MERGE_SPANS:
         raise ValueError("변경 구간이 500개를 초과했습니다. 요청을 나누어 주세요. 원본은 유지됩니다.")
+    operations, indent_aligned = align_patch_indent(source, path, operations)
     operations, layout_count = preserve_patch_layout(source, path, operations, request)
     if not operations:
         return {"message": message or "변경할 부분을 찾지 못했습니다.", "changes": [], "diff": "", "spans": [], "warnings": [], "layout_restored": layout_count}
@@ -225,7 +273,7 @@ def finalize_changes(source, path, message, operations, *, request=""):
     if not merged.strip():
         raise ValueError("빈 파일로 변경하지 않습니다.")
     ext = PurePosixPath(path).suffix.lower()
-    warnings = []
+    warnings = ["원문 기준으로 수정 조각의 들여쓰기를 보정했습니다. 변경점을 검토하세요."] if indent_aligned else []
     try:
         if ext in {".py", ".pyw", ".pyi"}:
             tree = ast.parse(merged)

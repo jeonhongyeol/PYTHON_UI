@@ -228,8 +228,12 @@ class QuietTests(unittest.TestCase):
             b'data: {"choices":[{"delta":{"content":" world"},"finish_reason":"stop"}]}\n\n'
             b'data: [DONE]\n\n'
         )
-        with patch.object(engine.client, "open", return_value=reply):
+        with patch.object(engine.client, "open", return_value=reply), patch("builtins.print") as log:
             result = engine.stream_completion({"messages": []})
+        self.assertEqual(log.call_count, 1)
+        self.assertIn("생성 중", log.call_args.args[0])
+        self.assertNotIn("hello", log.call_args.args[0])
+        self.assertTrue(log.call_args.kwargs["flush"])
         self.assertEqual(engine.chat_partial, "hello world")
         self.assertEqual(result["choices"][0]["message"]["content"], "hello world")
         self.assertEqual(result["choices"][0]["finish_reason"], "stop")

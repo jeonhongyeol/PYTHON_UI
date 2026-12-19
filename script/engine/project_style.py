@@ -31,6 +31,7 @@ GROUPS = [
     (r"csv|데이터프레임|판다스|pandas", "read_csv to_csv read_table dataframe"),
     (r"중복", "drop_duplicates duplicated"),
     (r"병합|합치", "concat merge join"),
+    (r"예외처리|네트워크|시간 초과|Timeout|ConnectionError|HTTPError|상태 코드", "raise_for_status retry request get post exception warning"),
     (r"요청|입수|크롤|API|수집|재시도", "get post request session fetch retry"),
     (r"파싱|html|셀렉터", "beautifulsoup select select_one find_all"),
     (r"로그|로깅", "info warning error exception basicconfig"),
@@ -311,10 +312,12 @@ class ProjectStyle:
                     )
                     if name.rsplit(".", 1)[-1].casefold() in names
                 ]
-                for name in matching[:80]:
-                    for path, line in db.execute(
-                        "SELECT path,min(line) FROM symbols WHERE kind='호출' AND name=? GROUP BY path",
-                        (name,),
+                if matching:
+                    selected = matching[:80]
+                    slots = ",".join("?" for _ in selected)
+                    for name, path, line in db.execute(
+                        f"SELECT name,path,min(line) FROM symbols WHERE kind='호출' AND name IN ({slots}) GROUP BY name,path",
+                        selected,
                     ):
                         if path not in synced:
                             candidates[name][path] = line

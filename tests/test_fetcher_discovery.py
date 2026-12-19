@@ -1,0 +1,135 @@
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import chdir
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
+
+from engine.fetcher_discovery import _candidate
+from engine.fetcher_screen import screen
+
+ROOT = "https://finance.example/"
+RATES = "<table id='rates'><tr><th>월</th><th>금리</th></tr><tr><td>3월</td><td>4.2%</td></tr></table>"
+
+
+class DiscoveryTests(unittest.TestCase):
+    def test_follow_menu_and_select_numeric_before_large_notice(self):
+        menu = "".join(f'<a href="/{i}">통계 {i}</a>' for i in range(110))
+        notice = (
+            "<table><tr><th>공시기준</th><th>번호</th></tr>"
+            + "<tr><td>대상</td><td>1</td></tr>" * 9
+            + "</table>"
+        )
+        pages = {
+            ROOT: "<button onclick=\"location.href='/stats'\">금융통계</button>",
+            ROOT + "stats": menu + '<a href="/">금융통계</a><a href="/rates">대출금리</a>',
+            ROOT + "rates": notice + RATES,
+        }
+
+        def fetch(url, *args):
+            return pages[url], url, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fetch) as calls:
+            result = screen({"phase": "discover", "url": ROOT, "topic": "금융통계 > 대출금리"})
+        self.assertEqual(calls.call_count, 3)
+        self.assertEqual(result["trail"], ["금융통계", "대출금리"])
+        self.assertEqual(result["tables"][0]["selector"], "#rates")
+        code = screen({"phase": "screen", "screen": result, "selector": "#rates", "job": "rates"})["code"]
+        self.assertIn("금융통계 메뉴를 누릅니다", code)
+        self.assertIn("대출금리 메뉴를 누릅니다", code)
+        self.assertEqual([t["category"] for t in result["tables"]], ["수치", "안내"])
+
+    def test_refuse_internal_mutation_and_loop(self):
+        html = """<button data-url="http://127.0.0.1/stats">통계</button>
+                  <button data-url="/delete">통계</button>
+                  <a href="/#top">통계</a><iframe src="https://other.example/rates"></iframe>"""
+        with patch("engine.fetcher_screen._fetch", return_value=(html, ROOT, "text/html", False)) as calls:
+            screen({"phase": "discover", "url": ROOT})
+        calls.assert_called_once()
+
+    def test_api_discards_non_numeric_and_keeps_json_post(self):
+        self.assertIsNone(_candidate(ROOT, "GET", None, "application/json", b'{"status":200}'))
+        _, api = _candidate(
+            ROOT + "search", "POST", {"month": "05"}, "application/json", b'{"rows":[{"value":"3.14"}]}'
+        )
+        for output in ("csv", "json"):
+            view = screen({"phase": "open", "url": ROOT, "html": RATES})
+            view.update(api=api, capture=True)
+            code = screen({"phase": "screen", "screen": view, "output": output, "job": "rates"})["code"]
+            self.assertIn("'month': '05'", code)
+            self.assertIn("json=", code)
+
+    def test_sensitive_post_rejected_and_analytics_ignored(self):
+        with self.assertRaises(ValueError):
+            _candidate(ROOT + "search", "POST", {"accessToken": "x"}, "application/json", b'[{"price":10}]')
+        self.assertIsNone(_candidate(ROOT + "analytics", "GET", None, "application/json", b'[{"metric":1}]'))
+
+    def test_api_generated_code_replays_conditions(self):
+        import requests
+
+        data = b'[{"price":3.25,"date":"2026-02"}]'
+        view = screen({"phase": "open", "url": ROOT, "html": RATES})
+        for output in ("csv", "json"):
+            _, api = _candidate(ROOT + "search", "POST", {"month": "02"}, "application/json", data)
+            view.update(api=api, capture=True)
+            made = screen(
+                {
+                    "phase": "screen",
+                    "screen": view,
+                    "output": output,
+                    "job": "rates",
+                    "save_path": "out",
+                    "products": ["unrelated"],
+                    "fields": {"month": "11"},
+                }
+            )
+            response = requests.Response()
+            response.status_code = 200
+            response._content = data
+            response._content_consumed = True
+            with (
+                tempfile.TemporaryDirectory() as temp,
+                chdir(temp),
+                patch("requests.request", return_value=response) as req,
+            ):
+                exec(made["code"], {"__name__": "__main__"})  # noqa: S102
+                req.assert_called_once()
+                self.assertEqual(req.call_args.kwargs["json"], {"month": "02"})
+                (path,) = Path("out").iterdir()
+                self.assertIn(b"3.25", path.read_bytes())
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_click_and_capture_only_numeric_response_after_query(self):
+        html = """<button onclick="document.querySelector('div').hidden=false">금리</button>
+        <div hidden><select name="month"><option>01</option><option>05</option></select>
+        <button onclick="query()">조회</button></div>
+        <script>
+        fetch('/initial');
+        function query(){
+          fetch('/irrelevant');
+          fetch('/other?month=05');
+          fetch('/search', {method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({month:document.querySelector('select').value})});
+        }
+        </script>"""
+
+        def read(url, method, data, headers):
+            if url == ROOT:
+                return "text/html;charset=utf-8", html.encode()
+            if url.endswith("irrelevant"):
+                return "application/json", b'{"status":200}'
+            if "/other" in url:
+                return "application/json", b'[{"rate":1}]'
+            return "application/json", b'[{"value":3.14},{"value":3.2}]'
+
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            result = screen(
+                {"phase": "inspect_query", "url": ROOT, "topic": "", "fields": {"month": "05"}}
+            )
+        self.assertEqual(result["api"]["url"], ROOT + "search")
+        self.assertEqual(result["api"]["json"], {"month": "05"})
+        self.assertEqual(result["trail"], ["금리"])
+        self.assertEqual(len(result["candidates"]), 2)

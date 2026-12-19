@@ -46,3 +46,49 @@ try:
 finally:
     driver.quit()
 """
+
+
+def html_click_answer(question, sample="", source=""):
+    """Build a click snippet for a single pasted HTML element."""
+    if not isinstance(question, str) or not isinstance(sample, str):
+        return None
+    if not preference(question) or len(question) + len(sample) > 65536:
+        return None
+    from bs4 import BeautifulSoup
+    from engine.journal import safe
+
+    start = re.search(r"<[a-z][\w:-]*(?=[\s/>])", question, re.I)
+    task = question
+    if start:
+        end = question.rfind(">") + 1
+        task = question[:start.start()] + " " + question[end:]
+        sample = sample or question[start.start():end]
+    if not re.search(r"클릭|click", task, re.I) or re.search(r"수정|파싱|추출|여러|클릭\s*후", task):
+        return None
+    if "<" not in sample:
+        return None
+    tags = BeautifulSoup(sample, "html.parser").find_all(True)
+    controls = [tag for tag in tags if tag.name in {"a", "button", "input"} or tag.get("role") == "button"]
+    targets = controls or tags
+    if len(targets) != 1:
+        return None
+    target = targets[0]
+    for attribute, locator in (("id", "ID"), ("name", "NAME")):
+        value = target.get(attribute)
+        if isinstance(value, str) and value.strip() and len(value) <= 200 and safe(value):
+            if sum(tag.get(attribute) == value for tag in tags) == 1:
+                break
+    else:
+        return None
+
+    receiver = "common"
+    if isinstance(source, str):
+        receivers = set(re.findall(r"\b([A-Za-z_]\w*)\.click_element\(", source))
+        if len(receivers) == 1:
+            receiver = receivers.pop()
+    return {
+        "text": f"붙여 넣은 요소의 {attribute}를 사용합니다. 아래 호출을 기존 das_common 세션의 {receiver} 블록 안에 넣으세요.",
+        "example": "from selenium.webdriver.common.by import By\n\n"
+                   + f"{receiver}.click_element(By.{locator}, {value!r})",
+        "language": "python", "local": True,
+    }
