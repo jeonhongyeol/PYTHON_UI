@@ -2439,7 +2439,27 @@ else:
         grouped = {tag: nodes for tag, nodes in grouped.items() if len(nodes) >= 2}
         if not grouped:
             raise ValueError("XML에서 반복되는 항목을 찾지 못했습니다.")
-        nodes = max(grouped.values(), key=len)
+        number = lambda token: (body := str(token or "").strip().replace(" ", "").replace(",", "")) and (body := body[1:] if body[:1] in "+-" else body) and any(ch.isdigit() for ch in body) and all(ch.isdigit() or ch == "." for ch in body)
+        best = None
+        best_rank = None
+        for nodes in grouped.values():
+            numbers = 0
+            fields = set()
+            for node in nodes:
+                fields.update(child.tag for child in list(node))
+                pending = [node]
+                while pending:
+                    current = pending.pop()
+                    numbers += sum(number(value) for value in current.attrib.values())
+                    children = list(current)
+                    if children:
+                        pending.extend(children)
+                    elif number(current.text):
+                        numbers += 1
+            rank = (numbers, len(fields), len(nodes))
+            if best_rank is None or rank > best_rank:
+                best, best_rank = nodes, rank
+        nodes = best
         leaves = [node for node in nodes if not list(node)]
         if len(leaves) >= 2:
             nodes = leaves

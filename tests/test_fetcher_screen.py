@@ -1453,6 +1453,26 @@ class FetcherScreenTests(unittest.TestCase):
             ("AUD", "1.6600", "0.0049", "2026-12-17T17:01:09.828Z", "2026-12-18T00:00:00.000Z"),
         ])
 
+    def test_rss_rate_items_keep_the_currency_and_change(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<rss><channel>
+  <title>Rates</title>
+  <description>Official</description>
+  <item><title>AUD</title><pubDate>19.12.2026</pubDate><description>299.25</description><quant>1</quant><change>+1.21</change></item>
+  <item><title>USD</title><pubDate>19.12.2026</pubDate><description>510.10</description><quant>1</quant><change>-0.50</change></item>
+</channel></rss>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["title"], row["description"], row["quant"], row["change"], row["pubDate"]) for row in rows], [
+            ("AUD", "299.25", "1", "+1.21", "19.12.2026"),
+            ("USD", "510.10", "1", "-0.50", "19.12.2026"),
+        ])
+
     def test_plain_text_notice_stays_a_page(self):
         notice = "The series is unavailable, try again later.\nPlease return to the previous page.\n"
 
