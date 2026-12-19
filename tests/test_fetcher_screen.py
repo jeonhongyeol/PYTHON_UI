@@ -3536,6 +3536,52 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("# 진입 경로", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
 
+    def test_molit_excel_button_keeps_the_multipart_workbook(self):
+        page = "https://stat.example/portal/cate/statView.do?hRsId=58&hFormId=5498"
+        endpoint = "https://stat.example/portal/resources/ibsheet/ib/IBSheet7/sheet/jsp/Down2Excel.jsp?SheetWork=Down2Excel"
+        html = """
+        <button type="button" id="fileDownBtn">파일 다운로드</button>
+        <input type="radio" name="settingRadio" value="xlsx" checked>
+        <script>
+        function download() { sheet01.Down2Excel(params); }
+        function doSearch() { var url = '/portal/stat/data.do'; }
+        </script>
+        <div id="dv_sheet01"></div>
+        """
+        body = (
+            "------WebKitFormBoundaryABC\n"
+            "Content-Disposition: form-data; name=\"Data\"\n\n"
+            "sheet-data\n"
+            "------WebKitFormBoundaryABC--\n"
+        )
+        download = {
+            "label": "EXCEL", "url": endpoint, "method": "POST", "params": {},
+            "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "body": body, "popup_label": "파일 다운로드",
+        }
+
+        def fake(url, method, fields, referer=None):
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=None), patch(
+                "engine.fetcher_screen._molit_downloads", return_value=[download]):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "EXCEL")
+        self.assertEqual(view["downloads"][0]["url"], endpoint)
+        self.assertIn("sheet-data", view["downloads"][0]["body"])
+        made = screen({
+            "phase": "screen", "screen": view, "job": "molit", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("METHOD = 'POST'", made["code"])
+        self.assertIn("sheet-data", made["code"])
+        self.assertIn("multipart/form-data; boundary=----WebKitFormBoundaryABC", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn("파일 다운로드", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

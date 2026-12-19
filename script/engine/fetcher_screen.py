@@ -107,8 +107,10 @@ def _http_view(url, method, fields, focus=()):
     if _firewall_block(html):
         raise ValueError("웹 방화벽이 화면을 차단했습니다. 원본 데이터가 없어 입수를 중단했습니다.")
     sheet_api = _houstat_sheet(html, final) if html and method == "GET" and not fields else None
+    molit_page = bool(html and method == "GET" and not fields and _molit_sheet(html))
     if method == "GET" and not fields:
         html, final, content_type, attachment = _follow_client(html, final, content_type, attachment)
+        molit_page = molit_page or bool(html and _molit_sheet(html))
     is_api = _api_media(content_type)
     is_file = attachment or content_type in _FILE_MEDIA or _xml_media(content_type)
     if (html and not is_api and not is_file and method == "GET" and not fields
@@ -196,7 +198,7 @@ def _http_view(url, method, fields, focus=()):
                 view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
                 view["notes"].insert(0, "화면 스크립트가 파일 주소를 만듭니다. 그 파일을 받아 CSV로 저장합니다.")
         if (method == "GET" and not fields and not view.get("downloads")
-                and html and _sheet_button(html)):
+                and html and _sheet_button(html) and not molit_page and not _molit_sheet(html)):
             clicked = _button_downloads(final)
             if clicked:
                 view["downloads"] = clicked
@@ -210,6 +212,13 @@ def _http_view(url, method, fields, focus=()):
                 view["downloads"] = found + list(view.get("downloads") or [])
                 view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
                 view["notes"].insert(0, "시트 XLS 단추가 여는 엑셀을 찾았습니다. 그 파일을 받아 CSV로 저장합니다.")
+        if (method == "GET" and not fields and (molit_page or _molit_sheet(html))
+                and not any("Down2Excel" in str(item.get("url") or "") for item in view.get("downloads") or [])):
+            found = _molit_downloads(final or url)
+            if found:
+                view["downloads"] = found + list(view.get("downloads") or [])
+                view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
+                view["notes"].insert(0, "파일 다운로드의 엑셀 단추가 여는 엑셀을 찾았습니다. 그 파일을 받아 CSV로 저장합니다.")
         if (drew_table and view.get("tables") and not _file_downloads(view.get("downloads") or [])
                 and view.get("via") != "selenium"):
             view["via"] = "selenium"
@@ -2242,6 +2251,219 @@ def _houstat_click(binary, url):
             "body": raw,
         }
         found.append(item)
+        return found
+    except Exception:
+        return found
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        try:
+            import shutil
+            shutil.rmtree(profile, ignore_errors=True)
+        except Exception:
+            pass
+
+
+def _molit_sheet(html):
+    """통계누리 시트는 파일 다운로드 단추가 엑셀 요청을 보냅니다."""
+    text = html or ""
+    return "fileDownBtn" in text and "Down2Excel" in text and "/portal/stat/data.do" in text
+
+
+def _molit_downloads(url):
+    """통계누리 엑셀 단추를 눌러 나온 엑셀 요청을 목록에 넣습니다."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    binary = _chrome_binary()
+    if not binary:
+        return []
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import json, sys; from engine.fetcher_screen import _molit_click; "
+             "sys.stdout.write(json.dumps(_molit_click(sys.argv[1], sys.argv[2]) or []))",
+             binary, url],
+            cwd=root, env=env, capture_output=True, timeout=70, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if done.returncode:
+        return []
+    try:
+        found = json.loads(done.stdout.decode("utf-8", "replace") or "[]")
+    except ValueError:
+        return []
+    return found if isinstance(found, list) else []
+
+
+def _molit_boundary(body):
+    first = str(body or "").splitlines()[0] if body else ""
+    if first.startswith("--") and len(first) > 4:
+        return first[2:].strip()
+    return ""
+
+
+def _molit_probe(endpoint, body, content_type, referer):
+    """같은 사이트 엑셀 요청이 통합문서를 돌려주는지 확인합니다."""
+    import urllib.request
+
+    request = urllib.request.Request(
+        endpoint, data=body.encode("utf-8"), method="POST",
+        headers={
+            "User-Agent": "PyNote/1.0",
+            "Accept": "*/*",
+            "Content-Type": content_type,
+            "Referer": referer,
+        },
+    )
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cookie_jar()))
+    with opener.open(request, timeout=30) as response:
+        return response.read(8).startswith(b"PK")
+
+
+def _molit_click(binary, url):
+    """보이는 파일 다운로드에서 엑셀을 누르고, 시트가 보낸 공개 요청만 남깁니다."""
+    import json
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    import urllib.request
+
+    target = _page_url(url)
+    profile = tempfile.mkdtemp(prefix="pynote-molit-")
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    proc = subprocess.Popen(
+        [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+         "--disable-dev-shm-usage", f"--user-data-dir={profile}",
+         f"--remote-debugging-port={port}", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    found = []
+    post = ""
+    file_url = ""
+    content_type = ""
+    try:
+        version = None
+        for _ in range(40):
+            try:
+                version = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1))
+                break
+            except Exception:
+                time.sleep(0.25)
+        if not version:
+            return []
+        sock = _cdp_connect(version["webSocketDebuggerUrl"])
+        state = {"id": 0}
+
+        def take(data):
+            nonlocal post, file_url, content_type
+            if data.get("method") != "Network.requestWillBeSent":
+                return
+            request = (data.get("params") or {}).get("request") or {}
+            address = request.get("url") or ""
+            if "Down2Excel.jsp" not in address or request.get("method") != "POST":
+                return
+            body = request.get("postData") or ""
+            if body:
+                post = body
+                file_url = address
+                headers = request.get("headers") or {}
+                content_type = headers.get("Content-Type") or headers.get("content-type") or ""
+
+        def call(method, params=None, session=None):
+            state["id"] += 1
+            payload = {"id": state["id"], "method": method, "params": params or {}}
+            if session:
+                payload["sessionId"] = session
+            _cdp_send(sock, json.dumps(payload))
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                raw = _cdp_recv(sock)
+                if not raw:
+                    continue
+                data = json.loads(raw)
+                take(data)
+                if data.get("id") == state["id"]:
+                    return data
+            raise TimeoutError(method)
+
+        created = call("Target.createTarget", {"url": "about:blank"})
+        session = call("Target.attachToTarget", {
+            "targetId": created["result"]["targetId"], "flatten": True})["result"]["sessionId"]
+        call("Page.enable", session=session)
+        call("Runtime.enable", session=session)
+        call("Network.enable", session=session)
+        call("Page.navigate", {"url": target}, session=session)
+        ready = False
+        for _ in range(40):
+            time.sleep(0.5)
+            result = call("Runtime.evaluate", {"expression": """
+            (() => /\\d{1,3}(?:,\\d{3})+/.test(document.body ? document.body.innerText : '') ? 'ready' : '')()
+            """, "returnByValue": True}, session=session)
+            if ((result.get("result") or {}).get("result") or {}).get("value") == "ready":
+                ready = True
+                break
+        if not ready:
+            return []
+        time.sleep(1)
+        clicked = call("Runtime.evaluate", {"expression": """
+        (() => {
+          const open = document.getElementById('fileDownBtn');
+          if (!open) return 'missing';
+          open.click();
+          const excel = document.getElementById('check01');
+          if (excel) excel.checked = true;
+          const down = [...document.querySelectorAll('#file-download-modal button')]
+            .find((button) => (button.innerText || '').includes('다운로드'));
+          if (!down) return 'missing';
+          down.click();
+          return 'clicked';
+        })()
+        """, "returnByValue": True}, session=session)
+        if ((clicked.get("result") or {}).get("result") or {}).get("value") != "clicked":
+            return []
+        deadline = time.time() + 16
+        sock.settimeout(1)
+        while time.time() < deadline and not post:
+            try:
+                raw = _cdp_recv(sock)
+            except Exception:
+                continue
+            if raw:
+                take(json.loads(raw))
+        cleaned = re.sub(r"<downloadTokenValue>.*?</downloadTokenValue>", "", post, flags=re.I | re.S)
+        cleaned = re.sub(r"<WorkbookPassword>.*?</WorkbookPassword>", "", cleaned, flags=re.I | re.S)
+        boundary = _molit_boundary(cleaned)
+        if not content_type and boundary:
+            content_type = "multipart/form-data; boundary=" + boundary
+        if (not cleaned or not boundary or contains_secret(cleaned) or len(cleaned) > 200_000
+                or "multipart/form-data" not in content_type):
+            return []
+        endpoint = _page_url(file_url)
+        if not _same_site(endpoint, target):
+            return []
+        if not _molit_probe(endpoint, cleaned, content_type, target):
+            return []
+        found.append({
+            "label": "EXCEL",
+            **_response_request(endpoint, "POST", {}),
+            "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "body": cleaned,
+            "popup_label": "파일 다운로드",
+        })
         return found
     except Exception:
         return found
@@ -5494,13 +5716,18 @@ def _compact_book(job, save_path, url, method, request_job, page, comments, repl
             f"    response = session.get(URL, params={request_job['params']!r}, headers=HEADERS, timeout=60, allow_redirects=False)",
         ])
     elif raw_body and not contains_secret(raw_body) and len(raw_body) <= 200_000:
+        boundary = _molit_boundary(raw_body)
+        content_type = (
+            "multipart/form-data; boundary=" + boundary
+            if boundary else "application/x-www-form-urlencoded"
+        )
         lines.extend([
             "    # 화면에서 고른 엑셀 파일을 한 번 요청합니다.",
             f"    BODY = {raw_body!r}",
             "    response = requests.request(",
             "        METHOD, URL,",
             "        data=BODY if METHOD != 'GET' else None,",
-            "        headers={**HEADERS, 'Content-Type': 'application/x-www-form-urlencoded'}, timeout=60, allow_redirects=False,",
+            f"        headers={{**HEADERS, 'Content-Type': {content_type!r}}}, timeout=60, allow_redirects=False,",
             "    )",
         ])
     else:
