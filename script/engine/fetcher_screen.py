@@ -2773,6 +2773,17 @@ def _generate(body):
             raise ValueError("같은 사이트의 XLSX 첨부파일을 선택하세요.")
         return _workbook_code(job, save_path, url, page, _fields(file.get("params")), file.get("label"), _route_comments(found, file))
     prefer_table = source_mode == "html"
+    request = found.get("request") or {}
+    page_url = str(found.get("url") or "")
+    form_action = str(request.get("action") or "")
+    # 결과 표가 이미 있고 양식은 다른 주소로 보내면, 그 양식은 표 조회가 아닙니다.
+    submitted = found.get("submitted") if isinstance(found.get("submitted"), dict) else None
+    opened = not submitted or (submitted.get("method") == "GET" and not submitted.get("fields"))
+    if (found.get("tables") and opened and page_url and form_action
+            and urlsplit(_page_url(form_action)).path != urlsplit(_page_url(page_url)).path):
+        prefer_table = True
+        found = dict(found, products={"field": "", "list_param": "", "options": [], "flags": False},
+                     request={**request, "action": ""})
     if source_mode == "file" and not downloads[download_index]:
         raise ValueError("화면에서 받을 파일을 확인하세요.")
     if prefer_table and not found.get("tables"):

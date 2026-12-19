@@ -1144,6 +1144,36 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(rows[0]["percent"], "-0.2")
         self.assertEqual(rows[0]["year"], "2026")
 
+    def test_visible_table_ignores_a_form_that_posts_elsewhere(self):
+        html = """
+        <html><body>
+          <form method="post" action="/calculate">
+            <select name="sourceCoinKey">
+              <option value="ILS">Israeli shekel</option>
+              <option value="USD">US Dollar</option>
+            </select>
+          </form>
+          <table>
+            <tr><th>Currency</th><th>Rate</th></tr>
+            <tr><td>USD</td><td>3.3210</td></tr>
+            <tr><td>EUR</td><td>3.5607</td></tr>
+          </table>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://bank.example/exchange-rates/", "html": html})
+        view["submitted"] = {"url": "https://bank.example/exchange-rates/", "method": "GET", "fields": {}}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self.assertEqual(made["kind"], "html")
+        self.assertEqual(made["calls"], 1)
+        self.assertIn("https://bank.example/exchange-rates/", made["code"])
+        self.assertNotIn("/calculate", made["code"])
+        self._run(made["code"], html)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[1], ["USD", "3.3210"])
+        self.assertEqual(rows[2], ["EUR", "3.5607"])
+        self.assertEqual(len(rows), 3)
+
     def test_page_with_menus_does_not_start_the_browser(self):
         url = "https://bank.example/statistics/"
         html = '<a href="/rates">Exchange rates</a>'

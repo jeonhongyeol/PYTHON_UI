@@ -2,6 +2,7 @@
 
 ## 메뉴와 파일 다운로드 경로
 
+- 이스라엘 은행 첫 화면에서 Exchange Rates를 누르면 대표환율 표가 나옵니다. 표와 상관없는 계산 양식이 다른 주소로 보내면 그 양식을 반복하지 않고 화면 표를 저장하도록 고쳤습니다. 생성 코드 957줄이 14행을 저장했고, 빈 머리글을 `col2`로 둔 칸을 빼면 원본과 같았습니다. 2026년 12월 18일 기준 달러는 3.3210, 파운드는 4.2465, 유로는 3.5607입니다. 머리글은 `Currency name`, `col2`, `Representative rate Up-to-date as of: 18/12`, `Daily change`, `Graph`입니다. Exchange Rates는 같은 창에서 열리고, 자료 팝업은 없었습니다. 화면·계획 검사 157건 통과.
 - 이스라엘 통계청 첫 화면에서 Price indices를 누르면 물가 표가 iframe 안에 있고, 표 칸은 스크립트 자리표시입니다. 화면 스크립트가 부르는 공개 API를 읽도록 고쳤습니다. 생성 코드 934줄이 16행을 저장했고 원본과 모든 칸이 같았습니다. 2026년 11월 소비자물가 종합지수는 105.0이고 전월비는 -0.2입니다. 머리글은 `year`, `percent`, `percentYear`, `currBase`, `prevBase`, `month`, `monthDesc`, `code`, `name`입니다. Price indices는 같은 창에서 열리고, 자료 팝업은 없었습니다. 화면·계획 검사 156건 통과.
 - 튀르키예 중앙은행 첫 화면에서 Indicative Exchange Rates를 누르면 표 없이 날짜별 XML이 나옵니다. 조회 단추가 날짜로 XML 주소를 만들면 최근 파일을 목록에 넣도록 고쳤습니다. 생성 코드 213줄이 22행을 저장했고 원본과 모든 칸이 같았습니다. 2026년 12월 18일 미국달러 매입은 51.2318, 매도는 51.3241입니다. 머리글은 `CrossOrder`, `Kod`, `CurrencyCode`, `Unit`, `Isim`, `CurrencyName`, `ForexBuying`, `ForexSelling`, `BanknoteBuying`, `BanknoteSelling`, `CrossRateUSD`, `CrossRateOther`, `Tarih`, `Date`, `Bulten_No`입니다. 메뉴는 같은 창에서 열리고, 자료 팝업은 없었습니다. 화면·계획 검사 154건 통과.
 - 튀르키예 통계청 첫 화면에서 İSTATİSTİKLER를 누르면 자료 포털이 열립니다. 스크립트가 POST로 보내는 주소로 넘어가던 점과, JavaScript가 필요하다는 빈 화면을 브라우저로 다시 읽도록 고쳤습니다. 포털의 통계 주제와 보도자료 목록은 `https://veriportali.tuik.gov.tr/api/tr/data/statistical-themes`가 403을 돌려 비어 있었습니다. MEDAS 메뉴는 열렸지만 조회 화면이 JavaScript 양식이라 엑셀을 받지 못했습니다. 이 행은 확인으로 표시하지 않았습니다. 화면·계획 검사 154건 통과.
