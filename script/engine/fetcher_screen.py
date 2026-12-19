@@ -283,6 +283,18 @@ def _http_view(url, method, fields, focus=()):
                     view["downloads"] = found
                     view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
                     view["notes"].insert(0, "엑셀과 CSV 단추가 격자 값을 파일로 만듭니다. 같은 조회 값을 받아 CSV로 저장합니다.")
+            if not view.get("downloads") and html and _kamis_sheet(html, final or url):
+                rendered = _render_html(final or url)
+                if (rendered and rendered != html and not _challenge_shell(rendered)
+                        and _kamis_sheet(rendered, final or url)):
+                    html = rendered
+                    view = _view(html, final or url, focus)
+                    view = _attach_frame(view, html, final or url)
+                found = _kamis_downloads(html, final or url)
+                if found:
+                    view["downloads"] = found
+                    view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
+                    view["notes"].insert(0, "엑셀 단추가 화면 표를 파일로 만듭니다. 같은 표 값을 받아 CSV로 저장합니다.")
     if html and not is_api and not is_file:
         loaded = _trade_menus(html, final or url)
         if loaded:
@@ -2281,6 +2293,33 @@ def _houstat_click(binary, url):
             shutil.rmtree(profile, ignore_errors=True)
         except Exception:
             pass
+
+
+def _kamis_host(url):
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    return host in {"www.kamis.or.kr", "kamis.or.kr"}
+
+
+def _kamis_sheet(html, url):
+    """농산물 가격 화면의 엑셀 단추는 파일 주소 없이 화면 표를 보냅니다."""
+    text = html or ""
+    return (_kamis_host(url) and "excel_util.jsp" in text and "goExcel" in text
+            and "itemTable_" in text and 'id="frm_excel"' in text)
+
+
+def _kamis_downloads(html, page):
+    """가격 화면의 엑셀 단추를 받기 목록에 넣습니다."""
+    if not _kamis_sheet(html, page):
+        return []
+    endpoint = urljoin(page, "/jsp/common/excel_util.jsp")
+    return [{
+        "label": "엑셀다운로드",
+        "url": endpoint,
+        "method": "POST",
+        "params": {},
+        "media": "application/vnd.ms-excel",
+        "kamis_excel": True,
+    }]
 
 
 def _epsis_host(url):
@@ -5007,6 +5046,9 @@ def _generate(body):
     elif download and download.get("epsis_file") and output == "csv":
         source = _compact_epsis(job, save_path, download, page, comments)
         kind = "file"
+    elif download and download.get("kamis_excel") and output == "csv":
+        source = _compact_kamis(job, save_path, download, page, comments)
+        kind = "file"
     elif download and download.get("kosis_file") and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_kosis(job, save_path, download, page, comments)
         kind = "file"
@@ -6315,6 +6357,77 @@ def _compact_zip(job, save_path, url, method, request_job, page, comments):
         "    return [OUTPUT]",
         "",
         'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_kamis(job, save_path, download, page, comments):
+    """가격 화면을 연 뒤 엑셀 단추가 보내는 표를 CSV로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 조회해 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "from bs4 import BeautifulSoup",
+        "from selenium.webdriver.common.by import By",
+        "from selenium.webdriver.support.ui import WebDriverWait",
+        "from das_common import das_common",
+        "",
+        f"PAGE = {page!r}",
+        f"URL = {str(download.get('url') or '')!r}",
+        "HEADERS = {'User-Agent': 'Mozilla/5.0', 'Referer': PAGE}",
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 가격 화면을 열고 숫자가 맞춰진 표를 기다립니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        "    with das_common(PAGE, str(OUTPUT.parent.resolve()), headless=True, removefile=False) as common:",
+        "        driver = common.driver",
+        "        wait = WebDriverWait(driver, 20)",
+        "        wait.until(lambda browser: browser.find_elements(By.CSS_SELECTOR, '#itemTable_1 td'))",
+        "        wait.until(lambda browser: ',' in (browser.find_element(By.CSS_SELECTOR, '#itemTable_1 tbody tr td:nth-of-type(2)').text or ''))",
+        "        table_html = driver.execute_script(",
+        "            \"const table = document.querySelector('#itemTable_1');\"",
+        "            \"if (!table) return '';\"",
+        "            \"const clone = table.cloneNode(true);\"",
+        "            \"clone.querySelectorAll('th').forEach((th) => {\"",
+        "            \"  if (th.style.display === 'none' && !th.classList.contains('hidden_tr')) th.remove();\"",
+        "            \"});\"",
+        "            \"clone.querySelectorAll('td a').forEach((anchor) => { anchor.parentElement.textContent = anchor.textContent; });\"",
+        "            \"return clone.innerHTML;\"",
+        "        )",
+        "    if not table_html:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 엑셀 단추가 보내는 표로 가격 파일을 받습니다.",
+        "    response = requests.post(URL, data={'excel_data': table_html.replace('&nbsp;', '')}, headers=HEADERS, timeout=60)",
+        "    response.raise_for_status()",
+        "    soup = BeautifulSoup(response.content, 'html.parser')",
+        "    table = soup.select_one('#data') or (soup.find_all('table') or [None])[-1]",
+        "    if table is None:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "    rows = []",
+        "    for tr in table.find_all('tr'):",
+        "        cells = [' '.join(cell.get_text('', strip=True).split()) for cell in tr.find_all(['th', 'td'])]",
+        "        if any(cells):",
+        "            rows.append(cells)",
+        "    if len(rows) < 2:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 엑셀과 같은 머리글과 값을 CSV 하나에 저장합니다.",
+        "    with OUTPUT.open('w', encoding='utf-8-sig', newline='') as handle:",
+        "        writer = csv.writer(handle, lineterminator='\\n')",
+        "        writer.writerows(rows)",
+        "    print(f'저장 완료 · {OUTPUT} · {len(rows):,}행')",
+        "    return [OUTPUT]",
+        "",
+        "if __name__ == '__main__':",
         "    process()",
         "",
     ]

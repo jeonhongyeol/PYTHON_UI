@@ -3697,6 +3697,42 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("# 진입 경로", made["code"])
         self.assertIn("if __name__ == '__main__':", made["code"])
 
+    def test_kamis_excel_button_posts_the_drawn_table(self):
+        page = "https://www.kamis.or.kr/customer/info/retail/period.do"
+        raw = """
+        <form method="post" id="frm_excel" action="/jsp/common/excel_util.jsp">
+          <input type="hidden" class="excel_data" name="excel_data" />
+        </form>
+        <button type="button" onclick="goExcel('1')">엑셀다운로드</button>
+        <table id="itemTable_1">
+          <tr><th>날짜</th><th>가격</th><th>등락률</th></tr>
+          <tr><td>전월 순</td><td>63344</td><td>0.0015786814852258857</td></tr>
+        </table>
+        <script src="/js/customer/excel_util.js"></script>
+        """
+        drawn = raw.replace("63344", "63,344").replace("0.0015786814852258857", "0")
+
+        def fake(url, method, fields, referer=None):
+            return raw, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=drawn):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "엑셀다운로드")
+        self.assertEqual(view["downloads"][0]["url"], "https://www.kamis.or.kr/jsp/common/excel_util.jsp")
+        self.assertTrue(view["downloads"][0]["kamis_excel"])
+        self.assertEqual(view["tables"][0]["rows"][0][1], "63,344")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "kamis", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("excel_util.jsp", made["code"])
+        self.assertIn("excel_data", made["code"])
+        self.assertIn("das_common", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn("if __name__ == '__main__':", made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
