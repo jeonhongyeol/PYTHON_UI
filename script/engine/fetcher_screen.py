@@ -767,6 +767,25 @@ def _script_menus(html, url):
     return menus
 
 
+def _pxweb_folder(url, href):
+    """통계표 목록의 나무 메뉴가 스크립트 호출이면 그 폴더 주소로 바꿉니다."""
+    match = re.search(
+        r"__doPostBack\(\s*['\"]([^'\"]*MenuNavigationTree)['\"]\s*,\s*['\"]([^'\"]+)['\"]",
+        href or "")
+    if not match:
+        return ""
+    token = match.group(2).replace("\\\\", "\\").split("\\")[-1]
+    if token[:1] in {"p", "P"}:
+        token = token[1:]
+    if not re.fullmatch(r"[A-Za-z0-9_]+", token):
+        return ""
+    parts = urlsplit(url)
+    root = re.match(r"(.*/pxweb/[^/]+/[^/]+/)", parts.path)
+    if not root:
+        return ""
+    return urlunsplit((parts.scheme, parts.netloc, root.group(1) + token + "/", "", ""))
+
+
 def _navigation(soup, url):
     parts = urlsplit(url)
     found = {}
@@ -785,7 +804,7 @@ def _navigation(soup, url):
         if not label or href.startswith("#"):
             continue
         label = label[:80]
-        target = urljoin(url, href)
+        target = _pxweb_folder(url, href) or urljoin(url, href)
         host = urlsplit(target).hostname
         if not host or _site(host) != _site(parts.hostname) or target == url:
             continue

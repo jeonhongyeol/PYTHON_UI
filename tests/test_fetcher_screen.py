@@ -2323,6 +2323,18 @@ class FetcherScreenTests(unittest.TestCase):
             rows = list(csv.reader(handle))
         self.assertEqual(rows[2][:2], ["Retail and food services sales, total", "640890"])
 
+    def test_pxweb_tree_menu_opens_the_folder(self):
+        html = """
+        <html><body>
+          <a href="javascript:__doPostBack('ctl00$ContentPlaceHolderMain$TableOfContent1$MenuNavigationTree','pSTART__PR')">Prices and Consumption</a>
+          <a href="javascript:__doPostBack('ctl00$ContentPlaceHolderMain$TableOfContent1$MenuNavigationTree','pSTART__PR\\START__PR__PR0101')">Consumer Price Index (CPI)</a>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/pxweb/en/ssd/", "html": html})
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(actions["Prices and Consumption"], "https://stats.example/pxweb/en/ssd/START__PR/")
+        self.assertEqual(actions["Consumer Price Index (CPI)"], "https://stats.example/pxweb/en/ssd/START__PR__PR0101/")
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
