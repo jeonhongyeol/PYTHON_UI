@@ -171,7 +171,7 @@ def _hint_media(download):
         return ""
     hint = ""
     for key, value in (download.get("params") or {}).items():
-        if str(key).lower() in {"filetype", "format", "type", "download"} and re.fullmatch(
+        if str(key).lower() in {"filetype", "format", "type", "download", "output"} and re.fullmatch(
                 r"csv|tsv|xml|zip|xlsx?|sdmx", str(value or ""), re.I):
             hint = str(value).lower()
             break
@@ -186,7 +186,8 @@ def _hint_media(download):
         return "text/csv"
     if hint == "tsv" or path.endswith(".tsv"):
         return "text/tab-separated-values"
-    if hint in {"xml", "sdmx"} or path.endswith(".xml"):
+    if hint in {"xml", "sdmx"} or path.endswith(".xml") or bare and re.search(
+            r"(?<![a-z])xml(?![a-z])", label, re.I):
         return "application/xml"
     if hint == "xlsx" or path.endswith(".xlsx") or bare and re.search(
             r"xlsx|(?<![a-z])excel(?![a-z])|엑셀", label, re.I):
@@ -1183,12 +1184,18 @@ def _downloads(soup, url):
             data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|zip)$", tail, re.I)) or xml_data
             page_link = bool(re.search(r"\.(?:html?|shtml)$", parts.path, re.I))
             query_file = any(
-                key.lower() in {"filetype", "format", "type", "download"}
+                key.lower() in {"filetype", "format", "type", "download", "output"}
                 and re.fullmatch(r"csv|tsv|xml|zip|xlsx?|sdmx", value or "", re.I)
                 for key, value in parse_qsl(parts.query, keep_blank_values=True))
             file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file or query_file
             # 안내 화면 글에 Excel이 있어도 파일 주소가 아니면 메뉴로 둡니다.
             if page_link and not file_hint:
+                continue
+            excel_page = any(
+                key.lower() == "output" and str(value or "").lower() == "excel"
+                for key, value in parse_qsl(parts.query, keep_blank_values=True))
+            if excel_page and not file_hint and not re.search(
+                    r"download|export|excel|xlsx?", parts.path, re.I):
                 continue
             slug = parts.path.rstrip("/").rsplit("/", 1)[-1]
             if (not file_hint and not parts.query and "." not in slug and "-" in slug
@@ -3570,7 +3577,7 @@ else:
         grouped = {tag: nodes for tag, nodes in grouped.items() if len(nodes) >= 2}
         if not grouped:
             raise ValueError("XML에서 반복되는 항목을 찾지 못했습니다.")
-        number = lambda token: (body := str(token or "").strip().replace(" ", "").replace(",", "")) and (body := body[1:] if body[:1] in "+-" else body) and any(ch.isdigit() for ch in body) and all(ch.isdigit() or ch == "." for ch in body)
+        number = lambda token: (body := str(token or "").strip().replace(" ", "").replace(",", "")) != "" and (body := body[1:] if body[:1] in "+-" else body) != "" and any(ch.isdigit() for ch in body) and all(ch.isdigit() or ch == "." for ch in body)
         score = {}
         for node in reversed(ordered):
             children = list(node)
@@ -3648,9 +3655,12 @@ else:
         for node in nodes:
             pairs = [(key, value) for key, value in node.attrib.items()]
             for item in node.iter():
-                if item is node or list(item):
+                if item is node:
                     continue
-                pairs.append((item.tag, (item.text or "").strip()))
+                if not list(item):
+                    pairs.append((item.tag, (item.text or "").strip()))
+                for key, value in item.attrib.items():
+                    pairs.append((key, value))
             record = {}
             used = set()
             for tag, value in pairs:
@@ -3669,8 +3679,15 @@ else:
                     if not value or key.startswith("{http://www.w3.org/2001/XMLSchema-instance}") or key.startswith("{http://purl.org/dc/"):
                         continue
                     name = key.rsplit("}", 1)[-1]
-                    if name in {"schemaLocation", "xsi"} or record.get(name):
+                    if name in {"schemaLocation", "xsi"}:
                         continue
+                    if name in record:
+                        if record[name] == value:
+                            continue
+                        index = 2
+                        while f"{name}_{index}" in record:
+                            index += 1
+                        name = f"{name}_{index}"
                     record[name] = value
                 limited = []
                 if len(cursor) <= 40:

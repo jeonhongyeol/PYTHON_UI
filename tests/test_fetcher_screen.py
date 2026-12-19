@@ -2323,6 +2323,96 @@ class FetcherScreenTests(unittest.TestCase):
             rows = list(csv.reader(handle))
         self.assertEqual(rows[2][:2], ["Retail and food services sales, total", "640890"])
 
+    def test_xml_parent_date_stays_when_the_rate_uses_the_same_attribute(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<Report>
+  <period value="2026-12-18"><rate_Collection>
+    <rate name="EUR-USD"><exr value="1.0704" /></rate>
+    <rate name="EUR-AUD"><exr value="1.6548" /></rate>
+    <rate name="EUR-GBP"><exr value="0.83648" /></rate>
+    <rate name="EUR-LTL"><exr value="" /></rate>
+  </rate_Collection></period>
+  <period value="2026-12-17"><rate_Collection>
+    <rate name="EUR-USD"><exr value="1.0711" /></rate>
+    <rate name="EUR-AUD"><exr value="1.6500" /></rate>
+    <rate name="EUR-GBP"><exr value="0.83500" /></rate>
+    <rate name="EUR-LTL"><exr value="" /></rate>
+  </rate_Collection></period>
+</Report>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(len(rows), 8)
+        self.assertTrue(any(row["name"] == "EUR-USD" and "1.0704" in row.values() and "2026-12-18" in row.values() for row in rows))
+        self.assertTrue(any(row["name"] == "EUR-GBP" and "0.83500" in row.values() and "2026-12-17" in row.values() for row in rows))
+        empty = next(row for row in rows if row["name"] == "EUR-LTL" and "2026-12-18" in row.values())
+        self.assertEqual(empty.get("value"), "")
+        self.assertEqual(empty.get("value_2"), "2026-12-18")
+
+    def test_xml_empty_attribute_does_not_stop_the_rate_rows(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<Report>
+  <Rate currency="USD" note="" value="1.0704" />
+  <Rate currency="AUD" note="" value="1.6548" />
+</Report>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["currency"], row["value"]) for row in rows], [
+            ("USD", "1.0704"),
+            ("AUD", "1.6548"),
+        ])
+
+    def test_xml_attribute_values_are_saved_when_leaf_text_is_empty(self):
+        body = """<?xml version="1.0" encoding="utf-8"?>
+<Report title="Exchange rates 18 Dec 2026">
+  <Title Title="Australian dollar">
+    <Currency CURRENCY="AUD"><Day day="18 Dec 2026"><Cell value="1.6548" /></Day></Currency>
+  </Title>
+  <Title Title="US dollar">
+    <Currency CURRENCY="USD"><Day day="18 Dec 2026"><Cell value="1.0704" /></Day></Currency>
+  </Title>
+</Report>
+"""
+        view = {"url": "https://stats.example/rates.xml", "downloads": [{
+            "label": "응답 파일", "url": "https://stats.example/rates.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["Title"], row["CURRENCY"], row["day"], row["value"]) for row in rows], [
+            ("Australian dollar", "AUD", "18 Dec 2026", "1.6548"),
+            ("US dollar", "USD", "18 Dec 2026", "1.0704"),
+        ])
+
+    def test_excel_query_page_stays_a_menu(self):
+        html = """
+        <a href="/tables/today/?output=Excel">Latest exchange rates (Excel)</a>
+        <a href="/tables/today.xlsx">Latest exchange rates workbook</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/exchange-rates", "html": html})
+        self.assertEqual([item["url"] for item in view["downloads"]], ["https://stats.example/tables/today.xlsx"])
+        self.assertIn("Latest exchange rates (Excel)", [item["label"] for item in view["menus"]])
+
+    def test_xml_query_link_is_listed_without_a_file_extension(self):
+        html = """
+        <a href="/reports/rates.aspx?report=today&amp;output=xml">Latest exchange rates (xml)</a>
+        <a href="/reports/rates.aspx?report=today&amp;output=pdf">Latest exchange rates (pdf)</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/exchange-rates", "html": html})
+        self.assertEqual(len(view["downloads"]), 1)
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/reports/rates.aspx")
+        self.assertEqual(view["downloads"][0]["params"], {"report": "today", "output": "xml"})
+        self.assertIn("xml", view["downloads"][0]["label"].lower())
+
     def test_octet_stream_csv_name_is_read_as_csv(self):
         from engine.fetcher_screen import _download_media
         self.assertEqual(_download_media("https://stats.example/database/report.csv", "application/octet-stream"), "text/csv")
