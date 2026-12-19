@@ -2,6 +2,7 @@
 
 ## 메뉴와 파일 다운로드 경로
 
+- 아이슬란드 중앙은행 첫 화면은 브라우저가 그린 뒤에야 메뉴가 보입니다. 링크 없는 Blazor 화면을 브라우저로 다시 읽도록 고쳤습니다. 첫 화면에서 Official exchange rate를 누르면 CSV가 나옵니다. 생성 코드 155줄이 30행을 저장했고 원본 줄 끝의 빈 칸을 뺀 값과 같았습니다. 2026년 12월 18일 유로는 136.40, 달러는 127.43, 파운드는 163.06, 원은 0.0947입니다. 머리글은 `Name`, `Mid rate`, `Date`입니다. Official exchange rate는 같은 창에서 열리고, CSV 받기는 새 탭으로 열립니다. 자료 팝업은 없었습니다. 화면·계획 검사 152건 통과.
 - 저축은행중앙회 소비자포털 `https://www.fsb.or.kr/cps_index.act`와 정기예금 `https://www.fsb.or.kr/ratcodi_0100.act`, 가계신용대출 `https://www.fsb.or.kr/ratloanconf_0100.act`는 웹 방화벽 차단 화면을 돌려 금리·대출·예금 표를 열지 못했습니다. Chrome으로 연 소비자포털도 같은 차단 화면이었습니다. 차단 화면의 탐지 표를 자료로 읽지 않도록 고쳤습니다. 화면·계획 검사 150건 통과.
 - 아이슬란드 통계청 첫 화면에서 Statistical database, Economy, Prices and consumption, Consumer price index, CPI, Consumer price index and changes, base 1988=100, Show table을 누르면 소비자물가 표와 함께 Excel (xlsx)가 나옵니다. 다른 호스트의 PX-Web 데이터베이스 메뉴를 열도록 고쳤습니다. 생성 코드 169줄이 VIS01000 시트 16행을 저장했고 원본과 모든 칸이 같았습니다. 2026년 11월 소비자물가지수는 696.6입니다. 머리글은 `col1`, `col2`입니다. 메뉴는 같은 창에서 열리고, 자료 팝업은 없었습니다. 화면·계획 검사 149건 통과.
 - 에스토니아 은행 첫 화면에서 Exchange rates를 누르면 표 없이 화면 JSON에 환율이 있습니다. 화면 JSON의 숫자 기록을 읽도록 고쳤습니다. 생성 코드 912줄이 145행을 저장했고 원본과 모든 칸이 같았습니다. 2026년 12월 18일 달러는 1.0704, 파운드는 0.8365, 호주달러는 1.6548입니다. 머리글은 `id`, `code`, `name`, `rate`, `imported`입니다. Exchange rates는 같은 창에서 열리고, 자료 팝업은 없었습니다. 화면·계획 검사 148건 통과.

@@ -101,6 +101,14 @@ def _read_view(url, method, fields, focus=()):
     view = _view("" if is_api or is_file else html, final, focus)
     if html and not is_api and not is_file:
         view = _attach_frame(view, html, final)
+    if (html and not is_api and not is_file and method == "GET" and not fields and _app_shell(html)
+            and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api"))):
+        rendered = _render_html(final)
+        if rendered and not _app_shell(rendered):
+            html = rendered
+            view = _view(html, final, focus)
+            view = _attach_frame(view, html, final)
+            view["notes"].insert(0, "브라우저에서 그린 화면의 메뉴와 파일을 읽습니다.")
     if html and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api")):
         if re.search(r"오류가 발생했습니다|잠시 후에 다시 시도", html):
             raise ValueError("기관이 오류 안내 화면을 반환했습니다. 잠시 후 다시 조회하세요.")
@@ -654,6 +662,224 @@ def _attach_frame(view, html, page):
         view["notes"].insert(0, "화면 안 표는 iframe에 있습니다. 그 표를 CSV로 저장합니다.")
         break
     return view
+
+
+def _app_shell(html):
+    """첫 HTML에 링크가 없고 브라우저가 나중에 그리는 화면인지 봅니다."""
+    text = html or ""
+    if len(text) > 20000 or re.search(r"<a\s", text, re.I):
+        return False
+    return bool(re.search(r"/_framework/blazor|blazor\.(?:web|server)\.js", text, re.I))
+
+
+def _chrome_binary():
+    import os
+    import shutil
+
+    for name in ("/opt/google/chrome/chrome", "google-chrome", "google-chrome-stable",
+                 "chromium", "chromium-browser", "msedge"):
+        path = name if name.startswith("/") and os.path.isfile(name) else shutil.which(name)
+        if path:
+            return path
+    return None
+
+
+def _render_html(url):
+    """공개 조회 작업은 내부 주소를 막으므로, 화면 그리기는 별도 프로세스에서 합니다."""
+    import os
+    import subprocess
+    import sys
+
+    binary = _chrome_binary()
+    if not binary:
+        return None
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import sys; from engine.fetcher_screen import _render_page; "
+             "sys.stdout.write(_render_page(sys.argv[1], sys.argv[2]) or '')",
+             binary, url],
+            cwd=root, env=env, capture_output=True, timeout=22, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    html = done.stdout.decode("utf-8", "replace")
+    if done.returncode or not html.strip() or len(html) > MAX_HTML:
+        return None
+    return html
+
+
+def _render_page(binary, url):
+    """헤드리스 브라우저로 그린 뒤의 HTML을 돌려줍니다."""
+    import base64
+    import json
+    import os
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    import urllib.request
+
+    target = _page_url(url)
+    profile = tempfile.mkdtemp(prefix="pynote-render-")
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    proc = subprocess.Popen(
+        [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+         "--disable-dev-shm-usage", f"--user-data-dir={profile}",
+         f"--remote-debugging-port={port}", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        version = None
+        for _ in range(40):
+            try:
+                version = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1))
+                break
+            except Exception:
+                time.sleep(0.25)
+        if not version:
+            return None
+        sock = _cdp_connect(version["webSocketDebuggerUrl"])
+        state = {"id": 0}
+
+        def call(method, params=None, session=None):
+            state["id"] += 1
+            payload = {"id": state["id"], "method": method, "params": params or {}}
+            if session:
+                payload["sessionId"] = session
+            _cdp_send(sock, json.dumps(payload))
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                raw = _cdp_recv(sock)
+                if not raw:
+                    continue
+                data = json.loads(raw)
+                if data.get("id") == state["id"]:
+                    return data
+            raise TimeoutError(method)
+
+        created = call("Target.createTarget", {"url": "about:blank"})
+        session = call("Target.attachToTarget", {
+            "targetId": created["result"]["targetId"], "flatten": True})["result"]["sessionId"]
+        call("Page.enable", session=session)
+        call("Runtime.enable", session=session)
+        call("Page.navigate", {"url": target}, session=session)
+        html = ""
+        previous = ""
+        stable = 0
+        for _ in range(30):
+            time.sleep(0.5)
+            result = call("Runtime.evaluate", {
+                "expression": "document.documentElement.outerHTML", "returnByValue": True}, session=session)
+            html = ((result.get("result") or {}).get("result") or {}).get("value") or ""
+            if not re.search(r"<a\s", html, re.I) or _app_shell(html):
+                previous = ""
+                stable = 0
+                continue
+            # 메뉴만 먼저 그려지고 표와 파일은 늦게 붙는 화면이 있습니다.
+            if html == previous:
+                stable += 1
+            else:
+                previous = html
+                stable = 0
+            if stable >= 3:
+                return html
+        return html or None
+    except Exception:
+        return None
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        try:
+            import shutil
+            shutil.rmtree(profile, ignore_errors=True)
+        except Exception:
+            pass
+
+
+def _cdp_connect(url):
+    import base64
+    import os
+    import socket
+    from urllib.parse import urlparse
+
+    parts = urlparse(url)
+    key = base64.b64encode(os.urandom(16)).decode()
+    request = (
+        f"GET {parts.path} HTTP/1.1\r\nHost: {parts.hostname}:{parts.port}\r\n"
+        "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    )
+    sock = socket.create_connection((parts.hostname, parts.port), timeout=20)
+    sock.sendall(request.encode())
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise RuntimeError("브라우저 연결이 끊겼습니다.")
+        buf += chunk
+    return sock
+
+
+def _cdp_send(sock, payload):
+    import os
+
+    data = payload.encode()
+    mask = os.urandom(4)
+    header = bytearray([0x81])
+    size = len(data)
+    if size < 126:
+        header.append(0x80 | size)
+    elif size < 65536:
+        header.append(0x80 | 126)
+        header.extend(size.to_bytes(2, "big"))
+    else:
+        header.append(0x80 | 127)
+        header.extend(size.to_bytes(8, "big"))
+    header.extend(mask)
+    sock.sendall(header + bytes(byte ^ mask[index % 4] for index, byte in enumerate(data)))
+
+
+def _cdp_recv(sock):
+    def readn(size):
+        buf = b""
+        while len(buf) < size:
+            chunk = sock.recv(size - len(buf))
+            if not chunk:
+                raise RuntimeError("브라우저 연결이 끊겼습니다.")
+            buf += chunk
+        return buf
+
+    chunks = []
+    while True:
+        first, second = readn(2)
+        opcode = first & 0x0F
+        size = second & 0x7F
+        if size == 126:
+            size = int.from_bytes(readn(2), "big")
+        elif size == 127:
+            size = int.from_bytes(readn(8), "big")
+        data = readn(size)
+        if second & 0x80:
+            mask = readn(4)
+            data = bytes(byte ^ mask[index % 4] for index, byte in enumerate(data))
+        if opcode == 8:
+            return ""
+        if opcode in (1, 0):
+            chunks.append(data)
+            if first & 0x80:
+                return b"".join(chunks).decode()
+        elif opcode == 9:
+            continue
 
 
 def _firewall_block(html):

@@ -1036,6 +1036,32 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIsNone(found["api"])
         self.assertEqual(found["downloads"], [])
 
+    def test_blazor_shell_reads_the_rendered_menu_and_csv(self):
+        url = "https://bank.example/statistics/"
+        shell = '<html><body><!--Blazor:{}--><script src="/_framework/blazor.web.js"></script></body></html>'
+        rendered = (
+            '<a href="/statistics/official-exchange-rate/">Official exchange rate</a>'
+            '<a href="/api/rate/csv?date=2026-12-18">CSV</a>'
+        )
+
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["menus"][0]["label"], "Official exchange rate")
+        self.assertEqual(view["downloads"][0]["url"], "https://bank.example/api/rate/csv")
+        self.assertEqual(view["downloads"][0]["params"]["date"], "2026-12-18")
+        self.assertIn("브라우저에서 그린 화면", view["notes"][0])
+
+    def test_page_with_menus_does_not_start_the_browser(self):
+        url = "https://bank.example/statistics/"
+        html = '<a href="/rates">Exchange rates</a>'
+        with patch("engine.fetcher_screen._fetch", return_value=(html, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html") as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_not_called()
+        self.assertEqual(view["menus"][0]["label"], "Exchange rates")
+
     def test_firewall_block_page_is_not_a_data_table(self):
         html = """
         <h2>The request / response that are contrary to the Web firewall security policies have been blocked.</h2>
