@@ -5304,7 +5304,7 @@ def _generate(body):
     # 결과 표가 이미 있고 양식은 다른 주소로 보내면, 그 양식은 표 조회가 아닙니다.
     submitted = found.get("submitted") if isinstance(found.get("submitted"), dict) else None
     opened = not submitted or (submitted.get("method") == "GET" and not submitted.get("fields"))
-    if (source_mode != "rpa" and not downloads[download_index] and found.get("tables") and opened and page_url and form_action
+    if (not downloads[download_index] and found.get("tables") and opened and page_url and form_action
             and urlsplit(_page_url(form_action)).path != urlsplit(_page_url(page_url)).path):
         prefer_table = True
         found = dict(found, products={"field": "", "list_param": "", "options": [], "flags": False},
@@ -5313,9 +5313,7 @@ def _generate(body):
         raise ValueError("화면에서 받을 파일을 확인하세요.")
     if prefer_table and not found.get("tables"):
         raise ValueError("화면에서 파싱할 표를 확인하세요.")
-    file_rpa = source_mode == "rpa" and body.get("rpa_output") == "file"
-    rpa = source_mode == "rpa"
-    selenium = source_mode in {"selenium", "rpa"}
+    selenium = source_mode == "selenium"
     if selenium:
         output = "csv"
     download = None if prefer_table or selenium else downloads[download_index]
@@ -5324,16 +5322,7 @@ def _generate(body):
     request = found.get("request") or {}
     period = found.get("period") if isinstance(found.get("period"), dict) else {}
     product = found.get("products") if isinstance(found.get("products"), dict) else {}
-    if rpa:
-        url = _page_url(found.get("url"))
-        if request.get("action"):
-            action, method, params, kind = _form_call(request)
-            if urlsplit(action)[:2] != urlsplit(url)[:2]:
-                raise ValueError("다른 출처의 조회 양식입니다.")
-            product = dict(product, list_param="")
-        else:
-            method, params, kind = "GET", {}, "html"
-    elif api:
+    if api:
         url = _page_url(api.get("url"))
         method = "POST" if api.get("method") == "POST" else "GET"
         params = _fields(api.get("params"))
@@ -5466,25 +5455,7 @@ def _generate(body):
         output = "csv"
     path = urlsplit(url).path.lower()
     xml_file = _xml_media(media) or path.endswith(".xml")
-    if rpa:
-        from .fetcher_rpa import table_source
-        tables = found.get("tables") or []
-        if selector and not any(t.get("selector") == selector for t in tables):
-            raise ValueError("화면에서 결과 표를 선택하세요.")
-        if not file_rpa and not tables and not request.get("fields") and not body.get("rpa_record"):
-            raise ValueError("조회 양식이나 표가 있는 화면으로 이동하세요.")
-        selector = selector or (tables[0]["selector"] if tables else "table")
-        label = None
-        if file_rpa:
-            label = _value(body.get("rpa_button") or "").strip()
-            if len(label) > 100 or any(ord(c) < 32 for c in label):
-                raise ValueError("원본 다운로드 버튼 이름을 확인하세요.")
-            output = "file"
-        source = table_source(job, save_path, url, jobs, selector, save_mode, comments, dimensions,
-                              request.get("fields") or [], label, body.get("rpa_record") is True,
-                              body.get("rpa_desktop") is True)
-        kind = "rpa"
-    elif selenium:
+    if selenium:
         from .fetcher_selenium import table_source
         tables = found.get("tables") or []
         selector = selector or (tables[0]["selector"] if tables else "")
@@ -5547,9 +5518,6 @@ def _generate(body):
     ast.parse(source)
     filename = "YYYYMM_항목_옵션.json" if output == "json" else f"{job}.csv"
     notes = list(found.get("notes") or [])
-    if file_rpa:
-        filename = job + ("_0001" if calls > 1 else "") + ".[원본 확장자]"
-        notes.insert(0, "원본은 조합마다 파일 하나씩 저장합니다. 파일 순서는 JOBS 순서입니다.")
     if body.get("period_mode", "all") == "all" and not years and len(date_sides) < 2:
         notes.append("화면에서 전 시계열 범위를 확인하지 못했습니다. 서버가 반환하는 범위를 검토하세요.")
     if dimensions:

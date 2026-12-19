@@ -1,5 +1,5 @@
 "use strict";
-const fetcherKinds = {rpa:"RPA · 화면 자동 조작", selenium:"셀리늄 · das_common", api:"API 요청", html:"HTML 표", json:"JSON", xml:"XML", csv:"CSV 파일", xlsx:"Excel 파일", file:"파일 받기"};
+const fetcherKinds = {selenium:"셀리늄 · das_common", api:"API 요청", html:"HTML 표", json:"JSON", xml:"XML", csv:"CSV 파일", xlsx:"Excel 파일", file:"파일 받기"};
 let fetcherPlan = null;
 let fetcherStep = 1;
 let fetcherCode = "";
@@ -7,8 +7,6 @@ let fetcherFile = null;
 let fetcherAlternative = "";
 
 function fetcherShow(step){
-  $("fetcherRpaFile").hidden = step !== 5 || !fetcherCode.includes("from rpa_common import");
-  $("fetcherRpaFile").href = webPrefix + "/rpa_common.py";
   fetcherStep = step;
   for(const section of $("fetcherMain").querySelectorAll("section")) section.hidden = Number(section.dataset.step) !== step;
   for(const button of $("fetcherSteps").querySelectorAll("button")) button.setAttribute("aria-current", Number(button.dataset.step) === step ? "true" : "false");
@@ -317,7 +315,7 @@ function fetcherRenderScreen(){
   }
   if(view.capture) root.append(node("p", "조회 당시 조건 한 건으로 생성됩니다. 조건을 바꾸면 조회 API 분석을 다시 누르세요."));
   const hasWorkbook = view.downloads?.some(file => file.workbook);
-  if(view.downloads?.length || view.request?.fields?.length || view.tables?.length || view.menus?.length || view.clicks?.length){
+  if(view.tables?.length || hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
     const label = node("label", "입수 방식 ");
     const select = document.createElement("select");
     select.id = "fetcherSourceMode";
@@ -326,30 +324,21 @@ function fetcherRenderScreen(){
     if(hasWorkbook) select.append(new Option("선택한 XLSX 원본 1개 저장 (모든 시트, CSV 변환 안 함)", "workbook"));
     if(view.tables?.length) select.append(new Option("화면 표 사용", "html"));
     if(view.tables?.length) select.append(new Option("셀리늄 · das_common 표 전체 입수 (GET · CSV)", "selenium"));
-    select.append(new Option("RPA · 백그라운드 화면 조작", "rpa"));
     select.addEventListener("change", () => {
-      if($("fetcherDialog").dataset.mode !== "valid"){
-        $("fetcherRpaMode").setAttribute("aria-pressed", String(select.value === "rpa"));
-        $("fetcherAcquire").setAttribute("aria-pressed", String(select.value !== "rpa"));
-      }
-      $("fetcherRpaOptions").hidden = select.value !== "rpa";
-      const useBrowser = ["rpa", "selenium"].includes(select.value);
+      const useBrowser = select.value === "selenium";
       if(useBrowser){
         for(const id of ["fetcherOutputCsv", "fetcherProductJoin"]){
           const expected = id === "fetcherProductJoin" ? "false" : "true";
           if($(id).getAttribute("aria-pressed") !== expected) $(id).click();
         }
-        fetcherStatus(select.value === "rpa" ? "RPA · 화면에서 조회와 다음 버튼을 누릅니다. 생성 후 rpa_common.py도 받으세요." : "셀리늄 · 항목마다 조회해 CSV로 저장합니다. 실행 환경에 das_common.py가 필요합니다.");
+        fetcherStatus("셀리늄 · 항목마다 조회해 CSV로 저장합니다. 실행 환경에 das_common.py가 필요합니다.");
       }
       $("fetcherProductJoin").disabled = useBrowser || $("fetcherOutputCsv").getAttribute("aria-pressed") !== "true";
       $("fetcherOutputCsv").disabled = useBrowser;
     });
     label.append(select);
     root.append(label);
-    if($("fetcherRpaMode").getAttribute("aria-pressed") === "true"){
-      select.value = "rpa";
-      select.dispatchEvent(new Event("change"));
-    }else if(view.via === "selenium" && view.tables?.length){
+    if(view.via === "selenium" && view.tables?.length){
       select.value = "selenium";
       select.dispatchEvent(new Event("change"));
     }
@@ -503,7 +492,7 @@ function fetcherRenderScreen(){
       for(const item of root.querySelectorAll("[data-table]")) item.setAttribute("aria-pressed", "false");
       button.setAttribute("aria-pressed", "true");
       const source = $("fetcherSourceMode");
-      if(source && !["rpa", "selenium"].includes(source.value)){
+      if(source && source.value !== "selenium"){
         source.value = "html";
         source.onchange?.();
       }
@@ -626,9 +615,6 @@ $("fetcherLocalSource").onclick = () => {
 async function fetcherExtract(){
   fetcherAlternative = "";
   if(!fetcherScreen) throw new Error("먼저 이동으로 화면을 여세요.");
-  if($("fetcherRpaMode").getAttribute("aria-pressed") === "true" && $("fetcherSourceMode") && $("fetcherSourceMode").value !== "rpa"){
-    throw new Error("조회 조건이나 표가 있는 화면으로 이동하세요.");
-  }
   const units = [...$("fetcherUnits").querySelectorAll("input:checked")].map(input => input.value);
   const field = fetcherScreen.products?.field;
   const values = fetcherFieldValues();
@@ -644,7 +630,7 @@ async function fetcherExtract(){
   const picked = $("fetcherScreen").querySelector("[data-table][aria-pressed=true]");
   const download = fetcherScreen.downloads?.[Number($("fetcherDownloadChoice")?.value || 0)];
   const route = [...(fetcherScreen.route || [])];
-  if(download && !["rpa", "selenium"].includes($("fetcherSourceMode")?.value) && !route.some(step => step.kind === "file" || step.kind === "popup")){
+  if(download && $("fetcherSourceMode")?.value !== "selenium" && !route.some(step => step.kind === "file" || step.kind === "popup")){
     route.push({kind: download.popup_label ? "popup" : "file", label: download.popup_label || download.label || "파일", url: download.url || ""});
   }
   fetcherStatus("클릭한 조건으로 코드를 만드는 중…");
@@ -657,11 +643,7 @@ async function fetcherExtract(){
     products,
     fields:values,
     download:Number($("fetcherDownloadChoice")?.value || 0),
-    source_mode:$("fetcherRpaMode").getAttribute("aria-pressed") === "true" ? "rpa" : ($("fetcherSourceMode")?.value || "auto"),
-    rpa_output:$("fetcherRpaOutput").value,
-    rpa_record:$("fetcherRpaRecord").checked,
-    rpa_desktop:$("fetcherRpaDesktop").checked,
-    rpa_button:$("fetcherRpaButton").value.trim(),
+    source_mode:$("fetcherSourceMode")?.value || "auto",
     product_mode:$("fetcherProductJoin").getAttribute("aria-pressed") === "true" ? "join" : "each",
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
     save_mode:$("fetcherSaveYear").getAttribute("aria-pressed") === "true" ? "year" : $("fetcherSaveItem").getAttribute("aria-pressed") === "true" ? "item" : "one",
@@ -784,34 +766,13 @@ async function validRecord(action){
   }
 }
 
-$("fetcherRpaOutput").onchange = () => {
-  const file = $("fetcherRpaOutput").value === "file";
-  $("fetcherRpaButton").hidden = !file;
-  fetcherStatus(file ? "원본 파일은 조회 조합마다 별도로 저장됩니다." : "결과 표를 CSV로 저장합니다.");
-};
-
 function fetcherMode(mode){
-  $("fetcherRpaOptions").hidden = mode !== "rpa";
-  $("fetcherDialog").dataset.mode = mode === "rpa" ? "acquire" : mode;
-  $("fetcherRpaMode").setAttribute("aria-pressed", String(mode === "rpa"));
-  const source = $("fetcherSourceMode");
-  if(source && (mode === "rpa" || source.value === "rpa")){
-    const next = mode === "rpa" ? "rpa" : "auto";
-    if([...source.options].some(o => o.value === next)){
-      source.value = next;
-      source.dispatchEvent(new Event("change"));
-    }
-  }
+  $("fetcherDialog").dataset.mode = mode;
   $("fetcherAcquire").setAttribute("aria-pressed", mode === "acquire" ? "true" : "false");
   $("fetcherValidMode").setAttribute("aria-pressed", mode === "valid" ? "true" : "false");
-  if(mode === "rpa"){
-    fetcherStatus("RPA · 공개 조회 화면으로 이동해 표를 고르고 Python 코드 만들기를 누르세요.");
-    return;
-  }
   fetcherStatus(mode === "valid" ? "정지 상태입니다. 이동한 뒤 재생을 누르면 클릭이 process()에 들어갑니다." : "입수 화면입니다. 조건을 고르고 추출하면 process()가 만들어집니다.");
 }
 
-$("fetcherRpaMode").onclick = () => fetcherMode("rpa");
 $("fetcherAcquire").onclick = () => fetcherMode("acquire");
 $("fetcherValidMode").onclick = () => fetcherMode("valid");
 $("fetcherRecord").onclick = () => {

@@ -205,21 +205,9 @@
             <p>기관 화면 주소를 열고 메뉴, 기간, 옵션, 결과 표를 클릭하면 <code>process()</code> 하나에 조회와 저장이 들어갑니다. 특정 사이트 전용 코드는 만들지 않고, 연 화면의 요청과 선택값만 사용합니다. 화면에 보이는 옵션 이름은 코드 위 주석 메타로 들어갑니다. 저장은 파일 하나, 연도별, 항목별 중에서 고릅니다.</p>
             <div class="fetcherGo">
               <button type="button" id="fetcherAcquire" aria-pressed="true">신규·검증 입수</button>
-              <button type="button" id="fetcherRpaMode" aria-pressed="false">RPA 입수</button>
               <button type="button" id="fetcherValidMode">VALID 검증</button>
               <button type="button" id="fetcherRecord" class="validOnly">재생</button>
               <button type="button" id="fetcherPause" class="validOnly" aria-pressed="true">정지</button>
-            </div>
-            <div id="fetcherRpaOptions" hidden>
-              <label>RPA 저장 방식
-                <select id="fetcherRpaOutput"><option value="table">표를 CSV로 저장</option><option value="file">원본 파일 다운로드</option></select>
-              </label>
-              <input id="fetcherRpaButton" hidden placeholder="버튼 표시명 (비우면 자동 탐색)" maxlength="100" aria-label="원본 다운로드 버튼 이름">
-              <label><input type="checkbox" id="fetcherRpaRecord">첫 실행에서 메뉴 클릭 녹화</label>
-              <label><input type="checkbox" id="fetcherRpaDesktop">전용 데스크톱 사용 (화면 필요)</label>
-              <details><summary>동작 녹화 · OCR · 데스크톱 실행</summary>
-                <p>내려받은 두 파일을 같은 폴더에 두세요. <code>python fetcher.py --record</code>로 조회 전 클릭을 녹화한 뒤 일반 실행하면 자동 재생됩니다. OCR에는 Tesseract가 필요합니다. 전용 화면에서만 <code>--desktop</code>을 사용하세요.</p>
-              </details>
             </div>
             <div class="fetcherGo">
               <input id="fetcherUrl" spellcheck="false" placeholder="https://example.com/page" aria-label="화면 주소">
@@ -290,7 +278,7 @@
             <h3>fetcher.py</h3>
             <p id="fetcherLint"></p>
             <pre id="fetcherCode"></pre>
-            <div class="fetcherRow"><button type="button" id="fetcherCopy">코드 복사</button><button type="button" id="fetcherDownload">Python 다운로드</button><a id="fetcherRpaFile" hidden download="rpa_common.py" href="rpa_common.py">rpa_common.py 받기</a><button type="button" id="fetcherUse" class="solid">편집기에 넣기</button></div>
+            <div class="fetcherRow"><button type="button" id="fetcherCopy">코드 복사</button><button type="button" id="fetcherDownload">Python 다운로드</button><button type="button" id="fetcherUse" class="solid">편집기에 넣기</button></div>
           </section>
         </div>
         <aside id="fetcherSide" aria-label="감지 요약">

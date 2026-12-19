@@ -1186,8 +1186,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200, data, mime)
             except (OSError, ValueError):
                 return self.respond(404, {"error": "이미지를 찾지 못했습니다."})
-        if self.path == "/rpa_common.py":
-            return self.respond(200, (HOME / "script" / "rpa_common.py").read_bytes(), "text/plain")
         if self.path == "/das_common.py":
             published = root / "das_common.py"
             source = published if published.is_file() else HOME / "script" / "das_common.py"
@@ -1322,7 +1320,7 @@ def main():
     os.environ['PYNOTE_AUTO_DOWNLOAD'] = '0'
     layout = None
     if not args.scan_only:
-        layout = prepare(HOME, WEB, extras=(HOME / "script" / "das_common.py", HOME / "script" / "rpa_common.py"), port=args.port)
+        layout = prepare(HOME, WEB, extras=(HOME / "script" / "das_common.py",), port=args.port)
     try:
         workspace = Workspace(args.root, args.state, args.output, args.local_url, args.local_model,
                               None if layout is None else layout.model,

@@ -527,3 +527,7 @@ Linux Python 3.13.5에서 Chrome 포함 277개 중 276개 통과, 3.14 전용 1�
 - 실제 Chrome으로 로컬 HTTP 화면을 열고 iframe에서 조회를 눌러 새 팝업의 3.250을 대조했다. 원본 다운로드는 생성한 process()를 실행해 CSV가 서버에서 보낸 바이트와 일치하는지 확인했다. 차단 HTML을 잘못 받은 CSV는 거부했다.
 - Linux 독립 X11 화면에서 Chrome 미리보기 클릭 녹화와 재생, 헤드리스 좌표 및 OS 마우스, 영어 EXPORT, 한글 조회 OCR 클릭을 검증했다. TEST_RPA_CHROME=1, TEST_DESKTOP_RPA=1, TEST_KOR_RPA=1 조건에서 7건 통과. 실제 FSB 검사는 분리했다. Linux PyAutoGUI 의존 모듈 종료 시 ResourceWarning이 관찰됐다.
 - PYNOTE_LIVE=1 FsbLiveTests 실행. ratedepo_0100, ratcodi_0100, ratloanconf_0100, ratloanconf_0500, mobratcodi_0100 모두 upstream connect error로 화면 읽기 단계 실패. FSB 다운로드 0개. 원본 금리·행 수 및 전체 옵션은 확인하지 못했다.
+
+### RPA 입수 제거
+
+노코드 입수에서 RPA 선택지와 코드 생성, 공통 모듈 배포 및 전용 테스트를 제거했다. 위 RPA 검사 결과는 제거 전 기록이다. API, 파일 다운로드, HTML 표 및 셀리늄 입수 검사는 유지했다.

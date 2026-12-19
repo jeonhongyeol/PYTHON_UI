@@ -24,6 +24,3 @@ runtime.zip
 /Model/*.crdownload
 
 .venv-linux/
-
-# Published from script/rpa_common.py at startup
-/web/rpa_common.py
