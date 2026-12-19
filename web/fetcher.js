@@ -273,12 +273,14 @@ function fetcherRenderScreen(){
     }
   }
   if(view.title) root.append(node("h4", view.title));
-  if(Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
+  const hasWorkbook = view.downloads?.some(file => file.workbook);
+  if(hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
     const label = node("label", "입수 방식 ");
     const select = document.createElement("select");
     select.id = "fetcherSourceMode";
     select.append(new Option("자동 · API → 파일 → 표", "auto"));
     if(view.downloads?.length) select.append(new Option("파일 다운로드 사용", "file"));
+    if(hasWorkbook) select.append(new Option("선택한 XLSX 원본 1개 저장 (모든 시트, CSV 변환 안 함)", "workbook"));
     if(view.tables?.length) select.append(new Option("화면 표 사용", "html"));
     label.append(select);
     root.append(label);
@@ -326,6 +328,18 @@ function fetcherRenderScreen(){
     view.downloads.forEach((file, index) => {
       choices.append(new Option(file.label + " · " + new URL(file.url).pathname.split("/").pop(), index));
     });
+    if(hasWorkbook){
+      const source = $("fetcherSourceMode");
+      source.onchange = () => {
+        const original = source.value === "workbook";
+        for(const option of choices.options){
+          option.disabled = original && !view.downloads[Number(option.value)].workbook;
+        }
+        if(choices.selectedOptions[0]?.disabled){
+          choices.selectedIndex = view.downloads.findIndex(file => file.workbook);
+        }
+      };
+    }
     label.append(choices);
     root.append(label);
   }
@@ -418,7 +432,10 @@ function fetcherRenderScreen(){
       for(const item of root.querySelectorAll("[data-table]")) item.setAttribute("aria-pressed", "false");
       button.setAttribute("aria-pressed", "true");
       const source = $("fetcherSourceMode");
-      if(source) source.value = "html";
+      if(source){
+        source.value = "html";
+        source.onchange?.();
+      }
     };
     root.append(button);
     const grid = document.createElement("table");

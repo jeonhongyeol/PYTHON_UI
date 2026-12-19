@@ -250,6 +250,32 @@ class PublicStatisticsTests(unittest.TestCase):
 
         self.execute(view, original, job="boc_fx")
 
+    def test_attachment_only_pages_preserve_xlsx_bytes(self):
+        import zipfile
+        from contextlib import chdir
+        from urllib.parse import urljoin
+
+        for url in [
+            "https://www.gwangju.go.kr/boardList.do?boardId=BD_0801080100&pageId=www192",
+            "https://www.maritime.dot.gov/data-reports/data-statistics/data-statistics",
+        ]:
+            with self.subTest(url=url), tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+                page = requests.get(url, headers={"User-Agent": "PyNote/1.0"}, timeout=30)
+                page.raise_for_status()
+                html = page.content.decode("utf-8-sig")
+                view = screen({"phase": "open", "url": page.url, "html": html})
+                links = BeautifulSoup(html, "html.parser").select('a[href$=".xlsx" i]')
+                target = urljoin(page.url, links[-1]["href"])
+                idx = next(i for i, file in enumerate(view["downloads"]) if file["url"] == target)
+                made = screen({"phase": "screen", "screen": view, "source_mode": "workbook",
+                               "download": idx, "job": "sample", "save_path": "out"})
+                original = requests.get(target, headers={"User-Agent": "PyNote/1.0"}, timeout=60)
+                original.raise_for_status()
+                exec(made["code"], {"__name__": "__main__"})
+                path = Path("out/sample.xlsx")
+                self.assertTrue(zipfile.is_zipfile(path))
+                self.assertTrue(path.read_bytes() == original.content)
+
     def test_eia_crude_oil_workbook_download(self):
         from io import BytesIO
         import pandas as pd

@@ -320,6 +320,42 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(row["value"], "A")
         self.assertEqual(row["key"], "oil")
 
+    def test_attachment_menu_lists_distinct_files_and_keeps_valid_workbook(self):
+        import io
+        import zipfile
+        from contextlib import chdir
+        import requests
+
+        html = '<a href="/excellence">Centers of Excellence</a>' + "".join(
+            f'<li>인구 {i} <a href="/data/{i}.xlsx">다운로드</a></li>' for i in range(11))
+        html += '<a href="/data/0.xlsx#again">Excel</a><a href="https://else.example/x.xlsx">Excel</a>'
+        view = screen({"phase": "open", "url": "https://agency.example/list", "html": html})
+        self.assertEqual(len(view["downloads"]), 11)
+        self.assertIn("인구 10", view["downloads"][10]["label"])
+        made = screen({"phase": "screen", "screen": view, "source_mode": "workbook",
+                       "download": 10, "job": "population", "save_path": "out"})
+        self.assertEqual(made["csv_name"], "population.xlsx")
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as book:
+            book.writestr("[Content_Types].xml", "<Types/>")
+            book.writestr("xl/workbook.xml", "<workbook/>")
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            for content in [data.getvalue(), b"<html>error</html>"]:
+                response = requests.Response()
+                response.status_code = 200
+                response._content = content
+                response._content_consumed = True
+                with patch("requests.request", return_value=response) as request:
+                    if content.startswith(b"<"):
+                        with self.assertRaises(zipfile.BadZipFile):
+                            exec(made["code"], {"__name__": "__main__"})
+                    else:
+                        exec(made["code"], {"__name__": "__main__"})
+                    self.assertEqual(request.call_args.args[1], "https://agency.example/data/10.xlsx")
+                    self.assertFalse(request.call_args.kwargs["allow_redirects"])
+                self.assertEqual(list(Path("out").iterdir()), [Path("out/population.xlsx")])
+                self.assertEqual(Path("out/population.xlsx").read_bytes(), data.getvalue())
+
     def test_public_menu_download_with_csv_preamble_and_year_files(self):
         opened = screen({"phase": "open", "url": "https://agency.example/home",
                          "html": '<main><a href="/data">Data Downloads</a></main>'})

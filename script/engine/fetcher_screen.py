@@ -712,28 +712,39 @@ def _json_link(soup, url):
 
 def _downloads(soup, url):
     found = []
+    seen = set()
     for link in soup.find_all("a", href=True):
         href = link["href"].strip()
-        if href.lower().startswith("javascript") or href.startswith("#"):
+        if not href or href.lower().startswith("javascript") or href.startswith("#"):
             continue
-        label = link.get_text(" ", strip=True)[:40]
-        absolute = urljoin(url, href)
-        parts = urlsplit(absolute)
+        label = (link.get_text(" ", strip=True) or link.get("aria-label") or link.get("title") or "").strip()
         media = link.get("type", "").partition(";")[0].strip().lower()
-        hints = f"{parts.path} {link.get('download') or ''} {label}".casefold()
-        if not (_api_media(media)
-                or re.search(r"excel|xlsx?|\.csv|\.tsv|\bcsv\b|\btsv\b|엑셀", hints)):
-            continue
         try:
-            if _origin(absolute) != _origin(url):
+            absolute = urljoin(url, href).split("#", 1)[0]
+            parts = urlsplit(absolute)
+            if absolute in seen or _origin(absolute) != _origin(url):
+                continue
+            hints = f"{parts.path} {link.get('download') or ''} {label}"
+            workbook = bool(re.search(r"\.xlsx$", parts.path, re.I))
+            if not (_api_media(media) or media in _FILE_MEDIA or re.search(
+                    r"(?<![a-z])(?:excel|xlsx?|csv|tsv)(?![a-z])|\.zip\b|엑셀", hints, re.I)):
                 continue
             request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
             continue
-        found.append({"label": label or "파일", **request})
-        if len(found) >= 4:
+        if re.fullmatch(r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀", label, re.I):
+            row = link.find_parent(["li", "tr"])
+            if row:
+                label = row.get_text(" ", strip=True)
+        seen.add(absolute)
+        item = {"label": " ".join(label.split())[:85] or "파일", **request}
+        if workbook:
+            item["workbook"] = True
+        found.append(item)
+        if len(found) >= MAX_OPTIONS:
             break
-    return found
+    # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
+    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|zip)$", x["url"], re.I))
 
 
 def _table_rows(table):
@@ -1105,6 +1116,64 @@ def _apply_flags(jobs, options, chosen, product_mode):
     return jobs
 
 
+def _workbook_code(job, folder, url, page, params, label):
+    filename = f"{job}.xlsx"
+    jobs = [{"freq": "", "item": "", "params": params}]
+    title = " ".join(str(label).split())[:100]
+    if contains_secret(title):
+        title = "통계 자료"
+    source = f"""# 첨부파일 원본 저장 · {title}
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zipfile import ZipFile
+
+import requests
+
+URL = {url!r}
+{_header_lines(page, url)[0]}
+OUTPUT = Path({(folder.rstrip('/') + '/' + filename)!r})
+
+
+def process():
+    JOBS = {jobs!r}
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    with requests.request("GET", URL, params=JOBS[0]["params"], headers=HEADERS,
+                          timeout=60, stream=True, allow_redirects=False) as response:
+        response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError("원본 파일 주소와 응답 상태를 확인하세요.")
+        # 다운로드와 통합문서 검증이 끝날 때까지 기존 파일을 유지합니다.
+        with NamedTemporaryFile(dir=OUTPUT.parent, delete=False) as handle:
+            temp = Path(handle.name)
+        try:
+            with temp.open("wb") as handle:
+                for chunk in response.iter_content(1024 * 1024):
+                    handle.write(chunk)
+            with ZipFile(temp) as book:
+                if not {{"[Content_Types].xml", "xl/workbook.xml"}}.issubset(book.namelist()):
+                    raise ValueError("엑셀 통합문서가 아닙니다.")
+                if sum(entry.file_size for entry in book.infolist()) > 1024 ** 3:
+                    raise ValueError("통합문서의 압축 해제 크기가 1GB를 넘습니다.")
+                if book.testzip() is not None:
+                    raise ValueError("손상된 엑셀 파일입니다.")
+            temp.replace(OUTPUT)
+        finally:
+            temp.unlink(missing_ok=True)
+    print(OUTPUT)
+    return [OUTPUT]
+
+
+if __name__ == "__main__":
+    process()
+"""
+    ast.parse(source)
+    if "***MASKED***" in source:
+        raise ValueError("인증값을 확인하세요.")
+    return {"code": source, "filename": "fetcher.py", "csv_name": filename, "calls": 1,
+            "lint": "통과", "secrets": 0, "output": "xlsx", "kind": "file", "job": job,
+            "notes": ["선택한 첨부파일 하나를 모든 시트와 함께 원본으로 저장합니다."]}
+
+
 def _generate(body):
     found = body.get("screen")
     if not isinstance(found, dict):
@@ -1119,6 +1188,14 @@ def _generate(body):
     if type(download_index) is not int or not 0 <= download_index < len(downloads):
         raise ValueError("받을 파일을 다시 선택하세요.")
     source_mode = body.get("source_mode", "auto")
+    if source_mode == "workbook":
+        file = downloads[download_index] or {}
+        url = _page_url(file.get("url"))
+        page = _page_url(found.get("url") or url)
+        if (_origin(url) != _origin(page) or file.get("method") != "GET"
+                or not urlsplit(url).path.lower().endswith(".xlsx")):
+            raise ValueError("같은 사이트의 XLSX 첨부파일을 선택하세요.")
+        return _workbook_code(job, save_path, url, page, _fields(file.get("params")), file.get("label"))
     prefer_table = source_mode == "html"
     if source_mode == "file" and not downloads[download_index]:
         raise ValueError("화면에서 받을 파일을 확인하세요.")
