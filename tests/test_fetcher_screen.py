@@ -1897,6 +1897,22 @@ class FetcherScreenTests(unittest.TestCase):
         view = screen({"phase": "open", "url": "https://www.agency.go.kr/", "html": html})
         self.assertEqual(view["menus"][0]["label"], "통계누리")
 
+    def test_excel_guide_link_and_newsletter_do_not_hide_the_series_menu(self):
+        html = """
+        <form action="/searchresults"><input name="st" value=""></form>
+        <form class="newsletter-form"><input name="email" value=""></form>
+        <a href="/fred-addin">FRED Add-in for Excel</a>
+        <a href="/series/CPIAUCSL">Consumer Price Index for All Urban Consumers</a>
+        <a href="/v4/excel/KDFQ0100_x2.jsp">엑셀저장</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/", "html": html})
+        self.assertEqual(view["request"]["fields"][0]["name"], "st")
+        labels = [item["label"] for item in view["menus"]]
+        self.assertIn("FRED Add-in for Excel", labels)
+        self.assertIn("Consumer Price Index for All Urban Consumers", labels)
+        self.assertEqual([item["url"] for item in view["downloads"]], [
+            "https://stats.example/v4/excel/KDFQ0100_x2.jsp"])
+
     def test_search_box_does_not_replace_the_release_table(self):
         html = """
         <form action="https://search.example/search"><input name="text" value=""></form>
@@ -1904,7 +1920,7 @@ class FetcherScreenTests(unittest.TestCase):
         <table><tr><th>Instruments</th><th>2026 Dec 17</th></tr><tr><td>1-month</td><td>4.30</td></tr></table>
         """
         view = screen({"phase": "open", "url": "https://www.stats.example/releases/h15/", "html": html})
-        self.assertIsNone(view["request"])
+        self.assertEqual(view["request"]["fields"][0]["name"], "text")
         self.assertEqual(view["menus"][0]["label"], "Data Download")
         self.assertEqual(view["tables"][0]["count"], 1)
 

@@ -520,12 +520,9 @@ def _view(html, url):
     title = _title(soup, html)
     menus = _menus(html, url) or _navigation(soup, url)
     visible = [item for item in fields if item.get("kind") != "hidden"]
-    search_only = len(visible) == 1 and visible[0].get("kind") == "text" and re.fullmatch(
-        r"q|query|search|text|keyword|s", str(visible[0].get("name") or ""), re.I)
-    if form and search_only and (downloads or tables or menus):
-        form, fields = None, []
-        period = _period(fields, html)
-        products = _products(fields, downloads, period)
+    search_only = bool(form) and len(visible) == 1 and visible[0].get("kind") == "text" and (
+        re.fullmatch(r"q|query|search|text|keyword|s|st", str(visible[0].get("name") or ""), re.I)
+        or "search" in urlsplit(str(form[1])).path.lower())
     notes = []
     if api:
         notes.append("HTML에서 JSON 주소 후보를 찾았습니다. 실제 응답과 조회 범위를 확인하세요.")
@@ -543,8 +540,8 @@ def _view(html, url):
     return {
         "title": title,
         "url": url,
-        "menus": menus if not form else [],
-        "more_menus": menus if form else [],
+        "menus": menus if not form or search_only else [],
+        "more_menus": menus if form and not search_only else [],
         "request": {"method": form[0], "action": form[1], "fields": fields} if form else None,
         "downloads": downloads,
         "api": api,
@@ -660,7 +657,7 @@ def _aside_form(fields):
     visible = [item for item in fields if item.get("kind") != "hidden"]
     if not visible:
         return True
-    words = re.compile(r"message|comment|feedback|rating|review|의견|평가", re.I)
+    words = re.compile(r"message|comment|feedback|rating|review|email|newsletter|subscribe|의견|평가", re.I)
     return all(
         item.get("kind") in {"text", "textarea"}
         and words.search(f"{item.get('name') or ''} {item.get('label') or ''}")
@@ -921,7 +918,7 @@ def _downloads(soup, url):
             parts = urlsplit(absolute)
             if absolute in seen or not _same_site(absolute, url):
                 continue
-            hints = f"{parts.path} {link.get('download') or ''} {label}"
+            hints = f"{parts.path} {link.get('download') or ''}"
             workbook = bool(re.search(r"\.xlsx$", parts.path, re.I))
             xml_data = parts.path.lower().endswith(".xml") and not re.search(
                 r"rss|atom|sitemap|feed", parts.path, re.I)
@@ -935,8 +932,14 @@ def _downloads(soup, url):
             # 안내 화면 글에 Excel이 있어도 파일 주소가 아니면 메뉴로 둡니다.
             if page_link and not file_hint:
                 continue
-            if not (file_hint or data_file and re.search(r"sdmx", hints, re.I) or re.search(
-                    r"(?<![a-z])(?:excel|xlsx?|csv|tsv|zip|sdmx)(?![a-z])|엑셀", hints, re.I)):
+            path_file = bool(re.search(
+                r"(?<![a-z])(?:excel|xlsx?|csv|tsv|zip|sdmx)(?![a-z])|엑셀", hints, re.I))
+            label_file = bool(re.search(
+                r"(?<![a-z])(?:excel|xlsx?|csv|tsv|zip|sdmx)(?![a-z])|엑셀", label, re.I))
+            pageish = (not parts.query and not data_file and not re.search(
+                r"download|export|file|excel|csv|zip|sdmx", parts.path, re.I))
+            if not (file_hint or data_file and re.search(r"sdmx", f"{hints} {label}", re.I) or path_file
+                    or label_file and not pageish):
                 continue
             request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
@@ -1949,7 +1952,10 @@ def _route_comments(found, download):
                 else:
                     lines.append(f"# {index}. 시작 화면 {label}. {url}")
             elif label and url:
-                lines.append(f"# {index}. {label} {verb}. {url}")
+                if step["kind"] == "query" and label == "조회":
+                    lines.append(f"# {index}. 조회합니다. {url}")
+                else:
+                    lines.append(f"# {index}. {label} {verb}. {url}")
             else:
                 lines.append(f"# {index}. {label or url} {verb}.")
     if isinstance(download, dict):
