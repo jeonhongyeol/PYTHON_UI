@@ -176,15 +176,18 @@ def _hint_media(download):
             hint = str(value).lower()
             break
     path = _file_tail(download.get("url"), download.get("params")).lower()
-    if hint == "csv" or path.endswith(".csv"):
+    label = str(download.get("label") or "")
+    bare = "." not in path
+    if hint == "zip" or path.endswith(".zip"):
+        return "application/zip"
+    if hint == "csv" or path.endswith(".csv") or bare and re.search(r"(?<![a-z])csv(?![a-z])", label, re.I):
         return "text/csv"
     if hint == "tsv" or path.endswith(".tsv"):
         return "text/tab-separated-values"
     if hint in {"xml", "sdmx"} or path.endswith(".xml"):
         return "application/xml"
-    if hint == "zip" or path.endswith(".zip"):
-        return "application/zip"
-    if hint == "xlsx" or path.endswith(".xlsx"):
+    if hint == "xlsx" or path.endswith(".xlsx") or bare and re.search(
+            r"xlsx|(?<![a-z])excel(?![a-z])|엑셀", label, re.I):
         return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     if hint == "xls" or path.endswith(".xls"):
         return "application/vnd.ms-excel"
@@ -1047,8 +1050,8 @@ def _downloads(soup, url):
             request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
             continue
-        if re.fullmatch(r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀", label, re.I):
-            row = link.find_parent(["li", "tr"])
+        if re.fullmatch(r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀|(?:excel|xlsx?|csv)\s+report", label, re.I):
+            row = link.find_parent(["li", "tr", "article"])
             if row:
                 label = row.get_text(" ", strip=True)
         seen.add(absolute)
@@ -1070,6 +1073,8 @@ def _downloads(soup, url):
     # 같은 이름의 파일이 여러 개면 초보자가 구분하도록 파일 이름을 붙인다.
     for item in found:
         name = _file_tail(item["url"], item.get("params"))
+        if "." not in name:
+            name = ""
         kind = str((item.get("params") or {}).get("filetype") or (item.get("params") or {}).get("format") or "")
         if kind and kind.lower() not in item["label"].lower():
             name = f"{name} {kind}".strip()

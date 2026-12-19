@@ -2026,6 +2026,27 @@ class FetcherScreenTests(unittest.TestCase):
         ])
         self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
 
+    def test_excel_report_links_keep_the_table_name(self):
+        html = """
+        <article>
+          <span>Subgroup Index for Japan</span><span>Monthly</span>
+          <a href="/stat-search/file-download?statInfId=000040541438&amp;fileKind=4">EXCEL Report</a>
+        </article>
+        <article>
+          <span>Subgroup Index for Japan</span><span>Annual Average</span>
+          <a href="/stat-search/file-download?statInfId=000040541439&amp;fileKind=4">EXCEL Report</a>
+        </article>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/files", "html": html})
+        labels = [item["label"] for item in view["downloads"]]
+        self.assertEqual(len(labels), 2)
+        self.assertIn("Monthly", labels[0])
+        self.assertIn("Annual Average", labels[1])
+        self.assertNotEqual(labels[0], labels[1])
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+
     def test_query_file_name_lists_the_workbook_and_keeps_menus(self):
         html = """
         <form id="feedback-form-container">
