@@ -159,6 +159,17 @@ def _read_view(url, method, fields, focus=()):
                     view["notes"].append("화면에 표시된 주소에서 API 응답을 확인하지 못했습니다.")
             except ValueError:
                 view["notes"].append("화면에 표시된 API를 확인하지 못했습니다.")
+        if (method == "GET" and not fields and not view.get("api")
+                and not _file_downloads(view.get("downloads") or [])
+                and _wants_rendered_files(html, view)):
+            rendered = _render_html(final)
+            if rendered and rendered != html and not _challenge_shell(rendered):
+                html = rendered
+                view = _view(html, final, focus)
+                view = _attach_frame(view, html, final)
+                view["notes"].insert(0, "브라우저에서 그린 화면의 메뉴와 파일을 읽습니다.")
+                hinted = view.pop("api", None)
+                view["downloads"] = _published_files(view.get("downloads") or [], final)
         if not view.get("downloads"):
             scripted = _script_downloads(html, final)
             if scripted:
@@ -169,6 +180,10 @@ def _read_view(url, method, fields, focus=()):
         if view["downloads"] and not any("파일 주소" in note for note in view.get("notes") or []):
             view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note and "결과 표" not in note]
             view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
+        elif not view["downloads"]:
+            view["notes"] = [note for note in view["notes"] if "파일 주소를 찾았습니다" not in note]
+            if view.get("menus") and not any("메뉴를 누르면" in note for note in view["notes"]):
+                view["notes"].insert(0, "메뉴를 누르면 해당 화면을 불러옵니다.")
         if (method == "GET" and not fields and not view.get("api") and not view.get("downloads")
                 and _template_tables(view)):
             endpoint = _capture_json(view.get("table_url") or final)
@@ -2273,6 +2288,24 @@ def _onclick_downloads(soup, url):
     return found
 
 
+def _file_downloads(downloads):
+    """주소 끝에 파일 확장자가 있는 받기만 실제 파일로 봅니다."""
+    found = []
+    for item in downloads or []:
+        if re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(item.get("url"), item.get("params")), re.I):
+            found.append(item)
+    return found
+
+
+def _wants_rendered_files(html, view):
+    """목록 글은 파일 받기를 말하지만 첫 HTML에는 파일 주소가 없는지 봅니다."""
+    labels = " ".join(
+        str(item.get("label") or "")
+        for item in [*(view.get("menus") or []), *(view.get("more_menus") or []), *(view.get("downloads") or [])]
+    )
+    return bool(re.search(r"download|받기", labels, re.I) and re.search(r"xlsx|excel|엑셀|csv|zip", labels, re.I))
+
+
 def _published_files(downloads, page):
     """확장자 없는 문서 받기는 실제 파일 형식을 보고 표 파일만 남깁니다."""
     kept = []
@@ -2280,8 +2313,12 @@ def _published_files(downloads, page):
         query = urlsplit(str(item.get("url") or "")).query
         path = urlsplit(str(item.get("url") or "")).path
         hint = f"{item.get('label') or ''} {query}"
-        unnamed = "." not in path.rsplit("/", 1)[-1] and re.search(r"download|받기", hint, re.I)
-        if item.get("media") or not (_document_query(query) or unnamed):
+        unnamed = "." not in path.rsplit("/", 1)[-1] and re.search(r"download|받기|xlsx|excel|엑셀", hint, re.I)
+        extensionless = "." not in path.rsplit("/", 1)[-1]
+        if not extensionless and (item.get("media") or not (_document_query(query) or unnamed)):
+            kept.append(item)
+            continue
+        if extensionless and not (item.get("media") or _document_query(query) or unnamed):
             kept.append(item)
             continue
         try:
@@ -2294,6 +2331,10 @@ def _published_files(downloads, page):
         if media == "application/pdf" or str(body or "").lstrip().startswith("%PDF"):
             continue
         if media in {"text/html", "application/xhtml+xml"} and not attachment:
+            tail = path.rstrip("/").rsplit("/", 1)[-1].lower()
+            if tail not in {"csv", "tsv", "xml", "zip", "xls", "xlsx", "ods", "sdmx"}:
+                continue
+            kept.append(item)
             continue
         if media in _FILE_MEDIA or _csv_media(media) or _xml_media(media) or attachment:
             item = {**item, "media": media}

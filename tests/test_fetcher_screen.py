@@ -2992,6 +2992,32 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["downloads"][0]["url"], url)
         self.assertEqual(view["downloads"][0]["media"], "application/zip")
 
+    def test_html_page_named_xlsx_is_not_a_workbook(self):
+        page = "https://bank.example/downloads"
+        listing = (
+            '<a href="/downloads">Download Information from XLSX Data Files</a>'
+            '<a href="/rates">Current rates</a>'
+        )
+        rendered = listing + '<a href="/2026/december">Download information from xlsx data files</a>'
+        pages = {
+            page: (listing, page, "text/html", False),
+            "https://bank.example/downloads": (listing, page, "text/html", False),
+        }
+
+        def fake(url, method, fields, referer=None):
+            return pages.get(url, (listing, url, "text/html", False))
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": page})
+        render.assert_called_once_with(page)
+        self.assertEqual(view["downloads"], [])
+        self.assertIn(
+            "https://bank.example/2026/december",
+            [item["action"] for item in view["menus"]],
+        )
+        self.assertFalse(any("파일 주소를 찾았습니다" in note for note in view["notes"]))
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
