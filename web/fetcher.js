@@ -4,6 +4,7 @@ let fetcherPlan = null;
 let fetcherStep = 1;
 let fetcherCode = "";
 let fetcherValidCode = "";
+let fetcherCodeName = "입수.py";
 let fetcherFile = null;
 let fetcherAlternative = "";
 
@@ -126,6 +127,7 @@ async function fetcherAnalyze(){
 
 async function fetcherGenerate(){
   if(!fetcherPlan) throw new Error("먼저 요청을 분석하세요.");
+  if($("fetcherGenerateMode").value !== "acquire") throw new Error("검증 코드는 조회 화면의 결과 표를 연 뒤 생성하세요.");
   fetcherStatus("코드를 만드는 중…");
   const made = await api("nocode-fetcher", {
     phase:"generate",
@@ -257,7 +259,7 @@ $("fetcherCopy").onclick = async () => {
   fetcherStatus("코드를 복사했습니다.");
 };
 $("fetcherDownload").onclick = () => {
-  if(fetcherCode) downloadFile("입수.py", fetcherCode, "text/plain;charset=utf-8");
+  if(fetcherCode) downloadFile(fetcherCodeName, fetcherCode, "text/plain;charset=utf-8");
 };
 $("fetcherValidDownload").onclick = () => {
   if(fetcherValidCode) downloadFile("검수_입수.py", fetcherValidCode, "text/plain;charset=utf-8");
@@ -538,6 +540,8 @@ function fetcherResetResult(){
   fetcherFromScreen = false;
   fetcherCode = "";
   fetcherValidCode = "";
+  fetcherCodeName = "입수.py";
+  $("fetcherCodeTitle").textContent = fetcherCodeName;
   $("fetcherValidResult").hidden = true;
   fetcherPlan = null;
   $("fetcherCode").textContent = "";
@@ -654,11 +658,13 @@ async function fetcherExtract(){
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
     save_mode:$("fetcherSaveYear").getAttribute("aria-pressed") === "true" ? "year" : $("fetcherSaveItem").getAttribute("aria-pressed") === "true" ? "item" : "one",
     output:$("fetcherOutputCsv").getAttribute("aria-pressed") === "true" ? "csv" : "json",
-    make_valid:$("fetcherMakeValid").checked,
+    generate_mode:$("fetcherGenerateMode").value,
     selector:picked ? picked.dataset.selector : ""
   });
   fetcherFromScreen = true;
   fetcherCode = made.code;
+  fetcherCodeName = made.filename === "검수_입수.py" ? "검수_입수.py" : "입수.py";
+  $("fetcherCodeTitle").textContent = fetcherCodeName;
   fetcherValidCode = made.valid_code || "";
   $("fetcherValidCode").textContent = fetcherValidCode;
   $("fetcherValidResult").hidden = !fetcherValidCode;

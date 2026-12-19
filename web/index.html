@@ -202,10 +202,11 @@
         <div id="fetcherMain">
           <section data-step="1">
             <h3>화면에서 골라 코드 만들기</h3>
+            <label>생성할 코드<select id="fetcherGenerateMode" class="acquireOnly" aria-label="생성할 코드"><option value="acquire">입수 코드 · 파일 1개</option><option value="both">입수 + 검증 코드 · 파일 2개</option><option value="valid">검증 코드 · 파일 1개</option></select></label>
             <p>기관 화면 주소를 열고 메뉴, 기간, 옵션, 결과 표를 클릭하면 <code>process()</code> 하나에 조회와 저장이 들어갑니다. 특정 사이트 전용 코드는 만들지 않고, 연 화면의 요청과 선택값만 사용합니다. 화면에 보이는 옵션 이름은 코드 위 주석 메타로 들어갑니다. 저장은 파일 하나, 연도별, 항목별 중에서 고릅니다.</p>
             <div class="fetcherGo">
               <button type="button" id="fetcherAcquire" aria-pressed="true">신규·검증 입수</button>
-              <button type="button" id="fetcherValidMode">VALID 검증</button>
+              <button type="button" id="fetcherValidMode">클릭 동작 녹화</button>
               <button type="button" id="fetcherRecord" class="validOnly">재생</button>
               <button type="button" id="fetcherPause" class="validOnly" aria-pressed="true">정지</button>
             </div>
@@ -244,7 +245,6 @@
               <button type="button" id="fetcherSaveYear" class="acquireOnly" aria-pressed="false">연도별 파일</button>
               <button type="button" id="fetcherSaveItem" class="acquireOnly" aria-pressed="false">항목별 파일</button>
               <button type="button" id="fetcherOutputCsv" class="acquireOnly" aria-pressed="true">CSV 저장</button>
-              <label class="acquireOnly"><input id="fetcherMakeValid" type="checkbox"> Selenium 검수 코드 함께 작성</label>
             </div>
             <div id="fetcherUnits" class="fetcherChecks acquireOnly"></div>
             <div id="fetcherScreen"></div>
@@ -276,7 +276,7 @@
             <div id="fetcherPreview"></div>
           </section>
           <section data-step="5" hidden>
-            <h3>fetcher.py</h3>
+            <h3 id="fetcherCodeTitle">입수.py</h3>
             <p id="fetcherLint"></p>
             <pre id="fetcherCode"></pre>
             <section id="fetcherValidResult" hidden><h3>VALID/검수_입수.py</h3><pre id="fetcherValidCode"></pre><button type="button" id="fetcherValidDownload">검수 Python 다운로드</button></section>

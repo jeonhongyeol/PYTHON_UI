@@ -5277,7 +5277,10 @@ def _generate(body):
     if not isinstance(found, dict):
         raise ValueError("추출할 화면이 없습니다.")
     save_path = _save_path(body.get("save_path") or "../crawled")
-    make_valid = body.get("make_valid") is True
+    generate_mode = body.get("generate_mode") or ("both" if body.get("make_valid") is True else "acquire")
+    if generate_mode not in {"acquire", "both", "valid"}:
+        raise ValueError("코드 생성 방식을 확인하세요.")
+    make_valid = generate_mode != "acquire"
     job = str(body.get("job") or found.get("job") or "sample")
     if not JOB.fullmatch(job):
         raise ValueError("작업명은 문자로 시작하고 40자 이내로 입력하세요.")
@@ -5552,6 +5555,9 @@ def _generate(body):
         notes.append("현재 선택값으로 유지되는 추가 옵션: " + ", ".join(remaining))
     result = {"code": source, "filename": "fetcher.py", "csv_name": filename, "calls": calls, "lint": "통과", "secrets": 0, "output": output, "kind": kind, "notes": notes, "job": job}
     if valid_code is not None:
+        if generate_mode == "valid":
+            result.update(code=valid_code, filename="검수_입수.py", kind="selenium")
+            return result
         result["valid_code"] = valid_code
         result["valid_filename"] = "검수_입수.py"
         result["notes"].append("검수 코드는 VALID 폴더에 별도 저장하고 운영 CSV의 열·행·값을 비교합니다.")

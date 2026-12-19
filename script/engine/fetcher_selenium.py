@@ -118,7 +118,7 @@ def process():
         path = OUT / ("{job}" + suffix + ".csv")
         pd.concat(frames, ignore_index=True).drop_duplicates().to_csv(path, index=False, encoding="utf-8-sig")
         print(path)
-{'''        # 01시 운영 입수 파일과 독립 조회 결과를 비교합니다.
+{'''        # 운영 입수 파일과 독립 조회 결과를 비교합니다.
         original = OUT.parent / path.name
         if not original.exists():
             raise FileNotFoundError(f"운영 입수 파일이 없습니다: {original}")
