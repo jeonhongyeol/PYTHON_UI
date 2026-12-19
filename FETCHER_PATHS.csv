@@ -48,12 +48,12 @@
 47,폴란드 통계청,https://stat.gov.pl/en/,통계,xlsx,확인
 48,폴란드 국립은행,https://nbp.pl/en/statistic-and-financial-reporting/,통계,xlsx,
 49,체코 통계청,https://www.czso.cz/csu/czso/home,통계,xlsx,확인
-50,체코 국립은행,https://www.cnb.cz/en/statistics/,통계,csv,
-51,헝가리 통계청,https://www.ksh.hu/?lang=en,통계,xlsx,
-52,헝가리 중앙은행,https://www.mnb.hu/en/statistics,통계,xlsx,
+50,체코 국립은행,https://www.cnb.cz/en/statistics/,통계,csv,확인
+51,헝가리 통계청,https://www.ksh.hu/?lang=en,통계,xlsx,확인
+52,헝가리 중앙은행,https://www.mnb.hu/en/statistics,통계,xlsx,확인
 53,루마니아 통계청,https://insse.ro/cms/en,통계,xlsx,
 54,불가리아 통계청,https://www.nsi.bg/en,통계,xlsx,
-55,불가리아 국립은행,https://www.bnb.bg/Statistics/index.htm,통계,xml,
+55,불가리아 국립은행,https://www.bnb.bg/Statistics/index.htm,통계,xml,확인
 56,크로아티아 통계청,https://dzs.gov.hr/en,통계,xlsx,
 57,크로아티아 국립은행,https://www.hnb.hr/en/statistics,통계,json,
 58,슬로베니아 통계청,https://www.stat.si/StatWeb/en,통계,csv,
