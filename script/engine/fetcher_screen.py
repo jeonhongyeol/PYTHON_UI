@@ -323,6 +323,15 @@ def _same_site(left, right):
     return _site(urlsplit(left).hostname) == _site(urlsplit(right).hostname)
 
 
+def _linked_database(url):
+    """통계 포털이 다른 호스트의 PX-Web 데이터베이스로 안내하면 그 메뉴를 엽니다."""
+    return "/pxweb/" in urlsplit(url).path.lower()
+
+
+def _menu_host(target, page):
+    return _same_site(target, page) or _linked_database(target)
+
+
 def _document_base(html, url):
     """화면이 기준 주소를 따로 두면 상대 주소를 그 기준으로 풉니다."""
     match = re.search(r"""<base\b[^>]*\bhref\s*=\s*['"]([^'"]+)['"]""", html or "", re.I)
@@ -811,7 +820,7 @@ def _embedded(soup, url):
             target = _page_url(urljoin(url, href))
         except ValueError:
             return
-        if target in seen_menu or target == url or not _same_site(target, url):
+        if target in seen_menu or target == url or not _menu_host(target, url):
             return
         seen_menu.add(target)
         menus.append({"action": target, "label": label, "method": "GET", "fields": {}})
@@ -915,7 +924,7 @@ def _script_menus(html, url):
             target = _page_url(urljoin(url, str(href)))
         except ValueError:
             return
-        if target in seen or target == url or not _same_site(target, url):
+        if target in seen or target == url or not _menu_host(target, url):
             return
         seen.add(target)
         menus.append({"action": target, "label": label, "method": "GET", "fields": {}})
@@ -1017,7 +1026,7 @@ def _navigation(soup, url, focus=()):
         except ValueError:
             continue
         host = urlsplit(target).hostname
-        if not host or _site(host) != _site(parts.hostname) or target == url:
+        if not host or not _menu_host(target, url) or target == url:
             continue
         if icon and re.search(r"\.(?:xlsx?|ods|csv|tsv|zip|xml|pdf)$", urlsplit(target).path, re.I):
             continue
@@ -1033,7 +1042,8 @@ def _navigation(soup, url, focus=()):
     def priority(item):
         data_link = re.search(r"data|download|statistics|table|자료|통계|조회|금리|공시|추이", item["label"], re.I)
         hits = sum(term in item["label"].casefold() for term in focus)
-        return -hits, not subject.search(item["label"]), item["action"] not in main_links, not data_link
+        linked = _linked_database(item["action"])
+        return not linked, -hits, not subject.search(item["label"]), item["action"] not in main_links, not data_link
 
     ranked = sorted(found.values(), key=priority)
     chosen = ranked[:80]

@@ -2549,6 +2549,18 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(actions["Prices and Consumption"], "https://stats.example/pxweb/en/ssd/START__PR/")
         self.assertEqual(actions["Consumer Price Index (CPI)"], "https://stats.example/pxweb/en/ssd/START__PR__PR0101/")
 
+    def test_linked_pxweb_database_on_another_host_is_a_menu(self):
+        html = """
+        <a href="//px.stats.example/pxweb/en/Economy/">Economy</a>
+        <a href="https://other.example/about">About</a>
+        <a href="https://files.example/data.csv">CSV</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/stat-bank", "html": html})
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(actions["Economy"], "https://px.stats.example/pxweb/en/Economy/")
+        self.assertNotIn("About", actions)
+        self.assertEqual(view["downloads"], [])
+
     def test_ods_download_keeps_the_displayed_cell_text(self):
         import io
         import zipfile
