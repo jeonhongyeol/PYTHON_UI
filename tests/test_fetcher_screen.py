@@ -2567,6 +2567,39 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(rows[2], ["Nov.26", "3,1"])
         self.assertEqual(len(rows), 3)
 
+    def test_same_site_iframe_table_is_read_with_the_parent_referer(self):
+        parent = """
+        <html><body>
+          <h1>Consumer price index</h1>
+          <iframe src="/bddXplorer/htdocs/table.jsp?id=1"></iframe>
+        </body></html>
+        """
+        frame = """
+        <html><body>
+          <table>
+            <tr><th>Area</th><th>November 2026</th></tr>
+            <tr><td>PT: Portugal</td><td>104,019</td></tr>
+            <tr><td>1: Continent</td><td>104,000</td></tr>
+          </table>
+        </body></html>
+        """
+
+        def fake(url, method, fields, referer=None):
+            if "table.jsp" in url:
+                if referer != "https://stats.example/indicator":
+                    return "<html><body>home</body></html>", "https://stats.example/", "text/html", False
+                return frame, url, "text/html", False
+            return parent, "https://stats.example/indicator", "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            view = screen({"phase": "open", "url": "https://stats.example/indicator"})
+        self.assertEqual(view["tables"][0]["rows"][0][1], "104,019")
+        self.assertEqual(view.get("table_url"), "https://stats.example/bddXplorer/htdocs/table.jsp?id=1")
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "source_mode": "html"})
+        self.assertIn("https://stats.example/bddXplorer/htdocs/table.jsp?id=1", made["code"])
+        self.assertIn("https://stats.example/indicator", made["code"])
+        self.assertIn("Referer", made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

@@ -96,6 +96,8 @@ def _read_view(url, method, fields):
     is_api = _api_media(content_type)
     is_file = attachment or content_type in _FILE_MEDIA or _xml_media(content_type)
     view = _view("" if is_api or is_file else html, final)
+    if html and not is_api and not is_file:
+        view = _attach_frame(view, html, final)
     if html and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api")):
         if re.search(r"오류가 발생했습니다|잠시 후에 다시 시도", html):
             raise ValueError("기관이 오류 안내 화면을 반환했습니다. 잠시 후 다시 조회하세요.")
@@ -407,7 +409,7 @@ def _set_api(view, request):
     view["notes"].insert(0, "공개 API 응답을 확인했습니다. 이 요청을 우선 사용합니다.")
 
 
-def _fetch(url, method, fields):
+def _fetch(url, method, fields, referer=None):
     import time
     import urllib.error
 
@@ -417,7 +419,7 @@ def _fetch(url, method, fields):
     agent = "PyNote/1.0"
     for attempt in range(2):
         try:
-            return _fetch_once(url, method, fields, agent)
+            return _fetch_once(url, method, fields, agent, referer)
         except (urllib.error.URLError, TimeoutError, ConnectionResetError, http.client.IncompleteRead) as exc:
             code = getattr(exc, "code", None)
             reason = getattr(exc, "reason", exc)
@@ -452,7 +454,7 @@ def _fetch(url, method, fields):
             raise ValueError(f"화면을 불러오지 못했습니다{status}. {detail}{retry}") from exc
 
 
-def _fetch_once(url, method, fields, agent="PyNote/1.0"):
+def _fetch_once(url, method, fields, agent="PyNote/1.0", referer=None):
     import urllib.error
     import urllib.request
 
@@ -470,8 +472,11 @@ def _fetch_once(url, method, fields, agent="PyNote/1.0"):
         target = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
     elif method == "POST":
         data = urlencode(fields or {}, doseq=True).encode()
+    headers = {"User-Agent": agent, "Accept": "*/*"}
+    if referer:
+        headers["Referer"] = referer
     request = urllib.request.Request(
-        target, data=data, method=method, headers={"User-Agent": agent, "Accept": "*/*"})
+        target, data=data, method=method, headers=headers)
     opener = urllib.request.build_opener(Guard, urllib.request.HTTPCookieProcessor(_cookie_jar()))
     try:
         with opener.open(request, timeout=20) as response:
@@ -561,6 +566,41 @@ def _value(item):
     if len(text) > 8000 or contains_secret(text):
         raise ValueError("조회 값을 확인하세요. 인증값은 넣을 수 없습니다.")
     return text
+
+
+def _attach_frame(view, html, page):
+    """본문에 표와 파일이 없고 같은 사이트 iframe이 있으면 그 화면의 표를 읽습니다."""
+    if not isinstance(view, dict) or view.get("tables") or view.get("downloads") or not html:
+        return view
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    for frame in soup.find_all("iframe", src=True)[:3]:
+        src = (frame.get("src") or "").strip()
+        if not src or src.startswith("#"):
+            continue
+        try:
+            target = _page_url(urljoin(page, src))
+        except ValueError:
+            continue
+        if not _same_site(target, page):
+            continue
+        try:
+            frame_html, final, content_type, attachment = _fetch(target, "GET", None, referer=page)
+        except ValueError:
+            continue
+        if attachment or not frame_html or _api_media(content_type) or content_type in _FILE_MEDIA:
+            continue
+        framed = _view(frame_html, final)
+        if not framed.get("tables"):
+            continue
+        view["tables"] = framed["tables"]
+        view["table_url"] = final
+        view["table_referer"] = page
+        view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
+        view["notes"].insert(0, "화면 안 표는 iframe에 있습니다. 그 표를 CSV로 저장합니다.")
+        break
+    return view
 
 
 def _view(html, url):
@@ -1933,7 +1973,7 @@ def _generate(body):
         kind = "html"
     elif found.get("tables") and found.get("url"):
         submitted = found.get("submitted") or {}
-        url = _page_url(submitted.get("url") or found["url"])
+        url = _page_url(submitted.get("url") or found.get("table_url") or found["url"])
         method = "POST" if submitted.get("method") == "POST" else "GET"
         params = _fields(submitted.get("fields"))
         kind = "html"
@@ -2024,7 +2064,7 @@ def _generate(body):
     calls = len(jobs)
     if calls > MAX_CALLS:
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
-    page = _page_url(found.get("url") or url)
+    page = _page_url(found.get("table_referer") or found.get("url") or url)
     comments = _route_comments(found, download) + _request_comments(found, jobs, selector) + _meta_comments(found)
     media = (api or download or {}).get("media") or _hint_media(download)
     if output == "json" and ((kind == "html" and found.get("tables")) or (media and not _json_media(media))):
