@@ -3431,6 +3431,111 @@ class FetcherScreenTests(unittest.TestCase):
             rows = list(csv.reader(handle))
         self.assertEqual(rows[1][:2], ["USD", "1349.9"])
 
+    def test_notice_table_does_not_hide_a_script_sheet(self):
+        url = "https://stats.example/sheet"
+        shell = """
+        <div class="grid statEasySheet"></div>
+        <table><tr><th>제목</th><th>조회수</th></tr><tr><td>안내</td><td>2</td></tr></table>
+        """
+        rendered = """
+        <table>
+          <tr><th>자료시점</th><th>판매금액</th></tr>
+          <tr><td>2026년 10월</td><td>14,887</td></tr>
+          <tr><td>2026년 9월</td><td>15,360</td></tr>
+        </table>
+        """
+
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["tables"][0]["rows"][0][:2], ["2026년 10월", "14,887"])
+        made = screen({"phase": "screen", "screen": view, "job": "houstat", "save_path": "crawled", "source_mode": "html"})
+        self.assertIn("# 진입 경로", made["code"])
+        self._run(made["code"], rendered)
+        with open(os.path.join(self.folder, "crawled", "houstat.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[1][:2], ["2026년 10월", "14,887"])
+
+    def test_sheet_page_reads_the_preview_json(self):
+        page = "https://stats.example/research/portal/stat/easyStatPage/T1.do"
+        endpoint = "https://stats.example/research/portal/stat/ststPreviewList.do"
+        html = """
+        <input type="hidden" id="firParam" name="firParam" value="statblId=T1&amp;wrttimeLastestVal=2">
+        <div class="grid statEasySheet"></div>
+        <table><tr><th>제목</th><th>조회수</th></tr><tr><td>안내</td><td>2</td></tr></table>
+        """
+        payload = '{"DATA":[{"wrttimeId":"2026년 10월","COL_10001OD":"14,887"},{"wrttimeId":"2026년 9월","COL_10001OD":"15,360"}]}'
+
+        def fake(url, method, fields, referer=None):
+            if url == endpoint:
+                self.assertEqual(method, "POST")
+                self.assertEqual(fields.get("statblId"), "T1")
+                return payload, url, "application/json", False
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=None):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["api"]["url"], endpoint)
+        self.assertEqual(view["api"]["params"]["statblId"], "T1")
+        self.assertTrue(view.get("capture"))
+        made = screen({
+            "phase": "screen", "screen": view, "job": "houstat", "save_path": "crawled",
+            "period_mode": "current",
+        })
+        self.assertEqual(made["kind"], "api")
+        self.assertIn("# 진입 경로", made["code"])
+        self._run(made["code"], payload)
+        with open(os.path.join(self.folder, "crawled", "houstat.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["COL_10001OD"], "14,887")
+        self.assertEqual(rows[0]["wrttimeId"], "2026년 10월")
+
+    def test_sheet_xls_button_keeps_the_workbook_request(self):
+        page = "https://stats.example/research/portal/stat/easyStatPage/T1.do"
+        endpoint = "https://stats.example/research/portal/stat/down2Excel.do?SheetWork=Down2Excel"
+        html = """
+        <input type="hidden" id="firParam" name="firParam" value="statblId=T1&amp;dtacycleCd=MM">
+        <button type="button" name="downXLS" title="XLS">XLS</button>
+        <div class="grid statEasySheet"></div>
+        <table><tr><th>제목</th><th>조회수</th></tr><tr><td>안내</td><td>2</td></tr></table>
+        """
+        rendered = html + "<table><tr><td>2026년 10월</td><td>14,887</td></tr></table>"
+        download = {
+            "label": "XLS", "url": endpoint, "method": "POST",
+            "params": {"Data": "sheet-data"},
+            "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "body": "Data=sheet-data&statblId=T1",
+        }
+
+        def fake(url, method, fields, referer=None):
+            if "down2Excel" in url:
+                self.assertEqual(method, "POST")
+                self.assertEqual(fields.get("Data"), "sheet-data")
+                return "", url, "application/octet-stream", True
+            if "ststPreviewList" in url:
+                return '{"DATA":[{"wrttimeId":"2026년 10월","COL_10001OD":"14,887"}]}', url, "application/json", False
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered), patch(
+                "engine.fetcher_screen._houstat_downloads", return_value=[download]):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "XLS")
+        self.assertEqual(view["downloads"][0]["url"], endpoint)
+        self.assertEqual(view["downloads"][0]["params"]["Data"], "sheet-data")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "houstat", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("METHOD = 'POST'", made["code"])
+        self.assertIn("sheet-data", made["code"])
+        self.assertIn("Data=sheet-data&statblId=T1", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

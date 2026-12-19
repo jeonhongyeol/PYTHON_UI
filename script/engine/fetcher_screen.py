@@ -106,6 +106,7 @@ def _http_view(url, method, fields, focus=()):
     html, final, content_type, attachment = _fetch(url, method, fields)
     if _firewall_block(html):
         raise ValueError("웹 방화벽이 화면을 차단했습니다. 원본 데이터가 없어 입수를 중단했습니다.")
+    sheet_api = _houstat_sheet(html, final) if html and method == "GET" and not fields else None
     if method == "GET" and not fields:
         html, final, content_type, attachment = _follow_client(html, final, content_type, attachment)
     is_api = _api_media(content_type)
@@ -176,7 +177,8 @@ def _http_view(url, method, fields, focus=()):
         if (method == "GET" and not fields and not view.get("api")
                 and not _file_downloads(view.get("downloads") or [])
                 and (_wants_rendered_files(html, view) or _blank_script_labels(html)
-                     or _wants_rendered_table(html, view) or _wants_filled_downloads(html, view))):
+                     or _wants_rendered_table(html, view) or _wants_filled_downloads(html, view)
+                     or _wants_sheet_table(html, view))):
             rendered = _render_html(final)
             if rendered and rendered != html and not _challenge_shell(rendered):
                 had_tables = bool(view.get("tables"))
@@ -201,6 +203,13 @@ def _http_view(url, method, fields, focus=()):
                 view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
                 view["notes"].insert(0, "화면의 받기 단추가 여는 파일을 찾았습니다. 그 파일을 받아 CSV로 저장합니다.")
         view["downloads"] = _published_files(view.get("downloads") or [], final)
+        if (method == "GET" and not fields and html and "statEasySheet" in html and "downXLS" in html
+                and not any("down2Excel" in str(item.get("url") or "") for item in view.get("downloads") or [])):
+            found = _houstat_downloads(final or url)
+            if found:
+                view["downloads"] = found + list(view.get("downloads") or [])
+                view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
+                view["notes"].insert(0, "시트 XLS 단추가 여는 엑셀을 찾았습니다. 그 파일을 받아 CSV로 저장합니다.")
         if (drew_table and view.get("tables") and not _file_downloads(view.get("downloads") or [])
                 and view.get("via") != "selenium"):
             view["via"] = "selenium"
@@ -270,6 +279,14 @@ def _http_view(url, method, fields, focus=()):
             api = _trade_query(html, final or url)
             if api:
                 _set_api(view, api)
+        if sheet_api and not view.get("api"):
+            _set_api(view, sheet_api)
+            view["capture"] = True
+        elif html and not view.get("api"):
+            api = _houstat_sheet(html, final or url)
+            if api:
+                _set_api(view, api)
+                view["capture"] = True
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
@@ -2020,6 +2037,227 @@ def _trade_menus(html, url):
     return menus
 
 
+def _houstat_sheet(html, url):
+    """통계 시트 화면은 첫 조회 값으로 공개 JSON을 부릅니다."""
+    text = html or ""
+    if "statEasySheet" not in text or "firParam" not in text:
+        return None
+    match = re.search(
+        r"""(?:id|name)=["']firParam["'][^>]*value=["']([^"']+)["']""", text)
+    if not match:
+        match = re.search(
+            r"""value=["']([^"']+)["'][^>]*(?:id|name)=["']firParam["']""", text)
+    if not match:
+        return None
+    fields = dict(parse_qsl(match.group(1).replace("&amp;", "&"), keep_blank_values=True))
+    if not fields.get("statblId") or any(contains_secret(key) or contains_secret(value) for key, value in fields.items()):
+        return None
+    try:
+        endpoint = _page_url(urljoin(url, "/research/portal/stat/ststPreviewList.do"))
+    except ValueError:
+        return None
+    if not _same_site(endpoint, url):
+        return None
+    try:
+        body = _json_post(endpoint, fields, url)
+    except ValueError:
+        return None
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    rows = payload.get("DATA") if isinstance(payload, dict) else None
+    if not isinstance(rows, list) or not rows:
+        return None
+    if not any(isinstance(row, dict) and any(re.search(r"\d", str(value)) for value in row.values()) for row in rows):
+        return None
+    return {**_response_request(endpoint, "POST", fields), "media": "application/json"}
+
+
+def _houstat_downloads(url):
+    """통계 시트 XLS 단추를 눌러 나온 엑셀 요청을 목록에 넣습니다."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    binary = _chrome_binary()
+    if not binary:
+        return []
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import json, sys; from engine.fetcher_screen import _houstat_click; "
+             "sys.stdout.write(json.dumps(_houstat_click(sys.argv[1], sys.argv[2]) or []))",
+             binary, url],
+            cwd=root, env=env, capture_output=True, timeout=70, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if done.returncode:
+        return []
+    try:
+        found = json.loads(done.stdout.decode("utf-8", "replace") or "[]")
+    except ValueError:
+        return []
+    return found if isinstance(found, list) else []
+
+
+def _houstat_click(binary, url):
+    """보이는 XLS 단추를 누르고, 시트가 보낸 공개 엑셀 요청만 남깁니다."""
+    import json
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    import urllib.request
+    from urllib.parse import parse_qs
+
+    target = _page_url(url)
+    profile = tempfile.mkdtemp(prefix="pynote-houstat-")
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    proc = subprocess.Popen(
+        [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+         "--disable-dev-shm-usage", f"--user-data-dir={profile}",
+         f"--remote-debugging-port={port}", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    found = []
+    post = ""
+    file_url = ""
+    try:
+        version = None
+        for _ in range(40):
+            try:
+                version = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1))
+                break
+            except Exception:
+                time.sleep(0.25)
+        if not version:
+            return []
+        sock = _cdp_connect(version["webSocketDebuggerUrl"])
+        state = {"id": 0}
+
+        def take(data):
+            nonlocal post, file_url
+            if data.get("method") != "Network.requestWillBeSent":
+                return
+            request = (data.get("params") or {}).get("request") or {}
+            address = request.get("url") or ""
+            if "down2Excel.do" not in address or request.get("method") != "POST":
+                return
+            body = request.get("postData") or ""
+            if body:
+                post = body
+                file_url = address
+
+        def call(method, params=None, session=None):
+            state["id"] += 1
+            payload = {"id": state["id"], "method": method, "params": params or {}}
+            if session:
+                payload["sessionId"] = session
+            _cdp_send(sock, json.dumps(payload))
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                raw = _cdp_recv(sock)
+                if not raw:
+                    continue
+                data = json.loads(raw)
+                take(data)
+                if data.get("id") == state["id"]:
+                    return data
+            raise TimeoutError(method)
+
+        created = call("Target.createTarget", {"url": "about:blank"})
+        session = call("Target.attachToTarget", {
+            "targetId": created["result"]["targetId"], "flatten": True})["result"]["sessionId"]
+        call("Page.enable", session=session)
+        call("Runtime.enable", session=session)
+        call("Network.enable", session=session)
+        call("Page.navigate", {"url": target}, session=session)
+        ready = False
+        for _ in range(40):
+            time.sleep(0.5)
+            result = call("Runtime.evaluate", {"expression": """
+            (() => {
+              const sheets = [...document.querySelectorAll('.statEasySheet')];
+              const ready = sheets.some((sheet) => (sheet.offsetWidth || sheet.offsetHeight)
+                && /\\d{1,3}(?:,\\d{3})+/.test(sheet.innerText || ''));
+              return ready ? 'ready' : '';
+            })()
+            """, "returnByValue": True}, session=session)
+            if ((result.get("result") or {}).get("result") or {}).get("value") == "ready":
+                ready = True
+                break
+        if not ready:
+            return []
+        time.sleep(1)
+        clicked = call("Runtime.evaluate", {"expression": """
+        (() => {
+          const buttons = [...document.querySelectorAll('button[name=downXLS]')];
+          const hit = buttons.find((button) => button.offsetWidth || button.offsetHeight) || buttons[0];
+          if (!hit) return 'missing';
+          hit.click();
+          return 'clicked';
+        })()
+        """, "returnByValue": True}, session=session)
+        if ((clicked.get("result") or {}).get("result") or {}).get("value") != "clicked":
+            return []
+        deadline = time.time() + 16
+        sock.settimeout(1)
+        while time.time() < deadline and not post:
+            try:
+                raw = _cdp_recv(sock)
+            except Exception:
+                continue
+            if raw:
+                take(json.loads(raw))
+        fields = parse_qs(post, keep_blank_values=True)
+        data = (fields.get("Data") or [""])[0]
+        data = re.sub(r"<downloadTokenValue>.*?</downloadTokenValue>", "", data, flags=re.I)
+        data = re.sub(r"<WorkbookPassword>.*?</WorkbookPassword>", "", data, flags=re.I)
+        raw = re.sub(r"%3CdownloadTokenValue%3E.*?%3C%2FdownloadTokenValue%3E", "", post, flags=re.I)
+        raw = re.sub(r"%3CWorkbookPassword%3E.*?%3C%2FWorkbookPassword%3E", "", raw, flags=re.I)
+        if not data or contains_secret(data) or len(data) > 200_000:
+            return []
+        if not raw or contains_secret(raw) or len(raw) > 200_000:
+            return []
+        endpoint = _page_url(file_url)
+        if not _same_site(endpoint, target):
+            return []
+        body, final, media, attachment = _fetch(endpoint, "POST", {"Data": data}, referer=target)
+        name = urlsplit(final).path.rsplit("/", 1)[-1]
+        if not attachment and "excel" not in str(media) and "sheet" not in str(media) and not str(body).startswith("PK"):
+            return []
+        item = {
+            "label": "XLS",
+            **_response_request(final, "POST", {"Data": data}),
+            "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "body": raw,
+        }
+        found.append(item)
+        return found
+    except Exception:
+        return found
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        try:
+            import shutil
+            shutil.rmtree(profile, ignore_errors=True)
+        except Exception:
+            pass
+
+
 def _trade_query(html, url):
     """수출입 총괄 화면은 조회 스크립트가 공개 JSON을 부릅니다."""
     text = html or ""
@@ -2044,6 +2282,29 @@ def _trade_query(html, url):
         }),
         "media": "application/json",
     }
+
+
+def _json_post(url, fields, referer=None):
+    """화면 조회가 JSON 본문을 비우면 같은 공개 요청의 본문을 다시 읽습니다."""
+    text, _final, kind, _attachment = _fetch(url, "POST", fields, referer=referer)
+    if text:
+        return text
+    if kind not in {"application/json", "text/json"} and not str(kind).endswith("+json"):
+        return text
+    import urllib.request
+
+    target = _page_url(url)
+    data = urlencode(fields or {}).encode()
+    headers = {"User-Agent": "PyNote/1.0", "Accept": "*/*"}
+    if referer:
+        headers["Referer"] = referer
+    request = urllib.request.Request(target, data=data, method="POST", headers=headers)
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cookie_jar()))
+    with opener.open(request, timeout=20) as response:
+        blob = response.read(MAX_HTML + 1)
+    if len(blob) > MAX_HTML:
+        raise ValueError("화면이 너무 깁니다.")
+    return blob.decode("utf-8", "replace")
 
 
 def _kosis_post(url, fields, referer=None):
@@ -3289,6 +3550,17 @@ def _wants_rendered_table(html, view):
                 and re.search(r"xlsx|\bxls\b|excel|엑셀|csv|zip", text, re.I))
 
 
+def _wants_sheet_table(html, view):
+    """안내 표만 있고 통계 시트는 브라우저가 그리는지 봅니다."""
+    if not re.search(r"statEasySheet|IBSheet|ibsheet", html or "", re.I):
+        return False
+    for table in view.get("tables") or []:
+        for row in table.get("rows") or []:
+            if any(re.search(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+", str(cell)) for cell in row):
+                return False
+    return True
+
+
 def _wants_filled_downloads(html, view):
     """파일 받기 칸은 보이지만 첫 HTML에는 파일 주소가 없는지 봅니다."""
     if view.get("tables") or _file_downloads(view.get("downloads") or []):
@@ -4186,6 +4458,9 @@ def _generate(body):
         method = "POST" if download.get("method") == "POST" else "GET"
         params = _fields(dict(download.get("params") or []))
         kind = "file"
+        raw_body = download.get("body")
+        if isinstance(raw_body, str) and raw_body and not contains_secret(raw_body) and len(raw_body) <= 200_000:
+            body = dict(body, products=[], units=[], period_mode="current", save_mode="one", fields={})
     elif not prefer_table and (period.get("units") or product.get("options")) and request.get("action"):
         url, method, params, kind = _form_call(request)
     elif found.get("tables") and isinstance(found.get("submitted"), dict):
@@ -4284,6 +4559,8 @@ def _generate(body):
     jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, [] if product.get("flags") else products, product_mode, product_param, save_mode, repeated=repeated)
     if product.get("flags"):
         jobs = _apply_flags(jobs, product.get("options") or [], products, product_mode)
+    if kind == "file" and isinstance((download or {}).get("body"), str) and (download or {}).get("body"):
+        jobs = [{"freq": "", "item": "", "params": dict(params)}]
     dimensions = []
     if selenium and body.get("products") is None:
         from .fetcher_selenium import expand_options
@@ -4355,7 +4632,9 @@ def _generate(body):
                 "url": _page_url(submitted.get("url")),
                 "fields": _fields(submitted.get("fields") or {}),
             }
-        source = _compact_book(job, save_path, url, method, jobs[0], page, comments, replay)
+        source = _compact_book(
+            job, save_path, url, method, jobs[0], page, comments, replay,
+            (download or {}).get("body") if isinstance((download or {}).get("body"), str) else None)
     else:
         embed = api.get("embed") if isinstance(api, dict) else ""
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body, embed)
@@ -5177,7 +5456,7 @@ def _compact_zip_xml(job, save_path, url, method, request_job, page, comments):
     return "\n".join(lines)
 
 
-def _compact_book(job, save_path, url, method, request_job, page, comments, replay=None):
+def _compact_book(job, save_path, url, method, request_job, page, comments, replay=None, raw_body=None):
     """엑셀 파일에서 숫자가 많은 시트를 짧은 코드로 저장합니다."""
     out = f"{save_path.rstrip('/')}/{job}.csv"
     lines = [
@@ -5213,6 +5492,16 @@ def _compact_book(job, save_path, url, method, request_job, page, comments, repl
             f"    posted = session.post({replay['url']!r}, data=query, headers=HEADERS, timeout=60)",
             "    posted.raise_for_status()",
             f"    response = session.get(URL, params={request_job['params']!r}, headers=HEADERS, timeout=60, allow_redirects=False)",
+        ])
+    elif raw_body and not contains_secret(raw_body) and len(raw_body) <= 200_000:
+        lines.extend([
+            "    # 화면에서 고른 엑셀 파일을 한 번 요청합니다.",
+            f"    BODY = {raw_body!r}",
+            "    response = requests.request(",
+            "        METHOD, URL,",
+            "        data=BODY if METHOD != 'GET' else None,",
+            "        headers={**HEADERS, 'Content-Type': 'application/x-www-form-urlencoded'}, timeout=60, allow_redirects=False,",
+            "    )",
         ])
     else:
         lines.extend([
