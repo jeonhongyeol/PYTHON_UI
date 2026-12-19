@@ -142,6 +142,7 @@ def _read_view(url, method, fields):
 _FILE_MEDIA = {
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.ms-excel",
+    "application/vnd.oasis.opendocument.spreadsheet",
     "application/zip",
     "application/x-zip-compressed",
 }
@@ -151,7 +152,7 @@ def _file_tail(url, params=None):
     """경로나 조회 값 끝에 있는 파일 이름을 돌려줍니다."""
     parts = urlsplit(str(url or ""))
     name = unquote(parts.path.rsplit("/", 1)[-1])
-    if re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", name, re.I):
+    if re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", name, re.I):
         return name
     values = []
     if isinstance(params, dict):
@@ -160,7 +161,7 @@ def _file_tail(url, params=None):
     values.extend(value for _, value in parse_qsl(parts.query, keep_blank_values=True))
     for value in values:
         tail = unquote(str(value or "")).split("?", 1)[0].rsplit("/", 1)[-1]
-        if re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", tail, re.I):
+        if re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", tail, re.I):
             return tail
     return name
 
@@ -172,7 +173,7 @@ def _hint_media(download):
     hint = ""
     for key, value in (download.get("params") or {}).items():
         if str(key).lower() in {"filetype", "format", "type", "download", "output"} and re.fullmatch(
-                r"csv|tsv|xml|zip|xlsx?|sdmx", str(value or ""), re.I):
+                r"csv|tsv|xml|zip|ods|xlsx?|sdmx", str(value or ""), re.I):
             hint = str(value).lower()
             break
     path = _file_tail(download.get("url"), download.get("params")).lower()
@@ -195,6 +196,9 @@ def _hint_media(download):
     if hint == "xls" or path.endswith(".xls") or bare and re.search(
             r"(?<![a-z])xls(?![a-z])", label, re.I):
         return "application/vnd.ms-excel"
+    if hint == "ods" or path.endswith(".ods") or bare and re.search(
+            r"(?<![a-z])ods(?![a-z])", label, re.I):
+        return "application/vnd.oasis.opendocument.spreadsheet"
     return ""
 
 
@@ -220,6 +224,8 @@ def _download_media(url, media):
         return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     if path.endswith(".xls"):
         return "application/vnd.ms-excel"
+    if path.endswith(".ods"):
+        return "application/vnd.oasis.opendocument.spreadsheet"
     return media
 
 
@@ -702,7 +708,7 @@ def _embedded(soup, url):
             return
         if absolute in seen_file or not _same_site(absolute, url):
             return
-        if not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", _file_tail(absolute), re.I):
+        if not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(absolute), re.I):
             add_menu(label, href)
             return
         seen_file.add(absolute)
@@ -1205,6 +1211,7 @@ def _downloads(soup, url):
                     "csv": "text/csv",
                     "zip": "application/zip",
                     "xml": "application/xml",
+                    "ods": "application/vnd.oasis.opendocument.spreadsheet",
                 }.get(kind)
                 if media_hint:
                     for item in found:
@@ -1218,11 +1225,11 @@ def _downloads(soup, url):
             workbook = bool(re.search(r"\.xlsx$", tail, re.I))
             feed = bool(re.search(r"rss|atom|sitemap|feed", f"{parts.path} {tail}", re.I))
             xml_data = tail.lower().endswith(".xml") and not feed
-            data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|zip)$", tail, re.I)) or xml_data
+            data_file = bool(re.search(r"\.(?:xlsx?|ods|csv|tsv|zip)$", tail, re.I)) or xml_data
             page_link = bool(re.search(r"\.(?:html?|shtml)$", parts.path, re.I))
             query_file = any(
                 key.lower() in {"filetype", "format", "type", "download", "output"}
-                and re.fullmatch(r"csv|tsv|xml|zip|xlsx?|sdmx", value or "", re.I)
+                and re.fullmatch(r"csv|tsv|xml|zip|ods|xlsx?|sdmx", value or "", re.I)
                 for key, value in parse_qsl(parts.query, keep_blank_values=True))
             file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file or query_file
             # 안내 화면 글에 Excel이 있어도 파일 주소가 아니면 메뉴로 둡니다.
@@ -1239,12 +1246,12 @@ def _downloads(soup, url):
                     and not re.search(r"download|export", parts.path, re.I)):
                 continue
             path_file = bool(re.search(
-                r"(?<![a-z])(?:excel|xlsx?|csv|tsv|zip|sdmx)(?![a-z])|엑셀", hints, re.I))
+                r"(?<![a-z])(?:excel|xlsx?|ods|csv|tsv|zip|sdmx)(?![a-z])|엑셀", hints, re.I))
             label_file = bool(re.search(
-                r"(?<![a-z])(?:excel|xlsx?|csv|tsv|zip|sdmx)(?![a-z])|엑셀", label, re.I))
+                r"(?<![a-z])(?:excel|xlsx?|ods|csv|tsv|zip|sdmx)(?![a-z])|엑셀", label, re.I))
             pageish = (not parts.query and not data_file and not re.search(
                 r"download|export|file|excel|csv|zip|sdmx", parts.path, re.I))
-            short_file = bool(re.fullmatch(r"xlsx?|csv|tsv|zip|excel|엑셀", label, re.I))
+            short_file = bool(re.fullmatch(r"xlsx?|ods|csv|tsv|zip|excel|엑셀", label, re.I))
             if not (file_hint or data_file and re.search(r"sdmx", f"{hints} {label}", re.I) or path_file
                     or label_file and (short_file or not pageish)):
                 continue
@@ -1268,6 +1275,7 @@ def _downloads(soup, url):
             "csv": "text/csv",
             "zip": "application/zip",
             "xml": "application/xml",
+            "ods": "application/vnd.oasis.opendocument.spreadsheet",
         }.get(short_kind) or _hint_media({**item, "label": " ".join(label.split())})
         if media_hint and "." not in _file_tail(item["url"], item.get("params")):
             item["media"] = media_hint
@@ -1297,7 +1305,7 @@ def _downloads(soup, url):
             room = max(0, 85 - len(name) - 1)
             item["label"] = f"{item['label'][:room].rstrip()} {name}".strip()
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
-    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", _file_tail(x["url"], x.get("params")), re.I))
+    return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(x["url"], x.get("params")), re.I))
 
 
 def _table_rows(table):
@@ -2032,7 +2040,9 @@ def _generate(body):
         source = _compact_xml(job, save_path, url, method, jobs[0], page, comments)
     elif (media in {"application/zip", "application/x-zip-compressed"} or path.endswith(".zip")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_zip(job, save_path, url, method, jobs[0], page, comments)
-    elif (media in _FILE_MEDIA - {"application/zip", "application/x-zip-compressed"} or path.endswith((".xlsx", ".xls"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+    elif (media == "application/vnd.oasis.opendocument.spreadsheet" or path.endswith(".ods")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_ods(job, save_path, url, method, jobs[0], page, comments)
+    elif (media in _FILE_MEDIA - {"application/zip", "application/x-zip-compressed", "application/vnd.oasis.opendocument.spreadsheet"} or path.endswith((".xlsx", ".xls"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_book(job, save_path, url, method, jobs[0], page, comments)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
@@ -2883,6 +2893,92 @@ def _compact_book(job, save_path, url, method, request_job, page, comments):
         "        width = max((len(row) for row in grid), default=0)",
         "        headers = [f'col{index + 1}' for index in range(width)]",
         "        records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 읽은 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_ods(job, save_path, url, method, request_job, page, comments):
+    """ODS 파일에서 숫자가 많은 시트를 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 ODS 파일에서 읽어 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "import zipfile",
+        "from io import BytesIO",
+        "from pathlib import Path",
+        "from xml.etree import ElementTree",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 ODS 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "",
+        "    # 숫자가 많은 시트를 고릅니다. 화면에 보이는 칸 글을 저장합니다.",
+        "    table = '{urn:oasis:names:tc:opendocument:xmlns:table:1.0}'",
+        "    office = '{urn:oasis:names:tc:opendocument:xmlns:office:1.0}'",
+        "    text = '{urn:oasis:names:tc:opendocument:xmlns:text:1.0}'",
+        "    root = ElementTree.fromstring(zipfile.ZipFile(BytesIO(response.content)).read('content.xml'))",
+        "    chosen, best, grid = '', -1, []",
+        "    for sheet in root.iter(table + 'table'):",
+        "        rows = []",
+        "        for row in sheet.findall(table + 'table-row'):",
+        "            line = []",
+        "            for cell in list(row):",
+        "                if cell.tag not in {table + 'table-cell', table + 'covered-table-cell'}:",
+        "                    continue",
+        "                repeat = int(cell.get(table + 'number-columns-repeated') or 1)",
+        "                value = ''",
+        "                if cell.tag == table + 'table-cell':",
+        "                    parts = [' '.join(''.join(item.itertext()).split()) for item in cell.findall(text + 'p')]",
+        "                    value = ' '.join(part for part in parts if part)",
+        "                    if not value:",
+        "                        value = cell.get(office + 'date-value') or cell.get(office + 'value') or ''",
+        "                if repeat > 512:",
+        "                    repeat = 512",
+        "                line.extend([value] * repeat)",
+        "            while line and not str(line[-1]).strip():",
+        "                line.pop()",
+        "            if not any(str(cell).strip() for cell in line):",
+        "                continue",
+        "            rows.extend([list(line) for _ in range(min(int(row.get(table + 'number-rows-repeated') or 1), 10000))])",
+        "        numbers = sum(str(cell).replace('.', '', 1).replace(',', '', 1).isdigit() for row in rows for cell in row)",
+        "        if numbers > best:",
+        "            chosen, best, grid = sheet.get(table + 'name') or 'ODS', numbers, rows",
+        "    print(f'고른 표 · {chosen}')",
+        "    width = max((len(row) for row in grid), default=0)",
+        "    headers = [f'col{index + 1}' for index in range(width)]",
+        "    records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
         "    if not records:",
         "        raise ValueError('저장할 데이터가 없습니다.')",
         "",

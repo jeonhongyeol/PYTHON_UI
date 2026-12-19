@@ -2525,6 +2525,48 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(actions["Prices and Consumption"], "https://stats.example/pxweb/en/ssd/START__PR/")
         self.assertEqual(actions["Consumer Price Index (CPI)"], "https://stats.example/pxweb/en/ssd/START__PR__PR0101/")
 
+    def test_ods_download_keeps_the_displayed_cell_text(self):
+        import io
+        import zipfile
+        content = """<?xml version="1.0" encoding="UTF-8"?>
+        <office:document-content
+          xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+          xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+          xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
+          <office:body><office:spreadsheet>
+            <table:table table:name="CPI">
+              <table:table-row>
+                <table:table-cell><text:p>Year / Month</text:p></table:table-cell>
+                <table:table-cell office:value-type="float" office:value="104"><text:p>104,0</text:p></table:table-cell>
+                <table:table-cell table:number-columns-repeated="40"/>
+              </table:table-row>
+              <table:table-row>
+                <table:table-cell><text:p>Nov.26</text:p></table:table-cell>
+                <table:table-cell office:value-type="float" office:value="3.1"><text:p>3,1</text:p></table:table-cell>
+              </table:table-row>
+              <table:table-row table:number-rows-repeated="1000"/>
+            </table:table>
+          </office:spreadsheet></office:body>
+        </office:document-content>
+        """
+        raw = io.BytesIO()
+        with zipfile.ZipFile(raw, "w") as archive:
+            archive.writestr("mimetype", "application/vnd.oasis.opendocument.spreadsheet")
+            archive.writestr("content.xml", content)
+        html = '<a href="/fileadmin/pages/214/CPI.ods">Consumer price indices from 1990 up to now (.ods)</a>'
+        view = screen({"phase": "open", "url": "https://stats.example/cpi", "html": html})
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/fileadmin/pages/214/CPI.ods")
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertIn("content.xml", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 120)
+        self._run(made["code"], raw.getvalue())
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[1], ["Year / Month", "104,0"])
+        self.assertEqual(rows[2], ["Nov.26", "3,1"])
+        self.assertEqual(len(rows), 3)
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
