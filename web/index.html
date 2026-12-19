@@ -205,6 +205,7 @@
             <p>기관 화면 주소를 열고 메뉴, 기간, 옵션, 결과 표를 클릭하면 <code>process()</code> 하나에 조회와 저장이 들어갑니다. 특정 사이트 전용 코드는 만들지 않고, 연 화면의 요청과 선택값만 사용합니다. 화면에 보이는 옵션 이름은 코드 위 주석 메타로 들어갑니다. 저장은 파일 하나, 연도별, 항목별 중에서 고릅니다.</p>
             <div class="fetcherGo">
               <button type="button" id="fetcherAcquire" aria-pressed="true">신규·검증 입수</button>
+              <button type="button" id="fetcherRpaMode" aria-pressed="false">RPA 입수</button>
               <button type="button" id="fetcherValidMode">VALID 검증</button>
               <button type="button" id="fetcherRecord" class="validOnly">재생</button>
               <button type="button" id="fetcherPause" class="validOnly" aria-pressed="true">정지</button>
@@ -278,7 +279,7 @@
             <h3>fetcher.py</h3>
             <p id="fetcherLint"></p>
             <pre id="fetcherCode"></pre>
-            <div class="fetcherRow"><button type="button" id="fetcherCopy">코드 복사</button><button type="button" id="fetcherDownload">Python 다운로드</button><button type="button" id="fetcherUse" class="solid">편집기에 넣기</button></div>
+            <div class="fetcherRow"><button type="button" id="fetcherCopy">코드 복사</button><button type="button" id="fetcherDownload">Python 다운로드</button><a id="fetcherRpaFile" hidden download="rpa_common.py" href="rpa_common.py">rpa_common.py 받기</a><button type="button" id="fetcherUse" class="solid">편집기에 넣기</button></div>
           </section>
         </div>
         <aside id="fetcherSide" aria-label="감지 요약">

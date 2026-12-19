@@ -132,6 +132,16 @@ class BrowserTests(unittest.TestCase):
         wait.until(lambda _: "with das_common(" in find("#fetcherCode").text)
         self.assertNotIn("daily.csv", find("#fetcherCode").text)
 
+        find('#fetcherSteps button[data-step="1"]').click()
+        find("#fetcherRpaMode").click()
+        self.assertEqual(Select(find("#fetcherSourceMode")).first_selected_option.get_attribute("value"), "rpa")
+        find("#fetcherExtractBtn").click()
+        wait.until(lambda _: "with rpa_common(" in find("#fetcherCode").text)
+        find("#fetcherRpaFile").click()
+        helper = downloads / "rpa_common.py"
+        wait.until(lambda _: helper.exists())
+        self.assertEqual(helper.read_bytes(), (Path(__file__).resolve().parents[1] / "script/rpa_common.py").read_bytes())
+
     def test_shared_reply_code(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait
