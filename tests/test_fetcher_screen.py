@@ -1063,6 +1063,97 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["downloads"][0]["params"]["date"], "2026-12-18")
         self.assertIn("브라우저에서 그린 화면", view["notes"][0])
 
+    def test_script_query_lists_the_verified_csv(self):
+        url = "https://stats.example/temas/inpc/"
+        html = """
+        <html lang="es"><body>
+        <a href="/temas">Temas</a>
+        <img id="btn_exportaCSV" src="/ico_CSV.png">
+        <div data-json='{"ind":"Inflación-910406|Subyacente-910407","ag":"0|0","tematica":"3","pi":"2008","lang":"es"}'></div>
+        <script src="/componentes/export.js"></script>
+        </body></html>
+        """
+        script = (
+            'var u=C_dominioBuscador+"app/indicadores/exportacion.aspx?cveser="+s'
+            '+"&ag="+d+"&aamin="+r+"&aamax="+l+"&FileFormat=csv&tematica="+p+"&lang="+i;'
+            '"0|0"===e.ag?d="00":0; l="9999";'
+        )
+        csv_text = "Periodos,Area,Indice\n2008/01,00,3.7\n2008/02,00,3.72\n2026/11,00,3.88\n"
+
+        def fake(target, method, fields, referer=None):
+            if target.endswith("/componentes/export.js"):
+                return script, target, "application/javascript", False
+            if "exportacion.aspx" in target:
+                if "/temas/inpc/app/" in target:
+                    return "<html>missing</html>", target, "text/html", False
+                self.assertTrue(target.startswith("https://stats.example/app/indicadores/exportacion.aspx"))
+                self.assertIn("cveser=910406%2C910407", target)
+                self.assertIn("FileFormat=csv", target)
+                self.assertIn("ag=00", target)
+                return csv_text, target, "text/csv", True
+            return html, url, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            view = screen({"phase": "open", "url": url})
+        self.assertEqual(view["downloads"][0]["params"]["FileFormat"], "csv")
+        self.assertEqual(view["downloads"][0]["params"]["cveser"], "910406,910407")
+        self.assertEqual(view["downloads"][0]["media"], "text/csv")
+
+    def test_utf16_csv_keeps_the_original_decimal(self):
+        view = screen({"phase": "open", "url": "https://agency.example/inpc", "html": '<a href="/inpc.csv">csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "inpc", "save_path": "crawled", "period_mode": "current"})
+        body = "Periodos,Area,Indice\n2008/01,00,3.7\n2008/02,00,3.72\n2026/11,00,3.88\n".encode("utf-16")
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "inpc.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[-1]["Indice"], "3.88")
+        self.assertEqual(rows[0]["Periodos"], "2008/01")
+
+    def test_custom_element_shell_reads_the_rendered_menu(self):
+        url = "https://stats.example/temas/inpc/"
+        shell = """
+        <html><body>
+        <div id="rootEncabezado"></div>
+        <menu-gen idm="137"></menu-gen>
+        <script src="/componentes/sitio.js"></script>
+        </body></html>
+        """
+        rendered = '<a href="/app/indicadores/?tm=0">Banco de Información Económica</a><a href="/inpc.csv">CSV</a>'
+
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["menus"][0]["label"], "Banco de Información Económica")
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/inpc.csv")
+
+    def test_empty_labelledby_cards_read_the_rendered_topic(self):
+        url = "https://stats.example/"
+        shell = """
+        <html><body>
+        <a href="/help">Help</a>
+        <a href="/temas/inpc/" aria-labelledby="titulo_3"></a>
+        <h2><strong id="titulo_3"></strong></h2>
+        <a href="/temas/empleo/" aria-labelledby="titulo_4"></a>
+        <h2><strong id="titulo_4"></strong></h2>
+        </body></html>
+        """
+        rendered = """
+        <a href="/temas/">Temas</a>
+        <a href="/temas/inpc/" aria-labelledby="titulo_3"></a>
+        <h2><strong id="titulo_3">Inflación</strong></h2>
+        <a href="/inpc.csv">CSV</a>
+        """
+
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        labels = [item["label"] for item in view["menus"]]
+        self.assertIn("Inflación", labels)
+        self.assertIn("Temas", labels)
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/inpc.csv")
+
     def test_app_root_shell_ignores_asset_paths_and_renders(self):
         url = "https://bank.example/en/statistics"
         shell = """

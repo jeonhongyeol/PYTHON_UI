@@ -164,7 +164,7 @@ def _read_view(url, method, fields, focus=()):
                 view["notes"].append("화면에 표시된 API를 확인하지 못했습니다.")
         if (method == "GET" and not fields and not view.get("api")
                 and not _file_downloads(view.get("downloads") or [])
-                and _wants_rendered_files(html, view)):
+                and (_wants_rendered_files(html, view) or _blank_script_labels(html))):
             rendered = _render_html(final)
             if rendered and rendered != html and not _challenge_shell(rendered):
                 html = rendered
@@ -232,7 +232,7 @@ def _hint_media(download):
         return ""
     hint = ""
     for key, value in (download.get("params") or {}).items():
-        if str(key).lower() in {"filetype", "format", "type", "download", "output"} and re.fullmatch(
+        if str(key).lower() in {"filetype", "format", "fileformat", "type", "download", "output"} and re.fullmatch(
                 r"csv|tsv|xml|zip|ods|xlsx?|sdmx", str(value or ""), re.I):
             hint = str(value).lower()
             break
@@ -653,10 +653,14 @@ def _fetch_once(url, method, fields, agent="PyNote/1.0", referer=None):
         raise ValueError("화면을 불러오지 못했습니다.") from exc
     if len(blob) > MAX_HTML:
         raise ValueError("화면이 너무 깁니다.")
-    try:
-        text = blob.decode(charset)
-    except (LookupError, UnicodeDecodeError):
-        text = blob.decode("cp949", "replace")
+    if blob[:2] in {b"\xff\xfe", b"\xfe\xff"} or (
+            len(blob) >= 4 and blob[:200].count(0) * 2 >= len(blob[:200])):
+        text = blob.decode("utf-16")
+    else:
+        try:
+            text = blob.decode(charset)
+        except (LookupError, UnicodeDecodeError):
+            text = blob.decode("cp949", "replace")
     return text, final, content_type, attachment
 
 
@@ -738,7 +742,12 @@ def _app_shell(html):
         r"JavaScript (?:Required|Gerekli)|enable JavaScript|habilitar o javascript|"
         r"<noscript\b[^>]*>[\s\S]{0,240}javascript",
         text, re.I))
-    return empty_root and (needs_script or bool(re.search(r"<script\b[^>]*\bsrc\s*=", text, re.I)))
+    if empty_root and (needs_script or bool(re.search(r"<script\b[^>]*\bsrc\s*=", text, re.I))):
+        return True
+    empty_mount = bool(re.search(
+        r"""<[a-z]+-[a-z0-9-]+\b[^>]*>\s*</[a-z]+-[a-z0-9-]+>|<div\b[^>]*\bid=["'][^"']+["'][^>]*>\s*</div>""",
+        text, re.I))
+    return empty_mount and bool(re.search(r"<script\b", text, re.I))
 
 
 def _mark_browser_files(downloads):
@@ -1686,6 +1695,35 @@ def _blank_link_label(anchor):
     return ""
 
 
+def _labelledby_text(soup, anchor):
+    """빈 링크의 이름은 aria-labelledby가 가리키는 글에서 읽습니다."""
+    names = []
+    for token in str(anchor.get("aria-labelledby") or "").split():
+        target = soup.find(id=token)
+        text = target.get_text(" ", strip=True) if target else ""
+        if text:
+            names.append(text)
+    return " ".join(names).strip()
+
+
+def _blank_script_labels(html):
+    """카드 링크의 이름이 스크립트로 채워지기 전에는 비어 있는지 봅니다."""
+    if not html or "aria-labelledby" not in html:
+        return False
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    blank = 0
+    for anchor in soup.select("a[href][aria-labelledby]"):
+        if anchor.get_text(" ", strip=True) or anchor.get("aria-label") or anchor.get("title"):
+            continue
+        if not _labelledby_text(soup, anchor):
+            blank += 1
+        if blank >= 2:
+            return True
+    return False
+
+
 def _navigation(soup, url, focus=()):
     parts = urlsplit(url)
     found = {}
@@ -1702,6 +1740,8 @@ def _navigation(soup, url, focus=()):
         if not label:
             image = anchor.find("img", alt=True)
             label = (anchor.get("aria-label") or anchor.get("title") or (image["alt"] if image else "")).strip()
+        if not label:
+            label = _labelledby_text(soup, anchor)
         if not label:
             label = _blank_link_label(anchor)
             icon = bool(label)
@@ -2595,7 +2635,8 @@ def _script_downloads(html, url):
             found.append(item)
         if found or taken >= 8:
             break
-    return found or _dated_xml_downloads(html, url) or _script_series_csv(html, url)
+    return (found or _dated_xml_downloads(html, url) or _script_series_csv(html, url)
+            or _script_query_downloads(html, url))
 
 
 def _dated_xml_downloads(html, url):
@@ -2663,6 +2704,129 @@ def _linked_scripts(html, url):
         for match in re.finditer(r"""(?:from|import)\s*\(?\s*['"](\./[^'"]+\.js)['"]""", text):
             queue.append(urljoin(final, match.group(1)))
     return texts
+
+
+def _component_series(value):
+    """화면 구성값의 계열 이름에서 숫자 코드만 남깁니다."""
+    found = []
+    for part in str(value or "").split("|"):
+        token = part.strip()
+        if "-" in token:
+            token = token.rsplit("-", 1)[-1].strip()
+        if re.fullmatch(r"\d{3,12}", token) and token not in found:
+            found.append(token)
+    return found
+
+
+def _script_query_downloads(html, url):
+    """스크립트가 조회 값으로 CSV 주소를 만들면 확인된 파일을 목록에 넣습니다."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    components = []
+    for tag in soup.select("[data-json]"):
+        try:
+            data = json.loads(tag.get("data-json") or "")
+        except ValueError:
+            continue
+        if isinstance(data, dict) and _component_series(data.get("ind")):
+            components.append(data)
+    if not components:
+        return []
+    script = ""
+    taken = 0
+    base = _document_base(html, url)
+    skip = ("jquery", "highcharts", "gtag", "googletagmanager", "font", "vendor")
+    for tag in soup.find_all("script", src=True):
+        src = tag.get("src") or ""
+        lower = src.lower()
+        if not src or any(token in lower for token in skip):
+            continue
+        absolute = urljoin(base, src)
+        if not _same_site(absolute, url):
+            continue
+        try:
+            text, _final, _kind, _attachment = _fetch(absolute, "GET", None)
+        except ValueError:
+            continue
+        taken += 1
+        if "FileFormat=csv" in (text or "") and ".aspx?" in (text or ""):
+            script = text
+            break
+        if taken >= 24:
+            break
+    if not script:
+        return []
+    path = re.search(r"""([A-Za-z0-9_./-]+\.aspx)\?""", script)
+    if not path or "FileFormat=csv" not in script:
+        return []
+    found = []
+    seen = set()
+    ranked = sorted(components, key=lambda item: len(_component_series(item.get("ind"))), reverse=True)
+    for data in ranked:
+        series = _component_series(data.get("ind"))
+        area = str(data.get("ag") or "")
+        if area == "0|0" and '"0|0"' in script and 'd="00"' in script:
+            area = "00"
+        elif re.fullmatch(r"[0-9|,]+", area or ""):
+            area = area.replace("|", "_")
+        else:
+            area = "00"
+        start = str(data.get("pi") or "")
+        topic = str(data.get("tematica") or "")
+        lang = str(data.get("lang") or "es")
+        if not series or not re.fullmatch(r"\d{4}", start) or not topic.isdigit():
+            continue
+        query = {
+            "cveser": ",".join(series),
+            "ag": area,
+            "bie": "false" if topic not in {"", "0"} else "true",
+            "aamin": start,
+            "aamax": "9999" if "9999" in script else "",
+            "ordena": "a",
+            "ordenaPeriodo": "ap",
+            "orientacion": "v",
+            "frecuencia": "Todo",
+            "estadistico": "false",
+            "esquema": "",
+            "bdesplaza": "False",
+            "FileFormat": "csv",
+            "tc": "indicadorVertical",
+            "subapp": "",
+            "tematica": topic,
+            "tyExp": "1",
+            "lang": lang if lang in {"es", "en"} else "es",
+        }
+        if not query["aamax"] or "cveser=" not in script or "aamin=" not in script:
+            continue
+        bases = [url]
+        origin = urlsplit(url)
+        root = urlunsplit((origin.scheme, origin.netloc, "/", "", ""))
+        if root not in bases:
+            bases.append(root)
+        body = final = media = attachment = None
+        for base in bases:
+            try:
+                candidate = _page_url(urljoin(base, path.group(1) + "?" + urlencode(query)))
+                body, final, media, attachment = _fetch(candidate, "GET", None)
+            except ValueError:
+                continue
+            sample = body or ""
+            periods = [line for line in sample.splitlines() if re.match(r"\d{4}[/-]", line.lstrip('"'))]
+            if sample.lstrip()[:1] != "<" and (_csv_media(media) or attachment) and len(periods) >= 3:
+                break
+        else:
+            continue
+        sample = body or ""
+        periods = [line for line in sample.splitlines() if re.match(r"\d{4}[/-]", line.lstrip('"'))]
+        if len(periods) < 3 or final in seen or not _same_site(final, url):
+            continue
+        seen.add(final)
+        label = "CSV " + ",".join(series[:3])
+        found.append({"label": label, "media": media or "text/csv", **_response_request(final, "GET", None)})
+        if len(found) >= 3:
+            break
+    return found
 
 
 def _script_series_csv(html, url):
@@ -4553,9 +4717,9 @@ def _decode_lines(source, name="text", strip=True):
     # UTF-8 and CP949 win when they fit. CP932 accepts some Latin-1 bytes as
     # halfwidth kana, so it is compared with CP1252 and the more natural text wins.
     lines = [
-        f'{name} = ""',
+        f'{name} = {source}.decode("utf-16") if {source}[:2] in (b"\\xff\\xfe", b"\\xfe\\xff") or {source}[:64].count(0) > 4 else ""',
         'for encoding in ("utf-8-sig", "cp949"):',
-        f'    try: {name} = {source}.decode(encoding); break',
+        f'    try: {name} = {name} or {source}.decode(encoding); break',
         '    except UnicodeDecodeError: continue',
         *([
             f'if not {name}:',
