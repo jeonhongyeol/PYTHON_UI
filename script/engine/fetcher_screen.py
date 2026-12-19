@@ -965,10 +965,7 @@ def _downloads(soup, url):
         if len(found) >= MAX_OPTIONS:
             break
     # 같은 이름의 파일이 여러 개면 초보자가 구분하도록 파일 이름을 붙인다.
-    labels = [item["label"] for item in found]
     for item in found:
-        if labels.count(item["label"]) < 2:
-            continue
         name = urlsplit(item["url"]).path.rsplit("/", 1)[-1]
         kind = str((item.get("params") or {}).get("filetype") or (item.get("params") or {}).get("format") or "")
         if kind and kind.lower() not in item["label"].lower():

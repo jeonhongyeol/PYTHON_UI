@@ -1560,7 +1560,7 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("# 1. 시작 화면 통계 첫 화면. https://stats.example/stats", made["code"])
         self.assertIn("# 2. SDMX 메뉴를 누릅니다. https://stats.example/sdmx", made["code"])
         self.assertIn("# 다운로드는 '다운로드' 팝업 안에 있습니다.", made["code"])
-        self.assertIn("# 이 화면에는 통계표가 없습니다. 'SDMX' 파일을 받아 CSV로 저장합니다.", made["code"])
+        self.assertIn("# 이 화면에는 통계표가 없습니다. 'SDMX eurofxref-sdmx.xml' 파일을 받아 CSV로 저장합니다.", made["code"])
         body = """<?xml version="1.0" encoding="UTF-8"?>
 <Envelope><Cube><Cube time="2026-12-18">
   <Cube currency="USD" rate="1.0704"/>
@@ -1598,8 +1598,8 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual([item["label"] for item in view["downloads"]], [
             "XML eurofxref-daily.xml",
             "XML eurofxref-hist.xml",
-            "CSV (.zip)",
-            "XML (SDMX-ML)",
+            "CSV (.zip) eurofxref.zip",
+            "XML (SDMX-ML) eurofxref-sdmx.xml",
         ])
 
     def test_csv_zip_download_stays_short_and_keeps_the_rate(self):
@@ -1912,6 +1912,7 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("Consumer Price Index for All Urban Consumers", labels)
         self.assertEqual([item["url"] for item in view["downloads"]], [
             "https://stats.example/v4/excel/KDFQ0100_x2.jsp"])
+        self.assertIn("KDFQ0100_x2.jsp", view["downloads"][0]["label"])
 
     def test_search_box_does_not_replace_the_release_table(self):
         html = """
