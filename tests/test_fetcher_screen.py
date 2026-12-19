@@ -2026,6 +2026,20 @@ class FetcherScreenTests(unittest.TestCase):
         ])
         self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
 
+    def test_search_item_box_does_not_hide_the_topic_menu(self):
+        html = """
+        <form action="/SiteGlobals/Forms/Suche/EN/Servicesuche_Formular.html">
+          <input type="hidden" name="pageLocale" value="en">
+          <label for="search-item">Search item</label>
+          <input id="search-item" name="templateQueryString">
+        </form>
+        <a href="/EN/Themes/Economy/Prices/_node.html">Prices</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/EN/Themes/_node.html", "html": html})
+        self.assertEqual(view["menus"][0]["label"], "Prices")
+        self.assertEqual(view["more_menus"], [])
+        self.assertEqual(view["request"]["fields"][-1]["name"], "templateQueryString")
+
     def test_rss_link_stays_a_menu_beside_the_price_page(self):
         html = """
         <a href="/en/rss/statistics.xml">Statistics RSS</a>

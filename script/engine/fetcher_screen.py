@@ -546,9 +546,7 @@ def _view(html, url):
     title = _title(soup, html)
     menus = _menus(html, url) or _navigation(soup, url) or embedded_menus
     visible = [item for item in fields if item.get("kind") != "hidden"]
-    search_only = bool(form) and len(visible) == 1 and visible[0].get("kind") == "text" and (
-        re.fullmatch(r"q|query|search|text|keyword|s|st", str(visible[0].get("name") or ""), re.I)
-        or "search" in urlsplit(str(form[1])).path.lower())
+    search_only = bool(form) and len(visible) == 1 and visible[0].get("kind") == "text" and _search_box(visible[0], form[1])
     notes = []
     if api:
         notes.append("HTML에서 JSON 주소 후보를 찾았습니다. 실제 응답과 조회 범위를 확인하세요.")
@@ -749,6 +747,17 @@ def _menu_label(html, end):
     return label
 
 
+def _search_box(field, action):
+    """검색칸 하나뿐인 양식은 메뉴를 가리지 않습니다."""
+    name = str(field.get("name") or "")
+    label = str(field.get("label") or "")
+    return bool(
+        re.fullmatch(r"q|query|search|text|keyword|s|st", name, re.I)
+        or re.search(r"search|query|keyword|suche", f"{name} {label}", re.I)
+        or "search" in urlsplit(str(action or "")).path.lower()
+    )
+
+
 def _aside_form(fields):
     """의견·평가만 받는 양식은 통계 조회로 보지 않습니다."""
     visible = [item for item in fields if item.get("kind") != "hidden"]
@@ -776,8 +785,8 @@ def _form(soup, url, html):
         if _aside_form(fields):
             continue
         visible = [item for item in fields if item["kind"] != "hidden"]
-        search_only = len(visible) == 1 and visible[0].get("kind") == "text" and re.fullmatch(
-            r"q|query|search|text|keyword|s", str(visible[0].get("name") or ""), re.I)
+        search_only = len(visible) == 1 and visible[0].get("kind") == "text" and _search_box(
+            visible[0], form.get("action") or "")
         score = (0 if search_only else 100) + len(visible) + sum(len(item.get("options") or []) for item in visible)
         if score > best_score:
             best, best_score = (form, fields), score
