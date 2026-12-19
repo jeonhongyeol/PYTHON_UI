@@ -3517,7 +3517,9 @@ else:
                 best, best_rank = nodes, rank
         nodes = best
         leaves = [node for node in nodes if not list(node)]
-        if len(leaves) >= 2:
+        nested_other = any(
+            child.tag != node.tag for node in nodes for child in list(node))
+        if len(leaves) >= 2 and (len(leaves) == len(nodes) or not nested_other):
             nodes = leaves
         else:
             while len(nodes) >= 2 and all(list(node) for node in nodes):
@@ -3535,14 +3537,15 @@ else:
                 seen_tags[child.tag] = seen_tags.get(child.tag, 0) + 1
             for tag, count in seen_tags.items():
                 counts[tag] = max(counts.get(tag, 0), count)
-        if counts and max(counts.values()) >= 3:
+        if counts and max(counts.values()) >= 2:
             tag = max(counts, key=counts.get)
-            exploded = []
-            for node in nodes:
-                children = [child for child in list(node) if child.tag == tag]
-                exploded.extend(children or [node])
-            if len(exploded) >= 2:
-                nodes = exploded
+            sample = next(child for node in nodes for child in list(node) if child.tag == tag)
+            local = tag.rsplit("}", 1)[-1]
+            paired = local in {"Obs", "Observation"} or "OBS_VALUE" in sample.attrib or "TIME_PERIOD" in sample.attrib
+            if max(counts.values()) >= 3 or paired:
+                exploded = [child for node in nodes for child in list(node) if child.tag == tag]
+                if len(exploded) >= 2:
+                    nodes = exploded
         # 날짜 목록 안에 금리 묶음이 반복되면 그 묶음을 한 행으로 펼친다.
         nested = {}
         for node in nodes:

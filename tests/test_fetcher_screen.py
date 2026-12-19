@@ -1754,6 +1754,34 @@ class FetcherScreenTests(unittest.TestCase):
             ("KRW", "2026-12-20", "1441.00"),
         ])
 
+    def test_short_sdmx_series_keep_observations_beside_empty_series(self):
+        body = """<?xml version="1.0" encoding="UTF-8"?>
+<Data>
+  <Series CURRENCY="USD"/>
+  <Series CURRENCY="KRW">
+    <Obs TIME_PERIOD="2026-Q1" OBS_VALUE="1439.74"/>
+    <Obs TIME_PERIOD="2026-Q2" OBS_VALUE="1440.10"/>
+  </Series>
+  <Series CURRENCY="EUR">
+    <Obs TIME_PERIOD="2026-Q1" OBS_VALUE="1.0704"/>
+    <Obs TIME_PERIOD="2026-Q2" OBS_VALUE="1.0711"/>
+  </Series>
+</Data>
+"""
+        view = {"url": "https://stats.example/debt.xml", "downloads": [{
+            "label": "SDMX", "url": "https://stats.example/debt.xml", "method": "GET", "params": {}, "media": "application/xml"}]}
+        made = screen({"phase": "screen", "screen": view, "job": "debt", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 220)
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "debt.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["CURRENCY"], row["TIME_PERIOD"], row["OBS_VALUE"]) for row in rows], [
+            ("KRW", "2026-Q1", "1439.74"),
+            ("KRW", "2026-Q2", "1440.10"),
+            ("EUR", "2026-Q1", "1.0704"),
+            ("EUR", "2026-Q2", "1.0711"),
+        ])
+
     def test_xml_sibling_date_stays_with_each_rate(self):
         body = """<?xml version="1.0" encoding="windows-1257"?>
 <CRates xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.bank.lv/vk/LBCurrencyRates.xsd" xmlns:dc="http://purl.org/dc/elements/1.1/" dc:description="ECB rates" dc:source="http://www.ecb.europa.eu">
