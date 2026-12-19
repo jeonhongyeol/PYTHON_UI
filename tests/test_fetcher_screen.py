@@ -3200,6 +3200,30 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["downloads"][0]["label"], "CPI.xlsx")
         self.assertTrue(any("받기 단추" in note for note in view["notes"]))
 
+    def test_script_rate_table_is_read_with_das_common(self):
+        url = "https://bank.example/statistics/exchange-rate.html"
+        shell = (
+            "<html><body><a href='/statistics'>Statistics</a>"
+            "<p>Daily Foreign Exchange Rate Excel Download</p>"
+            "<script src='/rates.js'></script></body></html>"
+        )
+        rendered = (
+            "<html><body><a href='/statistics'>Statistics</a>"
+            "<table id='fx'><tr><th>Period</th><th>Selling</th></tr>"
+            "<tr><td>18 Dec 2026</td><td>34.2455</td></tr></table>"
+            "</body></html>"
+        )
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["via"], "selenium")
+        self.assertEqual(view["tables"][0]["rows"][0][1], "34.2455")
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled"})
+        self.assertEqual(made["kind"], "selenium")
+        self.assertIn("from das_common import das_common", made["code"])
+        self.assertIn("def process():", made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

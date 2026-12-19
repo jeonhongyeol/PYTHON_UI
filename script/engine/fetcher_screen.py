@@ -172,17 +172,21 @@ def _http_view(url, method, fields, focus=()):
                     view["notes"].append("화면에 표시된 주소에서 API 응답을 확인하지 못했습니다.")
             except ValueError:
                 view["notes"].append("화면에 표시된 API를 확인하지 못했습니다.")
+        drew_table = False
         if (method == "GET" and not fields and not view.get("api")
                 and not _file_downloads(view.get("downloads") or [])
-                and (_wants_rendered_files(html, view) or _blank_script_labels(html))):
+                and (_wants_rendered_files(html, view) or _blank_script_labels(html)
+                     or _wants_rendered_table(html, view))):
             rendered = _render_html(final)
             if rendered and rendered != html and not _challenge_shell(rendered):
+                had_tables = bool(view.get("tables"))
                 html = rendered
                 view = _view(html, final, focus)
                 view = _attach_frame(view, html, final)
                 view["notes"].insert(0, "브라우저에서 그린 화면의 메뉴와 파일을 읽습니다.")
                 hinted = view.pop("api", None)
                 view["downloads"] = _published_files(view.get("downloads") or [], final)
+                drew_table = bool(view.get("tables")) and not had_tables
         if not view.get("downloads"):
             scripted = _script_downloads(html, final)
             if scripted:
@@ -197,6 +201,10 @@ def _http_view(url, method, fields, focus=()):
                 view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
                 view["notes"].insert(0, "화면의 받기 단추가 여는 파일을 찾았습니다. 그 파일을 받아 CSV로 저장합니다.")
         view["downloads"] = _published_files(view.get("downloads") or [], final)
+        if (drew_table and view.get("tables") and not _file_downloads(view.get("downloads") or [])
+                and view.get("via") != "selenium"):
+            view["via"] = "selenium"
+            view["notes"].insert(0, "브라우저가 그린 공개 표를 das_common으로 읽습니다.")
         if view["downloads"] and not any("파일 주소" in note for note in view.get("notes") or []):
             view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note and "결과 표" not in note]
             view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
@@ -2785,6 +2793,16 @@ def _file_downloads(downloads):
         if re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(item.get("url"), item.get("params")), re.I):
             found.append(item)
     return found
+
+
+def _wants_rendered_table(html, view):
+    """받기 안내는 있는데 첫 HTML에 숫자 표가 없으면 브라우저로 다시 읽습니다."""
+    if view.get("tables") or _file_downloads(view.get("downloads") or []):
+        return False
+    text = re.sub(r"<script\b[^>]*>.*?</script>", " ", html or "", flags=re.I | re.S)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return bool(re.search(r"download|받기|다운로드", text, re.I)
+                and re.search(r"xlsx|\bxls\b|excel|엑셀|csv|zip", text, re.I))
 
 
 def _wants_rendered_files(html, view):
