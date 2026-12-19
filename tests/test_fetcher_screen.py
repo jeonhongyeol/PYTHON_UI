@@ -2924,6 +2924,26 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertNotIn("About", actions)
         self.assertEqual(view["downloads"], [])
 
+    def test_linked_statistics_portal_on_another_host_is_a_menu(self):
+        html = """
+        <a href="https://trade.stats.example/">수출입무역통계</a>
+        <a href="https://other.example/about">About</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/", "html": html})
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(actions["수출입무역통계"], "https://trade.stats.example/")
+        self.assertNotIn("About", actions)
+
+    def test_script_menu_load_keeps_the_quoted_page(self):
+        html = """
+        <a href="javascript:ets_f_prccMenuLoad('/cts/hmpg/openETS0100018Q.do');">수출입 총괄</a>
+        <a href="javascript:void(0)">수출입 통계</a>
+        """
+        view = screen({"phase": "open", "url": "https://trade.stats.example/cts/index.do", "html": html})
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(actions["수출입 총괄"], "https://trade.stats.example/cts/hmpg/openETS0100018Q.do")
+        self.assertNotIn("수출입 통계", actions)
+
     def test_ods_download_keeps_the_displayed_cell_text(self):
         import io
         import zipfile

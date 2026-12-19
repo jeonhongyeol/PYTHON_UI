@@ -259,6 +259,17 @@ def _http_view(url, method, fields, focus=()):
                     view["downloads"] = found
                     view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
                     view["notes"].insert(0, "통계표 받기 화면에서 CSV를 만듭니다. 그 파일을 받아 저장합니다.")
+    if html and not is_api and not is_file:
+        loaded = _trade_menus(html, final or url)
+        if loaded:
+            view["menus"] = loaded[:80]
+            view["more_menus"] = []
+            if not view.get("downloads") and not any("메뉴를 누르면" in note for note in view.get("notes") or []):
+                view["notes"].insert(0, "메뉴를 누르면 해당 화면을 불러옵니다.")
+        if not view.get("api") and not view.get("tables"):
+            api = _trade_query(html, final or url)
+            if api:
+                _set_api(view, api)
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
@@ -442,8 +453,11 @@ def _linked_database(url):
     return "/pxweb/" in urlsplit(url).path.lower()
 
 
-def _menu_host(target, page):
-    return _same_site(target, page) or _linked_database(target)
+def _menu_host(target, page, label=""):
+    if _same_site(target, page) or _linked_database(target):
+        return True
+    # 기관 첫 화면이 다른 호스트의 통계 누리집으로 안내하면 그 메뉴를 엽니다.
+    return bool(re.search(r"통계|statist", str(label or ""), re.I))
 
 
 def _document_base(html, url):
@@ -1805,6 +1819,10 @@ def _view(html, url, focus=()):
             code = element.get("onclick") or element.get("href") or ""
             match = re.search(r"""(?:location(?:\.href)?\s*=|location\.(?:assign|replace)\s*\(|window\.open\s*\()\s*['"]([^'"]+)['"]\s*(?:[,);]|$)""", code)
             path = match[1] if match else None
+            if not path and not re.search(r"fnStatisticsList|tblLinkUrl", code):
+                # 메뉴 스크립트가 같은 사이트 화면 주소를 따옴표로 넘기면 그 주소를 엽니다.
+                quoted = re.search(r"""['"](/[^'"]+\.(?:do|jsp|html?)(?:\?[^'"]*)?)['"]""", code, re.I)
+                path = quoted[1] if quoted else None
         if not path or not label or contains_secret(label):
             continue
         try:
@@ -1942,6 +1960,87 @@ def _kosis_script_menus(soup, url):
         if len(menus) >= 80:
             break
     return menus
+
+
+def _trade_post(url, fields):
+    """무역통계 메뉴와 조회는 JSON이라 화면 조회가 본문을 비우므로 본문까지 읽습니다."""
+    import urllib.request
+
+    target = _page_url(url)
+    data = urlencode(fields or {}).encode()
+    headers = {
+        "User-Agent": "PyNote/1.0",
+        "Accept": "*/*",
+        "X-Requested-With": "XMLHttpRequest",
+        "Referer": target,
+    }
+    request = urllib.request.Request(target, data=data, method="POST", headers=headers)
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cookie_jar()))
+    with opener.open(request, timeout=20) as response:
+        raw = response.read()
+    return raw.decode("utf-8", "replace")
+
+
+def _trade_menus(html, url):
+    """스크립트가 여는 무역통계 메뉴는 목록의 메뉴 번호로 화면을 엽니다."""
+    if "ets_f_prccMenuLoad" not in (html or ""):
+        return []
+    parts = urlsplit(url)
+    endpoint = urlunsplit((parts.scheme, parts.netloc, "/cts/hmpg/retrieveMenuList.do", "", ""))
+    try:
+        payload = json.loads(_trade_post(endpoint, {}))
+    except (ValueError, OSError, json.JSONDecodeError):
+        return []
+    menus = []
+    seen = set()
+    for item in payload.get("menuListResult") or []:
+        if not isinstance(item, dict):
+            continue
+        label = " ".join(str(item.get("menuNm") or "").split())[:80]
+        path = str(item.get("menuUrl") or "").strip()
+        menu_id = str(item.get("menuId") or "").strip()
+        if not label or not path or not menu_id or contains_secret(label):
+            continue
+        try:
+            target = _page_url(urljoin(url, path))
+        except ValueError:
+            continue
+        key = (target, menu_id)
+        if key in seen or not _same_site(target, url):
+            continue
+        seen.add(key)
+        menus.append({
+            "label": label, "action": target, "method": "POST", "fields": {"menuId": menu_id},
+        })
+        if len(menus) >= 80:
+            break
+    return menus
+
+
+def _trade_query(html, url):
+    """수출입 총괄 화면은 조회 스크립트가 공개 JSON을 부릅니다."""
+    text = html or ""
+    if "ETS0100018Q" not in text and "retrieveTradeAll.do" not in text:
+        return None
+    from datetime import date
+    today = date.today()
+    year = str(today.year - 1 if today.month == 1 else today.year)
+    parts = urlsplit(url)
+    endpoint = urlunsplit((parts.scheme, parts.netloc, "/cts/hmpg/retrieveTradeAll.do", "", ""))
+    return {
+        **_response_request(endpoint, "POST", {
+            "priodKind": "YEAR",
+            "priodFr": year,
+            "priodTo": year,
+            "statsBase": "acptDd",
+            "ttwgTpcd": "1000",
+            "selectPaging": "1",
+            "showPagingLine": "15",
+            "sortColumn": "",
+            "sortOrder": "",
+        }),
+        "media": "application/json",
+    }
 
 
 def _kosis_post(url, fields, referer=None):
@@ -2160,7 +2259,7 @@ def _embedded(soup, url):
             target = _page_url(urljoin(url, href))
         except ValueError:
             return
-        if target in seen_menu or target == url or not _menu_host(target, url):
+        if target in seen_menu or target == url or not _menu_host(target, url, label):
             return
         seen_menu.add(target)
         menus.append({"action": target, "label": label, "method": "GET", "fields": {}})
@@ -2338,7 +2437,7 @@ def _script_menus(html, url):
             target = _page_url(urljoin(url, str(href)))
         except ValueError:
             return
-        if target in seen or target == url or not _menu_host(target, url):
+        if target in seen or target == url or not _menu_host(target, url, label):
             return
         seen.add(target)
         menus.append({"action": target, "label": label, "method": "GET", "fields": {}})
@@ -2471,7 +2570,7 @@ def _navigation(soup, url, focus=()):
         except ValueError:
             continue
         host = urlsplit(target).hostname
-        if not host or not _menu_host(target, url) or target == url:
+        if not host or not _menu_host(target, url, label) or target == url:
             continue
         if icon and re.search(r"\.(?:xlsx?|ods|csv|tsv|zip|xml|pdf)$", urlsplit(target).path, re.I):
             continue
