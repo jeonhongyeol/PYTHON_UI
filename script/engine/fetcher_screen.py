@@ -178,9 +178,11 @@ def _hint_media(download):
     path = _file_tail(download.get("url"), download.get("params")).lower()
     label = str(download.get("label") or "")
     bare = "." not in path
+    address = urlsplit(str(download.get("url") or "")).path
     if hint == "zip" or path.endswith(".zip"):
         return "application/zip"
-    if hint == "csv" or path.endswith(".csv") or bare and re.search(r"(?<![a-z])csv(?![a-z])", label, re.I):
+    if hint == "csv" or path.endswith(".csv") or bare and re.search(
+            r"(?<![a-z])csv(?![a-z])", f"{label} {address}", re.I):
         return "text/csv"
     if hint == "tsv" or path.endswith(".tsv"):
         return "text/tab-separated-values"
@@ -901,9 +903,9 @@ def _controls(form):
                 if option.has_attr("selected"):
                     current = value
                     selected.append(value)
+                if len(options) >= MAX_OPTIONS:
+                    continue
                 options.append({"value": value, "label": label[:40], "id": _code(option.get("id")), "key": _code(option.get("data-key") or option.get("key"))})
-                if len(options) > MAX_OPTIONS:
-                    raise ValueError("화면 옵션이 너무 많습니다. 조건을 나누어 조회하세요.")
             if options and current is None:
                 current = options[0]["value"]
             fields.append(_mark(element, {"name": name, "kind": "select", "label": _label(form, element), "multiple": multiple, "value": selected if multiple else current or "", "options": options}))
@@ -915,7 +917,7 @@ def _controls(form):
             option = {"value": value, "label": _label(form, element) or value, "id": _code(element.get("id")), "key": _code(element.get("data-key") or element.get("key") or name), **_mark(element, {})}
             if same:
                 if len(same["options"]) >= MAX_OPTIONS:
-                    raise ValueError("화면 옵션이 너무 많습니다. 조건을 나누어 조회하세요.")
+                    continue
                 same["options"].append(option)
                 if element.has_attr("checked"):
                     same["value"] = value if kind == "radio" else sorted(set([*same["value"], value]))
@@ -1130,8 +1132,11 @@ def _downloads(soup, url):
             request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
             continue
-        if re.fullmatch(r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀|(?:excel|xlsx?|csv)\s+report", label, re.I):
-            row = link.find_parent(["li", "tr", "article"])
+        if re.fullmatch(
+                r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀|(?:excel|xlsx?|csv)\s+report|"
+                r"here|click here|by clicking here|ici|cliquez ici",
+                label, re.I):
+            row = link.find_parent(["li", "tr", "article", "p"])
             if row:
                 label = row.get_text(" ", strip=True)
         seen.add(absolute)
@@ -3036,12 +3041,13 @@ for index, row in enumerate(grid):
         if saw and (best is None or index - start > best[1] - best[0]):
             best = (start, index)
         start = None
-if start is not None and saw and (best is None or len(grid) - start > best[1] - best[0]):
-    best = (start, len(grid))
+if start is not None and saw and (best is None or len(grid) - start > best[1] - best[0]): best = (start, len(grid))
 if best and best[1] - best[0] >= 3 and best[0] > 0:
     header_row = grid[best[0] - 1]
     body = grid[best[0]:best[1]]
     width = max(len(row) for row in body)
+    names = {str(cell).strip() for cell in header_row[1:] if str(cell).strip()}
+    header_row = next((row for row in grid[:best[0] - 1] if len(names) <= 2 and sum(bool(str(cell).strip()) for cell in header_row[1:]) >= 2 and not is_period(str(row[0]).strip()) and len({str(cell).strip() for cell in row[1:] if str(cell).strip()}) > len(names)), header_row)
     if sum(bool(str(cell).strip()) for cell in header_row) < 2 or is_period(str(header_row[0]).strip()):
         headers = ["period"] + ["value" if i == 1 else f"value{i}" for i in range(1, width)]
     else:

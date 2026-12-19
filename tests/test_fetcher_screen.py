@@ -2026,6 +2026,55 @@ class FetcherScreenTests(unittest.TestCase):
         ])
         self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
 
+    def test_long_filter_list_still_shows_the_csv_download(self):
+        options = "".join(f'<option value="{index}">Theme {index}</option>' for index in range(300))
+        html = f"""
+        <form action="/statistics"><select name="theme">{options}</select></form>
+        <a href="/statistics/rates-and-prices/exchange-rates-daily-parities-2026-12-18">Exchange rates</a>
+        <a href="https://webstat.stats.example/export/csv-columns/en/selection/5385698">Download csv</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/statistics", "html": html})
+        theme = next(item for item in view["request"]["fields"] if item["name"] == "theme")
+        self.assertEqual(len(theme["options"]), 250)
+        self.assertEqual(view["downloads"][0]["url"], "https://webstat.stats.example/export/csv-columns/en/selection/5385698")
+        self.assertTrue(any(item["label"] == "Exchange rates" for item in view["more_menus"]))
+
+    def test_click_here_download_uses_the_surrounding_sentence(self):
+        html = """
+        <p>You will find these backgrounds, in only one file, <a href="/export/csv-columns/en/selection/1">by clicking here</a></p>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/rates", "html": html})
+        self.assertIn("only one file", view["downloads"][0]["label"])
+        self.assertLessEqual(len(view["downloads"][0]["label"]), 85)
+        made = screen({"phase": "screen", "screen": view, "download": 0, "save_path": "crawled"})
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertNotIn("pandas", made["code"])
+        self.assertIn("process()", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+
+    def test_repeated_source_row_does_not_hide_the_currency_names(self):
+        view = screen({"phase": "open", "url": "https://www.stats.example/rates",
+                       "html": '<a href="/export/csv-columns/en/selection/1">Download csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "fx", "save_path": "crawled"})
+        text = (
+            "Titre :;Dollar australien (AUD);Dollar des Etats-Unis (USD)\n"
+            "Code série :;EXR.D.AUD.EUR.SP00.A;EXR.D.USD.EUR.SP00.A\n"
+            "Unité :;Dollar Australien (AUD);Dollar US (USD)\n"
+            "Magnitude :;Unités (0);Unités (0)\n"
+            "Méthode d'observation :;Moyenne de la période (A);Moyenne de la période (A)\n"
+            "Source :;BCE;BCE\n"
+            "2026-12-18;1,6548;1,0704\n"
+            "2026-12-17;1,6631;1,0711\n"
+            "2026-12-16;1,6700;1,0720\n"
+        )
+        self._run(made["code"], text)
+        path = Path(self.folder) / "crawled" / "fx.csv"
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["Dollar des Etats-Unis (USD)"], "1,0704")
+        self.assertEqual(rows[-1]["Dollar australien (AUD)"], "1,6700")
+        self.assertEqual(len(rows), 3)
+
     def test_zip_link_with_spaces_is_listed(self):
         html = """
         <a href="/en/statistiques/fichier/9189497/Donn%C3%A9es Compl%C3%A9mentaires IR IPC novembre 2026.zip">Données (zip, 42 Ko)</a>
