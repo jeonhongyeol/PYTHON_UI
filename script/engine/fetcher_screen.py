@@ -214,6 +214,44 @@ def _set_api(view, request):
 
 
 def _fetch(url, method, fields):
+    import time
+    import urllib.error
+
+    started = time.monotonic()
+    for attempt in range(2):
+        try:
+            return _fetch_once(url, method, fields)
+        except (urllib.error.URLError, TimeoutError, ConnectionResetError) as exc:
+            code = getattr(exc, "code", None)
+            reason = getattr(exc, "reason", exc)
+            transient = code in (502, 503, 504) or isinstance(reason, (TimeoutError, ConnectionResetError))
+            delay = (getattr(exc, "headers", None) or {}).get("Retry-After")
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+            if (method == "GET" and not attempt and transient and delay is None
+                    and time.monotonic() - started < 10):
+                time.sleep(1)
+                continue
+            if code in (401, 403):
+                detail = "접근이 거부됐습니다. 공개 조회 주소와 이용 조건을 확인하세요."
+            elif code == 429 or delay is not None:
+                detail = "서버가 요청 대기를 안내했습니다. 잠시 후 다시 조회하세요."
+            elif transient:
+                detail = "서버 또는 중계망의 연결 지연·장애입니다. 잠시 후 다시 조회하세요."
+            elif code in (301, 302, 303, 307, 308):
+                detail = "주소 이동을 완료하지 못했습니다. 브라우저의 최종 공개 주소를 확인하세요."
+            elif "Tunnel connection failed" in str(reason):
+                detail = "프록시 연결이 거부됐습니다. 네트워크 접근 정책을 확인하세요."
+            elif code and code >= 500:
+                detail = "서버 처리 오류입니다. 조회 주소와 요청 조건을 확인하세요."
+            else:
+                detail = "공개 주소와 네트워크 연결을 확인하세요."
+            status = f" ({code})" if code else ""
+            retry = " 한 번 재시도했습니다." if attempt else ""
+            raise ValueError(f"화면을 불러오지 못했습니다{status}. {detail}{retry}") from exc
+
+
+def _fetch_once(url, method, fields):
     import urllib.error
     import urllib.request
 
@@ -268,8 +306,8 @@ def _fetch(url, method, fields):
         raise
     except PermissionError as exc:
         raise ValueError(str(exc)) from exc
-    except urllib.error.HTTPError as exc:
-        raise ValueError(f"화면을 불러오지 못했습니다 ({exc.code}).") from exc
+    except (urllib.error.URLError, TimeoutError, ConnectionResetError):
+        raise
     except Exception as exc:
         raise ValueError("화면을 불러오지 못했습니다.") from exc
     if len(blob) > MAX_HTML:
@@ -750,6 +788,17 @@ def _tables(soup):
     for table in soup.find_all("table"):
         rows = _table_rows(table)
         if len(rows) < 2:
+            continue
+        # 달력 날짜나 쿠키 보존 기간이 통계 수치로 선택되는 것을 막는다.
+        labels = " ".join(rows[0]).casefold()
+        if ("cookie name" in labels and ("expiration" in labels or "purpose" in labels)
+                or "쿠키명" in labels and "보유기간" in labels):
+            continue
+        containers = [table, *list(table.parents)[:3]]
+        if any(re.search(r"(?:^|[-_])(?:datepicker|cookie[-_](?:table|consent|details|banner))(?:[-_]|$)",
+                         token, re.I)
+               for node in containers
+               for token in [node.get("id") or "", *node.get("class", [])]):
             continue
         tag_id = table.get("id") or ""
         if (re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,198}", tag_id)

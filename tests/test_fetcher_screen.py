@@ -1024,6 +1024,45 @@ class FetcherScreenTests(unittest.TestCase):
         path = Path(self.folder, "crawled", "sample.csv")
         self.assertEqual(path.read_text(encoding="utf-8-sig").splitlines(), ["금리", "2"])
 
+    def test_get_retries_temporary_gateway_once(self):
+        from urllib.error import HTTPError
+        from engine.fetcher_screen import _fetch
+
+        url = "https://agency.example/rates"
+        answer = ("ok", url, "text/html", False)
+        with patch("time.sleep"), patch("engine.fetcher_screen._fetch_once", side_effect=[
+                HTTPError(url, 503, "unavailable", {}, None), answer]) as fetch:
+            self.assertEqual(_fetch(url, "GET", {}), answer)
+            self.assertEqual(fetch.call_count, 2)
+        for method, code, headers in [("GET", 403, {}), ("POST", 503, {}),
+                                      ("GET", 503, {"Retry-After": "120"}), ("GET", 429, {})]:
+            with patch("engine.fetcher_screen._fetch_once",
+                       side_effect=HTTPError(url, code, "failed", headers, None)) as fetch:
+                with self.assertRaisesRegex(ValueError, str(code)):
+                    _fetch(url, method, {})
+                fetch.assert_called_once()
+
+    def test_slow_timeout_and_proxy_refusal_do_not_repeat(self):
+        from urllib.error import URLError
+        from engine.fetcher_screen import _fetch
+
+        for error, message in [(TimeoutError(), "연결 지연"),
+                               (URLError("Tunnel connection failed: 403 Forbidden"), "프록시")]:
+            with patch("time.monotonic", side_effect=[0, 20]), patch(
+                    "engine.fetcher_screen._fetch_once", side_effect=error) as fetch:
+                with self.assertRaisesRegex(ValueError, message):
+                    _fetch("https://agency.example/", "GET", {})
+                fetch.assert_called_once()
+
+    def test_cookie_panels_and_datepickers_are_not_statistics(self):
+        table = "<table><tr><th>값</th></tr><tr><td>12</td></tr></table>"
+        html = ('<div class="cookie-table">' + table + '</div>'
+                + table.replace("<table>", '<table class="ui-datepicker-calendar">')
+                + table.replace("값", "Cookie Name</th><th>Expiration")
+                + table.replace("<table>", '<table id="rates">'))
+        view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
+        self.assertEqual([t["selector"] for t in view["tables"]], ["#rates"])
+
     def test_nested_disclosure_table_uses_unique_short_selector(self):
         table = "<table><tr><th>금리</th></tr><tr><td>3.125</td></tr></table>"
         html = "<div>" * 15 + "<article>" + table + "</article>" + "</div>" * 15 + table
