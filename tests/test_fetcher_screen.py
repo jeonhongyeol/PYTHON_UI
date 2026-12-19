@@ -3733,6 +3733,53 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("# 진입 경로", made["code"])
         self.assertIn("if __name__ == '__main__':", made["code"])
 
+    def test_data_go_download_button_lists_the_csv_file(self):
+        page = "https://www.data.go.kr/data/15152165/fileData.do"
+        html = """
+        <button type="button" onclick="fileDetailObj.fn_fileDataDown('15152165', 'uddi:889bb345-f6e9-433c-82c7-a9f6db328b47', '','1', '3')">다운로드</button>
+        """
+        meta = {
+            "status": True,
+            "atchFileId": "FILE_000000007698844",
+            "fileDetailSn": "1",
+            "dataSetFileDetailInfo": {"dataNm": "한국벤처투자_자펀드 데이터 기준정보_20251231"},
+        }
+
+        def fake_fetch(url, method, fields, referer=None):
+            return html, page, "text/html", False
+
+        def fake_post(url, fields, referer):
+            if url.endswith("selectFileDataDownload.do"):
+                return json.dumps(meta).encode()
+            return b'{"needCaptcha":false}'
+
+        class FakeResponse:
+            headers = {"Content-Disposition": 'attachment; filename="fund.csv"'}
+            def read(self, _n):
+                return "고유번호,자펀드 구분\n1,개인투자조합\n".encode("cp949")
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch), patch(
+                "engine.fetcher_screen._render_html", return_value=None), patch(
+                "engine.fetcher_screen._data_go_post", side_effect=fake_post), patch(
+                "urllib.request.urlopen", return_value=FakeResponse()):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "다운로드")
+        self.assertEqual(view["downloads"][0]["url"], "https://www.data.go.kr/cmm/cmm/fileDownload.do")
+        self.assertEqual(view["downloads"][0]["params"]["atchFileId"], "FILE_000000007698844")
+        self.assertEqual(view["downloads"][0]["media"], "text/csv")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "datago", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("fileDownload.do", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

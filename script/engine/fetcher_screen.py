@@ -283,6 +283,12 @@ def _http_view(url, method, fields, focus=()):
                     view["downloads"] = found
                     view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
                     view["notes"].insert(0, "엑셀과 CSV 단추가 격자 값을 파일로 만듭니다. 같은 조회 값을 받아 CSV로 저장합니다.")
+            if not view.get("downloads") and html and _data_go_file(html, final or url):
+                found = _data_go_downloads(html, final or url)
+                if found:
+                    view["downloads"] = found
+                    view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
+                    view["notes"].insert(0, "다운로드 단추가 파일 주소를 만듭니다. 그 파일을 받아 CSV로 저장합니다.")
             if not view.get("downloads") and html and _kamis_sheet(html, final or url):
                 rendered = _render_html(final or url)
                 if (rendered and rendered != html and not _challenge_shell(rendered)
@@ -2293,6 +2299,91 @@ def _houstat_click(binary, url):
             shutil.rmtree(profile, ignore_errors=True)
         except Exception:
             pass
+
+
+def _data_go_host(url):
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    return host in {"www.data.go.kr", "data.go.kr"}
+
+
+def _data_go_file(html, url):
+    """공공데이터 파일 화면의 다운로드 단추는 파일 주소를 나중에 만듭니다."""
+    path = urlsplit(str(url or "")).path.lower()
+    return _data_go_host(url) and path.endswith("/filedata.do") and "fn_fileDataDown" in (html or "")
+
+
+def _data_go_post(url, fields, page):
+    import urllib.request
+
+    request = urllib.request.Request(
+        url, data=urlencode(fields).encode(), method="POST",
+        headers={"User-Agent": "Mozilla/5.0", "Referer": page,
+                 "Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return response.read(200_000)
+
+
+def _data_go_downloads(html, page):
+    """파일 화면의 다운로드 단추가 여는 CSV 주소를 목록에 넣습니다."""
+    if not _data_go_file(html, page):
+        return []
+    found = re.search(
+        r"fn_fileDataDown\(\s*'([^']+)'\s*,\s*'([^']+)'\s*,\s*'([^']*)'\s*,\s*'([^']+)'\s*,\s*'([^']+)'\s*\)",
+        html or "")
+    if not found:
+        return []
+    public_pk, detail_pk, atch, detail_sn, hist_sn = found.groups()
+    try:
+        raw = _data_go_post(urljoin(page, "/tcs/dss/selectFileDataDownload.do"), {
+            "publicDataDetailPk": detail_pk,
+            "publicDataPk": public_pk,
+            "atchFileId": atch,
+            "fileDetailSn": detail_sn,
+            "publicDataTyCode": "PR0051",
+        }, page)
+        payload = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return []
+    if payload.get("status") is not True:
+        return []
+    file_id = str(payload.get("atchFileId") or "")
+    file_sn = str(payload.get("fileDetailSn") or detail_sn)
+    info = payload.get("dataSetFileDetailInfo") if isinstance(payload.get("dataSetFileDetailInfo"), dict) else {}
+    name = str(info.get("dataNm") or info.get("publicDataSj") or "")
+    if not file_id or not file_sn or not name or contains_secret(file_id) or contains_secret(name):
+        return []
+    try:
+        limit = json.loads(_data_go_post(urljoin(page, "/cmm/cmm/check-limit.json"), {
+            "atchFileId": file_id, "fileDetailSn": file_sn,
+        }, page).decode("utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError):
+        return []
+    if limit.get("needCaptcha"):
+        return []
+    endpoint = urljoin(page, "/cmm/cmm/fileDownload.do")
+    params = {"atchFileId": file_id, "fileDetailSn": file_sn, "dataNm": name}
+    try:
+        import urllib.request
+        query = urlencode(params)
+        request = urllib.request.Request(
+            endpoint + "?" + query, headers={"User-Agent": "Mozilla/5.0", "Referer": page})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            sample = response.read(4096)
+            disposition = response.headers.get("Content-Disposition") or ""
+    except OSError:
+        return []
+    if sample.lstrip()[:1] in {b"<", b"{", b"["} or b"," not in sample:
+        return []
+    if "csv" not in disposition.lower() and b"," not in sample.splitlines()[0]:
+        return []
+    return [{
+        "label": "다운로드",
+        "url": endpoint,
+        "method": "GET",
+        "params": params,
+        "media": "text/csv",
+    }]
 
 
 def _kamis_host(url):
