@@ -5277,6 +5277,7 @@ def _generate(body):
     if not isinstance(found, dict):
         raise ValueError("추출할 화면이 없습니다.")
     save_path = _save_path(body.get("save_path") or "../crawled")
+    make_valid = body.get("make_valid") is True
     job = str(body.get("job") or found.get("job") or "sample")
     if not JOB.fullmatch(job):
         raise ValueError("작업명은 문자로 시작하고 40자 이내로 입력하세요.")
@@ -5290,6 +5291,8 @@ def _generate(body):
             and (found.get("submitted") or {}).get("method", "GET") == "GET"):
         source_mode = "selenium"
     if source_mode == "workbook":
+        if make_valid:
+            raise ValueError("검수 코드에는 화면의 수치 결과 표가 필요합니다. 조회 화면을 먼저 여세요.")
         file = downloads[download_index] or {}
         url = _page_url(file.get("url"))
         page = _page_url(found.get("url") or url)
@@ -5516,6 +5519,24 @@ def _generate(body):
     if "***MASKED***" in source or contains_secret(save_path):
         raise ValueError("생성 코드에 인증값이 남아 있어 저장하지 않습니다.")
     ast.parse(source)
+    valid_code = None
+    if make_valid:
+        tables = found.get("tables") or []
+        table_selector = str(body.get("selector") or (tables[0].get("selector") if tables else "") or "")
+        if output != "csv" or not table_selector or not any(
+                table.get("selector") == table_selector for table in tables):
+            raise ValueError("검수 코드는 CSV와 화면에서 확인된 수치 결과 표가 있어야 생성할 수 있습니다.")
+        if method != "GET" or urlsplit(url)[:2] != urlsplit(page)[:2]:
+            raise ValueError("검수 Selenium 코드는 같은 사이트의 GET 조회 화면이 필요합니다.")
+        observed = found.get("submitted") or {}
+        observed_url = observed.get("url") or found.get("table_url") or found.get("url")
+        if not observed_url or urlsplit(_page_url(observed_url)).path != urlsplit(url).path:
+            raise ValueError("API/파일 주소와 화면 표의 조회 주소가 다릅니다. 같은 조건으로 조회되는 화면을 확인하세요.")
+        from .fetcher_selenium import table_source
+        valid_path = _save_path(save_path.rstrip("/\\") + "/VALID")
+        valid_code = table_source(job, valid_path, url, jobs, table_selector,
+                                  save_mode, comments, [], compare=True)
+        ast.parse(valid_code)
     filename = "YYYYMM_항목_옵션.json" if output == "json" else f"{job}.csv"
     notes = list(found.get("notes") or [])
     if body.get("period_mode", "all") == "all" and not years and len(date_sides) < 2:
@@ -5529,7 +5550,12 @@ def _generate(body):
                  and sum(bool(option.get("value")) for option in item.get("options", [])) > 1]
     if remaining:
         notes.append("현재 선택값으로 유지되는 추가 옵션: " + ", ".join(remaining))
-    return {"code": source, "filename": "fetcher.py", "csv_name": filename, "calls": calls, "lint": "통과", "secrets": 0, "output": output, "kind": kind, "notes": notes, "job": job}
+    result = {"code": source, "filename": "fetcher.py", "csv_name": filename, "calls": calls, "lint": "통과", "secrets": 0, "output": output, "kind": kind, "notes": notes, "job": job}
+    if valid_code is not None:
+        result["valid_code"] = valid_code
+        result["valid_filename"] = "검수_입수.py"
+        result["notes"].append("검수 코드는 VALID 폴더에 별도 저장하고 운영 CSV의 열·행·값을 비교합니다.")
+    return result
 
 
 def _chosen_freq(requested, period):

@@ -3,6 +3,7 @@ const fetcherKinds = {selenium:"셀리늄 · das_common", api:"API 요청", html
 let fetcherPlan = null;
 let fetcherStep = 1;
 let fetcherCode = "";
+let fetcherValidCode = "";
 let fetcherFile = null;
 let fetcherAlternative = "";
 
@@ -256,7 +257,10 @@ $("fetcherCopy").onclick = async () => {
   fetcherStatus("코드를 복사했습니다.");
 };
 $("fetcherDownload").onclick = () => {
-  if(fetcherCode) downloadFile("fetcher.py", fetcherCode, "text/plain;charset=utf-8");
+  if(fetcherCode) downloadFile("입수.py", fetcherCode, "text/plain;charset=utf-8");
+};
+$("fetcherValidDownload").onclick = () => {
+  if(fetcherValidCode) downloadFile("검수_입수.py", fetcherValidCode, "text/plain;charset=utf-8");
 };
 $("fetcherUse").onclick = () => {
   if(fetcherCode) placeInEditor(fetcherCode, true);
@@ -533,6 +537,8 @@ function fetcherResetResult(){
   fetcherAlternative = "";
   fetcherFromScreen = false;
   fetcherCode = "";
+  fetcherValidCode = "";
+  $("fetcherValidResult").hidden = true;
   fetcherPlan = null;
   $("fetcherCode").textContent = "";
   $("fetcherLint").textContent = "";
@@ -648,10 +654,14 @@ async function fetcherExtract(){
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
     save_mode:$("fetcherSaveYear").getAttribute("aria-pressed") === "true" ? "year" : $("fetcherSaveItem").getAttribute("aria-pressed") === "true" ? "item" : "one",
     output:$("fetcherOutputCsv").getAttribute("aria-pressed") === "true" ? "csv" : "json",
+    make_valid:$("fetcherMakeValid").checked,
     selector:picked ? picked.dataset.selector : ""
   });
   fetcherFromScreen = true;
   fetcherCode = made.code;
+  fetcherValidCode = made.valid_code || "";
+  $("fetcherValidCode").textContent = fetcherValidCode;
+  $("fetcherValidResult").hidden = !fetcherValidCode;
   $("fetcherCode").textContent = made.code;
   $("fetcherLint").textContent = `정적 검사 ${made.lint} · 기본 요청 ${made.calls}건 · ${made.csv_name}`;
   fetcherPlan = {kind:made.kind, calls:made.calls, notes:made.notes || [], secrets:[], columns:[], rows:[], loops:[], tables:fetcherScreen.tables || []};

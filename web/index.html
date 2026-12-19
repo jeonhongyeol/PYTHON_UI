@@ -244,6 +244,7 @@
               <button type="button" id="fetcherSaveYear" class="acquireOnly" aria-pressed="false">연도별 파일</button>
               <button type="button" id="fetcherSaveItem" class="acquireOnly" aria-pressed="false">항목별 파일</button>
               <button type="button" id="fetcherOutputCsv" class="acquireOnly" aria-pressed="true">CSV 저장</button>
+              <label class="acquireOnly"><input id="fetcherMakeValid" type="checkbox"> Selenium 검수 코드 함께 작성</label>
             </div>
             <div id="fetcherUnits" class="fetcherChecks acquireOnly"></div>
             <div id="fetcherScreen"></div>
@@ -278,6 +279,7 @@
             <h3>fetcher.py</h3>
             <p id="fetcherLint"></p>
             <pre id="fetcherCode"></pre>
+            <section id="fetcherValidResult" hidden><h3>VALID/검수_입수.py</h3><pre id="fetcherValidCode"></pre><button type="button" id="fetcherValidDownload">검수 Python 다운로드</button></section>
             <div class="fetcherRow"><button type="button" id="fetcherCopy">코드 복사</button><button type="button" id="fetcherDownload">Python 다운로드</button><button type="button" id="fetcherUse" class="solid">편집기에 넣기</button></div>
           </section>
         </div>

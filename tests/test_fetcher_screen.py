@@ -50,6 +50,28 @@ if(cont_nm == "w") { if(flag_month > 6){ return false; } }
 
 
 class FetcherScreenTests(unittest.TestCase):
+    def test_optional_valid_code_uses_separate_selenium_file(self):
+        from engine.fetcher_screen import _generate
+        view = {
+            "url": "https://stats.example/data",
+            "tables": [{"selector": "#results"}],
+            "submitted": {"url": "https://stats.example/data", "method": "GET", "fields": {}},
+            "request": {"action": "https://stats.example/data", "method": "GET", "fields": []},
+            "period": {}, "products": {},
+        }
+        normal = _generate({"screen": view, "job": "rates"})
+        self.assertNotIn("valid_code", normal)
+        made = _generate({"screen": view, "job": "rates", "make_valid": True})
+        self.assertEqual(made["code"], normal["code"])
+        self.assertIn("from das_common import das_common", made["valid_code"])
+        self.assertIn("#results", made["valid_code"])
+        self.assertIn("VALID", made["valid_code"])
+        self.assertEqual(made["valid_filename"], "검수_입수.py")
+        self.assertEqual(made["valid_code"].count("def process():"), 1)
+        bad = dict(view, api={"url": "https://stats.example/api", "method": "GET", "params": {}})
+        with self.assertRaisesRegex(ValueError, "조회 주소가 다릅니다"):
+            _generate({"screen": bad, "job": "rates", "make_valid": True})
+
     def test_closed_fetcher_dialog_does_not_override_native_display(self):
         style = Path(__file__).resolve().parents[1].joinpath("web/style.css").read_text(encoding="utf-8")
         rules = [line for line in style.splitlines() if line.startswith("#fetcherDialog{")]

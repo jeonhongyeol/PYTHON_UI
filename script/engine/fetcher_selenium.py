@@ -26,7 +26,7 @@ def expand_options(jobs, fields, mapped, limit):
     return jobs, dimensions
 
 
-def table_source(job, folder, url, jobs, selector, save, comments, dimensions):
+def table_source(job, folder, url, jobs, selector, save, comments, dimensions, *, compare=False):
     from .fetcher_screen import _hang, _pretty, _show_job
 
     fixed = parse_qsl(urlsplit(url).query, keep_blank_values=True)
@@ -118,6 +118,21 @@ def process():
         path = OUT / ("{job}" + suffix + ".csv")
         pd.concat(frames, ignore_index=True).drop_duplicates().to_csv(path, index=False, encoding="utf-8-sig")
         print(path)
+{'''        # 01시 운영 입수 파일과 독립 조회 결과를 비교합니다.
+        original = OUT.parent / path.name
+        if not original.exists():
+            raise FileNotFoundError(f"운영 입수 파일이 없습니다: {original}")
+        expected = pd.read_csv(original, dtype=str, keep_default_na=False)
+        actual = pd.read_csv(path, dtype=str, keep_default_na=False)
+        if list(expected.columns) != list(actual.columns):
+            raise ValueError(f"검수 열 구성이 다릅니다: {path.name}")
+        columns = list(expected.columns)
+        expected = expected.drop_duplicates().sort_values(columns).reset_index(drop=True)
+        actual = actual.drop_duplicates().sort_values(columns).reset_index(drop=True)
+        if not expected.equals(actual):
+            raise ValueError(f"운영 입수와 검수 결과가 다릅니다: {path.name}")
+        print(f"검수 일치: {path.name} ({len(actual)}행)")
+''' if compare else ''}
 
 
 if __name__ == "__main__":
