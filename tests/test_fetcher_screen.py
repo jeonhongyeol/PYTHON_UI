@@ -1174,6 +1174,27 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(rows[2], ["EUR", "3.5607"])
         self.assertEqual(len(rows), 3)
 
+    def test_selected_zip_is_kept_when_a_guide_table_is_visible(self):
+        html = """
+        <html><body>
+          <form method="get" action="/click">
+            <input type="text" name="q">
+          </form>
+          <table>
+            <tr><th>Topic</th><th>Contact</th></tr>
+            <tr><td>CPI</td><td>desk</td></tr>
+            <tr><td>GDP</td><td>desk</td></tr>
+          </table>
+          <a href="/cpi.zip">Excel CPI</a>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/cpi", "html": html})
+        view["submitted"] = {"url": "https://stats.example/cpi", "method": "GET", "fields": {}}
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "cpi", "save_path": "crawled"})
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("https://stats.example/cpi.zip", made["code"])
+        self.assertNotIn("/click", made["code"])
+
     def test_page_with_menus_does_not_start_the_browser(self):
         url = "https://bank.example/statistics/"
         html = '<a href="/rates">Exchange rates</a>'
@@ -2930,6 +2951,46 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("EMBED = 'json'", made["code"])
         self.assertIn("__NEXT_DATA__", made["code"])
         self.assertIn("def process():", made["code"])
+
+    def test_challenge_shell_reads_the_rendered_menu(self):
+        url = "https://stats.example/"
+        shell = (
+            '<html><head><script src="/_Incapsula_Resource?SWJIYLWA=1"></script></head>'
+            "<body></body></html>"
+        )
+        rendered = '<a href="/cpi">Consumer Price Index</a>'
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["menus"][0]["label"], "Consumer Price Index")
+        self.assertIn("브라우저에서 그린 화면", view["notes"][0])
+
+    def test_challenge_iframe_is_not_left_as_a_menu(self):
+        url = "https://stats.example/cpi"
+        shell = (
+            '<html><body><iframe src="/_Incapsula_Resource?SWUDNSAI=31">'
+            "Request unsuccessful. Incapsula incident ID: 1</iframe></body></html>"
+        )
+        rendered = '<a href="/cpi.zip">Excel</a>'
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render, patch(
+                "engine.fetcher_screen._mark_browser_files", side_effect=lambda downloads: downloads):
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/cpi.zip")
+        self.assertNotIn("Incapsula", view["menus"][0]["label"] if view["menus"] else "")
+
+    def test_challenge_zip_uses_the_browser_file(self):
+        url = "https://stats.example/cpi.zip"
+        shell = '<html><body>Request unsuccessful. Incapsula incident ID: 1</body></html>'
+        blob = b"PK\x03\x04zip"
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._browser_file", return_value=(blob, "application/zip")) as fetch:
+            view = screen({"phase": "query", "url": url, "method": "GET", "fields": {}})
+        fetch.assert_called_once_with(url)
+        self.assertEqual(view["downloads"][0]["url"], url)
+        self.assertEqual(view["downloads"][0]["media"], "application/zip")
 
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"

@@ -98,17 +98,29 @@ def _read_view(url, method, fields, focus=()):
         html, final, content_type, attachment = _follow_client(html, final, content_type, attachment)
     is_api = _api_media(content_type)
     is_file = attachment or content_type in _FILE_MEDIA or _xml_media(content_type)
+    if (html and not is_api and not is_file and method == "GET" and not fields
+            and _challenge_shell(html) and _file_tail(final)):
+        blob, media = _browser_file(final)
+        if blob and media:
+            html, content_type, attachment, is_file = "", media, True, True
     view = _view("" if is_api or is_file else html, final, focus)
     if html and not is_api and not is_file:
         view = _attach_frame(view, html, final)
-    if (html and not is_api and not is_file and method == "GET" and not fields and _app_shell(html)
-            and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api"))):
+    if (html and not is_api and not is_file and method == "GET" and not fields
+            and (
+                _challenge_shell(html)
+                or (_app_shell(html) and not any(
+                    view.get(key) for key in ("request", "tables", "menus", "downloads", "api")))
+            )):
         rendered = _render_html(final)
-        if rendered and not _app_shell(rendered):
+        if rendered and not _app_shell(rendered) and not _challenge_shell(rendered):
             html = rendered
             view = _view(html, final, focus)
             view = _attach_frame(view, html, final)
             view["notes"].insert(0, "브라우저에서 그린 화면의 메뉴와 파일을 읽습니다.")
+            view["downloads"] = _mark_browser_files(view.get("downloads") or [])
+        elif _challenge_shell(html) or _challenge_shell(rendered or ""):
+            raise ValueError("보안 확인 화면이 메뉴와 파일을 가렸습니다. 잠시 후 다시 조회하세요.")
     if html and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api")):
         if re.search(r"오류가 발생했습니다|잠시 후에 다시 시도", html):
             raise ValueError("기관이 오류 안내 화면을 반환했습니다. 잠시 후 다시 조회하세요.")
@@ -123,6 +135,8 @@ def _read_view(url, method, fields, focus=()):
             result["dated_pair"] = True
         if is_file and not (_json_media(content_type) or is_api and result["params"]):
             view["downloads"] = [{"label": "응답 파일", **result}]
+            if attachment and not html:
+                view["downloads"][0]["browser"] = True
         else:
             _set_api(view, result)
     elif html:
@@ -693,6 +707,37 @@ def _app_shell(html):
     return empty_root and needs_script
 
 
+def _mark_browser_files(downloads):
+    """보안 확인 뒤의 파일은 브라우저로 받도록 표시합니다."""
+    marked = []
+    checked = False
+    needed = False
+    for item in downloads:
+        url = str(item.get("url") or "")
+        if not checked and urlsplit(url).path.lower().endswith(".zip"):
+            checked = True
+            try:
+                body, _, media, _ = _fetch(url, "GET", None)
+            except ValueError:
+                body, media = "", ""
+            needed = _challenge_shell(body) or (
+                isinstance(body, str) and "_Incapsula_Resource" in body and media == "text/html")
+        if needed and urlsplit(url).path.lower().endswith((".zip", ".xlsx", ".xls", ".csv")):
+            item = {**item, "browser": True}
+        marked.append(item)
+    return marked
+
+
+def _challenge_shell(html):
+    """링크 없는 보안 확인 화면인지 봅니다."""
+    text = html or ""
+    if len(text) > 20000 or re.search(r"<a\s", text, re.I):
+        return False
+    return bool(re.search(
+        r"/_Incapsula_Resource|Incapsula incident ID|Request unsuccessful\.\s*Incapsula",
+        text, re.I))
+
+
 def _chrome_binary():
     import os
     import shutil
@@ -904,6 +949,162 @@ def _capture_page(binary, url):
             shutil.rmtree(profile, ignore_errors=True)
         except Exception:
             pass
+
+
+def _browser_file(url, page=None):
+    """보안 확인 뒤의 공개 파일을 별도 브라우저 프로세스에서 받습니다."""
+    import os
+    import subprocess
+    import sys
+
+    binary = _chrome_binary()
+    if not binary:
+        return b"", ""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import sys; from engine.fetcher_screen import _fetch_file_page; "
+             "sys.stdout.write(_fetch_file_page(sys.argv[1], sys.argv[2], sys.argv[3]) or '')",
+             binary, url, page or ""],
+            cwd=root, env=env, capture_output=True, timeout=48, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return b"", ""
+    text = done.stdout.decode("ascii", "replace").strip()
+    if done.returncode or not text or "\n" not in text:
+        return b"", ""
+    media, payload = text.split("\n", 1)
+    try:
+        import base64
+        blob = base64.b64decode(payload, validate=True)
+    except Exception:
+        return b"", ""
+    if not blob or len(blob) > 8_000_000:
+        return b"", ""
+    return blob, media
+
+
+def _fetch_file_page(binary, url, page=""):
+    """브라우저에서 확인 화면을 지난 뒤 같은 사이트 파일을 받습니다."""
+    import base64
+    import json
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    import urllib.request
+
+    target = _page_url(url)
+    parts = urlsplit(target)
+    origin = urlunsplit((parts.scheme, parts.netloc, "/", "", ""))
+    start = origin
+    if page:
+        try:
+            opened = _page_url(page)
+        except ValueError:
+            opened = ""
+        if opened and _same_site(opened, target):
+            start = opened
+    profile = tempfile.mkdtemp(prefix="pynote-file-")
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    proc = subprocess.Popen(
+        [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+         "--disable-dev-shm-usage", f"--user-data-dir={profile}",
+         f"--remote-debugging-port={port}", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        version = None
+        for _ in range(40):
+            try:
+                version = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1))
+                break
+            except Exception:
+                time.sleep(0.25)
+        if not version:
+            return ""
+        sock = _cdp_connect(version["webSocketDebuggerUrl"])
+        state = {"id": 0}
+
+        def call(method, params=None, session=None):
+            state["id"] += 1
+            payload = {"id": state["id"], "method": method, "params": params or {}}
+            if session:
+                payload["sessionId"] = session
+            _cdp_send(sock, json.dumps(payload))
+            deadline = time.time() + 25
+            while time.time() < deadline:
+                raw = _cdp_recv(sock)
+                if not raw:
+                    continue
+                data = json.loads(raw)
+                if data.get("id") == state["id"]:
+                    return data
+            raise TimeoutError(method)
+
+        created = call("Target.createTarget", {"url": "about:blank"})
+        session = call("Target.attachToTarget", {
+            "targetId": created["result"]["targetId"], "flatten": True})["result"]["sessionId"]
+        call("Page.enable", session=session)
+        call("Runtime.enable", session=session)
+        call("Page.navigate", {"url": start}, session=session)
+        for _ in range(40):
+            time.sleep(0.5)
+            result = call("Runtime.evaluate", {
+                "expression": "document.documentElement.outerHTML", "returnByValue": True}, session=session)
+            html = ((result.get("result") or {}).get("result") or {}).get("value") or ""
+            if re.search(r"<a\s", html, re.I) and not _challenge_shell(html):
+                break
+        expression = (
+            "fetch(%s).then(r => r.arrayBuffer().then(b => {"
+            "const u = new Uint8Array(b); let s = '';"
+            "for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));"
+            "return JSON.stringify({type: r.headers.get('content-type') || '', data: btoa(s)});"
+            "}))" % json.dumps(target)
+        )
+        result = call("Runtime.evaluate", {
+            "expression": expression, "awaitPromise": True, "returnByValue": True}, session=session)
+        raw = ((result.get("result") or {}).get("result") or {}).get("value") or ""
+        found = json.loads(raw) if raw else {}
+        blob = base64.b64decode(found.get("data") or "")
+        media = _file_media(blob, found.get("type") or "")
+        if not blob or not media:
+            return ""
+        return media + "\n" + base64.b64encode(blob).decode("ascii")
+    except Exception:
+        return ""
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        try:
+            import shutil
+            shutil.rmtree(profile, ignore_errors=True)
+        except Exception:
+            pass
+
+
+def _file_media(blob, content_type):
+    """받은 바이트의 앞부분으로 표 파일 형식을 가립니다."""
+    media = (content_type or "").partition(";")[0].strip().lower()
+    if blob.startswith(b"PK"):
+        return "application/zip" if media not in _FILE_MEDIA else media
+    if blob.startswith(b"%PDF"):
+        return ""
+    if media in _FILE_MEDIA or _csv_media(media) or _xml_media(media):
+        return media
+    head = blob[:200].lstrip()
+    if head.startswith(b"<") and b"<html" in blob[:400].lower():
+        return ""
+    return ""
 
 
 def _render_html(url):
@@ -2779,7 +2980,7 @@ def _generate(body):
     # 결과 표가 이미 있고 양식은 다른 주소로 보내면, 그 양식은 표 조회가 아닙니다.
     submitted = found.get("submitted") if isinstance(found.get("submitted"), dict) else None
     opened = not submitted or (submitted.get("method") == "GET" and not submitted.get("fields"))
-    if (found.get("tables") and opened and page_url and form_action
+    if (not downloads[download_index] and found.get("tables") and opened and page_url and form_action
             and urlsplit(_page_url(form_action)).path != urlsplit(_page_url(page_url)).path):
         prefer_table = True
         found = dict(found, products={"field": "", "list_param": "", "options": [], "flags": False},
@@ -2928,7 +3129,10 @@ def _generate(body):
         if (download or {}).get("zip_xml"):
             source = _compact_zip_xml(job, save_path, url, method, jobs[0], page, comments)
         else:
-            source = _compact_zip(job, save_path, url, method, jobs[0], page, comments)
+            source = _compact_zip(
+                job, save_path, url, method,
+                {**jobs[0], "browser": bool((download or {}).get("browser"))},
+                page, comments)
     elif (media == "application/vnd.oasis.opendocument.spreadsheet" or path.endswith(".ods")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_ods(job, save_path, url, method, jobs[0], page, comments)
     elif (media in _FILE_MEDIA - {"application/zip", "application/x-zip-compressed", "application/vnd.oasis.opendocument.spreadsheet"} or path.endswith((".xlsx", ".xls"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
@@ -3984,6 +4188,117 @@ def _compact_ods(job, save_path, url, method, request_job, page, comments):
     return "\n".join(lines)
 
 
+def _browser_zip_lines():
+    """보안 확인 화면 뒤의 ZIP을 process() 안에서 브라우저로 받습니다."""
+    return [
+        "    # 보안 확인 화면이 있으면 브라우저로 같은 공개 ZIP을 받습니다.",
+        "    import base64, json, os, shutil, socket, subprocess, tempfile, time, urllib.request",
+        "    from urllib.parse import urlparse, urlsplit, urlunsplit",
+        "    binary = next((path for path in (",
+        "        '/opt/google/chrome/chrome', shutil.which('google-chrome'), shutil.which('chromium'),",
+        "        r'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',",
+        "    ) if path and os.path.isfile(path)), '')",
+        "    if not binary:",
+        "        raise ValueError('브라우저로 파일을 받지 못했습니다.')",
+        "    parts = urlsplit(URL)",
+        "    origin = urlunsplit((parts.scheme, parts.netloc, '/', '', ''))",
+        "    start = HEADERS.get('Referer') or origin",
+        "    profile = tempfile.mkdtemp(prefix='pynote-file-')",
+        "    probe = socket.socket(); probe.bind(('127.0.0.1', 0)); port = probe.getsockname()[1]; probe.close()",
+        "    proc = subprocess.Popen([binary, '--headless=new', '--disable-gpu', '--no-sandbox', '--no-first-run', '--disable-dev-shm-usage', f'--user-data-dir={profile}', f'--remote-debugging-port={port}', 'about:blank'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)",
+        "    sock = None",
+        "    content = b''",
+        "    try:",
+        "        version = None",
+        "        for _ in range(40):",
+        "            try:",
+        "                version = json.load(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=1)); break",
+        "            except Exception:",
+        "                time.sleep(0.25)",
+        "        if not version:",
+        "            raise ValueError('브라우저로 파일을 받지 못했습니다.')",
+        "        target = urlparse(version['webSocketDebuggerUrl'])",
+        "        key = base64.b64encode(os.urandom(16)).decode()",
+        "        sock = socket.create_connection((target.hostname, target.port), timeout=20)",
+        "        sock.sendall((f'GET {target.path} HTTP/1.1\\r\\nHost: {target.hostname}:{target.port}\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Key: {key}\\r\\nSec-WebSocket-Version: 13\\r\\n\\r\\n').encode())",
+        "        buf = b''",
+        "        while b'\\r\\n\\r\\n' not in buf:",
+        "            chunk = sock.recv(4096)",
+        "            if not chunk:",
+        "                raise ValueError('브라우저로 파일을 받지 못했습니다.')",
+        "            buf += chunk",
+        "        msg_id = 0",
+        "        pending = []",
+        "        def call(method, params=None, session=None):",
+        "            nonlocal msg_id",
+        "            msg_id += 1",
+        "            payload = {'id': msg_id, 'method': method, 'params': params or {}}",
+        "            if session:",
+        "                payload['sessionId'] = session",
+        "            data = json.dumps(payload).encode(); mask = os.urandom(4); header = bytearray([0x81]); size = len(data)",
+        "            if size < 126: header.append(0x80 | size)",
+        "            elif size < 65536: header.append(0x80 | 126); header.extend(size.to_bytes(2, 'big'))",
+        "            else: header.append(0x80 | 127); header.extend(size.to_bytes(8, 'big'))",
+        "            header.extend(mask)",
+        "            sock.sendall(header + bytes(byte ^ mask[index % 4] for index, byte in enumerate(data)))",
+        "            deadline = time.time() + 25",
+        "            while time.time() < deadline:",
+        "                raw = recv()",
+        "                if not raw:",
+        "                    continue",
+        "                found = json.loads(raw)",
+        "                if found.get('id') == msg_id:",
+        "                    return found",
+        "            raise ValueError('브라우저로 파일을 받지 못했습니다.')",
+        "        def recv():",
+        "            def readn(size):",
+        "                buf = b''",
+        "                while len(buf) < size:",
+        "                    chunk = sock.recv(size - len(buf))",
+        "                    if not chunk:",
+        "                        raise ValueError('브라우저로 파일을 받지 못했습니다.')",
+        "                    buf += chunk",
+        "                return buf",
+        "            chunks = []",
+        "            while True:",
+        "                first, second = readn(2)",
+        "                opcode = first & 0x0F; size = second & 0x7F",
+        "                if size == 126: size = int.from_bytes(readn(2), 'big')",
+        "                elif size == 127: size = int.from_bytes(readn(8), 'big')",
+        "                data = readn(size)",
+        "                if second & 0x80:",
+        "                    mask = readn(4); data = bytes(byte ^ mask[index % 4] for index, byte in enumerate(data))",
+        "                if opcode == 8:",
+        "                    return ''",
+        "                if opcode in (1, 0):",
+        "                    chunks.append(data)",
+        "                    if first & 0x80:",
+        "                        return b''.join(chunks).decode()",
+        "        created = call('Target.createTarget', {'url': 'about:blank'})",
+        "        session = call('Target.attachToTarget', {'targetId': created['result']['targetId'], 'flatten': True})['result']['sessionId']",
+        "        call('Page.enable', session=session); call('Runtime.enable', session=session)",
+        "        call('Page.navigate', {'url': start}, session=session)",
+        "        for _ in range(40):",
+        "            time.sleep(0.5)",
+        "            page = call('Runtime.evaluate', {'expression': 'document.documentElement.outerHTML', 'returnByValue': True}, session=session)",
+        "            html = ((page.get('result') or {}).get('result') or {}).get('value') or ''",
+        "            if '<a ' in html.lower() and 'Incapsula incident' not in html:",
+        "                break",
+        "        script = ('fetch(' + json.dumps(URL) + ').then(r => r.arrayBuffer().then(b => { const u=new Uint8Array(b); let s=\"\"; for (let i=0;i<u.length;i+=0x8000) s+=String.fromCharCode.apply(null, u.subarray(i, i+0x8000)); return btoa(s); }))')",
+        "        result = call('Runtime.evaluate', {'expression': script, 'awaitPromise': True, 'returnByValue': True}, session=session)",
+        "        content = base64.b64decode(((result.get('result') or {}).get('result') or {}).get('value') or '')",
+        "    finally:",
+        "        if sock:",
+        "            sock.close()",
+        "        proc.terminate()",
+        "        try:",
+        "            proc.wait(timeout=5)",
+        "        except Exception:",
+        "            proc.kill()",
+        "        shutil.rmtree(profile, ignore_errors=True)",
+        "    if not content.startswith(b'PK'):",
+        "        raise ValueError('확인된 ZIP 형식과 응답이 다릅니다.')",
+    ]
 def _compact_zip(job, save_path, url, method, request_job, page, comments):
     """ZIP 안의 CSV나 엑셀을 짧은 코드로 저장합니다."""
     out = f"{save_path.rstrip('/')}/{job}.csv"
@@ -4004,21 +4319,29 @@ def _compact_zip(job, save_path, url, method, request_job, page, comments):
         f"OUTPUT = Path({out!r})",
         "",
         "def process():",
-        "    # 화면에서 고른 ZIP 파일을 한 번 요청합니다.",
-        "    response = requests.request(",
-        "        METHOD, URL,",
-        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
-        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
-        "        headers=HEADERS, timeout=60, allow_redirects=False,",
-        "    )",
-        "    response.raise_for_status()",
-        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
-        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
-        "    if not response.content.startswith(b'PK'):",
-        "        raise ValueError('확인된 ZIP 형식과 응답이 다릅니다.')",
+        *(
+            _browser_zip_lines()
+            if request_job.get("browser")
+            else [
+                "    # 화면에서 고른 ZIP 파일을 한 번 요청합니다.",
+                "    response = requests.request(",
+                "        METHOD, URL,",
+                f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+                f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+                "        headers=HEADERS, timeout=60, allow_redirects=False,",
+                "    )",
+                "    response.raise_for_status()",
+                "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+                "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+                "    if not response.content.startswith(b'PK'):",
+                "        raise ValueError('확인된 ZIP 형식과 응답이 다릅니다.')",
+            ]
+        ),
         "",
         "    # ZIP 안에서 표 파일을 고릅니다. CSV가 있으면 CSV를, 없으면 숫자가 많은 엑셀을 씁니다.",
-        "    archive = zipfile.ZipFile(BytesIO(response.content))",
+        "    archive = zipfile.ZipFile(BytesIO(content if "
+        + ("True" if request_job.get("browser") else "False")
+        + " else response.content))",
         "    names = [name for name in archive.namelist() if name.lower().endswith(('.csv', '.tsv')) and not name.endswith('/')]",
         "    books = [name for name in archive.namelist() if name.lower().endswith(('.xls', '.xlsx')) and not name.endswith('/')]",
         "    if names and not any(name == '[Content_Types].xml' or name.startswith('xl/') for name in archive.namelist()):",
