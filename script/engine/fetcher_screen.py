@@ -265,6 +265,13 @@ def _http_view(url, method, fields, focus=()):
                     view["notes"].insert(0, "브라우저가 그린 공개 표를 das_common으로 읽습니다.")
                 elif view.get("downloads"):
                     view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
+        if (method == "GET" and not fields and not view.get("downloads")
+                and html and _sheet_button(html) and not molit_page and not _molit_sheet(html)):
+            clicked = _button_downloads(final)
+            if clicked:
+                view["downloads"] = _published_files(clicked, final)
+                view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
+                view["notes"].insert(0, "화면의 받기 단추가 여는 파일을 찾았습니다. 그 파일을 받아 CSV로 저장합니다.")
         if method == "GET" and not fields:
             tree = _kosis_tree_menus(final or url) or _labor_tree_menus(final or url)
             if tree:
@@ -360,7 +367,7 @@ def _file_tail(url, params=None):
     """경로나 조회 값 끝에 있는 파일 이름을 돌려줍니다."""
     parts = urlsplit(str(url or ""))
     name = unquote(parts.path.rsplit("/", 1)[-1])
-    if re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", name, re.I):
+    if re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip|7z)$", name, re.I):
         return name
     values = []
     if isinstance(params, dict):
@@ -430,6 +437,8 @@ def _download_media(url, media):
         return "application/xml"
     if path.endswith(".zip"):
         return "application/zip"
+    if path.endswith(".7z"):
+        return "application/x-7z-compressed"
     if path.endswith(".xlsx"):
         return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     if path.endswith(".xls"):
@@ -1381,6 +1390,8 @@ def _file_media(blob, content_type):
     media = (content_type or "").partition(";")[0].strip().lower()
     if blob.startswith(b"PK"):
         return "application/zip" if media not in _FILE_MEDIA else media
+    if blob.startswith(b"7z\xbc\xaf'\x1c"):
+        return "application/x-7z-compressed"
     if blob.startswith(b"%PDF"):
         return ""
     if media in _FILE_MEDIA or _csv_media(media) or _xml_media(media):
@@ -1505,7 +1516,10 @@ def _sheet_button(html):
 
     soup = BeautifulSoup(html or "", "html.parser")
     for button in soup.find_all("button"):
-        label = " ".join(part for part in (button.get("aria-label"), button.get_text(" ", strip=True)) if part)
+        label = " ".join(part for part in (
+            button.get("aria-label"), button.get("title"), button.get_text(" ", strip=True)) if part)
+        if re.search(r"bulk dataset download|export to csv|export to excel", label, re.I):
+            return True
         if not re.search(r"download|डाउनलोड|다운로드|받기", label, re.I):
             continue
         if re.search(r"chart|차트|चार्ट|pdf|image|그림", label, re.I):
@@ -1513,7 +1527,7 @@ def _sheet_button(html):
         nearby = label
         if button.parent:
             nearby += " " + button.parent.get_text(" ", strip=True)
-        if (re.search(r"xlsx|excel|csv|zip", nearby, re.I)
+        if (re.search(r"xlsx|excel|csv|zip|7z", nearby, re.I)
                 and re.search(r"data|데이터|डेटा|excel|xlsx|csv|file|파일|자료", nearby, re.I)):
             return True
     return False
@@ -1538,7 +1552,7 @@ def _button_downloads(url):
              "import json, sys; from engine.fetcher_screen import _click_files; "
              "sys.stdout.write(json.dumps(_click_files(sys.argv[1], sys.argv[2]) or []))",
              binary, url],
-            cwd=root, env=env, capture_output=True, timeout=50, check=False,
+            cwd=root, env=env, capture_output=True, timeout=70, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
@@ -1598,8 +1612,9 @@ def _click_files(binary, url):
             headers = {str(key).lower(): str(value) for key, value in (response.get("headers") or {}).items()}
             disposition = headers.get("content-disposition") or ""
             name = _disposition_name(disposition)
-            sheet = mime in _FILE_MEDIA or _csv_media(mime) or bool(
-                re.search(r"\.(?:xlsx?|csv|zip)$", name or "", re.I))
+            sheet = mime in _FILE_MEDIA or _csv_media(mime) or mime in {
+                "application/x-7z-compressed", "application/x-7z"} or bool(
+                re.search(r"\.(?:xlsx?|csv|zip|7z)$", name or file_url, re.I))
             if not sheet or file_url in seen:
                 return
             try:
@@ -1653,19 +1668,41 @@ def _click_files(binary, url):
         clicked = call("Runtime.evaluate", {"expression": """
         (() => {
           const buttons = [...document.querySelectorAll('button')];
+          const labelOf = (button) => ((button.getAttribute('aria-label') || '') + ' ' + (button.getAttribute('title') || '') + ' ' + (button.textContent || '')).trim();
+          const bulk = buttons.find((button) => /bulk dataset download/i.test(labelOf(button)));
+          if (bulk) {
+            bulk.click();
+            return 'bulk';
+          }
           const hit = buttons.find((button) => {
-            const label = ((button.getAttribute('aria-label') || '') + ' ' + (button.textContent || '')).trim();
+            const label = labelOf(button);
             if (/chart|차트|चार्ट|pdf|image|그림/i.test(label)) return false;
+            if (/export to csv|export to excel/i.test(label)) return true;
             if (!/download|डाउनलोड|다운로드|받기/i.test(label)) return false;
             const nearby = label + ' ' + ((button.parentElement && button.parentElement.textContent) || '');
-            return /xlsx|excel|csv|zip/i.test(nearby) && /data|데이터|डेटा|excel|xlsx|csv|file|파일|자료/i.test(nearby);
+            return /xlsx|excel|csv|zip|7z/i.test(nearby) && /data|데이터|डेटा|excel|xlsx|csv|file|파일|자료/i.test(nearby);
           });
           if (!hit) return 'missing';
           hit.click();
           return 'clicked';
         })()
         """, "returnByValue": True}, session=session)
-        if ((clicked.get("result") or {}).get("result") or {}).get("value") != "clicked":
+        click_kind = ((clicked.get("result") or {}).get("result") or {}).get("value")
+        if click_kind == "bulk":
+            time.sleep(3)
+            clicked = call("Runtime.evaluate", {"expression": """
+            (() => {
+              const box = document.querySelector('app-bulk-download input[type=checkbox], .modal input[type=checkbox]');
+              if (box && !box.checked) box.click();
+              const down = [...document.querySelectorAll('app-bulk-download button, .modal button')]
+                .find((button) => /^(download|다운로드|받기)$/i.test((button.textContent || '').trim()));
+              if (!down) return 'missing';
+              down.click();
+              return 'clicked';
+            })()
+            """, "returnByValue": True}, session=session)
+            click_kind = ((clicked.get("result") or {}).get("result") or {}).get("value")
+        if click_kind != "clicked":
             return []
         deadline = time.time() + 16
         last = time.time()
@@ -5460,6 +5497,9 @@ def _generate(body):
     elif download and download.get("kosis_file") and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_kosis(job, save_path, download, page, comments)
         kind = "file"
+    elif (media in {"application/x-7z-compressed", "application/x-7z"} or path.endswith(".7z")
+          or str((download or {}).get("label") or "").lower().endswith(".7z")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_7z(job, save_path, url, method, jobs[0], page, comments)
     elif (_csv_media(media) or path.endswith((".csv", ".tsv"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments,
                               dated_pair=(api or download or {}).get("dated_pair") is True)
@@ -6793,6 +6833,78 @@ def _compact_zip(job, save_path, url, method, request_job, page, comments):
         "        records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
         "    else:",
         "        raise ValueError('ZIP 안에 CSV나 엑셀이 없습니다.')",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 조회와 검증을 통과한 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_7z(job, save_path, url, method, request_job, page, comments):
+    """7z 안의 CSV를 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 7z 안의 표에서 읽어 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "from io import BytesIO, StringIO",
+        "from pathlib import Path",
+        "",
+        "import py7zr",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 7z 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "    if not response.content.startswith(b\"7z\\xbc\\xaf'\\x1c\"):",
+        "        raise ValueError('확인된 7z 형식과 응답이 다릅니다.')",
+        "    # 7z 안에서 기간이 많은 CSV를 고릅니다.",
+        "    archive = py7zr.SevenZipFile(BytesIO(response.content), 'r')",
+        "    names = [name for name in archive.getnames() if name.lower().endswith(('.csv', '.tsv')) and not name.endswith('/')]",
+        "    if not names:",
+        "        raise ValueError('7z 안에 CSV가 없습니다.')",
+        "    extracted = archive.read(names)",
+        "    chosen = names[0]",
+        "    best = (-1, -1)",
+        "    raw = b''",
+        "    for name in names:",
+        "        raw = extracted[name].read()",
+        "        sample = raw[:8000].decode('utf-8', 'replace')",
+        "        dated = sum(4 <= len(cell) <= 20 and cell[:4].isdigit() for line in sample.splitlines() for cell in (part.strip().strip('\"') for part in line.split(',')))",
+        "        rank = (dated, len(raw))",
+        "        if rank > best:",
+        "            chosen, best, raw = name, rank, raw",
+        *["    " + line for line in _decode_lines("raw")],
+        "    if not text or text.startswith(('<', '{', '[')):",
+        "        raise ValueError('7z 안의 표 형식을 확인하세요.')",
+        "    # 구분자와 헤더를 읽고 가격과 금리의 소수 자릿수를 보존합니다.",
+        indent(_CSV_GRID.rstrip() + "\n" + _GRID_HEADERS, "    "),
         "    if not records:",
         "        raise ValueError('저장할 데이터가 없습니다.')",
         "",

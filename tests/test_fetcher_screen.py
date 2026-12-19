@@ -951,6 +951,44 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(rows[-1], ["5200", "Americas", "2002", "57.394"])
         self.assertEqual(len(rows), 8)
 
+    def test_bulk_download_title_is_a_sheet_button(self):
+        from engine.fetcher_screen import _sheet_button
+        html = '<button title="Bulk dataset download"><div class="icon"></div></button>'
+        self.assertTrue(_sheet_button(html))
+        self.assertTrue(_sheet_button('<button title="Export to CSV"></button>'))
+
+    def test_seven_zip_csv_is_saved_from_the_download(self):
+        import io
+        import py7zr
+
+        url = "https://stats.example/bulkdownload/prices"
+        view = {
+            "url": "https://stats.example/dataviewer/prices",
+            "downloads": [{
+                "label": "prices.csv.7z",
+                "url": url,
+                "method": "GET",
+                "params": {},
+                "media": "application/x-7z-compressed",
+            }],
+        }
+        made = screen({"phase": "screen", "screen": view, "job": "prices", "save_path": "crawled"})
+        self.assertIn("py7zr", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+        blob = io.BytesIO()
+        with py7zr.SevenZipFile(blob, "w") as archive:
+            archive.writestr(
+                "Quarter,Product,Index\n2005Q01,001,100\n2005Q02,001,106.8\n",
+                "prices.csv",
+            )
+        self._run(made["code"], blob.getvalue())
+        with Path(self.folder, "crawled", "prices.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0], ["Quarter", "Product", "Index"])
+        self.assertEqual(rows[1], ["2005Q01", "001", "100"])
+        self.assertEqual(len(rows), 3)
+
     def test_odata_filter_keeps_the_value_rows(self):
         url = "https://agency.example/data?$filter=Category%20eq%20%27TOTAL%27"
         body = '{"odata.metadata":"https://agency.example/$metadata","value":[{"Period":"1996MM01","CPI":68.03},{"Period":"2025JJ00","CPI":134.56}]}'
