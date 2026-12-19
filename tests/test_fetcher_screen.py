@@ -1579,6 +1579,119 @@ class FetcherScreenTests(unittest.TestCase):
             ("2026-12-18", "KRW", "1439.74"),
         ])
 
+    def test_file_links_keep_a_cache_key_that_starts_with_a_digit(self):
+        html = """
+        <a href="/eurofxref-daily.xml?0003262efd06adc2c4965c50038cd2cc">XML</a>
+        <a href="/eurofxref-hist.xml?0003262efd06adc2c4965c50038cd2cc">XML</a>
+        <a href="/eurofxref.zip?1e5209436323f4c6f02a6f63d9752b22">CSV (.zip)</a>
+        <a href="/eurofxref-sdmx.xml?format=sdmx">XML (SDMX-ML)</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/rates", "html": html})
+        urls = [item["url"] for item in view["downloads"]]
+        self.assertEqual(urls, [
+            "https://stats.example/eurofxref-daily.xml?0003262efd06adc2c4965c50038cd2cc",
+            "https://stats.example/eurofxref-hist.xml?0003262efd06adc2c4965c50038cd2cc",
+            "https://stats.example/eurofxref.zip?1e5209436323f4c6f02a6f63d9752b22",
+            "https://stats.example/eurofxref-sdmx.xml",
+        ])
+        self.assertEqual(view["downloads"][3]["params"], {"format": "sdmx"})
+        made = screen({"phase": "screen", "screen": view, "download": 0, "job": "fx",
+                       "save_path": "crawled", "period_mode": "current"})
+        self.assertIn("eurofxref-daily.xml?0003262efd06adc2c4965c50038cd2cc", made["code"])
+        self.assertNotIn("import pandas", made["code"])
+        self.assertEqual([item["label"] for item in view["downloads"]], [
+            "XML eurofxref-daily.xml",
+            "XML eurofxref-hist.xml",
+            "CSV (.zip)",
+            "XML (SDMX-ML)",
+        ])
+
+    def test_csv_zip_download_stays_short_and_keeps_the_rate(self):
+        import io
+        import zipfile
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("eurofxref.csv", "Date,USD,KRW\n18 December 2026,1.0704,1439.74\n")
+        route = [
+            {"kind": "open", "label": "시작 화면", "url": "https://stats.example/stats"},
+            {"kind": "menu", "label": "Euro exchange rates", "url": "https://stats.example/rates"},
+        ]
+        view = screen({"phase": "open", "url": "https://stats.example/rates", "route": route,
+                       "html": '<a href="/eurofxref.zip?1e5209436323f4c6f02a6f63d9752b22">CSV (.zip)</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "period_mode": "current"})
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertNotIn("import pandas", made["code"])
+        self.assertIn("# 1. 시작 화면을 엽니다. https://stats.example/stats", made["code"])
+        self.assertIn("# 2. Euro exchange rates 메뉴를 누릅니다. https://stats.example/rates", made["code"])
+        self._run(made["code"], buffer.getvalue())
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows, [{"Date": "18 December 2026", "USD": "1.0704", "KRW": "1439.74"}])
+
+    def test_excel_zip_download_keeps_the_numeric_table(self):
+        import io
+        import zipfile
+        from openpyxl import Workbook
+        book = Workbook()
+        sheet = book.active
+        sheet.append(["Table", "Rate"])
+        sheet.append(["USD", 1.0704])
+        sheet.append(["KRW", 1439.74])
+        raw = io.BytesIO()
+        book.save(raw)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("Latest Tables/TabB3.1.xlsx", raw.getvalue())
+        view = {"url": "https://stats.example/tables", "downloads": [{
+            "label": "Bankstats tables", "url": "https://stats.example/bankstats.zip",
+            "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "bankstats",
+                       "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], buffer.getvalue())
+        with open(os.path.join(self.folder, "crawled", "bankstats.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[2][:2], ["USD", "1.0704"])
+        self.assertEqual(rows[3][:2], ["KRW", "1439.74"])
+
+    def test_xml_without_a_declaration_keeps_the_daily_yield(self):
+        body = """<QR_BC_CM><LIST_G_NEW_DATE>
+          <G_NEW_DATE><BID_CURVE_DATE>01-DEC-26</BID_CURVE_DATE><BC_10YEAR>4.15</BC_10YEAR></G_NEW_DATE>
+          <G_NEW_DATE><BID_CURVE_DATE>02-DEC-26</BID_CURVE_DATE><BC_10YEAR>4.18</BC_10YEAR></G_NEW_DATE>
+        </LIST_G_NEW_DATE></QR_BC_CM>
+        """
+        view = {"url": "https://stats.example/yield.xml", "downloads": [{
+            "label": "Daily yield", "url": "https://stats.example/yield.xml", "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "yield", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "yield.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["BID_CURVE_DATE"], row["BC_10YEAR"]) for row in rows], [
+            ("01-DEC-26", "4.15"),
+            ("02-DEC-26", "4.18"),
+        ])
+
+    def test_nested_daily_yields_become_one_row_per_date(self):
+        days = "".join(
+            f"<G_NEW_DATE><BID_CURVE_DATE>{day}</BID_CURVE_DATE>"
+            f"<LIST_G_BC_CAT><G_BC_CAT><BC_10YEAR>{rate}</BC_10YEAR><BC_1MONTH>4.30</BC_1MONTH></G_BC_CAT></LIST_G_BC_CAT>"
+            f"</G_NEW_DATE>"
+            for day, rate in (("01-DEC-26", "4.15"), ("02-DEC-26", "4.18"), ("03-DEC-26", "4.20"))
+        )
+        body = f"<QR_BC_CM><G_WEEK_OF_MONTH><WEEK_OF_MONTH>2649</WEEK_OF_MONTH><LIST_G_NEW_DATE>{days}</LIST_G_NEW_DATE><SUM_10YEAR>12.53</SUM_10YEAR></G_WEEK_OF_MONTH></QR_BC_CM>"
+        view = {"url": "https://stats.example/yield.xml", "downloads": [{
+            "label": "Daily yield", "url": "https://stats.example/yield.xml", "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "yield", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "yield.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual([(row["BID_CURVE_DATE"], row["BC_10YEAR"], row["BC_1MONTH"]) for row in rows], [
+            ("01-DEC-26", "4.15", "4.30"),
+            ("02-DEC-26", "4.18", "4.30"),
+            ("03-DEC-26", "4.20", "4.30"),
+        ])
+
     def test_sdmx_observations_stay_rows_with_the_series_currency(self):
         body = """<?xml version="1.0" encoding="UTF-8"?>
 <Data>

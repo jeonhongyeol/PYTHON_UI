@@ -6,7 +6,7 @@ from calendar import monthrange
 import inspect
 from textwrap import dedent, indent
 import re
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.safety import contains_secret
 
@@ -284,13 +284,23 @@ def _response_request(url, method, fields):
     if method == "GET":
         parts = urlsplit(url)
         params = {}
-        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+        kept = []
+        for part in parts.query.split("&"):
+            if not part:
+                continue
+            key, _, value = part.partition("=")
+            key = unquote(key)
+            # 숫자로 시작하는 캐시 값은 조회 항목 이름이 아니므로 주소에 그대로 남긴다.
+            if not QUERY.fullmatch(key):
+                kept.append(part)
+                continue
+            value = unquote(value.replace("+", " "))
             if key not in params:
                 params[key] = value
             else:
                 old = params[key]
                 params[key] = [*old, value] if isinstance(old, list) else [old, value]
-        url = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path, "&".join(kept), ""))
     return {"url": url, "method": method, "params": _fields(params)}
 
 
@@ -866,6 +876,14 @@ def _downloads(soup, url):
         found.append(item)
         if len(found) >= MAX_OPTIONS:
             break
+    # 같은 이름의 파일이 여러 개면 초보자가 구분하도록 파일 이름을 붙인다.
+    labels = [item["label"] for item in found]
+    for item in found:
+        if labels.count(item["label"]) < 2:
+            continue
+        name = urlsplit(item["url"]).path.rsplit("/", 1)[-1]
+        if name and name not in item["label"]:
+            item["label"] = f"{item['label']} {name}"[:85]
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
     return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", urlsplit(x["url"]).path, re.I))
 
@@ -1455,6 +1473,8 @@ def _generate(body):
                               dated_pair=(api or download or {}).get("dated_pair") is True)
     elif xml_file and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_xml(job, save_path, url, method, jobs[0], page, comments)
+    elif urlsplit(url).path.lower().endswith(".zip") and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_zip(job, save_path, url, method, jobs[0], page, comments)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
     if "***MASKED***" in source or contains_secret(save_path):
@@ -1760,8 +1780,11 @@ def _route_comments(found, download):
         for index, step in enumerate(steps, 1):
             verb = verbs[step["kind"]]
             label, url = step["label"], step["url"]
-            if step["kind"] == "open" and label and url:
-                lines.append(f"# {index}. 시작 화면 {label}. {url}")
+            if step["kind"] == "open" and url:
+                if label in {"", "시작 화면"}:
+                    lines.append(f"# {index}. 시작 화면을 엽니다. {url}")
+                else:
+                    lines.append(f"# {index}. 시작 화면 {label}. {url}")
             elif label and url:
                 lines.append(f"# {index}. {label} {verb}. {url}")
             else:
@@ -2179,7 +2202,8 @@ def _compact_xml(job, save_path, url, method, request_job, page, comments):
         "    if 300 <= getattr(response, 'status_code', 200) < 400:",
         "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
         *["    " + line for line in _decode_lines("response.content")],
-        '    if not text.lstrip().startswith("<?xml"):',
+        "    head = text.lstrip()",
+        '    if not (head.startswith("<?xml") or (head.startswith("<") and not head.lower().startswith(("<!doctype html", "<html")))):',
         "        raise ValueError('확인된 XML 형식과 응답이 다릅니다.')",
         "",
         indent(_xml_rows_source(), "    "),
@@ -2191,6 +2215,111 @@ def _compact_xml(job, save_path, url, method, request_job, page, comments):
         '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
         "        writer = csv.DictWriter(handle, fieldnames=list(records[0]), lineterminator='\\n')",
         "        writer.writeheader()",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_zip(job, save_path, url, method, request_job, page, comments):
+    """ZIP 안의 CSV나 엑셀을 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 ZIP 안의 표에서 읽어 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "import zipfile",
+        "from io import BytesIO, StringIO",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 ZIP 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "    if not response.content.startswith(b'PK'):",
+        "        raise ValueError('확인된 ZIP 형식과 응답이 다릅니다.')",
+        "",
+        "    # ZIP 안에서 표 파일을 고릅니다. CSV가 있으면 CSV를, 없으면 숫자가 많은 엑셀을 씁니다.",
+        "    archive = zipfile.ZipFile(BytesIO(response.content))",
+        "    names = [name for name in archive.namelist() if name.lower().endswith(('.csv', '.tsv')) and not name.endswith('/')]",
+        "    books = [name for name in archive.namelist() if name.lower().endswith(('.xls', '.xlsx')) and not name.endswith('/')]",
+        "    if names and not any(name == '[Content_Types].xml' or name.startswith('xl/') for name in archive.namelist()):",
+        "        chosen = names[0]",
+        "        best = (-1, -1)",
+        "        raw = b''",
+        "        for name in names:",
+        "            raw = archive.read(name)",
+        "            sample = raw[:8000].decode('utf-8', 'replace')",
+        "            dated = sum(4 <= len(cell) <= 20 and cell[:4].isdigit() for cell in (line.split(',')[0].strip().strip('\"') for line in sample.splitlines()))",
+        "            rank = (dated, len(raw))",
+        "            if rank > best:",
+        "                chosen, best, raw = name, rank, raw",
+        *["        " + line for line in _decode_lines("raw")],
+        "        if not text or text.startswith(('<', '{', '[')):",
+        "            raise ValueError('ZIP 안의 표 형식을 확인하세요.')",
+        "        # 구분자와 헤더를 읽고 가격과 금리의 소수 자릿수를 보존합니다.",
+        indent(_CSV_GRID.rstrip() + "\n" + _GRID_HEADERS, "        "),
+        "    elif books:",
+        "        chosen = books[0]",
+        "        best = -1",
+        "        grid = []",
+        "        for name in books:",
+        "            raw = archive.read(name)",
+        "            if name.lower().endswith('.xlsx'):",
+        "                from openpyxl import load_workbook",
+        "                sheet = load_workbook(BytesIO(raw), data_only=True, read_only=True).active",
+        "                rows = [['' if cell is None else str(cell) for cell in row] for row in sheet.iter_rows(values_only=True)]",
+        "            else:",
+        "                import xlrd",
+        "                sheet = xlrd.open_workbook(file_contents=raw).sheet_by_index(0)",
+        "                rows = []",
+        "                for row_index in range(sheet.nrows):",
+        "                    line = []",
+        "                    for col_index in range(sheet.ncols):",
+        "                        cell = sheet.cell(row_index, col_index)",
+        "                        if cell.ctype == xlrd.XL_CELL_NUMBER:",
+        "                            value = cell.value",
+        "                            line.append(str(int(value)) if value == int(value) else format(value, 'f').rstrip('0').rstrip('.'))",
+        "                        else:",
+        "                            line.append(str(cell.value).strip())",
+        "                    rows.append(line)",
+        "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if numbers > best:",
+        "                chosen, best, grid = name, numbers, rows",
+        "        print(f'고른 표 · {chosen}')",
+        "        width = max((len(row) for row in grid), default=0)",
+        "        headers = [f'col{index + 1}' for index in range(width)]",
+        "        records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
+        "    else:",
+        "        raise ValueError('ZIP 안에 CSV나 엑셀이 없습니다.')",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 조회와 검증을 통과한 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
         "        writer.writerows(records)",
         '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
         "    return [OUTPUT]",
@@ -2869,17 +2998,37 @@ else:
                 exploded.extend(children or [node])
             if len(exploded) >= 2:
                 nodes = exploded
+        # 날짜 목록 안에 금리 묶음이 반복되면 그 묶음을 한 행으로 펼친다.
+        nested = {}
+        for node in nodes:
+            local = {}
+            for child in node.iter():
+                if child is node or not list(child):
+                    continue
+                local[child.tag] = local.get(child.tag, 0) + 1
+            for tag, count in local.items():
+                nested[tag] = max(nested.get(tag, 0), count)
+        choices = []
+        for tag, count in nested.items():
+            if count < 3:
+                continue
+            sample = next(child for node in nodes for child in node.iter() if child is not node and child.tag == tag and list(child))
+            leaves = sum(1 for item in list(sample) if not list(item) and number(item.text))
+            choices.append((leaves, count, tag))
+        if choices:
+            tag = max(choices)[2]
+            exploded = [child for node in nodes for child in node.iter() if child is not node and child.tag == tag]
+            if len(exploded) >= 2 and max(choices)[0] > 0:
+                nodes = exploded
         fields = []
         seen = set()
         rows = []
         for node in nodes:
             pairs = [(key, value) for key, value in node.attrib.items()]
-            for item in list(node):
-                nested = list(item)
-                if nested:
-                    pairs.extend((grand.tag, (grand.text or "").strip()) for grand in nested)
-                else:
-                    pairs.append((item.tag, (item.text or "").strip()))
+            for item in node.iter():
+                if item is node or list(item):
+                    continue
+                pairs.append((item.tag, (item.text or "").strip()))
             record = {}
             used = set()
             for tag, value in pairs:

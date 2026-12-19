@@ -1,9 +1,9 @@
 ﻿번호,기관,시작주소,클릭힌트,기대파일,상태
 1,유럽중앙은행,https://www.ecb.europa.eu/stats/html/index.en.html,SDMX – statistical data exchange model,sdmx,확인
-2,유럽중앙은행 환율,https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html,일별 XML 또는 SDMX,xml,
-3,영란은행,https://www.bankofengland.co.uk/statistics,Statistics tables 또는 Bankstats zip,zip,
-4,영란은행 데이터베이스,https://www.bankofengland.co.uk/statistics/tables,bankstats-latest-tables.zip,zip,
-5,미국 재무부,https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics,일별 국채수익률 CSV,csv,
+2,유럽중앙은행 환율,https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html,일별 XML 또는 SDMX,xml,확인
+3,영란은행,https://www.bankofengland.co.uk/statistics,Statistics tables 또는 Bankstats zip,zip,확인
+4,영란은행 데이터베이스,https://www.bankofengland.co.uk/statistics/tables,bankstats-latest-tables.zip,zip,확인
+5,미국 재무부,https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics,일별 국채수익률 CSV,csv,확인
 6,미국 노동통계국,https://www.bls.gov/cpi/,CPI 데이터 다운로드,xlsx,
 7,미국 상무부 경제분석국,https://www.bea.gov/data/gdp/gross-domestic-product,GDP 표 다운로드,xlsx,
 8,미국 센서스,https://www.census.gov/retail/index.html,소매판매 엑셀,xlsx,
