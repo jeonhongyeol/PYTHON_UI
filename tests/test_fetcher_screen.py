@@ -2026,6 +2026,16 @@ class FetcherScreenTests(unittest.TestCase):
         ])
         self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
 
+    def test_rss_link_stays_a_menu_beside_the_price_page(self):
+        html = """
+        <a href="/en/rss/statistics.xml">Statistics RSS</a>
+        <a href="/en/statistics/pi/index.htm">Prices</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/en/statistics/index.htm", "html": html})
+        self.assertEqual(view["downloads"], [])
+        self.assertIn("Prices", [item["label"] for item in view["menus"]])
+        self.assertIn("Statistics RSS", [item["label"] for item in view["menus"]])
+
     def test_excel_report_links_keep_the_table_name(self):
         html = """
         <article>

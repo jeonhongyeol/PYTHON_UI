@@ -1026,9 +1026,9 @@ def _downloads(soup, url):
             hints = f"{parts.path} {link.get('download') or ''}"
             tail = _file_tail(absolute)
             workbook = bool(re.search(r"\.xlsx$", tail, re.I))
-            xml_data = tail.lower().endswith(".xml") and not re.search(
-                r"rss|atom|sitemap|feed", tail, re.I)
-            data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", tail, re.I))
+            feed = bool(re.search(r"rss|atom|sitemap|feed", f"{parts.path} {tail}", re.I))
+            xml_data = tail.lower().endswith(".xml") and not feed
+            data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|zip)$", tail, re.I)) or xml_data
             page_link = bool(re.search(r"\.(?:html?|shtml)$", parts.path, re.I))
             query_file = any(
                 key.lower() in {"filetype", "format", "type", "download"}
