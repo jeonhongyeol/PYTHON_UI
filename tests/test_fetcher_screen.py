@@ -1053,6 +1053,30 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["downloads"][0]["params"]["date"], "2026-12-18")
         self.assertIn("브라우저에서 그린 화면", view["notes"][0])
 
+    def test_app_root_shell_ignores_asset_paths_and_renders(self):
+        url = "https://bank.example/en/statistics"
+        shell = """
+        <html><body>
+        <noscript>Essa pagina depende do javascript para abrir, favor habilitar o javascript.</noscript>
+        <app-root></app-root>
+        <script>new Widget({rootPath: '/assets/vlibras'});</script>
+        </body></html>
+        """
+        rendered = '<a href="/en/statistics/exchange">Exchange rates</a><a href="/en/statistics/rates.csv">CSV</a>'
+
+        def fake(target, method, fields, referer=None):
+            if target.rstrip("/").endswith("/assets/vlibras"):
+                raise ValueError("화면을 불러오지 못했습니다.")
+            return shell, url, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["url"], url)
+        self.assertEqual(view["menus"][0]["label"], "Exchange rates")
+        self.assertEqual(view["downloads"][0]["url"], "https://bank.example/en/statistics/rates.csv")
+
     def test_javascript_shell_reads_the_rendered_theme_menu(self):
         url = "https://stats.example/tr"
         shell = """

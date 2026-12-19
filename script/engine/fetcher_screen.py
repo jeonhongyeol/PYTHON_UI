@@ -423,7 +423,11 @@ def _client_target(html, base):
     if not found:
         for match in re.finditer(r"""["'](/[A-Za-z0-9_./-]{2,})["']""", html):
             path = match.group(1)
-            if path.lower().endswith((".js", ".css", ".png", ".gif", ".jpg", ".ico", ".svg", "manifest.json")):
+            if path.lower().endswith((
+                    ".js", ".css", ".png", ".gif", ".jpg", ".ico", ".svg", ".woff", ".woff2",
+                    ".ttf", ".map", "manifest.json")):
+                continue
+            if "/assets/" in path.lower() or path.lower().startswith("/assets"):
                 continue
             # 화면 스크립트가 POST로 보내는 주소는 메뉴 화면이 아닙니다.
             if path in posted:
@@ -464,7 +468,10 @@ def _follow_client(html, final, content_type, attachment):
         if not target or target in seen:
             break
         seen.add(target)
-        html, final, content_type, attachment = _fetch(target, "GET", None)
+        try:
+            html, final, content_type, attachment = _fetch(target, "GET", None)
+        except ValueError:
+            break
         if attachment or _api_media(content_type) or content_type in _FILE_MEDIA or _xml_media(content_type):
             break
     return html, final, content_type, attachment
@@ -717,8 +724,13 @@ def _app_shell(html):
         return False
     if re.search(r"/_framework/blazor|blazor\.(?:web|server)\.js", text, re.I):
         return True
-    empty_root = bool(re.search(r"""<div\b[^>]*\bid=["'](?:root|app)["'][^>]*>\s*</div>""", text, re.I))
-    needs_script = bool(re.search(r"JavaScript (?:Required|Gerekli)|enable JavaScript", text, re.I))
+    empty_root = bool(re.search(
+        r"""<div\b[^>]*\bid=["'](?:root|app)["'][^>]*>\s*</div>|<app-root\b[^>]*>\s*</app-root>""",
+        text, re.I))
+    needs_script = bool(re.search(
+        r"JavaScript (?:Required|Gerekli)|enable JavaScript|habilitar o javascript|"
+        r"<noscript\b[^>]*>[\s\S]{0,240}javascript",
+        text, re.I))
     return empty_root and needs_script
 
 
