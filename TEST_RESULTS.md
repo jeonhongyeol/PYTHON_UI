@@ -2,6 +2,7 @@
 
 ## 메뉴와 파일 다운로드 경로
 
+- 말레이시아 통계청 첫 화면 `https://www.dosm.gov.my/`에서 Visit Portal, Open Data, Annual CPI Inflation by Division을 누르면 표 없이 연간 소비자물가 CSV가 나옵니다. 생성 코드 139줄이 528행을 저장했고 원본과 모든 칸이 같았습니다. 1961년 전체 상승률은 0.0이고, 2025년 전체 상승률은 1.4입니다. 머리글은 `date`, `division`, `inflation`입니다. 포털과 Open Data, CSV 받기는 새 탭으로 열리고, 자료 목록은 같은 창에서 열립니다. 자료 팝업은 없었습니다. 소비자물가 발표의 Download release는 PDF라 받지 않았습니다.
 - 태국 중앙은행 첫 화면 `https://www.bot.or.th/en/statistics.html`에서 Daily Foreign Exchange Rates를 누르면 첫 HTML에는 환율 숫자가 없습니다. 받기 안내만 있고 숫자 표가 없으면 브라우저로 다시 읽고, 그려진 공개 표는 das_common으로 저장하도록 고쳤습니다. 다른 사이트의 엑셀 주소 `https://www.thaifxrates.net/ER_XLS_EN.xls`는 403이라 파일로 받지 않았습니다. 생성 코드 102줄이 달러 환율 표 7행을 저장했고 브라우저로 다시 읽은 원본 칸과 같았습니다. 2026년 12월 18일 달러 매입 송금은 33.9292, 매도 평균은 34.2455입니다. 통계 메뉴는 같은 창에서 열리고, 카드 링크는 새 탭으로 열립니다. 자료 팝업은 없었습니다. 화면·계획 검사 171건 통과.
 - 인도네시아 은행 첫 화면 `https://www.bi.go.id/en/statistik/default.aspx`에서 Indonesian Economic and Financial Statistics를 누르면 표와 함께 SEKI 엑셀 목록이 나옵니다. 생성 코드 112줄이 TABEL1_1.xls의 I.1 시트 47행을 저장했고 원본 칸과 같았습니다. 2010년 1월 광의통화 M2는 2073859.77이고, 2026년 10월 잠정 M2는 10698045.069입니다. 단위는 십억 루피아입니다. 메뉴와 엑셀 받기는 같은 창에서 열립니다. 자료 팝업은 없었습니다.
 - 인도네시아 통계청 시작 주소 `https://www.bps.go.id/`는 403을 돌려 메뉴와 파일을 열지 못했습니다. das_common으로 다시 열어도 `잠시만 기다리십시오…` 확인 화면이었습니다. 이 행은 확인으로 표시하지 않았습니다.
