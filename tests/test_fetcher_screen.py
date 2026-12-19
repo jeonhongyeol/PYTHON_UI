@@ -1372,7 +1372,8 @@ class FetcherScreenTests(unittest.TestCase):
     def test_error_notice_with_http_success_is_not_a_disclosure(self):
         url = "https://agency.example/rates"
         notice = "<b>접속하신 페이지에서 오류가 발생했습니다.</b><br>잠시 후에 다시 시도해주십시오."
-        with patch("engine.fetcher_screen._fetch", return_value=(notice, url, "text/html", False)):
+        with patch("engine.fetcher_screen._fetch", return_value=(notice, url, "text/html", False)), patch(
+                "engine.fetcher_screen._das_html", return_value=None):
             with self.assertRaisesRegex(ValueError, "기관이 오류 안내"):
                 screen({"phase": "open", "url": url})
 

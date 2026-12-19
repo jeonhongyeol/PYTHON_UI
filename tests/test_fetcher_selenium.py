@@ -32,6 +32,48 @@ def build(html=PAGE, **options):
 
 
 class SeleniumGeneratorTests(unittest.TestCase):
+    def test_blocked_or_failed_page_writes_das_common_code(self):
+        from unittest.mock import patch
+
+        blocked = """
+        <h2>The request / response that are contrary to the Web firewall security policies have been blocked.</h2>
+        <table><tr><td>Detect time</td><td>2026-12-19 14:42:29</td></tr></table>
+        """
+        with patch("engine.fetcher_screen._fetch", return_value=(blocked, URL, "text/html", False)), patch(
+                "engine.fetcher_screen._das_html", return_value=(PAGE, URL)):
+            view = screen({"phase": "open", "url": URL})
+        self.assertEqual(view["via"], "selenium")
+        self.assertTrue(view["tables"])
+        made = screen({"phase": "screen", "screen": view, "job": "rates"})
+        self.assertEqual(made["kind"], "selenium")
+        self.assertIn("with das_common(", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertEqual([n.name for n in ast.walk(ast.parse(made["code"])) if isinstance(n, ast.FunctionDef)], ["process"])
+
+        with patch("engine.fetcher_screen._fetch", side_effect=ValueError("화면을 불러오지 못했습니다. 공개 주소와 네트워크 연결을 확인하세요.")), patch(
+                "engine.fetcher_screen._das_html", return_value=(PAGE, URL)):
+            failed = screen({"phase": "open", "url": URL})
+        self.assertEqual(failed["via"], "selenium")
+        self.assertIn("with das_common(", screen({"phase": "screen", "screen": failed, "job": "rates"})["code"])
+
+    def test_browser_firewall_page_is_not_acquired(self):
+        from unittest.mock import patch
+
+        blocked = """
+        <h2>The request / response that are contrary to the Web firewall security policies have been blocked.</h2>
+        <table><tr><td>Detect time</td><td>2026-12-19 14:42:29</td></tr></table>
+        """
+        with patch("engine.fetcher_screen._fetch", return_value=(blocked, URL, "text/html", False)), patch(
+                "engine.fetcher_screen._das_html", return_value=(blocked, URL)):
+            with self.assertRaisesRegex(ValueError, "웹 방화벽"):
+                screen({"phase": "open", "url": URL})
+
+        waiting = "<html><head><title>잠시만 기다리십시오…</title></head><body><a href='/'>site-logo-pt</a></body></html>"
+        with patch("engine.fetcher_screen._fetch", side_effect=ValueError("화면을 불러오지 못했습니다 (403).")), patch(
+                "engine.fetcher_screen._das_html", return_value=(waiting, URL)):
+            with self.assertRaisesRegex(ValueError, "403"):
+                screen({"phase": "open", "url": URL})
+
     def test_all_items_and_selected_item(self):
         made = build()
         self.assertEqual(made["calls"], 2)
@@ -49,6 +91,42 @@ class SeleniumGeneratorTests(unittest.TestCase):
         self.assertEqual(build(MULTI)["calls"], 4)
         self.assertEqual(build(MULTI, products=["B"])["calls"], 1)
         self.assertIn("OPTIONS = ['region']", build(MULTI)["code"])
+
+    @unittest.skipUnless(os.getenv("TEST_DAS_CHROME") == "1", "실제 das_common 및 Chrome 필요")
+    def test_das_common_reads_a_public_table_after_fetch_error(self):
+        from unittest.mock import patch
+        from engine.fetcher_screen import _das_page
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(PAGE.encode())
+
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        local = f"http://127.0.0.1:{server.server_port}/rates"
+        html, final = _das_page(local)
+        self.assertIn("3.250", html)
+        self.assertTrue(final.startswith("http://127.0.0.1:"))
+        with patch("engine.fetcher_screen._fetch", side_effect=ValueError("화면을 불러오지 못했습니다.")), patch(
+                "engine.fetcher_screen._das_html", return_value=(html, URL)):
+            view = screen({"phase": "open", "url": URL})
+        self.assertEqual(view["via"], "selenium")
+        made = screen({"phase": "screen", "screen": view, "job": "rates", "save_path": "out"})
+        self.assertIn("with das_common(", made["code"])
+        self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+        env = {"__name__": "fixture"}
+        exec(made["code"], env)  # noqa: S102
+        env["URL"] = local
+        env["process"]()
+        with Path("out/rates.csv").open(encoding="utf-8-sig") as file:
+            rows = list(csv.reader(file))
+        self.assertEqual(rows[0][:2], ["Bank", "Rate"])
+        self.assertIn(["K", "3.250"], [row[:2] for row in rows])
+        self.assertIn(["K", "4.50"], [row[:2] for row in rows])
 
     @unittest.skipUnless(os.getenv("TEST_DAS_CHROME") == "1", "실제 das_common 및 Chrome 필요")
     def test_real_common_and_pages(self):

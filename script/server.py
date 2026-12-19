@@ -545,7 +545,7 @@ class Workspace:
                     process = subprocess.run(
                         [sys.executable, "-X", "utf8", "-m", "engine.fetcher_online"],
                         cwd=HOME / "script", input=json.dumps(body), encoding="utf-8",
-                        capture_output=True, timeout=65 if body.get("phase") in {"discover", "inspect_query"} else 35, check=True,
+                        capture_output=True, timeout=120 if body.get("phase") in {"discover", "inspect_query"} else 100, check=True,
                     )
                     result = json.loads(process.stdout)
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:

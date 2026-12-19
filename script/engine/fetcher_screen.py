@@ -93,6 +93,16 @@ def _page_url(url):
 
 
 def _read_view(url, method, fields, focus=()):
+    try:
+        return _http_view(url, method, fields, focus)
+    except ValueError:
+        recovered = _das_recover(url, method, fields, focus)
+        if recovered is not None:
+            return recovered
+        raise
+
+
+def _http_view(url, method, fields, focus=()):
     html, final, content_type, attachment = _fetch(url, method, fields)
     if _firewall_block(html):
         raise ValueError("웹 방화벽이 화면을 차단했습니다. 원본 데이터가 없어 입수를 중단했습니다.")
@@ -784,6 +794,22 @@ def _mark_browser_files(downloads):
     return marked
 
 
+def _wait_shell(html):
+    """보안 확인·대기 화면은 공개 자료 화면으로 보지 않습니다."""
+    return bool(re.search(
+        r"Just a moment|Checking your browser|잠시만 기다리|A verificar se a liga|"
+        r"cf-browser-verification|challenge-platform|Attention Required!\s*\|\s*Cloudflare",
+        html or "",
+        re.I,
+    ))
+
+
+def _logo_only(view):
+    menus = list(view.get("menus") or []) + list(view.get("more_menus") or [])
+    labels = [" ".join(str(item.get("label") or "").split()).lower() for item in menus]
+    return bool(labels) and all(label.startswith("site-logo") or label in {"logo", "home"} for label in labels)
+
+
 def _challenge_shell(html):
     """링크 없는 보안 확인 화면인지 봅니다."""
     text = html or ""
@@ -1161,6 +1187,110 @@ def _file_media(blob, content_type):
     if head.startswith(b"<") and b"<html" in blob[:400].lower():
         return ""
     return ""
+
+
+def _get_target(url, fields):
+    if not fields:
+        return url
+    parts = urlsplit(url)
+    query = urlencode(
+        [(key, value) for key, value in parse_qsl(parts.query, keep_blank_values=True) if key not in fields]
+        + list(fields.items()),
+        doseq=True,
+    )
+    return _page_url(urlunsplit((parts.scheme, parts.netloc, parts.path, query, "")))
+
+
+def _das_recover(url, method, fields, focus=()):
+    """요청이 막히거나 오류가 나면 das_common으로 같은 공개 화면을 다시 읽습니다."""
+    if method != "GET":
+        return None
+    target = _get_target(url, fields)
+    opened = _das_html(target)
+    if not opened:
+        return None
+    html, final = opened
+    if _firewall_block(html):
+        raise ValueError("웹 방화벽이 화면을 차단했습니다. 원본 데이터가 없어 입수를 중단했습니다.")
+    if _challenge_shell(html) or _wait_shell(html):
+        return None
+    view = _view(html, final, focus)
+    view = _attach_frame(view, html, final)
+    if not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api", "more_menus")):
+        return None
+    if not any(view.get(key) for key in ("tables", "downloads", "api")) and _logo_only(view):
+        return None
+    if fields:
+        view["submitted"] = {"url": target, "method": "GET", "fields": fields}
+    view["via"] = "selenium"
+    view.setdefault("notes", [])
+    view["notes"].insert(0, "요청이 막히거나 오류가 나서 das_common 브라우저로 같은 공개 화면을 다시 열었습니다.")
+    return view
+
+
+def _das_html(url):
+    """공개 조회 작업은 내부 주소를 막으므로, das_common 화면 읽기는 별도 프로세스에서 합니다."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    target = _page_url(url)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import contextlib, io, json, sys\n"
+             "from engine.fetcher_screen import _das_page\n"
+             "buf = io.StringIO()\n"
+             "with contextlib.redirect_stdout(buf):\n"
+             "    html, final = _das_page(sys.argv[1])\n"
+             "sys.stdout.write(json.dumps({'html': html or '', 'url': final or ''}))\n",
+             target],
+            cwd=root, env=env, capture_output=True, timeout=50, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode:
+        return None
+    try:
+        payload = json.loads(done.stdout.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    html = payload.get("html") or ""
+    final = payload.get("url") or target
+    if not isinstance(html, str) or not html.strip() or len(html) > MAX_HTML:
+        return None
+    try:
+        final = _page_url(final)
+    except ValueError:
+        final = target
+    return html, final
+
+
+def _das_page(url):
+    """das_common으로 공개 화면을 연 뒤의 HTML과 최종 주소를 돌려줍니다."""
+    import shutil
+    import tempfile
+
+    folder = tempfile.mkdtemp(prefix="pynote-das-")
+    try:
+        from das_common import das_common
+
+        with das_common(url, folder, headless=True, removefile=False) as common:
+            try:
+                common.wait_for_page_load()
+            except Exception:
+                pass
+            html = common.driver.page_source or ""
+            final = common.driver.current_url or url
+        return html, final
+    except Exception:
+        return "", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def _render_html(url):
@@ -3276,6 +3406,9 @@ def _generate(body):
     if type(download_index) is not int or not 0 <= download_index < len(downloads):
         raise ValueError("받을 파일을 다시 선택하세요.")
     source_mode = body.get("source_mode", "auto")
+    if (source_mode == "auto" and found.get("via") == "selenium" and found.get("tables")
+            and (found.get("submitted") or {}).get("method", "GET") == "GET"):
+        source_mode = "selenium"
     if source_mode == "workbook":
         file = downloads[download_index] or {}
         url = _page_url(file.get("url"))

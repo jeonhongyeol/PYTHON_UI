@@ -41,7 +41,7 @@ def discover(body):
     queue = [(0, start, [])]
     seen = set()
     best = None
-    deadline = time.monotonic() + 32
+    deadline = time.monotonic() + 70
     while queue and len(seen) < 7 and time.monotonic() < deadline:
         queue.sort(key=lambda entry: entry[0], reverse=True)
         _, url, path = queue.pop(0)

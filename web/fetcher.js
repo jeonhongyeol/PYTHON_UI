@@ -338,6 +338,10 @@ function fetcherRenderScreen(){
     });
     label.append(select);
     root.append(label);
+    if(view.via === "selenium" && view.tables?.length){
+      select.value = "selenium";
+      select.dispatchEvent(new Event("change"));
+    }
   }
   const book = view.codelist || {};
   const bits = Object.keys(book).map(name => {
