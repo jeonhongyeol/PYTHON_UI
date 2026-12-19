@@ -1104,6 +1104,46 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["downloads"][0]["url"], expected)
         self.assertEqual(view["downloads"][0]["label"], f"{stamp:%d%m%Y}.xml")
 
+    def test_template_table_reads_the_script_json_api(self):
+        page = "https://stats.example/prices"
+        frame = "https://stats.example/board/prices"
+        parent = f'<html><body><iframe src="{frame}"></iframe></body></html>'
+        board = """
+        <table>
+          <tr><th>{{nameCol}}</th><th>{{valueCol}}</th></tr>
+          <tr><td>{{row.name}}</td><td>{{row.value}}</td></tr>
+        </table>
+        """
+        api = "https://stats.example/index/data/priceselected?last=1&format=json"
+
+        def fake(url, method, fields, referer=None):
+            if url == frame:
+                return board, frame, "text/html", False
+            return parent, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._capture_json", return_value=api) as capture:
+            view = screen({"phase": "open", "url": page})
+        capture.assert_called_once_with(frame)
+        self.assertEqual(view["api"]["url"], "https://stats.example/index/data/priceselected")
+        self.assertEqual(view["api"]["params"]["format"], "json")
+        self.assertIn("공개 API", view["notes"][0])
+
+    def test_single_nested_observation_keeps_the_index_value(self):
+        body = ('{"month":[{"code":"120010","name":"Consumer Price Index - General",'
+                '"date":[{"year":"2026","month":"11","percent":"-0.2",'
+                '"currBase":{"baseDesc":"Average 2024","value":"105.0"}}]}]}')
+        view = {"url": "https://stats.example/prices", "api": {
+            "url": "https://stats.example/prices", "method": "GET", "params": {}, "media": "application/json"}}
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self._run(made["code"], body)
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["name"], "Consumer Price Index - General")
+        self.assertEqual(rows[0]["currBase"], "105.0")
+        self.assertEqual(rows[0]["percent"], "-0.2")
+        self.assertEqual(rows[0]["year"], "2026")
+
     def test_page_with_menus_does_not_start_the_browser(self):
         url = "https://bank.example/statistics/"
         html = '<a href="/rates">Exchange rates</a>'

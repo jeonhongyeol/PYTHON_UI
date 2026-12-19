@@ -2,6 +2,7 @@
 
 ## 메뉴와 파일 다운로드 경로
 
+- 이스라엘 통계청 첫 화면에서 Price indices를 누르면 물가 표가 iframe 안에 있고, 표 칸은 스크립트 자리표시입니다. 화면 스크립트가 부르는 공개 API를 읽도록 고쳤습니다. 생성 코드 934줄이 16행을 저장했고 원본과 모든 칸이 같았습니다. 2026년 11월 소비자물가 종합지수는 105.0이고 전월비는 -0.2입니다. 머리글은 `year`, `percent`, `percentYear`, `currBase`, `prevBase`, `month`, `monthDesc`, `code`, `name`입니다. Price indices는 같은 창에서 열리고, 자료 팝업은 없었습니다. 화면·계획 검사 156건 통과.
 - 튀르키예 중앙은행 첫 화면에서 Indicative Exchange Rates를 누르면 표 없이 날짜별 XML이 나옵니다. 조회 단추가 날짜로 XML 주소를 만들면 최근 파일을 목록에 넣도록 고쳤습니다. 생성 코드 213줄이 22행을 저장했고 원본과 모든 칸이 같았습니다. 2026년 12월 18일 미국달러 매입은 51.2318, 매도는 51.3241입니다. 머리글은 `CrossOrder`, `Kod`, `CurrencyCode`, `Unit`, `Isim`, `CurrencyName`, `ForexBuying`, `ForexSelling`, `BanknoteBuying`, `BanknoteSelling`, `CrossRateUSD`, `CrossRateOther`, `Tarih`, `Date`, `Bulten_No`입니다. 메뉴는 같은 창에서 열리고, 자료 팝업은 없었습니다. 화면·계획 검사 154건 통과.
 - 튀르키예 통계청 첫 화면에서 İSTATİSTİKLER를 누르면 자료 포털이 열립니다. 스크립트가 POST로 보내는 주소로 넘어가던 점과, JavaScript가 필요하다는 빈 화면을 브라우저로 다시 읽도록 고쳤습니다. 포털의 통계 주제와 보도자료 목록은 `https://veriportali.tuik.gov.tr/api/tr/data/statistical-themes`가 403을 돌려 비어 있었습니다. MEDAS 메뉴는 열렸지만 조회 화면이 JavaScript 양식이라 엑셀을 받지 못했습니다. 이 행은 확인으로 표시하지 않았습니다. 화면·계획 검사 154건 통과.
 - 아이슬란드 중앙은행 첫 화면은 브라우저가 그린 뒤에야 메뉴가 보입니다. 링크 없는 Blazor 화면을 브라우저로 다시 읽도록 고쳤습니다. 첫 화면에서 Official exchange rate를 누르면 CSV가 나옵니다. 생성 코드 155줄이 30행을 저장했고 원본 줄 끝의 빈 칸을 뺀 값과 같았습니다. 2026년 12월 18일 유로는 136.40, 달러는 127.43, 파운드는 163.06, 원은 0.0947입니다. 머리글은 `Name`, `Mid rate`, `Date`입니다. Official exchange rate는 같은 창에서 열리고, CSV 받기는 새 탭으로 열립니다. 자료 팝업은 없었습니다. 화면·계획 검사 152건 통과.

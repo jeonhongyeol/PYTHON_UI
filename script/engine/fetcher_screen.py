@@ -155,6 +155,12 @@ def _read_view(url, method, fields, focus=()):
         if view["downloads"] and not any("파일 주소" in note for note in view.get("notes") or []):
             view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note and "결과 표" not in note]
             view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
+        if (method == "GET" and not fields and not view.get("api") and not view.get("downloads")
+                and _template_tables(view)):
+            endpoint = _capture_json(view.get("table_url") or final)
+            if endpoint and _same_site(endpoint, final):
+                _set_api(view, {**_response_request(endpoint, "GET", None), "media": "application/json"})
+                view["notes"].insert(0, "화면 스크립트가 부르는 공개 API를 읽습니다.")
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
@@ -697,6 +703,207 @@ def _chrome_binary():
         if path:
             return path
     return None
+
+
+def _template_tables(view):
+    """표 칸이 스크립트 자리표시이면 아직 숫자가 아닙니다."""
+    for table in (view or {}).get("tables") or []:
+        cells = [str(cell) for cell in table.get("headers") or []]
+        for row in table.get("rows") or []:
+            cells.extend(str(cell) for cell in row)
+        if any("{{" in cell for cell in cells):
+            return True
+    return False
+
+
+def _capture_json(url):
+    """자리표시 표가 있는 화면이 부르는 공개 JSON 주소를 별도 프로세스에서 찾습니다."""
+    import os
+    import subprocess
+    import sys
+
+    binary = _chrome_binary()
+    if not binary:
+        return None
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import sys; from engine.fetcher_screen import _capture_page; "
+             "sys.stdout.write(_capture_page(sys.argv[1], sys.argv[2]) or '')",
+             binary, url],
+            cwd=root, env=env, capture_output=True, timeout=36, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = done.stdout.decode("utf-8", "replace").strip()
+    if done.returncode or not found.startswith(("http://", "https://")):
+        return None
+    try:
+        return _page_url(found)
+    except ValueError:
+        return None
+
+
+def _json_score(document):
+    """목록 코드가 아닌 측정값의 수를 셉니다."""
+    score = 0
+    stack = [document]
+    steps = 0
+    while stack and steps < 4000:
+        steps += 1
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(value, (dict, list)):
+                    stack.append(value)
+                elif str(key).casefold() not in {"id", "code", "codeid", "codelevel", "codeline", "codetype", "codeprefix"}:
+                    token = str(value).strip().replace(",", "")
+                    if re.fullmatch(r"[+-]?\d+\.\d+", token):
+                        score += 1
+        elif isinstance(node, list):
+            stack.extend(node)
+    return score
+
+
+def _capture_page(binary, url):
+    """브라우저가 받은 같은 사이트 JSON 가운데 측정값이 많은 주소를 돌려줍니다."""
+    import base64
+    import json
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    import urllib.request
+
+    target = _page_url(url)
+    profile = tempfile.mkdtemp(prefix="pynote-capture-")
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    proc = subprocess.Popen(
+        [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+         "--disable-dev-shm-usage", f"--user-data-dir={profile}",
+         f"--remote-debugging-port={port}", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        version = None
+        for _ in range(40):
+            try:
+                version = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1))
+                break
+            except Exception:
+                time.sleep(0.25)
+        if not version:
+            return None
+        sock = _cdp_connect(version["webSocketDebuggerUrl"])
+        state = {"id": 0}
+        pending = {}
+        bodies = []
+
+        def call(method, params=None, session=None):
+            state["id"] += 1
+            payload = {"id": state["id"], "method": method, "params": params or {}}
+            if session:
+                payload["sessionId"] = session
+            _cdp_send(sock, json.dumps(payload))
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                raw = _cdp_recv(sock)
+                if not raw:
+                    continue
+                data = json.loads(raw)
+                if data.get("method") == "Network.responseReceived":
+                    response = (data.get("params") or {}).get("response") or {}
+                    pending[data["params"].get("requestId")] = response
+                    continue
+                if data.get("method") == "Network.loadingFinished":
+                    request_id = (data.get("params") or {}).get("requestId")
+                    response = pending.pop(request_id, None)
+                    if response:
+                        bodies.append((request_id, response))
+                    continue
+                if data.get("method"):
+                    continue
+                if data.get("id") == state["id"]:
+                    return data
+            raise TimeoutError(method)
+
+        created = call("Target.createTarget", {"url": "about:blank"})
+        session = call("Target.attachToTarget", {
+            "targetId": created["result"]["targetId"], "flatten": True})["result"]["sessionId"]
+        call("Network.enable", session=session)
+        call("Page.enable", session=session)
+        call("Page.navigate", {"url": target}, session=session)
+        deadline = time.time() + 16
+        seen = 0
+        stable = 0
+        while time.time() < deadline:
+            time.sleep(0.5)
+            # Drain events that arrived between calls.
+            call("Runtime.evaluate", {"expression": "1", "returnByValue": True}, session=session)
+            if len(bodies) == seen and bodies:
+                stable += 1
+            else:
+                seen = len(bodies)
+                stable = 0
+            if stable >= 4:
+                break
+        best = None
+        best_score = 0
+        for request_id, response in bodies:
+            address = response.get("url") or ""
+            mime = str(response.get("mimeType") or "").lower()
+            if "json" not in mime and not address.lower().endswith(".json"):
+                if "json" not in mime:
+                    # Some APIs omit the JSON type. Check the body below.
+                    pass
+            try:
+                if not _same_site(address, target):
+                    continue
+                _page_url(address)
+            except ValueError:
+                continue
+            try:
+                payload = call("Network.getResponseBody", {"requestId": request_id}, session=session)
+            except Exception:
+                continue
+            result = payload.get("result") or {}
+            raw = result.get("body") or ""
+            if result.get("base64Encoded"):
+                try:
+                    raw = base64.b64decode(raw).decode("utf-8", "replace")
+                except Exception:
+                    continue
+            text = str(raw).strip()
+            if text[:1] not in "{[":
+                continue
+            try:
+                document = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            score = _json_score(document)
+            if score > best_score and _numeric_rows(document) >= 2:
+                best = address
+                best_score = score
+        return best
+    except Exception:
+        return None
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        try:
+            import shutil
+            shutil.rmtree(profile, ignore_errors=True)
+        except Exception:
+            pass
 
 
 def _render_html(url):
@@ -4451,11 +4658,22 @@ else:
         nested = {}
         for row in document:
             for key, value in row.items():
-                if isinstance(value, list) and len(value) > 1 and all(isinstance(item, dict) for item in value):
+                if isinstance(value, list) and value and all(isinstance(item, dict) for item in value):
                     nested[key] = nested.get(key, 0) + len(value)
         if nested:
             key = max(nested, key=nested.get)
-            if nested[key] > len(document):
+            measured = False
+            for row in document:
+                for child in row.get(key) or []:
+                    if not isinstance(child, dict):
+                        continue
+                    for cell in child.values():
+                        if isinstance(cell, (dict, list)):
+                            continue
+                        if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", str(cell).strip()):
+                            measured = True
+                            break
+            if nested[key] > len(document) or (nested[key] >= len(document) and measured):
                 rows = []
                 for row in document:
                     children = row.get(key)
