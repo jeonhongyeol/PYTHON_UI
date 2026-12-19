@@ -1127,6 +1127,34 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["menus"][0]["label"], "Banco de Información Económica")
         self.assertEqual(view["downloads"][0]["url"], "https://stats.example/inpc.csv")
 
+    def test_data_view_menu_reads_the_script_loaded_page(self):
+        url = "https://stats.example/"
+        page = """
+        <html><body>
+        <a href="https://api.stats.example/">API</a>
+        <a onclick="navpage(this);" data-view="Nivel3/Tema/3/5">Precios</a>
+        <script src="/Scripts/single-page.js"></script>
+        </body></html>
+        """
+        script = """
+        function navpage(e) {
+            var View = $(e).attr('data-view');
+            $('#content').load("/" + View, function () {});
+        }
+        """
+
+        def fake_fetch(target, method, fields, referer=None):
+            if target.endswith("/Scripts/single-page.js"):
+                return script, target, "application/javascript", False
+            return page, url, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch):
+            view = screen({"phase": "open", "url": url})
+        labels = [item["label"] for item in view["menus"]]
+        self.assertIn("Precios", labels)
+        precios = next(item for item in view["menus"] if item["label"] == "Precios")
+        self.assertEqual(precios["action"], "https://stats.example/Nivel3/Tema/3/5")
+
     def test_empty_labelledby_cards_read_the_rendered_topic(self):
         url = "https://stats.example/"
         shell = """

@@ -187,6 +187,19 @@ def _read_view(url, method, fields, focus=()):
             view["notes"] = [note for note in view["notes"] if "파일 주소를 찾았습니다" not in note]
             if view.get("menus") and not any("메뉴를 누르면" in note for note in view["notes"]):
                 view["notes"].insert(0, "메뉴를 누르면 해당 화면을 불러옵니다.")
+        if html and not is_api and not is_file and method == "GET" and not fields:
+            loaded = _view_menus(html, final)
+            if loaded:
+                seen = {item.get("action") for item in view.get("menus") or []}
+                menus = list(view.get("menus") or [])
+                for item in loaded:
+                    if item["action"] in seen:
+                        continue
+                    seen.add(item["action"])
+                    menus.append(item)
+                view["menus"] = menus[:80]
+                if not view.get("downloads") and not any("메뉴를 누르면" in note for note in view.get("notes") or []):
+                    view["notes"].insert(0, "메뉴를 누르면 해당 화면을 불러옵니다.")
         if (method == "GET" and not fields and not view.get("api") and not view.get("downloads")
                 and _template_tables(view)):
             endpoint = _capture_json(view.get("table_url") or final)
@@ -1610,6 +1623,80 @@ def _embedded(soup, url):
 
     menus.sort(key=rank)
     return menus[:80], downloads[:MAX_OPTIONS]
+
+
+def _view_menus(html, url):
+    """주소 없는 메뉴가 스크립트로 같은 사이트 화면을 열면 그 주소를 메뉴에 넣습니다."""
+    from bs4 import BeautifulSoup
+
+    if not html or "data-view" not in html:
+        return []
+    soup = BeautifulSoup(html, "html.parser")
+    if not soup.select("[data-view]"):
+        return []
+    loader = _view_loader(html, url)
+    if not loader and "<html" not in html[:200].lower():
+        root = urlunsplit((*urlsplit(url)[:2], "/", "", ""))
+        if root != url:
+            try:
+                shell, _final, _kind, _attachment = _fetch(root, "GET", None)
+            except ValueError:
+                shell = ""
+            loader = _view_loader(shell, url)
+    if not loader:
+        return []
+    menus = []
+    seen = set()
+    for element in soup.select("[data-view]"):
+        view = str(element.get("data-view") or "").strip()
+        label = " ".join(element.get_text(" ", strip=True).split())
+        if not label or not view or ".." in view or not re.fullmatch(r"[A-Za-z0-9_./-]+", view):
+            continue
+        path = "/" if view == "Portada" else "/" + view.lstrip("/")
+        try:
+            target = _page_url(urljoin(url, path))
+        except ValueError:
+            continue
+        if target in seen or target == url or not _same_site(target, url):
+            continue
+        seen.add(target)
+        menus.append({"label": label[:80], "action": target, "method": "GET", "fields": {}})
+        if len(menus) >= 80:
+            break
+    return menus
+
+
+def _view_loader(html, url):
+    """같은 사이트 스크립트가 data-view 값을 화면 경로로 여는지 봅니다."""
+    from bs4 import BeautifulSoup
+
+    if not html:
+        return False
+    skip = ("jquery", "highcharts", "gtag", "googletagmanager", "font", "vendor", "bootstrap", "popper", "modernizr")
+    texts = []
+    taken = 0
+    base = url
+    for script in BeautifulSoup(html, "html.parser").find_all("script"):
+        raw = script.string or ""
+        if raw.strip():
+            texts.append(raw)
+        src = script.get("src") or ""
+        lower = src.lower()
+        if not src or any(token in lower for token in skip):
+            continue
+        absolute = urljoin(base, src)
+        if not _same_site(absolute, url):
+            continue
+        try:
+            text, _final, _kind, _attachment = _fetch(absolute, "GET", None)
+        except ValueError:
+            continue
+        texts.append(text[:200_000])
+        taken += 1
+        if taken >= 12:
+            break
+    blob = "\n".join(texts)
+    return "data-view" in blob and bool(re.search(r"""\.load\(\s*['"]/['"]\s*\+""", blob))
 
 
 def _script_menus(html, url):
