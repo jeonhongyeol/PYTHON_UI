@@ -277,6 +277,12 @@ def _http_view(url, method, fields, focus=()):
                     view["downloads"] = found
                     view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
                     view["notes"].insert(0, "통계표 받기 화면에서 CSV를 만듭니다. 그 파일을 받아 저장합니다.")
+            if not view.get("downloads") and html and _epsis_sheet(html, final or url):
+                found = _epsis_downloads(html, final or url)
+                if found:
+                    view["downloads"] = found
+                    view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
+                    view["notes"].insert(0, "엑셀과 CSV 단추가 격자 값을 파일로 만듭니다. 같은 조회 값을 받아 CSV로 저장합니다.")
     if html and not is_api and not is_file:
         loaded = _trade_menus(html, final or url)
         if loaded:
@@ -2275,6 +2281,118 @@ def _houstat_click(binary, url):
             shutil.rmtree(profile, ignore_errors=True)
         except Exception:
             pass
+
+
+def _epsis_host(url):
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    return host == "epsis.kpx.or.kr"
+
+
+def _epsis_sheet(html, url):
+    """전력통계 계통한계가격 화면은 엑셀·CSV 단추가 격자 값을 파일로 만듭니다."""
+    text = html or ""
+    return (_epsis_host(url) and "function excelExport" in text and "function csvExport" in text
+            and "selectEkmaSmpSmp.ajax" in text and 'headerText="BLMP"' in text)
+
+
+def _epsis_option(soup, select_id):
+    node = soup.find(id=select_id)
+    if node is None:
+        return ""
+    option = node.find("option", selected=True) or node.find("option")
+    if option is None:
+        return ""
+    if option.has_attr("value"):
+        return str(option.get("value") or "")
+    return option.get_text(strip=True)
+
+
+def _epsis_period(html):
+    """화면의 기본 기간을 조회 값으로 읽습니다."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    mode = _epsis_option(soup, "selDateGrid") or "month"
+    begin_year = _epsis_option(soup, "selBeginDateGrid")
+    end_year = _epsis_option(soup, "selEndDateGrid")
+    begin_month = _epsis_option(soup, "selBeginDateGridMonth") or "01"
+    end_month = _epsis_option(soup, "selEndDateGridMonth") or "01"
+    marked = re.search(r'\$\("#selEndDateGridMonth"\)\.val\("(\d{2})"\)', html or "")
+    if marked:
+        end_month = marked.group(1)
+    if not re.fullmatch(r"\d{4}", begin_year or "") or not re.fullmatch(r"\d{4}", end_year or ""):
+        return {}
+    if mode == "year":
+        return {"beginDate": begin_year, "endDate": end_year, "selYear": "Y"}
+    if not re.fullmatch(r"\d{2}", begin_month or "") or not re.fullmatch(r"\d{2}", end_month or ""):
+        return {}
+    return {"beginDate": begin_year + begin_month, "endDate": end_year + end_month, "selYear": "N"}
+
+
+def _epsis_ajax(html, page):
+    match = re.search(
+        r"function dataSerchAjax\(\)[\s\S]{0,1200}?url\s*:\s*['\"]([^'\"]+)", html or "")
+    if not match:
+        return ""
+    path = match.group(1).split(";", 1)[0]
+    absolute = urljoin(page, path)
+    if "selectEkmaSmpSmp.ajax" not in absolute or not _same_site(absolute, page):
+        return ""
+    return absolute
+
+
+def _epsis_number(value):
+    text = str(value or "")
+    if re.fullmatch(r"-?\d+\.\d+", text):
+        return text.rstrip("0").rstrip(".")
+    return text
+
+
+def _epsis_rows(script):
+    """격자 조회 응답에서 기간과 SMP 값을 읽습니다."""
+    chunks = re.split(r"gridData\.push\(", script or "")
+    rows = []
+    for index in range(1, len(chunks)):
+        previous, body = chunks[index - 1], chunks[index]
+        found = re.findall(r'(c[1-4])\s*=\s*textFormmat\("([^"]*)"', previous)
+        values = {key: value for key, value in found[-4:]}
+        mapping = dict(re.findall(r'"(c[1-4])"\s*:\s*(c[1-4])', body[:500]))
+        years = re.findall(r'year\s*=\s*"([^"]+)"', previous)
+        if len(values) < 4 or len(mapping) < 4 or not years:
+            continue
+        period = years[-1]
+        if not re.fullmatch(r"\d{4}(?:/\d{2})?", period):
+            continue
+        line = [period]
+        for key in ("c1", "c2", "c3", "c4"):
+            line.append(_epsis_number(values.get(mapping.get(key), "")))
+        rows.append(line)
+    return rows
+
+
+def _epsis_downloads(html, page):
+    """계통한계가격 화면의 기본 기간으로 격자 조회를 확인한 뒤 받기 목록에 넣습니다."""
+    if not _epsis_sheet(html, page):
+        return []
+    fields = _epsis_period(html)
+    endpoint = _epsis_ajax(html, page)
+    if not fields or not endpoint:
+        return []
+    try:
+        fields = _fields(fields)
+        script, _final, _kind, _attachment = _fetch(endpoint, "POST", fields, referer=page)
+    except ValueError:
+        return []
+    if not _epsis_rows(script):
+        return []
+    common = {
+        "url": endpoint, "method": "POST", "params": fields, "epsis_file": True,
+    }
+    return [
+        {**common, "label": "EXCEL",
+         "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+        {**common, "label": "CSV", "media": "text/csv"},
+    ]
 
 
 def _molit_sheet(html):
@@ -4886,6 +5004,9 @@ def _generate(body):
         kind = "selenium"
     elif output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles, json_body)
+    elif download and download.get("epsis_file") and output == "csv":
+        source = _compact_epsis(job, save_path, download, page, comments)
+        kind = "file"
     elif download and download.get("kosis_file") and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_kosis(job, save_path, download, page, comments)
         kind = "file"
@@ -6194,6 +6315,100 @@ def _compact_zip(job, save_path, url, method, request_job, page, comments):
         "    return [OUTPUT]",
         "",
         'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_epsis(job, save_path, download, page, comments):
+    """계통한계가격 격자의 조회 값을 엑셀 단추와 같은 칸으로 CSV에 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 조회해 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "import re",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "from bs4 import BeautifulSoup",
+        "",
+        f"PAGE = {page!r}",
+        f"URL = {str(download.get('url') or '')!r}",
+        "HEADERS = {'User-Agent': 'Mozilla/5.0', 'Referer': PAGE}",
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def selected(soup, select_id):",
+        "    node = soup.find(id=select_id)",
+        "    if node is None:",
+        "        return ''",
+        "    option = node.find('option', selected=True) or node.find('option')",
+        "    if option is None:",
+        "        return ''",
+        "    if option.has_attr('value'):",
+        "        return option.get('value') or ''",
+        "    return option.get_text(strip=True)",
+        "",
+        "def clean(value):",
+        "    text = str(value or '')",
+        "    if re.fullmatch(r'-?\\d+\\.\\d+', text):",
+        "        return text.rstrip('0').rstrip('.')",
+        "    return text",
+        "",
+        "def process():",
+        "    # 통계 화면을 열고 기본 기간을 읽습니다.",
+        "    session = requests.Session()",
+        "    opened = session.get(PAGE, headers=HEADERS, timeout=60)",
+        "    opened.raise_for_status()",
+        "    html = opened.content.decode('utf-8', 'replace')",
+        "    soup = BeautifulSoup(opened.content, 'html.parser')",
+        "    mode = selected(soup, 'selDateGrid') or 'month'",
+        "    begin_year = selected(soup, 'selBeginDateGrid')",
+        "    end_year = selected(soup, 'selEndDateGrid')",
+        "    begin_month = selected(soup, 'selBeginDateGridMonth') or '01'",
+        "    end_month = selected(soup, 'selEndDateGridMonth') or '01'",
+        "    marked = re.search(r'\\$\\(\"#selEndDateGridMonth\"\\)\\.val\\(\"(\\d{2})\"\\)', html)",
+        "    if marked:",
+        "        end_month = marked.group(1)",
+        "    if mode == 'year':",
+        "        query = {'beginDate': begin_year, 'endDate': end_year, 'selYear': 'Y'}",
+        "    else:",
+        "        query = {'beginDate': begin_year + begin_month, 'endDate': end_year + end_month, 'selYear': 'N'}",
+        "",
+        "    # 화면 격자가 읽는 조회 값을 받습니다.",
+        "    response = session.post(URL, data=query, headers=HEADERS, timeout=60)",
+        "    response.raise_for_status()",
+        "    script = response.content.decode('utf-8', 'replace')",
+        "    records = []",
+        "    chunks = re.split(r'gridData\\.push\\(', script)",
+        "    for index in range(1, len(chunks)):",
+        "        previous, body = chunks[index - 1], chunks[index]",
+        "        found = re.findall(r'(c[1-4])\\s*=\\s*textFormmat\\(\"([^\"]*)\"', previous)",
+        "        values = {key: value for key, value in found[-4:]}",
+        "        mapping = dict(re.findall(r'\"(c[1-4])\"\\s*:\\s*(c[1-4])', body[:500]))",
+        "        years = re.findall(r'year\\s*=\\s*\"([^\"]+)\"', previous)",
+        "        if len(values) < 4 or len(mapping) < 4 or not years:",
+        "            continue",
+        "        period = years[-1]",
+        "        if not re.fullmatch(r'\\d{4}(?:/\\d{2})?', period):",
+        "            continue",
+        "        records.append([period] + [clean(values.get(mapping.get(key), '')) for key in ('c1', 'c2', 'c3', 'c4')])",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 엑셀 시트와 같은 머리글과 값을 CSV 하나에 저장합니다.",
+        "    rows = [['기간', 'SMP', '', '', 'BLMP'], ['', '육지', '제주', '통합', '']]",
+        "    rows.extend(records)",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        "    with OUTPUT.open('w', encoding='utf-8-sig', newline='') as handle:",
+        "        writer = csv.writer(handle, lineterminator='\\n')",
+        "        writer.writerows(rows)",
+        "    print(f'저장 완료 · {OUTPUT} · {len(rows):,}행')",
+        "    return [OUTPUT]",
+        "",
+        "if __name__ == '__main__':",
         "    process()",
         "",
     ]

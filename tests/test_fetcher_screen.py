@@ -3631,6 +3631,72 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("파일 다운로드", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
 
+    def test_epsis_excel_button_reads_the_grid_query(self):
+        page = "https://epsis.kpx.or.kr/epsisnew/selectEkmaSmpSmpChart.do?menuId=040201"
+        endpoint = "https://epsis.kpx.or.kr/epsisnew/selectEkmaSmpSmp.ajax"
+        html = """
+        <select id="selDateGrid"><option value="year">년</option><option value="month" selected="selected">월</option></select>
+        <select id="selBeginDateGrid"><option>2026</option><option selected="selected">2001</option></select>
+        <select id="selBeginDateGridMonth"><option value="01">01</option></select>
+        <select id="selEndDateGrid"><option selected="selected">2026</option></select>
+        <select id="selEndDateGridMonth"><option value="01">01</option><option value="10">10</option></select>
+        <button onclick="excelExport()">EXCEL</button>
+        <button onclick="csvExport()">CSV</button>
+        <script>
+        function excelExport() { dataGrid.exportType = "xlsx"; }
+        function csvExport() { dataGrid.exportType = "csv"; }
+        function dataSerchAjax(){
+            $.ajax({
+                url     : '/epsisnew/selectEkmaSmpSmp.ajax;jsessionid=ABC',
+                type    : 'POST'
+            });
+        }
+        gridlayoutStr += '<DataGridColumn dataField="c4" headerText="BLMP" width="200"/>';
+        $("#selEndDateGridMonth").val("10").attr("selected",true);
+        </script>
+        """
+        script = """
+            c1 = textFormmat("110.02",count);
+            c2 = textFormmat("110.05",count);
+            c3 = textFormmat("107.28",count);
+            c4 = textFormmat("0.0",count);
+            year = "2026/10";
+            gridData.push({"Period":year,
+                            "year":"2026",
+                            "month":"10",
+                            "c1":c2,
+                            "c2":c3,
+                            "c3":c1,
+                            "c4":c4
+                            });
+        """
+
+        def fake(url, method, fields, referer=None):
+            if url.endswith("selectEkmaSmpSmp.ajax"):
+                self.assertEqual(method, "POST")
+                self.assertEqual(fields.get("beginDate"), "200101")
+                self.assertEqual(fields.get("endDate"), "202610")
+                self.assertEqual(fields.get("selYear"), "N")
+                return script, endpoint, "text/html", False
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=None):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "EXCEL")
+        self.assertEqual(view["downloads"][0]["url"], endpoint)
+        self.assertTrue(view["downloads"][0]["epsis_file"])
+        self.assertEqual(view["downloads"][1]["label"], "CSV")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "kpx", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("selectEkmaSmpSmp.ajax", made["code"])
+        self.assertIn("gridData", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn("if __name__ == '__main__':", made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
