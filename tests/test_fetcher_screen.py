@@ -2600,6 +2600,40 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("https://stats.example/indicator", made["code"])
         self.assertIn("Referer", made["code"])
 
+    def test_default_port_and_document_download_stay_files(self):
+        html = """
+        <a href="https://stats.example:/files/report">Quarterly accounts</a>
+        <a href="https://stats.example:443/statistics?p_p_id=documents_WAR_publicationsportlet_INSTANCE_abc&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_javax.faces.resource=document&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_ln=downloadResources&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_documentID=12">Consumer Price Index</a>
+        <a href="https://stats.example:443/statistics?p_p_id=documents_WAR_publicationsportlet_INSTANCE_abc&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_javax.faces.resource=document&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_ln=downloadResources&amp;_documents_WAR_publicationsportlet_INSTANCE_abc_documentID=13">Monthly table</a>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/publication", "html": html})
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(actions["Quarterly accounts"], "https://stats.example/files/report")
+        self.assertEqual(len(view["downloads"]), 2)
+        self.assertTrue(view["downloads"][0]["url"].startswith("https://stats.example/statistics?"))
+        self.assertNotIn(":443", view["downloads"][0]["url"])
+
+        page = "https://stats.example/publication"
+
+        def fake(url, method, fields, referer=None):
+            if "documentID=12" in url:
+                return "%PDF-1.7", url, "application/pdf", False
+            if "documentID=13" in url:
+                self.assertEqual(referer, page)
+                return "PK", url, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", False
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            live = screen({"phase": "open", "url": page})
+        self.assertEqual([item["label"] for item in live["downloads"]], ["Monthly table"])
+        self.assertEqual(
+            live["downloads"][0]["media"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        made = screen({"phase": "screen", "screen": live, "job": "cpi", "save_path": "crawled"})
+        self.assertIn("openpyxl", made["code"])
+        self.assertNotIn("pandas", made["code"])
+        self.assertIn("process()", made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

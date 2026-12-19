@@ -86,7 +86,7 @@ def _page_url(url):
         raise ValueError("주소에 인증값을 넣을 수 없습니다.")
     if len(text) > 2000 or re.search(r"[\s\\]", text):
         raise ValueError("화면 주소를 확인하세요.")
-    return text
+    return _plain_url(parts)
 
 
 def _read_view(url, method, fields):
@@ -135,6 +135,10 @@ def _read_view(url, method, fields):
                 view["downloads"] = scripted
                 view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
                 view["notes"].insert(0, "화면 스크립트가 파일 주소를 만듭니다. 그 파일을 받아 CSV로 저장합니다.")
+        view["downloads"] = _published_files(view.get("downloads") or [], final)
+        if view["downloads"] and not any("파일 주소" in note for note in view.get("notes") or []):
+            view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note and "결과 표" not in note]
+            view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
@@ -261,9 +265,39 @@ def _json_media(media):
     return media == "application/json" or media.endswith("+json")
 
 
+def _plain_url(parts):
+    """기본 포트와 빈 포트는 빼고 주소를 다시 만듭니다."""
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    default = 443 if parts.scheme == "https" else 80
+    netloc = host if port in (None, default) else f"{host}:{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def _document_query(query):
+    """확장자 없이 문서를 내려 주는 조회인지 봅니다."""
+    for key, value in parse_qsl(query or "", keep_blank_values=True):
+        name = key.lower()
+        text = (value or "").lower()
+        if text == "downloadresources" and (name == "ln" or name.endswith("_ln")):
+            return True
+        if text == "document" and name.endswith("javax.faces.resource"):
+            return True
+    return False
+
+
 def _origin(url):
     parts = urlsplit(url)
-    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        port = parts.port
+    except ValueError:
+        port = None
+    return parts.scheme, parts.hostname, port or (443 if parts.scheme == "https" else 80)
 
 
 def _site(host):
@@ -913,12 +947,12 @@ def _navigation(soup, url):
             continue
         label = label[:80]
         target = _pxweb_folder(url, href) or urljoin(url, href)
+        try:
+            target = _page_url(target)
+        except ValueError:
+            continue
         host = urlsplit(target).hostname
         if not host or _site(host) != _site(parts.hostname) or target == url:
-            continue
-        try:
-            _page_url(target)
-        except ValueError:
             continue
         if anchor.find_parent(["main", "article"]) or anchor.find_parent(attrs={"role": "main"}):
             main_links.add(target)
@@ -1241,7 +1275,7 @@ def _downloads(soup, url):
         label = (link.get_text(" ", strip=True) or link.get("aria-label") or link.get("title") or "").strip()
         media = link.get("type", "").partition(";")[0].strip().lower()
         try:
-            absolute = urljoin(url, href).split("#", 1)[0]
+            absolute = _page_url(urljoin(url, href).split("#", 1)[0])
             parts = urlsplit(absolute)
             if absolute in seen:
                 kind = label.strip().lower()
@@ -1271,7 +1305,8 @@ def _downloads(soup, url):
                 key.lower() in {"filetype", "format", "type", "download", "output"}
                 and re.fullmatch(r"csv|tsv|xml|zip|ods|xlsx?|sdmx", value or "", re.I)
                 for key, value in parse_qsl(parts.query, keep_blank_values=True))
-            file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file or query_file
+            document_file = _document_query(parts.query)
+            file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file or query_file or document_file
             # 안내 화면 글에 Excel이 있어도 파일 주소가 아니면 메뉴로 둡니다.
             if page_link and not file_hint:
                 continue
@@ -1346,6 +1381,31 @@ def _downloads(soup, url):
             item["label"] = f"{item['label'][:room].rstrip()} {name}".strip()
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
     return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(x["url"], x.get("params")), re.I))
+
+
+def _published_files(downloads, page):
+    """확장자 없는 문서 받기는 실제 파일 형식을 보고 표 파일만 남깁니다."""
+    kept = []
+    for item in downloads:
+        query = urlsplit(str(item.get("url") or "")).query
+        if item.get("media") or not _document_query(query):
+            kept.append(item)
+            continue
+        try:
+            body, final, content_type, attachment = _fetch(
+                item["url"], item.get("method") or "GET", item.get("params") or {}, referer=page)
+        except ValueError:
+            kept.append(item)
+            continue
+        media = _download_media(final, content_type)
+        if media == "application/pdf" or str(body or "").lstrip().startswith("%PDF"):
+            continue
+        if media in {"text/html", "application/xhtml+xml"} and not attachment:
+            continue
+        if media in _FILE_MEDIA or _csv_media(media) or _xml_media(media) or attachment:
+            item = {**item, "media": media}
+        kept.append(item)
+    return kept
 
 
 def _table_rows(table):
