@@ -902,6 +902,93 @@ class FetcherScreenTests(unittest.TestCase):
             ("1990-01", "68.09"), ("1990-02", "68.23"), ("1990-03", "68.40"),
         ])
 
+    def test_zipped_csv_prefers_the_dated_observation_file(self):
+        import io
+        import zipfile
+
+        url = "https://agency.example/bulk/cpi.zip"
+        with patch("engine.fetcher_screen._fetch", return_value=("", url, "application/zip", False)):
+            view = screen({"phase": "open", "url": url})
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled"})
+        blob = io.BytesIO()
+        with zipfile.ZipFile(blob, "w") as archive:
+            archive.writestr(
+                "All_Data.csv",
+                "Area Code,Area,Item,Year,Value\n"
+                "2,Afghanistan,Food index,2000,24.356\n"
+                "2,Afghanistan,Food index,2001,29.945\n"
+                "2,Afghanistan,Food index,2002,33.422\n",
+            )
+            archive.writestr(
+                "ItemCodes.csv",
+                "Item Code,Item\n23013,Food index\n23012,General index\n",
+            )
+        self._run(made["code"], blob.getvalue())
+        with Path(self.folder, "crawled", "cpi.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0], ["Area Code", "Area", "Item", "Year", "Value"])
+        self.assertEqual(rows[1], ["2", "Afghanistan", "Food index", "2000", "24.356"])
+        self.assertEqual(len(rows), 4)
+
+    def test_area_codes_do_not_cut_a_normalized_csv(self):
+        view = screen({"phase": "open", "url": "https://agency.example/cpi", "html": '<a href="/cpi.csv">csv</a>'})
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled"})
+        body = (
+            "Area Code,Area,Year,Value\n"
+            "2,Afghanistan,2000,24.356\n"
+            "3,Albania,2001,29.945\n"
+            "4,Algeria,2002,33.422\n"
+            "5,Andorra,2003,39.968\n"
+            "5200,Americas,2000,54.461\n"
+            "5200,Americas,2001,56.757\n"
+            "5200,Americas,2002,57.394\n"
+        )
+        self._run(made["code"], body)
+        with Path(self.folder, "crawled", "cpi.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0], ["Area Code", "Area", "Year", "Value"])
+        self.assertEqual(rows[1], ["2", "Afghanistan", "2000", "24.356"])
+        self.assertEqual(rows[-1], ["5200", "Americas", "2002", "57.394"])
+        self.assertEqual(len(rows), 8)
+
+    def test_bulk_download_title_is_a_sheet_button(self):
+        from engine.fetcher_screen import _sheet_button
+        html = '<button title="Bulk dataset download"><div class="icon"></div></button>'
+        self.assertTrue(_sheet_button(html))
+        self.assertTrue(_sheet_button('<button title="Export to CSV"></button>'))
+
+    def test_seven_zip_csv_is_saved_from_the_download(self):
+        import io
+        import py7zr
+
+        url = "https://stats.example/bulkdownload/prices"
+        view = {
+            "url": "https://stats.example/dataviewer/prices",
+            "downloads": [{
+                "label": "prices.csv.7z",
+                "url": url,
+                "method": "GET",
+                "params": {},
+                "media": "application/x-7z-compressed",
+            }],
+        }
+        made = screen({"phase": "screen", "screen": view, "job": "prices", "save_path": "crawled"})
+        self.assertIn("py7zr", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+        blob = io.BytesIO()
+        with py7zr.SevenZipFile(blob, "w") as archive:
+            archive.writestr(
+                "Quarter,Product,Index\n2005Q01,001,100\n2005Q02,001,106.8\n",
+                "prices.csv",
+            )
+        self._run(made["code"], blob.getvalue())
+        with Path(self.folder, "crawled", "prices.csv").open(encoding="utf-8-sig", newline="") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0], ["Quarter", "Product", "Index"])
+        self.assertEqual(rows[1], ["2005Q01", "001", "100"])
+        self.assertEqual(len(rows), 3)
+
     def test_odata_filter_keeps_the_value_rows(self):
         url = "https://agency.example/data?$filter=Category%20eq%20%27TOTAL%27"
         body = '{"odata.metadata":"https://agency.example/$metadata","value":[{"Period":"1996MM01","CPI":68.03},{"Period":"2025JJ00","CPI":134.56}]}'
@@ -1055,7 +1142,12 @@ class FetcherScreenTests(unittest.TestCase):
             '<a href="/api/rate/csv?date=2026-12-18">CSV</a>'
         )
 
-        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+        def fake(target, method, fields, referer=None):
+            if "/api/rate/csv" in target:
+                return "date,rate\n2026-12-18,1.07\n", target, "text/csv", True
+            return shell, url, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
                 "engine.fetcher_screen._render_html", return_value=rendered) as render:
             view = screen({"phase": "open", "url": url})
         render.assert_called_once_with(url)
@@ -3367,7 +3459,558 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("downLarge.do", made["code"])
         self.assertIn("def process():", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
+
+    def test_labor_tree_and_csv_download_make_acquisition_code(self):
+        listing = "https://laborstat.moel.go.kr/hmp/tblInfo/TblInfoList.do?menuId=0010001100101104&leftMenuId=0010001100101&bbsId="
+        folder = listing + "&vwCd=MT_LTITLE&treeId=118_159"
+        table = "https://stathtml.moel.go.kr/statHtml/statHtml.do?orgId=118&tblId=DT_118N_MON066&vwCd=MT_LTITLE&listId=DT_118N_MON066"
+        root = '<li class="tp_grp" id="118_159" iemgbn="1"><a href="#"><span>사업체노동력조사</span></a></li>'
+        child = '<li class="tp_arti" id="DT_118N_MON066" iemgbn="2"><a href="#" id="showTblInfo">산업/규모별 고용</a></li>'
+        form = """
+        <html><body><form>
+        <input type="hidden" name="orgId" value="118"/>
+        <input type="hidden" name="tblId" value="DT_118N_MON066"/>
+        <input type="hidden" name="dbUser" value="NSI_IN_118."/>
+        <select id="downLargeFileType" name="downLargeFileType"><option value="csv">CSV</option></select>
+        <select id="prdSe" name="prdSe"><option value="M">월</option></select>
+        </form></body></html>
+        """
+        periods = '<option value="202610">2026.10</option>'
+
+        def fake_fetch(target, method, fields, referer=None):
+            if "TblInfoList.do" in target:
+                return "<html><body><h1>통계별</h1><a href='/hmp/index.do'>고용노동통계</a></body></html>", target, "text/html", False
+            if target.endswith("TblInfoListManage.do"):
+                body = child if (fields or {}).get("treeId") == "118_159" else root
+                return body, target, "text/html", False
+            if "statHtml.do" in target:
+                return "<html><body><a href='#skip'>메뉴 바로가기</a></body></html>", target, "text/html", False
+            if target.endswith("directDownDiv.do"):
+                return form, target, "text/html", False
+            if target.endswith("directDownPrdDe.do"):
+                self.assertEqual((fields or {}).get("dbUser"), "NSI_IN_118.")
+                return periods, target, "text/html", False
+            raise AssertionError(target)
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch), patch(
+                "engine.fetcher_screen._render_html", return_value=None):
+            opened = screen({"phase": "open", "url": listing})
+            nested = screen({"phase": "open", "url": opened["menus"][0]["action"]})
+            view = screen({"phase": "open", "url": nested["menus"][0]["action"]})
+        self.assertEqual(opened["menus"][0]["label"], "사업체노동력조사")
+        self.assertIn("treeId=118_159", opened["menus"][0]["action"])
+        self.assertEqual(nested["menus"][0]["label"], "산업/규모별 고용")
+        self.assertEqual(nested["menus"][0]["action"], table)
+        self.assertEqual(view["downloads"][0]["params"]["prdDe"], "202610,")
+        self.assertEqual(view["downloads"][0]["kosis_file"], "https://stathtml.moel.go.kr/statHtml/downLarge.do")
+        made = screen({"phase": "screen", "screen": view, "job": "moel", "save_path": "crawled", "download": 0})
+        self.assertIn("makeLarge.do", made["code"])
+        self.assertIn("downLarge.do", made["code"])
         self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+
+    def test_date_form_download_buttons_post_the_query_day(self):
+        page = "https://bank.example/wg/rates"
+        html = """
+        <form id="commSearch"><input name="hiliteKeywords" value=""></form>
+        <form id="searchForm" method="POST" action="wg/rates">
+          <label for="searchdate">기준일</label>
+          <input type="text" id="searchdate" name="searchdate" value="2026-12-18">
+          <button type="button" id="search_a">조회</button>
+          <button type="button" onclick="fncDownload('Excel');return false;">엑셀다운로드</button>
+          <button type="button" onclick="fncDownload('Csv');return false;">CSV다운로드</button>
+        </form>
+        <script>
+        $("#search_a").click(function() {
+          $("#searchForm").attr('action','/wg/rates').submit();
+        });
+        function fncDownload(arg) {
+          if ( arg == 'Excel' ) {
+            //$("#searchForm").attr('action','exchangeExceldown').submit();
+            $("#searchForm").attr('action','/site/program/financial/exchangeExceldown').submit();
+          } else if ( arg == 'Csv' ) {
+            //$("#searchForm").attr('action','exchangeCsvdown').submit();
+            $("#searchForm").attr('action','/site/program/financial/exchangeCsvdown').submit();
+          }
+        }
+        </script>
+        <table><tr><th>통화코드</th><th>매매 기준율</th></tr><tr><td>USD</td><td>1349.9</td></tr></table>
+        """
+        view = screen({"phase": "open", "url": page, "html": html})
+        names = [item["name"] for item in view["request"]["fields"]]
+        self.assertIn("searchdate", names)
+        self.assertEqual(view["request"]["method"], "POST")
+        self.assertEqual(view["request"]["action"], page)
+        self.assertEqual([item["label"] for item in view["downloads"]], ["엑셀다운로드", "CSV다운로드"])
+        self.assertEqual(view["downloads"][0]["url"], "https://bank.example/site/program/financial/exchangeExceldown")
+        self.assertEqual(view["downloads"][0]["method"], "POST")
+        self.assertEqual(view["downloads"][0]["params"]["searchdate"], "2026-12-18")
+        self.assertEqual(view["downloads"][1]["url"], "https://bank.example/site/program/financial/exchangeCsvdown")
+        self.assertNotIn("https://bank.example/wg/Csv", [item["url"] for item in view["downloads"]])
+        made = screen({
+            "phase": "screen", "screen": view, "job": "fx", "save_path": "crawled", "download": 0,
+            "route": [
+                {"kind": "open", "label": "시작 화면", "url": "https://bank.example/"},
+                {"kind": "menu", "label": "환율정보", "url": page},
+                {"kind": "query", "label": "조회", "url": page},
+            ],
+        })
+        self.assertIn("METHOD = 'POST'", made["code"])
+        self.assertIn("'searchdate': '2026-12-18'", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn("def process():", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+        table = "<table><tr><th>통화코드</th><th>매매 기준율</th></tr><tr><td>USD</td><td>1349.9</td></tr></table>"
+        self._run(made["code"], table)
+        with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[1][:2], ["USD", "1349.9"])
+
+    def test_notice_table_does_not_hide_a_script_sheet(self):
+        url = "https://stats.example/sheet"
+        shell = """
+        <div class="grid statEasySheet"></div>
+        <table><tr><th>제목</th><th>조회수</th></tr><tr><td>안내</td><td>2</td></tr></table>
+        """
+        rendered = """
+        <table>
+          <tr><th>자료시점</th><th>판매금액</th></tr>
+          <tr><td>2026년 10월</td><td>14,887</td></tr>
+          <tr><td>2026년 9월</td><td>15,360</td></tr>
+        </table>
+        """
+
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["tables"][0]["rows"][0][:2], ["2026년 10월", "14,887"])
+        made = screen({"phase": "screen", "screen": view, "job": "houstat", "save_path": "crawled", "source_mode": "html"})
+        self.assertIn("# 진입 경로", made["code"])
+        self._run(made["code"], rendered)
+        with open(os.path.join(self.folder, "crawled", "houstat.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[1][:2], ["2026년 10월", "14,887"])
+
+    def test_sheet_page_reads_the_preview_json(self):
+        page = "https://stats.example/research/portal/stat/easyStatPage/T1.do"
+        endpoint = "https://stats.example/research/portal/stat/ststPreviewList.do"
+        html = """
+        <input type="hidden" id="firParam" name="firParam" value="statblId=T1&amp;wrttimeLastestVal=2">
+        <div class="grid statEasySheet"></div>
+        <table><tr><th>제목</th><th>조회수</th></tr><tr><td>안내</td><td>2</td></tr></table>
+        """
+        payload = '{"DATA":[{"wrttimeId":"2026년 10월","COL_10001OD":"14,887"},{"wrttimeId":"2026년 9월","COL_10001OD":"15,360"}]}'
+
+        def fake(url, method, fields, referer=None):
+            if url == endpoint:
+                self.assertEqual(method, "POST")
+                self.assertEqual(fields.get("statblId"), "T1")
+                return payload, url, "application/json", False
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=None):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["api"]["url"], endpoint)
+        self.assertEqual(view["api"]["params"]["statblId"], "T1")
+        self.assertTrue(view.get("capture"))
+        made = screen({
+            "phase": "screen", "screen": view, "job": "houstat", "save_path": "crawled",
+            "period_mode": "current",
+        })
+        self.assertEqual(made["kind"], "api")
+        self.assertIn("# 진입 경로", made["code"])
+        self._run(made["code"], payload)
+        with open(os.path.join(self.folder, "crawled", "houstat.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertEqual(rows[0]["COL_10001OD"], "14,887")
+        self.assertEqual(rows[0]["wrttimeId"], "2026년 10월")
+
+    def test_sheet_xls_button_keeps_the_workbook_request(self):
+        page = "https://stats.example/research/portal/stat/easyStatPage/T1.do"
+        endpoint = "https://stats.example/research/portal/stat/down2Excel.do?SheetWork=Down2Excel"
+        html = """
+        <input type="hidden" id="firParam" name="firParam" value="statblId=T1&amp;dtacycleCd=MM">
+        <button type="button" name="downXLS" title="XLS">XLS</button>
+        <div class="grid statEasySheet"></div>
+        <table><tr><th>제목</th><th>조회수</th></tr><tr><td>안내</td><td>2</td></tr></table>
+        """
+        rendered = html + "<table><tr><td>2026년 10월</td><td>14,887</td></tr></table>"
+        download = {
+            "label": "XLS", "url": endpoint, "method": "POST",
+            "params": {"Data": "sheet-data"},
+            "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "body": "Data=sheet-data&statblId=T1",
+        }
+
+        def fake(url, method, fields, referer=None):
+            if "down2Excel" in url:
+                self.assertEqual(method, "POST")
+                self.assertEqual(fields.get("Data"), "sheet-data")
+                return "", url, "application/octet-stream", True
+            if "ststPreviewList" in url:
+                return '{"DATA":[{"wrttimeId":"2026년 10월","COL_10001OD":"14,887"}]}', url, "application/json", False
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered), patch(
+                "engine.fetcher_screen._houstat_downloads", return_value=[download]):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "XLS")
+        self.assertEqual(view["downloads"][0]["url"], endpoint)
+        self.assertEqual(view["downloads"][0]["params"]["Data"], "sheet-data")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "houstat", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("METHOD = 'POST'", made["code"])
+        self.assertIn("sheet-data", made["code"])
+        self.assertIn("Data=sheet-data&statblId=T1", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
+    def test_molit_excel_button_keeps_the_multipart_workbook(self):
+        page = "https://stat.example/portal/cate/statView.do?hRsId=58&hFormId=5498"
+        endpoint = "https://stat.example/portal/resources/ibsheet/ib/IBSheet7/sheet/jsp/Down2Excel.jsp?SheetWork=Down2Excel"
+        html = """
+        <button type="button" id="fileDownBtn">파일 다운로드</button>
+        <input type="radio" name="settingRadio" value="xlsx" checked>
+        <script>
+        function download() { sheet01.Down2Excel(params); }
+        function doSearch() { var url = '/portal/stat/data.do'; }
+        </script>
+        <div id="dv_sheet01"></div>
+        """
+        body = (
+            "------WebKitFormBoundaryABC\n"
+            "Content-Disposition: form-data; name=\"Data\"\n\n"
+            "sheet-data\n"
+            "------WebKitFormBoundaryABC--\n"
+        )
+        download = {
+            "label": "EXCEL", "url": endpoint, "method": "POST", "params": {},
+            "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "body": body, "popup_label": "파일 다운로드",
+        }
+
+        def fake(url, method, fields, referer=None):
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=None), patch(
+                "engine.fetcher_screen._molit_downloads", return_value=[download]):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "EXCEL")
+        self.assertEqual(view["downloads"][0]["url"], endpoint)
+        self.assertIn("sheet-data", view["downloads"][0]["body"])
+        made = screen({
+            "phase": "screen", "screen": view, "job": "molit", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("METHOD = 'POST'", made["code"])
+        self.assertIn("sheet-data", made["code"])
+        self.assertIn("multipart/form-data; boundary=----WebKitFormBoundaryABC", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn("파일 다운로드", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
+    def test_epsis_excel_button_reads_the_grid_query(self):
+        page = "https://epsis.kpx.or.kr/epsisnew/selectEkmaSmpSmpChart.do?menuId=040201"
+        endpoint = "https://epsis.kpx.or.kr/epsisnew/selectEkmaSmpSmp.ajax"
+        html = """
+        <select id="selDateGrid"><option value="year">년</option><option value="month" selected="selected">월</option></select>
+        <select id="selBeginDateGrid"><option>2026</option><option selected="selected">2001</option></select>
+        <select id="selBeginDateGridMonth"><option value="01">01</option></select>
+        <select id="selEndDateGrid"><option selected="selected">2026</option></select>
+        <select id="selEndDateGridMonth"><option value="01">01</option><option value="10">10</option></select>
+        <button onclick="excelExport()">EXCEL</button>
+        <button onclick="csvExport()">CSV</button>
+        <script>
+        function excelExport() { dataGrid.exportType = "xlsx"; }
+        function csvExport() { dataGrid.exportType = "csv"; }
+        function dataSerchAjax(){
+            $.ajax({
+                url     : '/epsisnew/selectEkmaSmpSmp.ajax;jsessionid=ABC',
+                type    : 'POST'
+            });
+        }
+        gridlayoutStr += '<DataGridColumn dataField="c4" headerText="BLMP" width="200"/>';
+        $("#selEndDateGridMonth").val("10").attr("selected",true);
+        </script>
+        """
+        script = """
+            c1 = textFormmat("110.02",count);
+            c2 = textFormmat("110.05",count);
+            c3 = textFormmat("107.28",count);
+            c4 = textFormmat("0.0",count);
+            year = "2026/10";
+            gridData.push({"Period":year,
+                            "year":"2026",
+                            "month":"10",
+                            "c1":c2,
+                            "c2":c3,
+                            "c3":c1,
+                            "c4":c4
+                            });
+        """
+
+        def fake(url, method, fields, referer=None):
+            if url.endswith("selectEkmaSmpSmp.ajax"):
+                self.assertEqual(method, "POST")
+                self.assertEqual(fields.get("beginDate"), "200101")
+                self.assertEqual(fields.get("endDate"), "202610")
+                self.assertEqual(fields.get("selYear"), "N")
+                return script, endpoint, "text/html", False
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=None):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "EXCEL")
+        self.assertEqual(view["downloads"][0]["url"], endpoint)
+        self.assertTrue(view["downloads"][0]["epsis_file"])
+        self.assertEqual(view["downloads"][1]["label"], "CSV")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "kpx", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("selectEkmaSmpSmp.ajax", made["code"])
+        self.assertIn("gridData", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn("if __name__ == '__main__':", made["code"])
+
+    def test_kamis_excel_button_posts_the_drawn_table(self):
+        page = "https://www.kamis.or.kr/customer/info/retail/period.do"
+        raw = """
+        <form method="post" id="frm_excel" action="/jsp/common/excel_util.jsp">
+          <input type="hidden" class="excel_data" name="excel_data" />
+        </form>
+        <button type="button" onclick="goExcel('1')">엑셀다운로드</button>
+        <table id="itemTable_1">
+          <tr><th>날짜</th><th>가격</th><th>등락률</th></tr>
+          <tr><td>전월 순</td><td>63344</td><td>0.0015786814852258857</td></tr>
+        </table>
+        <script src="/js/customer/excel_util.js"></script>
+        """
+        drawn = raw.replace("63344", "63,344").replace("0.0015786814852258857", "0")
+
+        def fake(url, method, fields, referer=None):
+            return raw, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=drawn):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "엑셀다운로드")
+        self.assertEqual(view["downloads"][0]["url"], "https://www.kamis.or.kr/jsp/common/excel_util.jsp")
+        self.assertTrue(view["downloads"][0]["kamis_excel"])
+        self.assertEqual(view["tables"][0]["rows"][0][1], "63,344")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "kamis", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("excel_util.jsp", made["code"])
+        self.assertIn("excel_data", made["code"])
+        self.assertIn("das_common", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn("if __name__ == '__main__':", made["code"])
+
+    def test_data_go_download_button_lists_the_csv_file(self):
+        page = "https://www.data.go.kr/data/15152165/fileData.do"
+        html = """
+        <button type="button" onclick="fileDetailObj.fn_fileDataDown('15152165', 'uddi:889bb345-f6e9-433c-82c7-a9f6db328b47', '','1', '3')">다운로드</button>
+        """
+        meta = {
+            "status": True,
+            "atchFileId": "FILE_000000007698844",
+            "fileDetailSn": "1",
+            "dataSetFileDetailInfo": {"dataNm": "한국벤처투자_자펀드 데이터 기준정보_20251231"},
+        }
+
+        def fake_fetch(url, method, fields, referer=None):
+            return html, page, "text/html", False
+
+        def fake_post(url, fields, referer):
+            if url.endswith("selectFileDataDownload.do"):
+                return json.dumps(meta).encode()
+            return b'{"needCaptcha":false}'
+
+        class FakeResponse:
+            headers = {"Content-Disposition": 'attachment; filename="fund.csv"'}
+            def read(self, _n):
+                return "고유번호,자펀드 구분\n1,개인투자조합\n".encode("cp949")
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch), patch(
+                "engine.fetcher_screen._render_html", return_value=None), patch(
+                "engine.fetcher_screen._data_go_post", side_effect=fake_post), patch(
+                "urllib.request.urlopen", return_value=FakeResponse()):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["label"], "다운로드")
+        self.assertEqual(view["downloads"][0]["url"], "https://www.data.go.kr/cmm/cmm/fileDownload.do")
+        self.assertEqual(view["downloads"][0]["params"]["atchFileId"], "FILE_000000007698844")
+        self.assertEqual(view["downloads"][0]["media"], "text/csv")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "datago", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertEqual(made["kind"], "file")
+        self.assertIn("fileDownload.do", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
+    def test_eurostat_bulk_browser_lists_sdmx_csv(self):
+        page = "https://ec.europa.eu/eurostat/databrowser/bulk?lang=en"
+        shell = """
+        <html><body>
+        <a href="#main-title">Skip to Content</a>
+        <div ui-view=""></div>
+        <script>
+        if ("Internet Explorer" === woothee.parse(navigator.userAgent).name) {
+          window.location.href = '/eurostat/databrowser/not_supported.html';
+        }
+        if (false && window.matchMedia("(max-width: 909px)").matches) {
+          window.location.href = '/eurostat/databrowser/not_mobile_supported.html';
+        }
+        </script>
+        </body></html>
+        """
+        rendered = """
+        <html><body><table>
+        <tr><th>Code</th><th>Download</th></tr>
+        <tr><td>aact_ali01</td><td>
+          <a href="https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/aact_ali01/?format=TSV&amp;compressed=true">tsv</a>
+          <a href="https://ec.europa.eu/eurostat/api/dissemination/sdmx/2.1/data/aact_ali01/?format=SDMX-CSV&amp;compressed=true">sdmx-csv</a>
+        </td></tr>
+        </table></body></html>
+        """
+
+        def fake_fetch(url, method, fields, referer=None):
+            if "format=SDMX-CSV" in url or (isinstance(fields, dict) and fields.get("format") == "SDMX-CSV"):
+                return "DATAFLOW,OBS_VALUE\nESTAT:AACT_ALI01(1.0),188.62\n", url, "application/vnd.sdmx.data+csv", True
+            if "format=TSV" in url or (isinstance(fields, dict) and fields.get("format") == "TSV"):
+                return "DATAFLOW\tOBS_VALUE\nESTAT:AACT_ALI01(1.0)\t188.62\n", url, "text/tab-separated-values", True
+            if "not_mobile" in url or "not_supported" in url:
+                raise AssertionError(url)
+            return shell, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered):
+            view = screen({"phase": "open", "url": page})
+        labels = [item["label"] for item in view["downloads"]]
+        self.assertIn("sdmx-csv", labels)
+        chosen = next(item for item in view["downloads"] if item["label"] == "sdmx-csv")
+        self.assertEqual(chosen["params"]["format"], "SDMX-CSV")
+        self.assertTrue(str(chosen.get("media") or "").endswith("csv") or chosen.get("media") == "text/csv")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "eurostat", "save_path": "crawled",
+            "source_mode": "file", "download": labels.index("sdmx-csv"),
+        })
+        self.assertIn("gzip.decompress", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
+    def test_oecd_topic_and_download_list_the_csv(self):
+        home = "https://data-explorer.oecd.org/"
+        html = '<html><body><a role="link" tabindex="0">Prices</a></body></html>'
+        search = {"facets": {"Topic": {"buckets": [
+            {"val": "1|Economy#ECO#|Prices#ECO_PRI#", "count": 31},
+        ]}}}
+
+        class FakeResponse:
+            def read(self, _n):
+                return json.dumps(search).encode()
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_fetch(url, method, fields, referer=None):
+            return html, home, "text/html", False
+
+        csv_url = ("https://sdmx.oecd.org/public/rest/data/OECD.ECO.MPD,DSD_AN_HOUSE_PRICES@DF_HOUSE_PRICES,1.0/"
+                   ".Q.RHP.?startPeriod=2021-Q4&dimensionAtObservation=AllDimensions&format=csvfilewithlabels")
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch), patch(
+                "engine.fetcher_screen._render_html", return_value=html), patch(
+                "urllib.request.urlopen", return_value=FakeResponse()):
+            view = screen({"phase": "open", "url": home})
+        self.assertEqual(view["menus"][0]["label"], "Prices")
+        self.assertIn("ECO_PRI", view["menus"][0]["action"])
+
+        vis = home + "vis?df[id]=DSD_AN_HOUSE_PRICES"
+        vis_html = "<html><body><button>Download</button></body></html>"
+
+        def fake_vis(url, method, fields, referer=None):
+            return vis_html, vis, "text/html", False
+
+        downloads = [{
+            "label": "Filtered data in tabular text (CSV)",
+            "url": csv_url, "method": "GET", "params": {}, "media": "text/csv",
+        }]
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_vis), patch(
+                "engine.fetcher_screen._render_html", return_value=vis_html), patch(
+                "engine.fetcher_screen._oecd_downloads", return_value=downloads), patch(
+                "engine.fetcher_screen._published_files", side_effect=lambda items, page: items):
+            view = screen({"phase": "open", "url": vis})
+        self.assertEqual(view["downloads"][0]["label"], "Filtered data in tabular text (CSV)")
+        made = screen({
+            "phase": "screen", "screen": view, "job": "oecd", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertIn("csvfilewithlabels", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+
+    def test_blocked_workbook_uses_das_common(self):
+        page = "https://stats.example/weo"
+        book = "https://stats.example/data/weojul2026.xlsx"
+        html = f'<html><body><a href="{book}">dataset overview (XLSX)</a></body></html>'
+
+        def fake(url, method, fields, referer=None):
+            if url == book:
+                raise ValueError("화면을 불러오지 못했습니다 (403). 접근이 거부됐습니다.")
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["url"], book)
+        self.assertTrue(view["downloads"][0]["browser"])
+        self.assertIn("das_common", view["notes"][0])
+        made = screen({
+            "phase": "screen", "screen": view, "job": "imf", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertIn("das_common", made["code"])
+        self.assertIn("browser-download", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+        self.assertNotIn("requests.request", made["code"])
+
+    def test_hash_route_menus_skip_in_page_anchors(self):
+        html = """
+        <html><head><title>FAOSTAT</title></head><body>
+        <div class="modal"><h2>Please sign in</h2></div>
+        <h2>Food and agriculture data</h2>
+        <a href="#data">Data</a>
+        <a href="#data/CP">Consumer Price Indices</a>
+        <a href="#home-card">Home card</a>
+        <div id="home-card">Updates</div>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": "https://www.fao.org/faostat/en/#home", "html": html})
+        labels = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(view["title"], "Food and agriculture data")
+        self.assertEqual(labels["Data"], "https://www.fao.org/faostat/en/#data")
+        self.assertEqual(labels["Consumer Price Indices"], "https://www.fao.org/faostat/en/#data/CP")
+        self.assertNotIn("Home card", labels)
 
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
