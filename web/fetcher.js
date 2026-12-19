@@ -745,6 +745,7 @@ function fetcherArm(element, meta){
   if(!locator) return;
   element.dataset.by = locator.by;
   element.dataset.identifier = locator.identifier;
+  element.dataset.text = (meta.label || element.textContent || "").trim();
   element.dataset.frames = JSON.stringify(meta.frames || []);
   element.dataset.popup = meta.popup ? JSON.stringify(meta.popup) : "";
   element.dataset.record = meta.kind === "select" ? "select" : "click";
@@ -754,6 +755,7 @@ function fetcherArm(element, meta){
       call: element.dataset.record === "select" ? "select_dropdown_by_value" : "click_element",
       by: element.dataset.by,
       identifier: element.dataset.identifier,
+      text: element.dataset.text,
       value: element.value || "",
       frames: JSON.parse(element.dataset.frames || "[]"),
       popup: element.dataset.popup ? JSON.parse(element.dataset.popup) : null

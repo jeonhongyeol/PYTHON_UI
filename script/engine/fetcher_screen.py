@@ -3956,17 +3956,18 @@ def _locator(element):
     ident = element.get("id") or ""
     if ident and not contains_secret(ident) and len(ident) <= 80 and re.fullmatch(r"[A-Za-z_][\w:-]{0,80}", ident):
         return {"by": "id", "identifier": ident}
+    text = " ".join(element.get_text(" ", strip=True).split())[:40]
+    if text and element.name in {"a", "button"} and not contains_secret(text):
+        if '"' not in text:
+            return {"by": "xpath", "identifier": f'//{element.name}[normalize-space()="{text}"]'}
+        if "'" not in text:
+            return {"by": "xpath", "identifier": f"//{element.name}[normalize-space()='{text}']"}
     name = element.get("name") or ""
     value = element.get("value") or ""
     if name and value and re.fullmatch(r"[\w.-]{1,40}", name) and re.fullmatch(r"[\w.-]{1,40}", value) and element.name == "input":
         return {"by": "css", "identifier": f"input[name='{name}'][value='{value}']"}
     if name and not contains_secret(name) and re.fullmatch(r"[A-Za-z_][\w.-]{0,40}", name):
         return {"by": "name", "identifier": name}
-    text = " ".join(element.get_text(" ", strip=True).split())[:40]
-    if text and element.name in {"a", "button"} and not contains_secret(text):
-        literal = text.replace('"', "")
-        if literal:
-            return {"by": "xpath", "identifier": f"//{element.name}[normalize-space()=\"{literal}\"]"}
     return None
 
 
@@ -4040,7 +4041,7 @@ def _collect_clicks_element(element, found, seen, frames, popup):
         return
     seen.add(key)
     found.append({
-        "label": (element.get_text(" ", strip=True) or locator["identifier"])[:40],
+        "label": (element.get_text(" ", strip=True) or element.get("value") or locator["identifier"])[:40],
         "kind": "select" if element.name == "select" else "click",
         "locator": locator,
         "frames": frames,
@@ -8021,6 +8022,10 @@ def _valid(body):
         if target_popup and target_popup != popup:
             lines.append(f"common.focus_popup({BY[target_popup['by']]}, {target_popup['identifier']!r})")
             popup = target_popup
+        label = " ".join(str(action.get("text") or "").split())[:60]
+        if label and not contains_secret(label):
+            label = label.replace("#", "＃")
+            lines.append(f"# {label} {'클릭 코드' if call == 'click_element' else '옵션 선택 코드'}")
         if call == "click_element":
             lines.append(f"common.click_element({BY[locator['by']]}, {locator['identifier']!r})")
         elif call == "select_dropdown_by_text":

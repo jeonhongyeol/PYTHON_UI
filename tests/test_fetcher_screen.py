@@ -50,6 +50,31 @@ if(cont_nm == "w") { if(flag_month > 6){ return false; } }
 
 
 class FetcherScreenTests(unittest.TestCase):
+    def test_valid_click_prefers_id_then_visible_text_and_comments(self):
+        from engine.fetcher_screen import _locator
+
+        class Button:
+            name = "button"
+
+            def __init__(self, attrs, text):
+                self.attrs, self.text = attrs, text
+
+            def get(self, key):
+                return self.attrs.get(key)
+
+            def get_text(self, separator, strip=False):
+                return self.text
+
+        self.assertEqual(_locator(Button({"id": "search", "name": "old"}, "조회")),
+                         {"by": "id", "identifier": "search"})
+        self.assertEqual(_locator(Button({"name": "old"}, "AAA버튼")),
+                         {"by": "xpath", "identifier": '//button[normalize-space()="AAA버튼"]'})
+        with patch.dict(sys.modules, {"engine.nocode_codegen": types.SimpleNamespace(audit=lambda *_: None)}):
+            made = plan({"phase": "valid", "url": "https://agency.example/stat", "actions": [
+                {"call": "click_element", "by": "id", "identifier": "search", "text": "AAA버튼"},
+            ]})
+        self.assertIn("# AAA버튼 클릭 코드\n        common.click_element(By.ID, 'search')", made["code"])
+
     def test_optional_valid_code_uses_separate_selenium_file(self):
         from engine.fetcher_screen import _generate
         view = {
