@@ -2018,6 +2018,34 @@ class FetcherScreenTests(unittest.TestCase):
             rows = list(csv.reader(handle))
         self.assertEqual(rows[2][:2], ["All items", "324.122"])
 
+    def test_zip_label_on_an_extensionless_download_keeps_the_workbook(self):
+        import io
+        import zipfile
+        from openpyxl import Workbook
+        book = Workbook()
+        sheet = book.active
+        sheet.append(["은행", "자산"])
+        sheet.append(["국민", "100"])
+        raw = io.BytesIO()
+        book.save(raw)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("은행별 자산.xlsx", raw.getvalue())
+        view = {"url": "https://stats.example/list", "downloads": [{
+            "label": "2025년도 은행통계연보.zip",
+            "url": "https://stats.example/fileDown.do",
+            "method": "GET",
+            "params": {"atchFileId": "abc", "fileSn": "1"},
+        }]}
+        made = screen({"phase": "screen", "screen": view, "job": "bank", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertIn("zipfile", made["code"])
+        self._run(made["code"], buffer.getvalue())
+        with open(os.path.join(self.folder, "crawled", "bank.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[0][:2], ["col1", "col2"])
+        self.assertEqual(rows[2][:2], ["국민", "100"])
+
     def test_excel_zip_download_keeps_the_numeric_table(self):
         import io
         import zipfile

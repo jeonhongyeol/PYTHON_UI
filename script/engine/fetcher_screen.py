@@ -305,8 +305,10 @@ def _hint_media(download):
     path = _file_tail(download.get("url"), download.get("params")).lower()
     label = str(download.get("label") or "")
     bare = "." not in path
+    plain = not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", path, re.I)
     address = urlsplit(str(download.get("url") or "")).path
-    if hint == "zip" or path.endswith(".zip"):
+    if hint == "zip" or path.endswith(".zip") or plain and re.search(
+            r"(?<![a-z])zip(?![a-z])", label, re.I):
         return "application/zip"
     if hint == "csv" or path.endswith(".csv") or bare and re.search(
             r"(?<![a-z])csv(?![a-z])", f"{label} {address}", re.I):
