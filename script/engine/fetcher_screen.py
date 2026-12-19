@@ -339,6 +339,11 @@ def _http_view(url, method, fields, focus=()):
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
+    if view.get("downloads"):
+        view["downloads"] = _mark_blocked_books(view.get("downloads") or [], final or url)
+        if any(item.get("browser") for item in view["downloads"]):
+            view.setdefault("notes", [])
+            view["notes"].insert(0, "요청이 막힌 엑셀은 das_common 브라우저로 받습니다.")
     return view
 
 
@@ -946,6 +951,30 @@ def _app_shell(html):
     return empty_mount and bool(re.search(r"<script\b", text, re.I))
 
 
+def _mark_blocked_books(downloads, page):
+    """HTTP로 받지 못하는 공개 엑셀은 브라우저 받기로 표시합니다."""
+    marked = []
+    for item in downloads or []:
+        path = urlsplit(str(item.get("url") or "")).path.lower()
+        if item.get("browser") or not path.endswith((".xlsx", ".xls")):
+            marked.append(item)
+            continue
+        try:
+            _fetch(
+                str(item.get("url")),
+                str(item.get("method") or "GET"),
+                item.get("params") or {},
+            )
+        except ValueError:
+            media = item.get("media") or (
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                if path.endswith(".xlsx") else "application/vnd.ms-excel"
+            )
+            item = {**item, "browser": True, "media": media}
+        marked.append(item)
+    return marked
+
+
 def _mark_browser_files(downloads):
     """보안 확인 뒤의 파일은 브라우저로 받도록 표시합니다."""
     marked = []
@@ -1398,6 +1427,10 @@ def _das_recover(url, method, fields, focus=()):
     view["via"] = "selenium"
     view.setdefault("notes", [])
     view["notes"].insert(0, "요청이 막히거나 오류가 나서 das_common 브라우저로 같은 공개 화면을 다시 열었습니다.")
+    if view.get("downloads"):
+        view["downloads"] = _mark_blocked_books(view.get("downloads") or [], final or target)
+        if any(item.get("browser") for item in view["downloads"]):
+            view["notes"].insert(0, "요청이 막힌 엑셀은 das_common 브라우저로 받습니다.")
     return view
 
 
@@ -5436,7 +5469,9 @@ def _generate(body):
                 "fields": _fields(submitted.get("fields") or {}),
             }
         source = _compact_book(
-            job, save_path, url, method, jobs[0], page, comments, replay,
+            job, save_path, url, method,
+            {**jobs[0], "browser": bool((download or {}).get("browser"))},
+            page, comments, replay,
             (download or {}).get("body") if isinstance((download or {}).get("body"), str) else None)
     else:
         embed = api.get("embed") if isinstance(api, dict) else ""
@@ -6270,7 +6305,11 @@ def _compact_book(job, save_path, url, method, request_job, page, comments, repl
         "from io import BytesIO",
         "from pathlib import Path",
         "",
-        "import requests",
+        *(
+            ["import time", "", "from das_common import das_common"]
+            if request_job.get("browser")
+            else ["import requests"]
+        ),
         "",
         f"URL = {url!r}",
         f"METHOD = {method!r}",
@@ -6279,7 +6318,9 @@ def _compact_book(job, save_path, url, method, request_job, page, comments, repl
         "",
         "def process():",
     ]
-    if replay:
+    if request_job.get("browser"):
+        lines.extend(_browser_book_lines(page))
+    elif replay:
         lines.extend([
             "    # 조회 화면을 다시 연 뒤 결과 파일을 받습니다.",
             "    from bs4 import BeautifulSoup",
@@ -6494,6 +6535,40 @@ def _compact_ods(job, save_path, url, method, request_job, page, comments):
         "",
     ]
     return "\n".join(lines)
+
+
+def _browser_book_lines(page):
+    """요청이 막힌 공개 엑셀을 process() 안에서 das_common으로 받습니다."""
+    opener = repr(page) if page else "URL"
+    return [
+        "    # 요청이 막히면 das_common 브라우저로 같은 공개 엑셀을 받습니다.",
+        "    folder = OUTPUT.parent / 'browser-download'",
+        "    folder.mkdir(parents=True, exist_ok=True)",
+        "    before = {path.name for path in folder.iterdir() if path.is_file()}",
+        f"    with das_common({opener}, str(folder.resolve()), headless=True, removefile=True) as common:",
+        "        saved = None",
+        "        for _attempt in range(2):",
+        "            common.driver.get(URL)",
+        "            common.wait_for_page_load()",
+        "            deadline = time.time() + 40",
+        "            while time.time() < deadline:",
+        "                found = [path for path in folder.iterdir() if path.is_file() and path.name not in before and not path.name.endswith(('.crdownload', '.part', '.tmp', '.download'))]",
+        "                if found:",
+        "                    saved = max(found, key=lambda path: path.stat().st_mtime)",
+        "                    size = saved.stat().st_size",
+        "                    time.sleep(1)",
+        "                    if saved.exists() and saved.stat().st_size == size and size:",
+        "                        break",
+        "                time.sleep(0.4)",
+        "            if saved is not None and saved.exists() and saved.stat().st_size:",
+        "                break",
+        "        if saved is None or not saved.exists() or not saved.stat().st_size:",
+        "            raise ValueError('브라우저로 엑셀 파일을 받지 못했습니다.')",
+        "        content = saved.read_bytes()",
+        "    if URL.lower().split('?', 1)[0].endswith('.xlsx') and not content.startswith(b'PK'):",
+        "        raise ValueError('확인된 엑셀 형식과 응답이 다릅니다.')",
+        "    response = type('FileResponse', (), {'content': content, 'status_code': 200, 'raise_for_status': lambda self: None})()",
+    ]
 
 
 def _browser_zip_lines():

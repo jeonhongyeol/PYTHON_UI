@@ -3882,6 +3882,31 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIn("# 진입 경로", made["code"])
         self.assertIn('if __name__ == "__main__":', made["code"])
 
+    def test_blocked_workbook_uses_das_common(self):
+        page = "https://stats.example/weo"
+        book = "https://stats.example/data/weojul2026.xlsx"
+        html = f'<html><body><a href="{book}">dataset overview (XLSX)</a></body></html>'
+
+        def fake(url, method, fields, referer=None):
+            if url == book:
+                raise ValueError("화면을 불러오지 못했습니다 (403). 접근이 거부됐습니다.")
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["url"], book)
+        self.assertTrue(view["downloads"][0]["browser"])
+        self.assertIn("das_common", view["notes"][0])
+        made = screen({
+            "phase": "screen", "screen": view, "job": "imf", "save_path": "crawled",
+            "source_mode": "file", "download": 0,
+        })
+        self.assertIn("das_common", made["code"])
+        self.assertIn("browser-download", made["code"])
+        self.assertIn("# 진입 경로", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+        self.assertNotIn("requests.request", made["code"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
