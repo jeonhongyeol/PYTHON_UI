@@ -1053,6 +1053,57 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(view["downloads"][0]["params"]["date"], "2026-12-18")
         self.assertIn("브라우저에서 그린 화면", view["notes"][0])
 
+    def test_javascript_shell_reads_the_rendered_theme_menu(self):
+        url = "https://stats.example/tr"
+        shell = """
+        <html><body><div id="root"></div>
+        <noscript><h1>JavaScript Required</h1></noscript>
+        <script>var endpoint="/collect"; xhr.open("POST", endpoint, true);</script>
+        </body></html>
+        """
+        rendered = '<a href="/tr/statistical-themes">İstatistiksel Temalar</a>'
+        pages = {
+            url: (shell, url, "text/html", False),
+            "https://stats.example/collect": ("posted", "https://stats.example/collect", "text/html", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["url"], url)
+        self.assertEqual(view["menus"][0]["label"], "İstatistiksel Temalar")
+
+    def test_view_button_script_lists_the_latest_dated_xml(self):
+        page = "https://bank.example/rates"
+        html = """
+        <h1>Indicative Exchange Rates</h1>
+        <script>
+        $(".view").click(function () {
+          let subfolder = 'kurlar';
+          let yilAy = moment(selectedDate).format('YYYYMM');
+          let gunAyYil = moment(selectedDate).format('DDMMYYYY');
+          let xml = '/' + subfolder + '/' + yilAy + '/' + gunAyYil + '.xml';
+        });
+        </script>
+        """
+        xml = "<Tarih_Date><Currency CurrencyCode='USD'><ForexBuying>42.1</ForexBuying></Currency></Tarih_Date>"
+        from datetime import date
+        stamp = date.today()
+        expected = f"https://bank.example/kurlar/{stamp:%Y%m}/{stamp:%d%m%Y}.xml"
+
+        def fake(url, method, fields, referer=None):
+            if url == expected:
+                return xml, url, "application/xml", False
+            if url.endswith(".xml"):
+                raise ValueError("없음")
+            return html, page, "text/html", False
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            view = screen({"phase": "open", "url": page})
+        self.assertEqual(view["downloads"][0]["url"], expected)
+        self.assertEqual(view["downloads"][0]["label"], f"{stamp:%d%m%Y}.xml")
+
     def test_page_with_menus_does_not_start_the_browser(self):
         url = "https://bank.example/statistics/"
         html = '<a href="/rates">Exchange rates</a>'

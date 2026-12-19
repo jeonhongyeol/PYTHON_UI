@@ -377,10 +377,21 @@ def _client_target(html, base):
     for match in re.finditer(r"""(?:(?:document|window|top)\.)?location(?:\.href)?\s*=\s*(\w+)\b""", html):
         if match.group(1) in assigned:
             found.append(assigned[match.group(1)])
+    posted = set()
+    loose = dict(re.findall(r"""(\w+)\s*=\s*["']([^"']+)["']""", html))
+    for match in re.finditer(r"""\.open\(\s*["']POST["']\s*,\s*([^,\)]+)""", html, re.I):
+        arg = match.group(1).strip()
+        if arg[:1] in "\"'":
+            posted.add(arg.strip("\"'"))
+        elif arg in loose:
+            posted.add(loose[arg])
     if not found:
         for match in re.finditer(r"""["'](/[A-Za-z0-9_./-]{2,})["']""", html):
             path = match.group(1)
             if path.lower().endswith((".js", ".css", ".png", ".gif", ".jpg", ".ico", ".svg", "manifest.json")):
+                continue
+            # 화면 스크립트가 POST로 보내는 주소는 메뉴 화면이 아닙니다.
+            if path in posted:
                 continue
             found.append(path)
     chosen = None
@@ -669,7 +680,11 @@ def _app_shell(html):
     text = html or ""
     if len(text) > 20000 or re.search(r"<a\s", text, re.I):
         return False
-    return bool(re.search(r"/_framework/blazor|blazor\.(?:web|server)\.js", text, re.I))
+    if re.search(r"/_framework/blazor|blazor\.(?:web|server)\.js", text, re.I):
+        return True
+    empty_root = bool(re.search(r"""<div\b[^>]*\bid=["'](?:root|app)["'][^>]*>\s*</div>""", text, re.I))
+    needs_script = bool(re.search(r"JavaScript (?:Required|Gerekli)|enable JavaScript", text, re.I))
+    return empty_root and needs_script
 
 
 def _chrome_binary():
@@ -702,7 +717,7 @@ def _render_html(url):
              "import sys; from engine.fetcher_screen import _render_page; "
              "sys.stdout.write(_render_page(sys.argv[1], sys.argv[2]) or '')",
              binary, url],
-            cwd=root, env=env, capture_output=True, timeout=22, check=False,
+            cwd=root, env=env, capture_output=True, timeout=28, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -773,7 +788,7 @@ def _render_page(binary, url):
         html = ""
         previous = ""
         stable = 0
-        for _ in range(30):
+        for _ in range(40):
             time.sleep(0.5)
             result = call("Runtime.evaluate", {
                 "expression": "document.documentElement.outerHTML", "returnByValue": True}, session=session)
@@ -788,7 +803,7 @@ def _render_page(binary, url):
             else:
                 previous = html
                 stable = 0
-            if stable >= 3:
+            if stable >= 8:
                 return html
         return html or None
     except Exception:
@@ -2112,7 +2127,40 @@ def _script_downloads(html, url):
             found.append(item)
         if found or taken >= 8:
             break
-    return found or _script_series_csv(html, url)
+    return found or _dated_xml_downloads(html, url) or _script_series_csv(html, url)
+
+
+def _dated_xml_downloads(html, url):
+    """조회 단추가 날짜로 XML 주소를 만들면 최근 파일을 목록에 넣습니다."""
+    from datetime import date, timedelta
+
+    text = html or ""
+    if "DDMMYYYY" not in text or "YYYYMM" not in text or ".xml" not in text:
+        return []
+    match = re.search(r"""(?:subfolder|folder)\s*=\s*['"]([A-Za-z0-9_-]{1,40})['"]""", text)
+    if not match:
+        return []
+    folder = match.group(1)
+    today = date.today()
+    for delta in range(8):
+        day = today - timedelta(days=delta)
+        path = f"/{folder}/{day:%Y%m}/{day:%d%m%Y}.xml"
+        try:
+            absolute = _page_url(urljoin(url, path))
+        except ValueError:
+            continue
+        if not _same_site(absolute, url):
+            continue
+        try:
+            body, final, media, attachment = _fetch(absolute, "GET", None)
+        except ValueError:
+            continue
+        sample = body or ""
+        if not (_xml_media(media) or sample.lstrip().startswith("<")):
+            continue
+        name = urlsplit(final).path.rsplit("/", 1)[-1] or "파일"
+        return [{"label": name, "media": media or "application/xml", **_response_request(final, "GET", None)}]
+    return []
 
 
 def _linked_scripts(html, url):
