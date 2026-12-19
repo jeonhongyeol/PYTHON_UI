@@ -8,7 +8,7 @@
 7,미국 상무부 경제분석국,https://www.bea.gov/data/gdp/gross-domestic-product,GDP 표 다운로드,xlsx,확인
 8,미국 센서스,https://www.census.gov/retail/index.html,소매판매 엑셀,xlsx,확인
 9,미국 에너지정보청,https://www.eia.gov/dnav/pet/pet_pri_spt_s1_d.htm,현물가격 엑셀,xls,확인
-10,미국 연준,https://www.federalreserve.gov/releases/h15/,H.15 금리 데이터,csv,
+10,미국 연준,https://www.federalreserve.gov/releases/h15/,H.15 금리 데이터,csv,확인
 11,FRED,https://fred.stlouisfed.org/,계열 페이지의 다운로드,csv,
 12,캐나다 통계청,https://www150.statcan.gc.ca/n1/en/type/data,데이터 표 다운로드,csv,
 13,호주 통계청,https://www.abs.gov.au/statistics,통계 주제의 다운로드,xlsx,

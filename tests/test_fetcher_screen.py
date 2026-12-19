@@ -1897,6 +1897,54 @@ class FetcherScreenTests(unittest.TestCase):
         view = screen({"phase": "open", "url": "https://www.agency.go.kr/", "html": html})
         self.assertEqual(view["menus"][0]["label"], "통계누리")
 
+    def test_search_box_does_not_replace_the_release_table(self):
+        html = """
+        <form action="https://search.example/search"><input name="text" value=""></form>
+        <a href="/datadownload/Choose.aspx?rel=H15">Data Download</a>
+        <table><tr><th>Instruments</th><th>2026 Dec 17</th></tr><tr><td>1-month</td><td>4.30</td></tr></table>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/releases/h15/", "html": html})
+        self.assertIsNone(view["request"])
+        self.assertEqual(view["menus"][0]["label"], "Data Download")
+        self.assertEqual(view["tables"][0]["count"], 1)
+
+    def test_download_script_link_and_package_form_are_kept(self):
+        package = "rel=H15&series=bf17364827e38702b42a58cf8eaa3f78&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn&type=package"
+        html = f"""
+        <form action="https://search.example/search"><input name="text" value=""></form>
+        <form method="post" action="/datadownload/Choose.aspx?rel=H15">
+          <input type="hidden" name="__VIEWSTATE" value="{'A' * 400}">
+          <input type="radio" name="FreqRequest" id="p0" value="{package}" checked>
+          <label for="p0">Treasury Constant Maturities [csv, All Observations]</label>
+          <input type="submit" name="btnToFormat" value="Format package">
+          <input type="submit" name="btnToDownload" value="Go to download">
+        </form>
+        <a href="/datadownload/Output.aspx?rel=H15&amp;filetype=zip">Download all H15 data as a single XML file [SDMX/ZIP]</a>
+        <a href="/datadownload/Output.aspx?{package}">Direct download for automated systems</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/datadownload/Choose.aspx?rel=H15", "html": html})
+        self.assertEqual(view["request"]["action"], "https://www.stats.example/datadownload/Choose.aspx?rel=H15")
+        self.assertEqual(view["request"]["fields"][0]["name"], "__VIEWSTATE")
+        self.assertEqual(len(view["request"]["fields"][0]["value"]), 400)
+        freq = next(item for item in view["request"]["fields"] if item["name"] == "FreqRequest")
+        self.assertEqual(freq["value"], package)
+        button = next(item for item in view["request"]["fields"] if item["name"] == "btnToDownload")
+        self.assertEqual(button["value"], "Go to download")
+        self.assertTrue(freq["options"][0]["label"].startswith("Treasury Constant Maturities"))
+        kinds = sorted(str(item["params"].get("filetype")) for item in view["downloads"])
+        self.assertEqual(kinds, ["csv", "zip"])
+        self.assertEqual(len({item["label"] for item in view["downloads"]}), 2)
+        csv_index = next(index for index, item in enumerate(view["downloads"]) if item["params"].get("filetype") == "csv")
+        made = screen({"phase": "screen", "screen": {**view, "route": [
+            {"kind": "open", "label": "시작 화면", "url": "https://www.stats.example/releases/h15/"},
+            {"kind": "menu", "label": "Data Download", "url": "https://www.stats.example/datadownload/Choose.aspx?rel=H15"},
+            {"kind": "query", "label": "Go to download", "url": "https://www.stats.example/datadownload/Choose.aspx?rel=H15"},
+        ]}, "download": csv_index, "save_path": "crawled"})
+        self.assertLess(len(made["code"].splitlines()), 180)
+        self.assertNotIn("pandas", made["code"])
+        self.assertIn("# 3. Go to download 조회합니다.", made["code"])
+        self.assertIn("process()", made["code"])
+
     def test_script_built_excel_link_is_listed_from_the_query(self):
         pages = {
             "https://stats.example/prices/table.php?show_by=12_series&period=D&table_key=PET_PRI_SPT_S1_D": (

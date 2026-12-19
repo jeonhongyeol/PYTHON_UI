@@ -147,6 +147,32 @@ _FILE_MEDIA = {
 }
 
 
+def _hint_media(download):
+    """확장자 없는 주소도 조회 값이나 파일 이름으로 CSV·ZIP·엑셀을 가립니다."""
+    if not isinstance(download, dict):
+        return ""
+    hint = ""
+    for key, value in (download.get("params") or {}).items():
+        if str(key).lower() in {"filetype", "format", "type", "download"} and re.fullmatch(
+                r"csv|tsv|xml|zip|xlsx?|sdmx", str(value or ""), re.I):
+            hint = str(value).lower()
+            break
+    path = urlsplit(str(download.get("url") or "")).path.lower()
+    if hint == "csv" or path.endswith(".csv"):
+        return "text/csv"
+    if hint == "tsv" or path.endswith(".tsv"):
+        return "text/tab-separated-values"
+    if hint in {"xml", "sdmx"} or path.endswith(".xml"):
+        return "application/xml"
+    if hint == "zip" or path.endswith(".zip"):
+        return "application/zip"
+    if hint == "xlsx" or path.endswith(".xlsx"):
+        return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    if hint == "xls" or path.endswith(".xls"):
+        return "application/vnd.ms-excel"
+    return ""
+
+
 def _csv_media(media):
     return media in {"text/csv", "application/csv", "text/tab-separated-values"} or (
         isinstance(media, str) and media.endswith("+csv"))
@@ -470,7 +496,7 @@ def _fields(value):
 
 def _value(item):
     text = str(item)
-    if len(text) > 300 or contains_secret(text):
+    if len(text) > 8000 or contains_secret(text):
         raise ValueError("조회 값을 확인하세요. 인증값은 넣을 수 없습니다.")
     return text
 
@@ -493,6 +519,13 @@ def _view(html, url):
     products = _products(fields, downloads, period)
     title = _title(soup, html)
     menus = _menus(html, url) or _navigation(soup, url)
+    visible = [item for item in fields if item.get("kind") != "hidden"]
+    search_only = len(visible) == 1 and visible[0].get("kind") == "text" and re.fullmatch(
+        r"q|query|search|text|keyword|s", str(visible[0].get("name") or ""), re.I)
+    if form and search_only and (downloads or tables or menus):
+        form, fields = None, []
+        period = _period(fields, html)
+        products = _products(fields, downloads, period)
     notes = []
     if api:
         notes.append("HTML에서 JSON 주소 후보를 찾았습니다. 실제 응답과 조회 범위를 확인하세요.")
@@ -640,7 +673,10 @@ def _form(soup, url, html):
     best_score = 0
     for form in soup.find_all("form"):
         fields = _controls(form)
-        score = sum(1 for item in fields if item["kind"] != "hidden")
+        visible = [item for item in fields if item["kind"] != "hidden"]
+        search_only = len(visible) == 1 and visible[0].get("kind") == "text" and re.fullmatch(
+            r"q|query|search|text|keyword|s", str(visible[0].get("name") or ""), re.I)
+        score = (0 if search_only else 100) + len(visible) + sum(len(item.get("options") or []) for item in visible)
         if score > best_score:
             best, best_score = (form, fields), score
     if not best:
@@ -660,13 +696,19 @@ def _form(soup, url, html):
 
 def _controls(form):
     fields = []
+    submits = []
     for element in form.find_all(["input", "select", "textarea"]):
         name = element.get("name") or ""
         if (element.has_attr("disabled") or element.find_parent("fieldset", disabled=True)
                 or not NAME.fullmatch(name) or contains_secret(name)):
             continue
         kind = (element.get("type") or element.name).lower()
-        if kind in {"submit", "button", "image", "file"}:
+        if kind in {"button", "image", "file"}:
+            continue
+        if kind == "submit":
+            value = (element.get("value") or "").strip()
+            if value and len(value) <= 80 and not contains_secret(value):
+                submits.append((name, value))
             continue
         if kind == "select":
             options = []
@@ -689,7 +731,7 @@ def _controls(form):
             fields.append(_mark(element, {"name": name, "kind": "select", "label": _label(form, element), "multiple": multiple, "value": selected if multiple else current or "", "options": options}))
         elif kind in {"radio", "checkbox"}:
             value = (element.get("value") or "").strip()
-            if not value or contains_secret(value) or len(value) > 80:
+            if not value or contains_secret(value) or len(value) > 300:
                 continue
             same = next((item for item in fields if item["name"] == name and item["kind"] == ("check" if kind == "checkbox" else "radio")), None)
             option = {"value": value, "label": _label(form, element) or value, "id": _code(element.get("id")), "key": _code(element.get("data-key") or element.get("key") or name), **_mark(element, {})}
@@ -709,7 +751,8 @@ def _controls(form):
                 })
         else:
             value = (element.get_text() if kind == "textarea" else element.get("value") or "").strip()
-            if len(value) > 300 or contains_secret(value):
+            limit = 8000 if kind == "hidden" else 300
+            if len(value) > limit or contains_secret(value):
                 continue
             field = _mark(element, {"name": name, "kind": "hidden" if kind == "hidden" else "text", "label": _label(form, element), "value": value, "options": []})
             if kind == "date":
@@ -720,6 +763,10 @@ def _controls(form):
     for item in fields:
         if item["kind"] == "radio" and not item["value"] and item["options"]:
             item["value"] = item["options"][0]["value"]
+    if submits:
+        chosen = next((item for item in submits if re.search(
+            r"download|csv|excel|조회|받기", f"{item[0]} {item[1]}", re.I)), submits[0])
+        fields.append({"name": chosen[0], "kind": "hidden", "label": chosen[0], "value": chosen[1], "options": []})
     return fields
 
 
@@ -879,13 +926,17 @@ def _downloads(soup, url):
             xml_data = parts.path.lower().endswith(".xml") and not re.search(
                 r"rss|atom|sitemap|feed", parts.path, re.I)
             data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", parts.path, re.I))
-            page_link = bool(re.search(r"\.(?:html?|shtml|php|aspx?)$", parts.path, re.I))
-            file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file
+            page_link = bool(re.search(r"\.(?:html?|shtml)$", parts.path, re.I))
+            query_file = any(
+                key.lower() in {"filetype", "format", "type", "download"}
+                and re.fullmatch(r"csv|tsv|xml|zip|xlsx?|sdmx", value or "", re.I)
+                for key, value in parse_qsl(parts.query, keep_blank_values=True))
+            file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file or query_file
             # 안내 화면 글에 Excel이 있어도 파일 주소가 아니면 메뉴로 둡니다.
             if page_link and not file_hint:
                 continue
             if not (file_hint or data_file and re.search(r"sdmx", hints, re.I) or re.search(
-                    r"(?<![a-z])(?:excel|xlsx?|csv|tsv)(?![a-z])|\.zip\b|엑셀", hints, re.I)):
+                    r"(?<![a-z])(?:excel|xlsx?|csv|tsv|zip|sdmx)(?![a-z])|엑셀", hints, re.I)):
                 continue
             request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
@@ -916,6 +967,9 @@ def _downloads(soup, url):
         if labels.count(item["label"]) < 2:
             continue
         name = urlsplit(item["url"]).path.rsplit("/", 1)[-1]
+        kind = str((item.get("params") or {}).get("filetype") or (item.get("params") or {}).get("format") or "")
+        if kind and kind.lower() not in item["label"].lower():
+            name = f"{name} {kind}".strip()
         if name and name not in item["label"]:
             room = max(0, 85 - len(name) - 1)
             item["label"] = f"{item['label'][:room].rstrip()} {name}".strip()
@@ -1568,20 +1622,21 @@ def _generate(body):
         raise ValueError("반복 조합이 500건을 넘습니다. 단위나 옵션을 줄이세요.")
     page = _page_url(found.get("url") or url)
     comments = _route_comments(found, download) + _request_comments(found, jobs, selector) + _meta_comments(found)
-    media = (api or download or {}).get("media")
+    media = (api or download or {}).get("media") or _hint_media(download)
     if output == "json" and ((kind == "html" and found.get("tables")) or (media and not _json_media(media))):
         output = "csv"
-    xml_file = _xml_media(media) or urlsplit(url).path.lower().endswith(".xml")
+    path = urlsplit(url).path.lower()
+    xml_file = _xml_media(media) or path.endswith(".xml")
     if output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles)
-    elif _csv_media(media) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+    elif (_csv_media(media) or path.endswith((".csv", ".tsv"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments,
                               dated_pair=(api or download or {}).get("dated_pair") is True)
     elif xml_file and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_xml(job, save_path, url, method, jobs[0], page, comments)
-    elif urlsplit(url).path.lower().endswith(".zip") and output == "csv" and save_mode == "one" and len(jobs) == 1:
+    elif (media in {"application/zip", "application/x-zip-compressed"} or path.endswith(".zip")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_zip(job, save_path, url, method, jobs[0], page, comments)
-    elif urlsplit(url).path.lower().endswith((".xlsx", ".xls")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+    elif (media in _FILE_MEDIA - {"application/zip", "application/x-zip-compressed"} or path.endswith((".xlsx", ".xls"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_book(job, save_path, url, method, jobs[0], page, comments)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
@@ -1863,7 +1918,7 @@ def _clean_route(value):
         if not isinstance(item, dict):
             continue
         kind = item.get("kind")
-        if kind not in {"open", "menu", "popup", "file"}:
+        if kind not in {"open", "menu", "query", "popup", "file"}:
             continue
         label = " ".join(str(item.get("label") or "").split())[:80]
         url = str(item.get("url") or "").strip()
@@ -1884,7 +1939,7 @@ def _route_comments(found, download):
         url = str(found.get("url") or "")
         lines.append(f"# 1. 화면을 엽니다. {url}".rstrip())
     else:
-        verbs = {"open": "엽니다", "menu": "메뉴를 누릅니다", "popup": "팝업에서 고릅니다", "file": "파일을 받습니다"}
+        verbs = {"open": "엽니다", "menu": "메뉴를 누릅니다", "query": "조회합니다", "popup": "팝업에서 고릅니다", "file": "파일을 받습니다"}
         for index, step in enumerate(steps, 1):
             verb = verbs[step["kind"]]
             label, url = step["label"], step["url"]

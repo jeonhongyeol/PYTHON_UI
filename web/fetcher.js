@@ -577,7 +577,10 @@ $("fetcherQueryBtn").onclick = () => {
     fetcherStatus("조회할 화면을 먼저 여세요.");
     return;
   }
-  fetcherLoad({phase:"query", url:request.action, method:request.method, fields:fetcherFieldValues(), route:fetcherScreen.route || []},true).catch(error => fetcherStatus(error.message));
+  const fields = fetcherFieldValues();
+  const button = (request.fields || []).find(field => field.kind === "hidden" && /download|csv|excel|조회|받기/i.test(`${field.name} ${field.value || ""}`));
+  const route = [...(fetcherScreen.route || []), {kind:"query", label:(button && button.value) || "조회", url:request.action}];
+  fetcherLoad({phase:"query", url:request.action, method:request.method, fields, route},true).catch(error => fetcherStatus(error.message));
 };
 $("fetcherExtractBtn").onclick = () => fetcherExtract().catch(error => fetcherStatus(error.message));
 $("fetcherPeriodAll").onclick = () => fetcherFlip($("fetcherPeriodAll"), "전체 기간", "현재 기간만");
