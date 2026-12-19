@@ -1897,6 +1897,101 @@ class FetcherScreenTests(unittest.TestCase):
         view = screen({"phase": "open", "url": "https://www.agency.go.kr/", "html": html})
         self.assertEqual(view["menus"][0]["label"], "통계누리")
 
+    def test_script_built_excel_link_is_listed_from_the_query(self):
+        pages = {
+            "https://stats.example/prices/table.php?show_by=12_series&period=D&table_key=PET_PRI_SPT_S1_D": (
+                '<html><body><table id="table_data"></table>'
+                '<script src="js/nav.js"></script></body></html>',
+                "https://stats.example/prices/table.php?show_by=12_series&period=D&table_key=PET_PRI_SPT_S1_D",
+                "text/html", False),
+            "https://stats.example/prices/js/nav.js": (
+                "const show_by = getParam('show_by') || '';\n"
+                "const period = getParam('period') || '';\n"
+                "const table_key = getParam('table_key') || '';\n"
+                "const excel_url = 'data/excel/' + show_by + '/' + period + '/' + table_key + '.xlsx';\n",
+                "https://stats.example/prices/js/nav.js", "text/javascript", False),
+            "https://stats.example/prices/data/excel/12_series/D/PET_PRI_SPT_S1_D.xlsx": (
+                "", "https://stats.example/prices/data/excel/12_series/D/PET_PRI_SPT_S1_D.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]):
+            view = screen({"phase": "open", "url": "https://stats.example/prices/table.php?show_by=12_series&period=D&table_key=PET_PRI_SPT_S1_D"})
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/prices/data/excel/12_series/D/PET_PRI_SPT_S1_D.xlsx")
+        self.assertEqual(view["downloads"][0]["label"], "PET_PRI_SPT_S1_D.xlsx")
+        self.assertTrue(view["downloads"][0]["workbook"])
+
+    def test_long_menu_label_still_opens_the_report_list(self):
+        html = ('<a href="/retail/marts/historic_releases.html">'
+                'Advance Monthly Retail Trade Reports View all of the prior Advance Monthly '
+                'Retail Trade Reports starting from October 1953. Data can be viewed in Excel forms.</a>')
+        view = screen({"phase": "open", "url": "https://www.stats.example/retail/data.html", "html": html})
+        self.assertEqual(view["downloads"], [])
+        self.assertEqual(view["menus"][0]["action"], "https://www.stats.example/retail/marts/historic_releases.html")
+        self.assertTrue(view["menus"][0]["label"].startswith("Advance Monthly Retail Trade Reports"))
+        self.assertLessEqual(len(view["menus"][0]["label"]), 80)
+
+    def test_same_site_excel_on_another_host_is_listed(self):
+        html = """
+        <a href="https://www2.stats.example/retail/rs2610.xlsx">October 2026</a>
+        <a href="https://other.example/retail/rs2610.xlsx">October 2026</a>
+        <a href="/retail/historic_releases.html">Advance reports in Excel</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/retail/data.html", "html": html})
+        self.assertEqual([item["url"] for item in view["downloads"]], [
+            "https://www2.stats.example/retail/rs2610.xlsx",
+        ])
+        self.assertTrue(any(item["action"].endswith("historic_releases.html") for item in view["menus"]))
+
+    def test_feedback_form_does_not_hide_the_sales_menu(self):
+        html = """
+        <form><textarea name="message"></textarea></form>
+        <a href="/retail/sales.html">Monthly Retail Sales</a>
+        """
+        view = screen({"phase": "open", "url": "https://www.stats.example/retail/index.html", "html": html})
+        self.assertIsNone(view["request"])
+        self.assertEqual(view["menus"][0]["label"], "Monthly Retail Sales")
+        self.assertEqual(view["more_menus"], [])
+
+    def test_duplicate_download_labels_keep_the_file_name(self):
+        title = "Estimates of Monthly Retail and Food Services Sales by Kind of Business: January 1992"
+        html = (
+            f'<a href="/benchmark/2026/excel/benchsales26.xlsx">{title}</a>'
+            f'<a href="/benchmark/2025/excel/benchsales25.xlsx">{title}</a>'
+        )
+        view = screen({"phase": "open", "url": "https://www.stats.example/retail/mrts/historic_releases.html", "html": html})
+        labels = [item["label"] for item in view["downloads"]]
+        self.assertEqual(len(labels), 2)
+        self.assertTrue(all(len(label) <= 85 for label in labels))
+        self.assertIn("benchsales26.xlsx", labels[0])
+        self.assertIn("benchsales25.xlsx", labels[1])
+
+    def test_excel_workbook_keeps_the_first_year_sheet(self):
+        import io
+        from openpyxl import Workbook
+        book = Workbook()
+        latest = book.active
+        latest.title = "2026"
+        latest.append(["Kind of Business", "Jan. 2026", "Feb. 2026"])
+        latest.append(["Retail and food services sales, total", 640890, 625789])
+        latest.append(["Retail sales", 520424, 501406])
+        older = book.create_sheet("2016")
+        older.append(["Kind of Business", "Jan. 2016", "Feb. 2016", "Mar. 2016"])
+        older.append(["Retail and food services sales, total", 1, 2, 3])
+        older.append(["Retail sales", 4, 5, 6])
+        raw = io.BytesIO()
+        book.save(raw)
+        view = {"url": "https://www.stats.example/retail/sales.html", "downloads": [{
+            "label": "Retail sales", "url": "https://www.stats.example/retail/mrtssales92-present.xlsx",
+            "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "retail", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+        self._run(made["code"], raw.getvalue())
+        with open(os.path.join(self.folder, "crawled", "retail.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[2][:2], ["Retail and food services sales, total", "640890"])
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

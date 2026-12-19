@@ -127,6 +127,12 @@ def _read_view(url, method, fields):
                     view["notes"].append("화면에 표시된 주소에서 API 응답을 확인하지 못했습니다.")
             except ValueError:
                 view["notes"].append("화면에 표시된 API를 확인하지 못했습니다.")
+        if not view.get("downloads"):
+            scripted = _script_downloads(html, final)
+            if scripted:
+                view["downloads"] = scripted
+                view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
+                view["notes"].insert(0, "화면 스크립트가 파일 주소를 만듭니다. 그 파일을 받아 CSV로 저장합니다.")
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
@@ -188,6 +194,10 @@ def _site(host):
     if len(labels) >= 2:
         return ".".join(labels[-2:])
     return host or ""
+
+
+def _same_site(left, right):
+    return _site(urlsplit(left).hostname) == _site(urlsplit(right).hostname)
 
 
 def _cookie_jar():
@@ -472,6 +482,8 @@ def _view(html, url):
     for tag in soup.find_all(["script", "style"]):
         tag.extract()
     form, fields = _form(soup, url, html)
+    if form and _aside_form(fields):
+        form, fields = None, []
     downloads = _downloads(soup, url)
     if not downloads and html.lstrip()[:1] in {"{", "["}:
         downloads = [{"label": "응답 파일", "url": url, "method": "GET", "params": {}}]
@@ -576,8 +588,9 @@ def _navigation(soup, url):
             image = anchor.find("img", alt=True)
             label = (anchor.get("aria-label") or anchor.get("title") or (image["alt"] if image else "")).strip()
         href = anchor["href"].strip()
-        if len(label) > 80 or not label or href.startswith("#"):
+        if not label or href.startswith("#"):
             continue
+        label = label[:80]
         target = urljoin(url, href)
         host = urlsplit(target).hostname
         if not host or _site(host) != _site(parts.hostname) or target == url:
@@ -607,6 +620,19 @@ def _menu_label(html, end):
     if not label or len(label) > 40 or "javascript" in label.lower():
         return ""
     return label
+
+
+def _aside_form(fields):
+    """의견·평가만 받는 양식은 통계 조회로 보지 않습니다."""
+    visible = [item for item in fields if item.get("kind") != "hidden"]
+    if not visible:
+        return True
+    words = re.compile(r"message|comment|feedback|rating|review|의견|평가", re.I)
+    return all(
+        item.get("kind") in {"text", "textarea"}
+        and words.search(f"{item.get('name') or ''} {item.get('label') or ''}")
+        for item in visible
+    )
 
 
 def _form(soup, url, html):
@@ -846,14 +872,19 @@ def _downloads(soup, url):
         try:
             absolute = urljoin(url, href).split("#", 1)[0]
             parts = urlsplit(absolute)
-            if absolute in seen or _origin(absolute) != _origin(url):
+            if absolute in seen or not _same_site(absolute, url):
                 continue
             hints = f"{parts.path} {link.get('download') or ''} {label}"
             workbook = bool(re.search(r"\.xlsx$", parts.path, re.I))
             xml_data = parts.path.lower().endswith(".xml") and not re.search(
                 r"rss|atom|sitemap|feed", parts.path, re.I)
             data_file = bool(re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", parts.path, re.I))
-            if not (_api_media(media) or media in _FILE_MEDIA or xml_data or data_file and re.search(r"sdmx", hints, re.I) or re.search(
+            page_link = bool(re.search(r"\.(?:html?|shtml|php|aspx?)$", parts.path, re.I))
+            file_hint = bool(link.get("download")) or _api_media(media) or media in _FILE_MEDIA or xml_data or data_file
+            # 안내 화면 글에 Excel이 있어도 파일 주소가 아니면 메뉴로 둡니다.
+            if page_link and not file_hint:
+                continue
+            if not (file_hint or data_file and re.search(r"sdmx", hints, re.I) or re.search(
                     r"(?<![a-z])(?:excel|xlsx?|csv|tsv)(?![a-z])|\.zip\b|엑셀", hints, re.I)):
                 continue
             request = _response_request(_page_url(absolute), "GET", None)
@@ -886,7 +917,8 @@ def _downloads(soup, url):
             continue
         name = urlsplit(item["url"]).path.rsplit("/", 1)[-1]
         if name and name not in item["label"]:
-            item["label"] = f"{item['label']} {name}"[:85]
+            room = max(0, 85 - len(name) - 1)
+            item["label"] = f"{item['label'][:room].rstrip()} {name}".strip()
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
     return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|csv|tsv|xml|zip)$", urlsplit(x["url"]).path, re.I))
 
@@ -1008,6 +1040,77 @@ def _tables(soup):
         })
     found.sort(key=lambda item: (item["score"], item["count"]), reverse=True)
     return [{key: value for key, value in item.items() if key != "score"} for item in found[:4]]
+
+
+def _script_file_urls(text, page, query):
+    aliases = dict(re.findall(
+        r"""(?:const|let|var)?\s*([A-Za-z_]\w*)\s*=\s*getParam\(\s*['"]([^'"]+)['"]\s*\)""", text))
+    found = []
+    token = r"""(?:'[^']*'|"[^"]*"|[A-Za-z_]\w*)"""
+    for match in re.finditer(token + r"(?:\s*\+\s*" + token + r")+", text):
+        parts = []
+        ready = True
+        for piece in re.split(r"\s*\+\s*", match.group(0)):
+            if piece[:1] in {"'", '"'}:
+                parts.append(piece[1:-1])
+                continue
+            value = query.get(aliases.get(piece, piece))
+            if not value or contains_secret(value):
+                ready = False
+                break
+            parts.append(value)
+        built = "".join(parts)
+        if not ready or not re.search(r"\.(?:xlsx|xls|csv|zip|xml)$", built, re.I) or ".." in built:
+            continue
+        try:
+            absolute = _page_url(urljoin(page, built))
+        except ValueError:
+            continue
+        if _same_site(absolute, page):
+            found.append(absolute)
+    return found
+
+
+def _script_downloads(html, url):
+    """화면에 파일 링크가 없고 스크립트가 주소를 만들면 그 파일을 목록에 넣습니다."""
+    from bs4 import BeautifulSoup
+
+    query = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    found = []
+    seen = set()
+    taken = 0
+    skip = ("jquery", "highcharts", "gtag", "googletagmanager", "font", "vendor")
+    for script in BeautifulSoup(html, "html.parser").find_all("script", src=True):
+        src = script.get("src") or ""
+        lower = src.lower()
+        if not src or any(token in lower for token in skip):
+            continue
+        absolute = urljoin(url, src)
+        if not _same_site(absolute, url):
+            continue
+        try:
+            text, _final, _kind, _attachment = _fetch(absolute, "GET", None)
+        except ValueError:
+            continue
+        taken += 1
+        for file_url in _script_file_urls(text[:200_000], url, query):
+            if file_url in seen:
+                continue
+            seen.add(file_url)
+            try:
+                _body, final, media, attachment = _fetch(file_url, "GET", None)
+            except ValueError:
+                continue
+            if not (attachment or media in _FILE_MEDIA or _xml_media(media) or _csv_media(media)):
+                continue
+            name = urlsplit(final).path.rsplit("/", 1)[-1] or "파일"
+            item = {"label": name, **_response_request(final, "GET", None)}
+            if name.lower().endswith(".xlsx"):
+                item["workbook"] = True
+            found.append(item)
+        if found or taken >= 8:
+            break
+    return found
 
 
 def _limits_text(html, url):
@@ -1338,7 +1441,7 @@ def _generate(body):
         file = downloads[download_index] or {}
         url = _page_url(file.get("url"))
         page = _page_url(found.get("url") or url)
-        if (_origin(url) != _origin(page) or file.get("method") != "GET"
+        if (not _same_site(url, page) or file.get("method") != "GET"
                 or not urlsplit(url).path.lower().endswith(".xlsx")):
             raise ValueError("같은 사이트의 XLSX 첨부파일을 선택하세요.")
         return _workbook_code(job, save_path, url, page, _fields(file.get("params")), file.get("label"), _route_comments(found, file))
@@ -2283,18 +2386,24 @@ def _compact_book(job, save_path, url, method, request_job, page, comments):
         "                chosen, best, grid = 'HTML', numbers, rows",
         "        if grid:",
         "            headers, records = grid[0], grid[1:]",
-        "    # 숫자가 많은 시트를 고릅니다.",
+        "    # 숫자가 많은 시트를 고릅니다. 앞 시트에 숫자가 충분하면 그 시트를 남깁니다.",
         "    elif URL.lower().split('?', 1)[0].endswith('.xlsx') or response.content.startswith(b'PK'):",
         "        from openpyxl import load_workbook",
         "        book = load_workbook(BytesIO(response.content), data_only=True, read_only=True)",
+        "        first = None",
         "        for name in book.sheetnames:",
         "            rows = [['' if cell is None else str(cell) for cell in row] for row in book[name].iter_rows(values_only=True)]",
         "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if first is None and numbers:",
+        "                first = (name, numbers, rows)",
         "            if numbers > best:",
         "                chosen, best, grid = name, numbers, rows",
+        "        if first and first[1] * 2 >= best:",
+        "            chosen, best, grid = first",
         "    else:",
         "        import xlrd",
         "        book = xlrd.open_workbook(file_contents=response.content)",
+        "        first = None",
         "        for index in range(book.nsheets):",
         "            sheet = book.sheet_by_index(index)",
         "            rows = []",
@@ -2309,8 +2418,12 @@ def _compact_book(job, save_path, url, method, request_job, page, comments):
         "                        line.append(str(cell.value).strip())",
         "                rows.append(line)",
         "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if first is None and numbers:",
+        "                first = (sheet.name, numbers, rows)",
         "            if numbers > best:",
         "                chosen, best, grid = sheet.name, numbers, rows",
+        "        if first and first[1] * 2 >= best:",
+        "            chosen, best, grid = first",
         "    print(f'고른 표 · {chosen}')",
         "    if headers is None:",
         "        width = max((len(row) for row in grid), default=0)",
