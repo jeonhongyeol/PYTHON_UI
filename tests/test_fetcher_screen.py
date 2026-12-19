@@ -1036,6 +1036,16 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertIsNone(found["api"])
         self.assertEqual(found["downloads"], [])
 
+    def test_empty_app_with_footer_link_reads_public_file(self):
+        url = "https://bank.example/rates"
+        shell = '<div id="app"></div><script src="app.js"></script><footer><a href="/terms">약관</a></footer>'
+        rendered = '<a href="/rates.csv">예금 금리 CSV</a>'
+        with patch("engine.fetcher_screen._fetch", return_value=(shell, url, "text/html", False)), patch(
+                "engine.fetcher_screen._render_html", return_value=rendered) as render:
+            view = screen({"phase": "open", "url": url})
+        render.assert_called_once_with(url)
+        self.assertEqual(view["downloads"][0]["url"], "https://bank.example/rates.csv")
+
     def test_blazor_shell_reads_the_rendered_menu_and_csv(self):
         url = "https://bank.example/statistics/"
         shell = '<html><body><!--Blazor:{}--><script src="/_framework/blazor.web.js"></script></body></html>'

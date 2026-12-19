@@ -94,6 +94,8 @@ def _page_url(url):
 
 def _read_view(url, method, fields, focus=()):
     html, final, content_type, attachment = _fetch(url, method, fields)
+    if _firewall_block(html):
+        raise ValueError("웹 방화벽이 화면을 차단했습니다. 원본 데이터가 없어 입수를 중단했습니다.")
     if method == "GET" and not fields:
         html, final, content_type, attachment = _follow_client(html, final, content_type, attachment)
     is_api = _api_media(content_type)
@@ -110,10 +112,11 @@ def _read_view(url, method, fields, focus=()):
             and (
                 _challenge_shell(html)
                 or (_app_shell(html) and not any(
-                    view.get(key) for key in ("request", "tables", "menus", "downloads", "api")))
+                    view.get(key) for key in ("request", "tables", "downloads", "api")))
             )):
         rendered = _render_html(final)
-        if rendered and not _app_shell(rendered) and not _challenge_shell(rendered):
+        if (rendered and rendered != html and not _challenge_shell(rendered)
+                and (not _app_shell(rendered) or re.search(r"<(?:table|form)\b", rendered, re.I))):
             html = rendered
             view = _view(html, final, focus)
             view = _attach_frame(view, html, final)
@@ -720,7 +723,11 @@ def _attach_frame(view, html, page):
 def _app_shell(html):
     """첫 HTML에 링크가 없고 브라우저가 나중에 그리는 화면인지 봅니다."""
     text = html or ""
-    if len(text) > 20000 or re.search(r"<a\s", text, re.I):
+    if len(text) > 20000:
+        return False
+    # 앱 바깥의 푸터와 스크립트 미지원 안내 링크는 실제 조회 메뉴가 아니다.
+    main = re.sub(r"<(footer|noscript)\b[^>]*>.*?</\1>", "", text, flags=re.I | re.S)
+    if re.search(r"<a\s", main, re.I):
         return False
     if re.search(r"/_framework/blazor|blazor\.(?:web|server)\.js", text, re.I):
         return True
@@ -731,7 +738,7 @@ def _app_shell(html):
         r"JavaScript (?:Required|Gerekli)|enable JavaScript|habilitar o javascript|"
         r"<noscript\b[^>]*>[\s\S]{0,240}javascript",
         text, re.I))
-    return empty_root and needs_script
+    return empty_root and (needs_script or bool(re.search(r"<script\b[^>]*\bsrc\s*=", text, re.I)))
 
 
 def _mark_browser_files(downloads):

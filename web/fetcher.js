@@ -196,11 +196,19 @@ $("fetcherFile").onchange = async () => {
     let binary = "";
     for(const byte of bytes) binary += String.fromCharCode(byte);
     fetcherFile = {name:file.name, b64:btoa(binary)};
-    fetcherStatus(file.name + "을 읽었습니다.");
-    return;
+  }else{
+    $("fetcherSample").value = await file.text();
   }
-  $("fetcherSample").value = await file.text();
-  fetcherStatus(file.name + " 내용을 표본에 넣었습니다.");
+  fetcherStatus(file.name + "을 읽었습니다.");
+  if($("fetcherFallback").open){
+    try{
+      await fetcherAnalyze();
+      fetcherShow(2);
+    }catch(error){
+      $("fetcherFailure").textContent = error.message;
+      fetcherStatus(error.message);
+    }
+  }
 };
 $("fetcherNext").onclick = async () => {
   try{
@@ -516,6 +524,7 @@ let fetcherLoadSerial=0;
 async function fetcherLoad(body, preserveForm=false){
   const serial=++fetcherLoadSerial;
   fetcherResetResult();
+  $("fetcherFailure").textContent = "";
   $("fetcherFallback").open = false;
   const previous=fetcherScreen;
   $("fetcherExtractBtn").disabled = true;
@@ -545,7 +554,9 @@ async function fetcherLoad(body, preserveForm=false){
     fetcherStatus((result.notes || [])[0] || "화면을 불러왔습니다.");
   }catch(error){
     if(serial === fetcherLoadSerial){
+      $("fetcherFailure").textContent = error.message;
       $("fetcherFallback").open = true;
+      $("fetcherFallback").scrollIntoView({block:"nearest"});
       throw error;
     }
   }finally{
