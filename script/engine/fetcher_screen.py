@@ -3213,7 +3213,10 @@ def _generate(body):
         raise ValueError("화면에서 받을 파일을 확인하세요.")
     if prefer_table and not found.get("tables"):
         raise ValueError("화면에서 파싱할 표를 확인하세요.")
-    download = None if prefer_table else downloads[download_index]
+    selenium = source_mode == "selenium"
+    if selenium:
+        output = "csv"
+    download = None if prefer_table or selenium else downloads[download_index]
     api = found.get("api") if source_mode == "auto" else None
     json_body = None
     request = found.get("request") or {}
@@ -3293,7 +3296,7 @@ def _generate(body):
         product_mode = "each"
     if save_mode == "item" and not products:
         raise ValueError("항목별 저장에는 적어도 한 항목을 선택하세요.")
-    if save_mode == "item":
+    if save_mode == "item" or selenium:
         product_mode = "each"
     list_param = product.get("list_param") if NAME.fullmatch(str(product.get("list_param") or "")) else ""
     product_field = product.get("field") if NAME.fullmatch(str(product.get("field") or "")) else ""
@@ -3342,7 +3345,17 @@ def _generate(body):
         output = "csv"
     path = urlsplit(url).path.lower()
     xml_file = _xml_media(media) or path.endswith(".xml")
-    if output == "json":
+    if selenium:
+        from .fetcher_selenium import table_source
+        tables = found.get("tables") or []
+        selector = selector or (tables[0]["selector"] if tables else "")
+        if not selector or not any(table.get("selector") == selector for table in tables):
+            raise ValueError("셀리늄으로 입수할 공개 결과 표를 선택하세요.")
+        if method != "GET" or urlsplit(url)[:2] != urlsplit(page)[:2]:
+            raise ValueError("셀리늄 표 입수는 같은 사이트의 GET 조회 화면을 지원합니다.")
+        source = table_source(job, save_path, url, jobs, selector, save_mode, comments)
+        kind = "selenium"
+    elif output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles, json_body)
     elif (_csv_media(media) or path.endswith((".csv", ".tsv"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments,
@@ -5228,7 +5241,7 @@ else:
                     for cell in child.values():
                         if isinstance(cell, (dict, list)):
                             continue
-                        if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", str(cell).strip()):
+                        if re.fullmatch(r"[+-]?[0-9]+(?:[.][0-9]+)?", str(cell).strip()):
                             measured = True
                             break
             if nested[key] > len(document) or (nested[key] >= len(document) and measured):

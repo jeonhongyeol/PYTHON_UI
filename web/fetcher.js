@@ -1,5 +1,5 @@
 "use strict";
-const fetcherKinds = {api:"API 요청", html:"HTML 표", json:"JSON", xml:"XML", csv:"CSV 파일", xlsx:"Excel 파일", file:"파일 받기"};
+const fetcherKinds = {selenium:"셀리늄 · das_common", api:"API 요청", html:"HTML 표", json:"JSON", xml:"XML", csv:"CSV 파일", xlsx:"Excel 파일", file:"파일 받기"};
 let fetcherPlan = null;
 let fetcherStep = 1;
 let fetcherCode = "";
@@ -272,6 +272,8 @@ function fetcherFlip(button, onText, offText){
 }
 
 function fetcherRenderScreen(){
+  $("fetcherOutputCsv").disabled = false;
+  $("fetcherProductJoin").disabled = $("fetcherOutputCsv").getAttribute("aria-pressed") !== "true";
   const view = fetcherScreen;
   const root = $("fetcherScreen");
   const units = $("fetcherUnits");
@@ -313,7 +315,7 @@ function fetcherRenderScreen(){
   }
   if(view.capture) root.append(node("p", "조회 당시 조건 한 건으로 생성됩니다. 조건을 바꾸면 조회 API 분석을 다시 누르세요."));
   const hasWorkbook = view.downloads?.some(file => file.workbook);
-  if(hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
+  if(view.tables?.length || hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
     const label = node("label", "입수 방식 ");
     const select = document.createElement("select");
     select.id = "fetcherSourceMode";
@@ -321,6 +323,19 @@ function fetcherRenderScreen(){
     if(view.downloads?.length) select.append(new Option("파일 다운로드 사용", "file"));
     if(hasWorkbook) select.append(new Option("선택한 XLSX 원본 1개 저장 (모든 시트, CSV 변환 안 함)", "workbook"));
     if(view.tables?.length) select.append(new Option("화면 표 사용", "html"));
+    if(view.tables?.length) select.append(new Option("셀리늄 · das_common 표 전체 입수 (GET · CSV)", "selenium"));
+    select.addEventListener("change", () => {
+      const useBrowser = select.value === "selenium";
+      if(useBrowser){
+        for(const id of ["fetcherOutputCsv", "fetcherProductJoin"]){
+          const expected = id === "fetcherProductJoin" ? "false" : "true";
+          if($(id).getAttribute("aria-pressed") !== expected) $(id).click();
+        }
+        fetcherStatus("셀리늄 · 항목마다 조회해 CSV로 저장합니다. 실행 환경에 das_common.py가 필요합니다.");
+      }
+      $("fetcherProductJoin").disabled = useBrowser || $("fetcherOutputCsv").getAttribute("aria-pressed") !== "true";
+      $("fetcherOutputCsv").disabled = useBrowser;
+    });
     label.append(select);
     root.append(label);
   }
@@ -473,7 +488,7 @@ function fetcherRenderScreen(){
       for(const item of root.querySelectorAll("[data-table]")) item.setAttribute("aria-pressed", "false");
       button.setAttribute("aria-pressed", "true");
       const source = $("fetcherSourceMode");
-      if(source){
+      if(source && source.value !== "selenium"){
         source.value = "html";
         source.onchange?.();
       }
@@ -611,7 +626,7 @@ async function fetcherExtract(){
   const picked = $("fetcherScreen").querySelector("[data-table][aria-pressed=true]");
   const download = fetcherScreen.downloads?.[Number($("fetcherDownloadChoice")?.value || 0)];
   const route = [...(fetcherScreen.route || [])];
-  if(download && !route.some(step => step.kind === "file" || step.kind === "popup")){
+  if(download && $("fetcherSourceMode")?.value !== "selenium" && !route.some(step => step.kind === "file" || step.kind === "popup")){
     route.push({kind: download.popup_label ? "popup" : "file", label: download.popup_label || download.label || "파일", url: download.url || ""});
   }
   fetcherStatus("클릭한 조건으로 코드를 만드는 중…");

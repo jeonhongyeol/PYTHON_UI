@@ -126,6 +126,12 @@ class BrowserTests(unittest.TestCase):
         records = list(csv.DictReader(io.StringIO(output.read_text(encoding="utf-8-sig"))))
         self.assertEqual(records, [{"Date": "2025-01-02", "Price": "1.250", "ITEM": "02"}])
 
+        find('#fetcherSteps button[data-step="1"]').click()
+        Select(find("#fetcherSourceMode")).select_by_value("selenium")
+        find("#fetcherExtractBtn").click()
+        wait.until(lambda _: "with das_common(" in find("#fetcherCode").text)
+        self.assertNotIn("daily.csv", find("#fetcherCode").text)
+
     def test_shared_reply_code(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait
