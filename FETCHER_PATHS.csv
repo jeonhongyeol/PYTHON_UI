@@ -4,8 +4,8 @@
 3,영란은행,https://www.bankofengland.co.uk/statistics,Statistics tables 또는 Bankstats zip,zip,확인
 4,영란은행 데이터베이스,https://www.bankofengland.co.uk/statistics/tables,bankstats-latest-tables.zip,zip,확인
 5,미국 재무부,https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics,일별 국채수익률 CSV,csv,확인
-6,미국 노동통계국,https://www.bls.gov/cpi/,CPI 데이터 다운로드,xlsx,
-7,미국 상무부 경제분석국,https://www.bea.gov/data/gdp/gross-domestic-product,GDP 표 다운로드,xlsx,
+6,미국 노동통계국,https://www.bls.gov/cpi/,CPI 데이터 다운로드,xlsx,확인
+7,미국 상무부 경제분석국,https://www.bea.gov/data/gdp/gross-domestic-product,GDP 표 다운로드,xlsx,확인
 8,미국 센서스,https://www.census.gov/retail/index.html,소매판매 엑셀,xlsx,
 9,미국 에너지정보청,https://www.eia.gov/dnav/pet/pet_pri_spt_s1_d.htm,현물가격 엑셀,xls,
 10,미국 연준,https://www.federalreserve.gov/releases/h15/,H.15 금리 데이터,csv,

@@ -747,6 +747,9 @@ def _is_popup(element):
     if role in {"dialog", "alertdialog"}:
         return True
     blob = " ".join(element.get("class") or []) + " " + (element.get("id") or "")
+    # Drupal의 dialog-off-canvas는 본문 영역이라 팝업으로 보지 않는다.
+    if re.search(r"off-canvas", blob, re.I):
+        return False
     return bool(re.search(r"popup|modal|layer|dialog", blob, re.I))
 
 
@@ -1475,6 +1478,8 @@ def _generate(body):
         source = _compact_xml(job, save_path, url, method, jobs[0], page, comments)
     elif urlsplit(url).path.lower().endswith(".zip") and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_zip(job, save_path, url, method, jobs[0], page, comments)
+    elif urlsplit(url).path.lower().endswith((".xlsx", ".xls")) and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_book(job, save_path, url, method, jobs[0], page, comments)
     else:
         source = _source(job, save_path, output, url, method, jobs, unit_field, product_param, selector, page, roles, save_mode, comments, json_body)
     if "***MASKED***" in source or contains_secret(save_path):
@@ -2215,6 +2220,110 @@ def _compact_xml(job, save_path, url, method, request_job, page, comments):
         '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
         "        writer = csv.DictWriter(handle, fieldnames=list(records[0]), lineterminator='\\n')",
         "        writer.writeheader()",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_book(job, save_path, url, method, request_job, page, comments):
+    """엑셀 파일에서 숫자가 많은 시트를 짧은 코드로 저장합니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    lines = [
+        f'"""{job} 자료를 엑셀 파일에서 읽어 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "from io import BytesIO",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"URL = {url!r}",
+        f"METHOD = {method!r}",
+        *_header_lines(page, url),
+        f"OUTPUT = Path({out!r})",
+        "",
+        "def process():",
+        "    # 화면에서 고른 엑셀 파일을 한 번 요청합니다.",
+        "    response = requests.request(",
+        "        METHOD, URL,",
+        f"        params={request_job['params']!r} if METHOD == 'GET' else None,",
+        f"        data={request_job['params']!r} if METHOD != 'GET' else None,",
+        "        headers=HEADERS, timeout=60, allow_redirects=False,",
+        "    )",
+        "    response.raise_for_status()",
+        "    if 300 <= getattr(response, 'status_code', 200) < 400:",
+        "        raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "",
+        "    # 파일 대신 표가 있는 화면이 오면 숫자가 많은 표를 읽습니다.",
+        "    chosen = ''",
+        "    best = -1",
+        "    grid = []",
+        "    headers = None",
+        "    records = None",
+        "    if response.content.lstrip()[:1] == b'<':",
+        "        from bs4 import BeautifulSoup",
+        "        soup = BeautifulSoup(response.content, 'html.parser')",
+        "        for table in soup.find_all('table'):",
+        "            rows = []",
+        "            for tr in table.find_all('tr'):",
+        "                line = []",
+        "                for cell in tr.find_all(['td', 'th']):",
+        "                    line.append(cell.get_text(' ', strip=True))",
+        "                    line.extend([''] * (max(1, int(cell.get('colspan') or 1)) - 1))",
+        "                rows.append(line)",
+        "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if numbers > best:",
+        "                chosen, best, grid = 'HTML', numbers, rows",
+        "        if grid:",
+        "            headers, records = grid[0], grid[1:]",
+        "    # 숫자가 많은 시트를 고릅니다.",
+        "    elif URL.lower().split('?', 1)[0].endswith('.xlsx') or response.content.startswith(b'PK'):",
+        "        from openpyxl import load_workbook",
+        "        book = load_workbook(BytesIO(response.content), data_only=True, read_only=True)",
+        "        for name in book.sheetnames:",
+        "            rows = [['' if cell is None else str(cell) for cell in row] for row in book[name].iter_rows(values_only=True)]",
+        "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if numbers > best:",
+        "                chosen, best, grid = name, numbers, rows",
+        "    else:",
+        "        import xlrd",
+        "        book = xlrd.open_workbook(file_contents=response.content)",
+        "        for index in range(book.nsheets):",
+        "            sheet = book.sheet_by_index(index)",
+        "            rows = []",
+        "            for row_index in range(sheet.nrows):",
+        "                line = []",
+        "                for col_index in range(sheet.ncols):",
+        "                    cell = sheet.cell(row_index, col_index)",
+        "                    if cell.ctype == xlrd.XL_CELL_NUMBER:",
+        "                        value = cell.value",
+        "                        line.append(str(int(value)) if value == int(value) else format(value, 'f').rstrip('0').rstrip('.'))",
+        "                    else:",
+        "                        line.append(str(cell.value).strip())",
+        "                rows.append(line)",
+        "            numbers = sum(cell.replace('.', '', 1).isdigit() for row in rows for cell in row)",
+        "            if numbers > best:",
+        "                chosen, best, grid = sheet.name, numbers, rows",
+        "    print(f'고른 표 · {chosen}')",
+        "    if headers is None:",
+        "        width = max((len(row) for row in grid), default=0)",
+        "        headers = [f'col{index + 1}' for index in range(width)]",
+        "        records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 읽은 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
         "        writer.writerows(records)",
         '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
         "    return [OUTPUT]",

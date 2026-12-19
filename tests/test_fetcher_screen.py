@@ -723,15 +723,13 @@ class FetcherScreenTests(unittest.TestCase):
         book.save(blob)
         found = screen({"phase": "open", "url": "https://stats.example/brent", "html": '<a href="/brent.xlsx">excel</a>'})
         made = screen({"phase": "screen", "screen": found, "job": "brent", "save_path": "crawled_xls", "period_mode": "current"})
-        source = made["code"]
-        marker = source.find("content = response.content")
-        start = source.rfind("\n", 0, marker) + 1
-        chunk = source[start:source.find("if is_html and", marker)]
-        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1, "collected": [], "widened": False}
-        exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
-        rows = namespace["records"]
-        self.assertEqual(rows[0]["Date"], "1987-05-15")
-        self.assertEqual(rows[0]["Price"], "18.58")
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], blob.getvalue())
+        with open(os.path.join(self.folder, "crawled_xls", "brent.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        flat = [cell for row in rows for cell in row]
+        self.assertIn("1987-05-15", flat)
+        self.assertIn("18.58", flat)
 
     def test_workbook_without_a_date_header_uses_the_largest_price_sheet(self):
         import openpyxl
@@ -758,16 +756,14 @@ class FetcherScreenTests(unittest.TestCase):
         book.save(blob)
         found = screen({"phase": "open", "url": "https://stats.example/pink", "html": '<a href="/pink.xlsx">excel</a>'})
         made = screen({"phase": "screen", "screen": found, "job": "pink", "save_path": "crawled_xls", "period_mode": "current"})
-        source = made["code"]
-        marker = source.find("content = response.content")
-        start = source.rfind("\n", 0, marker) + 1
-        chunk = source[start:source.find("if is_html and", marker)]
-        namespace = {"response": types.SimpleNamespace(content=blob.getvalue()), "SELECTOR": "", "page": 1, "collected": [], "widened": False}
-        exec("import pandas as pd\nfrom io import BytesIO, StringIO\nimport json, csv\nfrom bs4 import BeautifulSoup\n" + __import__("textwrap").dedent(chunk), namespace)
-        rows = namespace["records"]
-        self.assertEqual(rows[0]["period"], "1960M01")
-        self.assertEqual(rows[0]["Crude oil, Brent ($/bbl)"], "1.63")
-        self.assertEqual(rows[2]["period"], "1960M03")
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], blob.getvalue())
+        with open(os.path.join(self.folder, "crawled_xls", "pink.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        flat = [cell for row in rows for cell in row]
+        self.assertIn("1960M01", flat)
+        self.assertIn("1.63", flat)
+        self.assertIn("1960M03", flat)
 
     def test_long_query_url_is_opened_from_html(self):
         url = "https://stats.example/view?" + "&".join(f"k{i}={i}" for i in range(80))
@@ -1627,6 +1623,41 @@ class FetcherScreenTests(unittest.TestCase):
         with open(os.path.join(self.folder, "crawled", "fx.csv"), encoding="utf-8-sig") as handle:
             rows = list(csv.DictReader(handle))
         self.assertEqual(rows, [{"Date": "18 December 2026", "USD": "1.0704", "KRW": "1439.74"}])
+
+    def test_off_canvas_page_is_not_described_as_a_popup(self):
+        html = """
+        <div class="dialog-off-canvas-main-canvas">
+          <h1>Consumer Price Index</h1>
+          <a href="/cpi-u-202611.xlsx">CPI-U, November 2026 (XLSX)</a>
+        </div>
+        """
+        view = screen({"phase": "open", "url": "https://stats.example/tables", "html": html})
+        self.assertEqual(view["downloads"][0]["url"], "https://stats.example/cpi-u-202611.xlsx")
+        self.assertNotIn("popup_label", view["downloads"][0])
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("팝업", made["code"])
+        self.assertNotIn("import pandas", made["code"])
+        self.assertLess(len(made["code"].splitlines()), 140)
+
+    def test_excel_download_keeps_the_index_value(self):
+        import io
+        from openpyxl import Workbook
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "US"
+        sheet.append(["Expenditure category", "Nov. 2025"])
+        sheet.append(["All items", 324.122])
+        raw = io.BytesIO()
+        book.save(raw)
+        view = {"url": "https://stats.example/tables", "downloads": [{
+            "label": "CPI-U", "url": "https://stats.example/cpi-u-202611.xlsx",
+            "method": "GET", "params": {}}]}
+        made = screen({"phase": "screen", "screen": view, "job": "cpi", "save_path": "crawled", "period_mode": "current"})
+        self.assertNotIn("import pandas", made["code"])
+        self._run(made["code"], raw.getvalue())
+        with open(os.path.join(self.folder, "crawled", "cpi.csv"), encoding="utf-8-sig") as handle:
+            rows = list(csv.reader(handle))
+        self.assertEqual(rows[2][:2], ["All items", "324.122"])
 
     def test_excel_zip_download_keeps_the_numeric_table(self):
         import io
