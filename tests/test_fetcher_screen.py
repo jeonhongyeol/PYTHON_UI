@@ -3172,6 +3172,34 @@ class FetcherScreenTests(unittest.TestCase):
         )
         self.assertFalse(any("파일 주소를 찾았습니다" in note for note in view["notes"]))
 
+    def test_sheet_button_lists_the_clicked_workbook(self):
+        page = "https://stats.example/cpi"
+        html = (
+            "<html><body><a href='/cpi'>소비자물가</a>"
+            "<button aria-label='데이터 다운로드'>데이터 다운로드</button>"
+            "<span>XLSX • 396 KB</span></body></html>"
+        )
+        book = "https://stats.example/api/export/16"
+        item = {
+            "label": "CPI.xlsx", "url": book, "method": "GET", "params": {},
+            "media": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "workbook": True,
+        }
+
+        def fake(url, method, fields, referer=None):
+            if url == book:
+                return ("PK", book, item["media"], True)
+            return (html, page, "text/html", False)
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake), patch(
+                "engine.fetcher_screen._render_html", return_value=html), patch(
+                "engine.fetcher_screen._button_downloads", return_value=[item]) as clicked:
+            view = screen({"phase": "open", "url": page})
+        clicked.assert_called_once_with(page)
+        self.assertEqual(view["downloads"][0]["url"], book)
+        self.assertEqual(view["downloads"][0]["label"], "CPI.xlsx")
+        self.assertTrue(any("받기 단추" in note for note in view["notes"]))
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

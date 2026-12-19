@@ -189,6 +189,13 @@ def _http_view(url, method, fields, focus=()):
                 view["downloads"] = scripted
                 view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
                 view["notes"].insert(0, "화면 스크립트가 파일 주소를 만듭니다. 그 파일을 받아 CSV로 저장합니다.")
+        if (method == "GET" and not fields and not view.get("downloads")
+                and html and _sheet_button(html)):
+            clicked = _button_downloads(final)
+            if clicked:
+                view["downloads"] = clicked
+                view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note]
+                view["notes"].insert(0, "화면의 받기 단추가 여는 파일을 찾았습니다. 그 파일을 받아 CSV로 저장합니다.")
         view["downloads"] = _published_files(view.get("downloads") or [], final)
         if view["downloads"] and not any("파일 주소" in note for note in view.get("notes") or []):
             view["notes"] = [note for note in view["notes"] if "메뉴를 누르면" not in note and "결과 표" not in note]
@@ -1291,6 +1298,213 @@ def _das_page(url):
         return "", ""
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _sheet_button(html):
+    """파일 주소 없이 표 파일 받기를 누르는 단추가 있는지 봅니다."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    for button in soup.find_all("button"):
+        label = " ".join(part for part in (button.get("aria-label"), button.get_text(" ", strip=True)) if part)
+        if not re.search(r"download|डाउनलोड|다운로드|받기", label, re.I):
+            continue
+        if re.search(r"chart|차트|चार्ट|pdf|image|그림", label, re.I):
+            continue
+        nearby = label
+        if button.parent:
+            nearby += " " + button.parent.get_text(" ", strip=True)
+        if (re.search(r"xlsx|excel|csv|zip", nearby, re.I)
+                and re.search(r"data|데이터|डेटा|excel|xlsx|csv|file|파일|자료", nearby, re.I)):
+            return True
+    return False
+
+
+def _button_downloads(url):
+    """받기 단추를 눌러 나온 공개 파일 주소를 별도 프로세스에서 읽습니다."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    binary = _chrome_binary()
+    if not binary:
+        return []
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = os.environ.copy()
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    try:
+        done = subprocess.run(
+            [sys.executable, "-c",
+             "import json, sys; from engine.fetcher_screen import _click_files; "
+             "sys.stdout.write(json.dumps(_click_files(sys.argv[1], sys.argv[2]) or []))",
+             binary, url],
+            cwd=root, env=env, capture_output=True, timeout=50, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if done.returncode:
+        return []
+    try:
+        found = json.loads(done.stdout.decode("utf-8", "replace") or "[]")
+    except ValueError:
+        return []
+    return found if isinstance(found, list) else []
+
+
+def _click_files(binary, url):
+    """표 파일 받기 단추를 누르고, 응답으로 온 공개 파일만 모읍니다."""
+    import json
+    import socket
+    import subprocess
+    import tempfile
+    import time
+    import urllib.request
+
+    target = _page_url(url)
+    profile = tempfile.mkdtemp(prefix="pynote-click-")
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+    proc = subprocess.Popen(
+        [binary, "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run",
+         "--disable-dev-shm-usage", f"--user-data-dir={profile}",
+         f"--remote-debugging-port={port}", "about:blank"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    found = []
+    seen = set()
+    try:
+        version = None
+        for _ in range(40):
+            try:
+                version = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=1))
+                break
+            except Exception:
+                time.sleep(0.25)
+        if not version:
+            return []
+        sock = _cdp_connect(version["webSocketDebuggerUrl"])
+        state = {"id": 0}
+
+        def take(data):
+            if data.get("method") != "Network.responseReceived":
+                return
+            response = (data.get("params") or {}).get("response") or {}
+            if response.get("status") != 200:
+                return
+            file_url = response.get("url") or ""
+            mime = (response.get("mimeType") or "").split(";", 1)[0].strip().lower()
+            headers = {str(key).lower(): str(value) for key, value in (response.get("headers") or {}).items()}
+            disposition = headers.get("content-disposition") or ""
+            name = _disposition_name(disposition)
+            sheet = mime in _FILE_MEDIA or _csv_media(mime) or bool(
+                re.search(r"\.(?:xlsx?|csv|zip)$", name or "", re.I))
+            if not sheet or file_url in seen:
+                return
+            try:
+                absolute = _page_url(file_url)
+            except ValueError:
+                return
+            if not _same_site(absolute, target):
+                return
+            seen.add(file_url)
+            item = {"label": name or urlsplit(absolute).path.rsplit("/", 1)[-1] or "파일",
+                    **_response_request(absolute, "GET", None), "media": mime}
+            if (name or "").lower().endswith(".xlsx") or mime.endswith("spreadsheetml.sheet"):
+                item["workbook"] = True
+            found.append(item)
+
+        def call(method, params=None, session=None):
+            state["id"] += 1
+            payload = {"id": state["id"], "method": method, "params": params or {}}
+            if session:
+                payload["sessionId"] = session
+            _cdp_send(sock, json.dumps(payload))
+            deadline = time.time() + 20
+            while time.time() < deadline:
+                raw = _cdp_recv(sock)
+                if not raw:
+                    continue
+                data = json.loads(raw)
+                take(data)
+                if data.get("id") == state["id"]:
+                    return data
+            raise TimeoutError(method)
+
+        created = call("Target.createTarget", {"url": "about:blank"})
+        session = call("Target.attachToTarget", {
+            "targetId": created["result"]["targetId"], "flatten": True})["result"]["sessionId"]
+        call("Page.enable", session=session)
+        call("Runtime.enable", session=session)
+        call("Network.enable", session=session)
+        call("Page.navigate", {"url": target}, session=session)
+        ready = False
+        for _ in range(30):
+            time.sleep(0.4)
+            result = call("Runtime.evaluate", {
+                "expression": "document.documentElement.outerHTML", "returnByValue": True}, session=session)
+            html = ((result.get("result") or {}).get("result") or {}).get("value") or ""
+            if _sheet_button(html):
+                ready = True
+                break
+        if not ready:
+            return []
+        clicked = call("Runtime.evaluate", {"expression": """
+        (() => {
+          const buttons = [...document.querySelectorAll('button')];
+          const hit = buttons.find((button) => {
+            const label = ((button.getAttribute('aria-label') || '') + ' ' + (button.textContent || '')).trim();
+            if (/chart|차트|चार्ट|pdf|image|그림/i.test(label)) return false;
+            if (!/download|डाउनलोड|다운로드|받기/i.test(label)) return false;
+            const nearby = label + ' ' + ((button.parentElement && button.parentElement.textContent) || '');
+            return /xlsx|excel|csv|zip/i.test(nearby) && /data|데이터|डेटा|excel|xlsx|csv|file|파일|자료/i.test(nearby);
+          });
+          if (!hit) return 'missing';
+          hit.click();
+          return 'clicked';
+        })()
+        """, "returnByValue": True}, session=session)
+        if ((clicked.get("result") or {}).get("result") or {}).get("value") != "clicked":
+            return []
+        deadline = time.time() + 16
+        last = time.time()
+        sock.settimeout(1)
+        while time.time() < deadline:
+            try:
+                raw = _cdp_recv(sock)
+            except Exception:
+                if found and time.time() - last >= 3:
+                    break
+                continue
+            if not raw:
+                continue
+            before = len(found)
+            take(json.loads(raw))
+            if len(found) > before:
+                last = time.time()
+        return found
+    except Exception:
+        return found
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        try:
+            import shutil
+            shutil.rmtree(profile, ignore_errors=True)
+        except Exception:
+            pass
+
+
+def _disposition_name(header):
+    match = re.search(r"""filename\*?=(?:UTF-8'')?"?([^";]+)"?""", header or "", re.I)
+    if not match:
+        return ""
+    return unquote(match.group(1).strip().strip('"'))[:180]
 
 
 def _render_html(url):
