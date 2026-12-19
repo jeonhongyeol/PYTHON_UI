@@ -31,6 +31,9 @@ CELL_TAG = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 def plan(body):
     if not isinstance(body, dict):
         raise ValueError("요청 형식을 확인하세요.")
+    if body.get("phase") == "finlife":
+        from engine.finlife import generate
+        return generate(body)
     if body.get("phase") in {"open", "query", "screen", "valid"}:
         from engine.fetcher_screen import screen
         return screen(body)
@@ -67,6 +70,10 @@ def _analyze(body):
     preview_text = sample_text if isinstance(sample_text, (str, bytes)) and sample_text else ""
     if not preview_text and parsed is None:
         preview_text = request
+    if isinstance(preview_text, str):
+        from engine.fetcher_screen import _firewall_block
+        if _firewall_block(preview_text):
+            raise ValueError("웹 방화벽 차단 안내는 입수할 수 없습니다. 정상 공시 파일을 선택하세요.")
     preview = _preview(kind, parsed, sample_kind or (kind if parsed is None else ""), preview_text, selector)
     if kind == "html" and not selects:
         selects = _selects(request if _is_html(request) else sample)
@@ -922,6 +929,8 @@ def _html_body(url, method, params, loops, headers, secrets, selector, columns, 
     reader = (
         "def _table(html, selector):\n"
         "    soup = BeautifulSoup(html, 'html.parser')\n"
+        "    if 'web firewall security policies' in ' '.join(soup.stripped_strings).lower() or '웹 방화벽' in soup.get_text():\n"
+        "        raise ValueError('웹 방화벽 안내 화면입니다. 정상 공시 자료를 확인하세요.')\n"
         "    tables = soup.select(selector) if selector else soup.find_all('table')\n"
         "    found = []\n"
         "    for table in tables:\n"

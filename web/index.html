@@ -231,6 +231,16 @@
               <button type="button" id="fetcherOutputCsv" class="acquireOnly" aria-pressed="true">CSV 저장</button>
             </div>
             <div id="fetcherUnits" class="fetcherChecks acquireOnly"></div>
+            <details id="fetcherFallback" class="acquireOnly">
+              <summary>접속이 안 될 때 · 정상 파일 또는 저축은행 대체 공시</summary>
+              <p>기관에서 내려받은 정상 파일을 열거나, 금감원 금융상품 한눈에의 저축은행 비교공시 코드를 만드세요. FSB와 상품 범위·공시 시점이 다를 수 있습니다.</p>
+              <div class="fetcherGo">
+                <button id="fetcherLocalSource" type="button">정상 파일 불러오기</button>
+                <button id="fetcherDeposit" type="button">금감원 정기예금 코드</button>
+                <button id="fetcherCredit" type="button">금감원 개인신용대출 코드</button>
+              </div>
+              <p>금감원 API는 발급 키가 필요합니다. 키는 PyCharm 실행 환경의 FINLIFE_API_KEY에만 입력하세요.</p>
+            </details>
             <div id="fetcherScreen"></div>
             <pre id="fetcherValidLive" class="validOnly"></pre>
             <h3>F12에서 복사한 요청 또는 파일 본문</h3>

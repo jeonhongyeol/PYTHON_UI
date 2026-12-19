@@ -47,6 +47,8 @@ class BrowserTests(unittest.TestCase):
 
         def fixture(workspace, action, body):
             if action == "nocode-fetcher" and body.get("phase") == "open":
+                if body["url"].endswith("/blocked"):
+                    raise ValueError("웹 방화벽 차단")
                 return screen({**body, "html": page})
             if action == "nocode-fetcher" and body.get("phase") == "query":
                 updated = page.replace('value="02"', 'value="02" selected')
@@ -70,6 +72,15 @@ class BrowserTests(unittest.TestCase):
 
         find("#fetcherOpen").click()
         self.assertFalse(find("#fetcherExtractBtn").is_enabled())
+        find("#fetcherUrl").send_keys("https://agency.example/blocked")
+        find("#fetcherGoBtn").click()
+        wait.until(lambda _: find("#fetcherFallback").get_property("open"))
+        for button, endpoint in (("Deposit", "depositProductsSearch"), ("Credit", "creditLoanProductsSearch")):
+            find("#fetcher" + button).click()
+            wait.until(lambda _: endpoint in find("#fetcherCode").text)
+            self.assertIn("FINLIFE_API_KEY", find("#fetcherCode").text)
+            find('#fetcherSteps button[data-step="1"]').click()
+        find("#fetcherUrl").clear()
         find("#fetcherUrl").send_keys("https://agency.example/prices")
         find("#fetcherGoBtn").click()
         wait.until(lambda _: find("#fetcherExtractBtn").is_enabled())

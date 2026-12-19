@@ -4,6 +4,7 @@ let fetcherPlan = null;
 let fetcherStep = 1;
 let fetcherCode = "";
 let fetcherFile = null;
+let fetcherAlternative = "";
 
 function fetcherShow(step){
   fetcherStep = step;
@@ -27,7 +28,7 @@ function fetcherPaint(){
     return;
   }
   $("fetcherSideKind").textContent = fetcherKinds[plan.kind] || plan.kind;
-  $("fetcherSideCalls").textContent = (plan.calls || 1) + "건";
+  $("fetcherSideCalls").textContent = typeof plan.calls === "string" ? plan.calls : (plan.calls || 1) + "건";
   $("fetcherSideSecrets").textContent = (plan.secrets || []).map(item => item.header).join(", ") || "없음";
   $("fetcherNotes").replaceChildren(...(plan.notes || []).slice(0, 6).map(note => node("li", note)));
   $("fetcherResponse").disabled = plan.kind !== "api";
@@ -107,6 +108,8 @@ function fetcherColumns(){
 }
 
 async function fetcherAnalyze(){
+  fetcherAlternative = "";
+  fetcherFromScreen = false;
   fetcherStatus("로컬에서 분석 중…");
   const body = {request:$("fetcherRequest").value, sample:$("fetcherSample").value, selector:$("fetcherTable")?.value || ""};
   if(fetcherFile){
@@ -176,6 +179,12 @@ $("fetcherFile").onchange = async () => {
   const file = $("fetcherFile").files[0];
   fetcherFile = null;
   if(!file) return;
+  if($("fetcherFallback").open){
+    $("fetcherRequest").value = "";
+    $("fetcherSample").value = "";
+    $("fetcherTable").value = "";
+    fetcherResetResult();
+  }
   if(file.size > 2_000_000){
     fetcherStatus("파일은 2MB까지입니다.");
     $("fetcherFile").value = "";
@@ -195,6 +204,10 @@ $("fetcherFile").onchange = async () => {
 };
 $("fetcherNext").onclick = async () => {
   try{
+    if(fetcherStep === 5 && fetcherAlternative){
+      await fetcherFinance(fetcherAlternative);
+      return;
+    }
     if(fetcherStep === 5 && fetcherFromScreen){
       if($("fetcherDialog").dataset.mode === "valid"){
         if(!validActions.length) throw new Error("재생을 누른 뒤 클릭하면 process()가 만들어집니다.");
@@ -489,9 +502,21 @@ function fetcherFieldValues(){
   return fields;
 }
 
+function fetcherResetResult(){
+  fetcherAlternative = "";
+  fetcherFromScreen = false;
+  fetcherCode = "";
+  fetcherPlan = null;
+  $("fetcherCode").textContent = "";
+  $("fetcherLint").textContent = "";
+  fetcherPaint();
+}
+
 let fetcherLoadSerial=0;
 async function fetcherLoad(body, preserveForm=false){
   const serial=++fetcherLoadSerial;
+  fetcherResetResult();
+  $("fetcherFallback").open = false;
   const previous=fetcherScreen;
   $("fetcherExtractBtn").disabled = true;
   $("fetcherQueryBtn").disabled = true;
@@ -519,7 +544,10 @@ async function fetcherLoad(body, preserveForm=false){
     fetcherRenderScreen();
     fetcherStatus((result.notes || [])[0] || "화면을 불러왔습니다.");
   }catch(error){
-    if(serial === fetcherLoadSerial) throw error;
+    if(serial === fetcherLoadSerial){
+      $("fetcherFallback").open = true;
+      throw error;
+    }
   }finally{
     if(serial === fetcherLoadSerial){
       $("fetcherDiscover").disabled = $("fetcherInspect").disabled = false;
@@ -529,7 +557,33 @@ async function fetcherLoad(body, preserveForm=false){
   }
 }
 
+async function fetcherFinance(product){
+  const serial = ++fetcherLoadSerial;
+  fetcherResetResult();
+  const made = await api("nocode-fetcher", {
+    phase:"finlife", product, save_path:$("fetcherOut").value.trim()
+  });
+  if(serial !== fetcherLoadSerial) return;
+  fetcherAlternative = product;
+  fetcherFromScreen = false;
+  fetcherCode = made.code;
+  $("fetcherCode").textContent = made.code;
+  $("fetcherLint").textContent = "정적 검사 통과 · 금감원 비교공시 · " + made.csv_name;
+  fetcherPlan = {kind:"api", method:"GET", url:made.url, calls:"페이지별", notes:made.notes,
+    secrets:[{header:"FINLIFE_API_KEY"}], columns:[], rows:[], loops:[], tables:[]};
+  fetcherPaint();
+  fetcherShow(5);
+  fetcherStatus("금감원 대체 공시 코드 생성 완료 · 실행에는 FINLIFE_API_KEY가 필요합니다.");
+}
+$("fetcherDeposit").onclick = () => fetcherFinance("deposit").catch(error => fetcherStatus(error.message));
+$("fetcherCredit").onclick = () => fetcherFinance("credit").catch(error => fetcherStatus(error.message));
+$("fetcherLocalSource").onclick = () => {
+  $("fetcherFile").value = "";
+  $("fetcherFile").click();
+};
+
 async function fetcherExtract(){
+  fetcherAlternative = "";
   if(!fetcherScreen) throw new Error("먼저 이동으로 화면을 여세요.");
   const units = [...$("fetcherUnits").querySelectorAll("input:checked")].map(input => input.value);
   const field = fetcherScreen.products?.field;

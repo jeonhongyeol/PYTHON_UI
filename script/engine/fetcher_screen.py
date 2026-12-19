@@ -3905,6 +3905,8 @@ else:
         # TEXT_DECODE
     if not text:
         raise ValueError("응답이 비어 있습니다.")
+    if text.startswith("<") and re.search(r"web firewall security policies|contrary to the web firewall|웹\\s*방화벽.{0,40}차단", text, re.I | re.S):
+        raise ValueError("웹 방화벽 차단 안내입니다. 기존 파일을 유지합니다.")
     if EMBED == "json":
         soup = BeautifulSoup(text, "html.parser")
         node = soup.find("script", id="__NEXT_DATA__")
