@@ -2323,6 +2323,30 @@ class FetcherScreenTests(unittest.TestCase):
             rows = list(csv.reader(handle))
         self.assertEqual(rows[2][:2], ["Retail and food services sales, total", "640890"])
 
+    def test_custom_element_json_keeps_the_short_statistics_menu(self):
+        tiles = "".join(
+            f'<news-tile link=\'{{"text":"Rates stay stable after release {index}","url":"/news/{index}"}}\'></news-tile>'
+            for index in range(90)
+        )
+        html = f"""
+        <site-header navigation='{{"primary":[{{"header":{{"text":"Data and statistics","url":"/data-and-statistics"}}}}]}}'></site-header>
+        <info-box message='{{"header":"Exchange rates","link":{{"text":"Read more","url":"/statistics/exchange-rates"}}}}'></info-box>
+        <page-link href="/statistics/official-rates" label="Official interest rates"></page-link>
+        <nav-jump links='[{{"text":"Market data","url":"market-data"}}]'></nav-jump>
+        {tiles}
+        """
+        view = screen({"phase": "open", "url": "https://bank.example/statistics", "html": html})
+        labels = [item["label"] for item in view["menus"]]
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertIn("Exchange rates", labels)
+        self.assertIn("Official interest rates", labels)
+        self.assertIn("Data and statistics", labels)
+        self.assertEqual(actions["Exchange rates"], "https://bank.example/statistics/exchange-rates")
+        self.assertEqual(actions["Data and statistics"], "https://bank.example/data-and-statistics")
+        self.assertNotIn("https://bank.example/statistics/market-data", actions.values())
+        self.assertLessEqual(len(view["menus"]), 80)
+        self.assertLess(labels.index("Exchange rates"), labels.index("Rates stay stable after release 0"))
+
     def test_pxweb_tree_menu_opens_the_folder(self):
         html = """
         <html><body>

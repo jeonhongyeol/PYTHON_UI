@@ -658,10 +658,14 @@ def _embedded(soup, url):
 
     def add_menu(label, href):
         label = " ".join(str(label or "").split())[:80]
-        if not label or not href or str(href).startswith("#"):
+        href = str(href or "").strip()
+        if not label or not href or href.startswith("#"):
+            return
+        # 화면 안 이동 이름은 주소가 아니므로 메뉴에 넣지 않습니다.
+        if not re.match(r"https?://|/|\./|\?", href) and "/" not in href:
             return
         try:
-            target = _page_url(urljoin(url, str(href)))
+            target = _page_url(urljoin(url, href))
         except ValueError:
             return
         if target in seen_menu or target == url or not _same_site(target, url):
@@ -688,7 +692,7 @@ def _embedded(soup, url):
         downloads.append({"label": text or name, **_response_request(absolute, "GET", None)})
 
     def walk(value):
-        if len(menus) >= 80 and len(downloads) >= MAX_OPTIONS:
+        if len(menus) >= 400 and len(downloads) >= MAX_OPTIONS:
             return
         if isinstance(value, dict):
             link = value.get("Link") if isinstance(value.get("Link"), dict) else {}
@@ -697,6 +701,14 @@ def _embedded(soup, url):
                 add_file(title, value.get("DocumentLink"))
             elif link.get("LinkURL"):
                 add_file(title, link.get("LinkURL"))
+            nested = value.get("link") if isinstance(value.get("link"), dict) else {}
+            nested_href = nested.get("url") or nested.get("href") or nested.get("LinkURL")
+            if value.get("header") and nested_href:
+                add_file(value.get("header"), nested_href)
+            href = value.get("url") or value.get("href")
+            label = value.get("text") or value.get("title") or value.get("label") or title
+            if href and label:
+                add_file(label, href)
             content = value.get("Content")
             if isinstance(content, str) and "<a " in content:
                 from bs4 import BeautifulSoup
@@ -711,14 +723,37 @@ def _embedded(soup, url):
             for item in value:
                 walk(item)
 
-    for node in soup.find_all(attrs={"data-value": True}):
-        raw = (node.get("data-value") or "").strip()
+    def read_json(raw):
+        raw = str(raw or "").strip()
         if raw[:1] not in "{[":
-            continue
+            return
         try:
             walk(json.loads(raw))
         except json.JSONDecodeError:
-            continue
+            return
+
+    for node in soup.find_all(True):
+        if node.name != "a" and node.get("href") and not str(node.get("href")).lstrip().startswith(("{", "[")):
+            label = node.get("label") or node.get("aria-label") or node.get_text(" ", strip=True)
+            add_file(label, node.get("href"))
+        for key, raw in node.attrs.items():
+            if key in {"class", "style", "id"}:
+                continue
+            if isinstance(raw, list):
+                raw = " ".join(str(part) for part in raw)
+            read_json(raw)
+    subject = re.compile(
+        r"통계|데이터|금리|공시|물가|지표|환율|가격|統計|金利|物価|數據|статист|"
+        r"statist|statíst|estadíst|statyst|datensätze|\b(?:data|datasets?|indicators?|prices?|rates?|datos|inflation)\b",
+        re.I,
+    )
+
+    def rank(item):
+        label = item["label"]
+        data_link = re.search(r"\b(?:data|download|statistics|table)\b|자료|통계|조회|금리|공시|추이", label, re.I)
+        return not subject.search(label), len(label) > 32, not data_link
+
+    menus.sort(key=rank)
     return menus[:80], downloads[:MAX_OPTIONS]
 
 
