@@ -3418,6 +3418,11 @@ def _generate(body):
     jobs = _build_jobs(params, unit_field, freq, years, spans, edges, roles, [] if product.get("flags") else products, product_mode, product_param, save_mode, repeated=repeated)
     if product.get("flags"):
         jobs = _apply_flags(jobs, product.get("options") or [], products, product_mode)
+    dimensions = []
+    if selenium and body.get("products") is None:
+        from .fetcher_selenium import expand_options
+        jobs, dimensions = expand_options(jobs, request.get("fields", []),
+                                          {*roles.values(), unit_field, product_field, product_param}, MAX_CALLS)
     if save_mode == "item" and any(not CODE.fullmatch(row["item"]) for row in jobs):
         raise ValueError("항목별 파일에 사용할 항목 코드를 확인하세요.")
     for row in jobs:
@@ -3440,7 +3445,7 @@ def _generate(body):
             raise ValueError("셀리늄으로 입수할 공개 결과 표를 선택하세요.")
         if method != "GET" or urlsplit(url)[:2] != urlsplit(page)[:2]:
             raise ValueError("셀리늄 표 입수는 같은 사이트의 GET 조회 화면을 지원합니다.")
-        source = table_source(job, save_path, url, jobs, selector, save_mode, comments)
+        source = table_source(job, save_path, url, jobs, selector, save_mode, comments, dimensions)
         kind = "selenium"
     elif output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles, json_body)
@@ -3481,7 +3486,9 @@ def _generate(body):
     notes = list(found.get("notes") or [])
     if body.get("period_mode", "all") == "all" and not years and len(date_sides) < 2:
         notes.append("화면에서 전 시계열 범위를 확인하지 못했습니다. 서버가 반환하는 범위를 검토하세요.")
-    mapped = {*roles.values(), unit_field, product_field}
+    if dimensions:
+        notes.append("화면의 옵션 조합을 반복합니다. 연동 목록은 별도 확인하세요. " + ", ".join(dimensions))
+    mapped = {*roles.values(), unit_field, product_field, *dimensions}
     remaining = [item["name"] for item in request.get("fields", [])
                  if item.get("kind") in {"radio", "check", "select"}
                  and item.get("name") not in mapped

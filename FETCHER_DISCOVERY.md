@@ -42,3 +42,21 @@
 4. 기존 업무용 `das_common.py`가 import되는 환경에서 실행한다. Chrome, 공통 함수의 의존 패키지, pandas, lxml이 필요하다. 기본 저장 위치는 실행 폴더 기준 `../crawled`다.
 
 같은 출처의 GET 조회와 표에 연결된 일반 다음 페이지 링크(rel=next 또는 지원하는 aria-label)를 처리한다. 실제로 인식된 주기·기간·항목만 반복하므로 코드의 JOBS와 미인식 옵션 안내를 확인한다. 별도 자바스크립트 클릭만으로 넘기는 페이지, POST 전용 조회, 차단 화면에서 전체 자료 확보를 보장하지 않는다.
+
+### FSB 금리 화면 코드 생성 재검사
+
+저축은행중앙회 정기예금, 가계신용대출 두 화면, 모바일 금리 화면을 순서대로 확인한다. 프로젝트 최상위 폴더의 Anaconda Prompt에서 아래 명령을 실행한다. 환경 변수는 명령을 실행한 창에 적용된다.
+
+```bat
+set TEST_DAS_CHROME=1
+set PYNOTE_LIVE=1
+set PYNOTE_FSB_EXPORT=1
+python -m unittest tests.test_fetcher_selenium.SeleniumGeneratorTests.test_fsb_public_rates
+set PYNOTE_FSB_EXPORT=
+set PYNOTE_LIVE=
+set TEST_DAS_CHROME=
+```
+
+정상 공개 화면의 금리표를 찾으면 `fsb_generated`에 표마다 Python 파일을 생성한다. 기존 파일은 덮어쓰지 않는다. 이 검사는 코드 생성까지만 수행한다. 생성된 JOBS와 공시 기간을 확인한 뒤 업무 환경에서 실행하고 실제 원본과 CSV를 대조해야 한다.
+
+셀리늄 전체 항목 모드에서는 항목 외에 화면에 함께 표시된 단일 선택 목록과 라디오 버튼의 값도 조합하고 CSV에 OPTION_변수명으로 남긴다. 예를 들어 상품 2개와 지역 2개라면 기본 조회는 4회다. 페이지 이동과 정렬 등 일부 제어값은 고정한다. 상위 선택에 따라 바뀌는 하위 목록과 자동으로 찾지 못한 메뉴까지 전수 검증한 결과로 해석하면 안 된다.

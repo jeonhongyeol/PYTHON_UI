@@ -20,6 +20,12 @@ PAGE = """<form action="/rates" method="get">
 <tr><td rowspan="2">K</td><td>3.250</td></tr><tr><td>4.50</td></tr></table>"""
 
 
+MULTI = PAGE.replace("</form>", """
+<select name="region"><option value="">선택</option><option value="01">서울</option>
+<option value="02">부산</option><option value="03" disabled>미공시</option></select>
+<select name="pageSize"><option>10</option><option>20</option></select></form>""")
+
+
 def build(html=PAGE, **options):
     view = screen({"phase": "open", "url": URL, "html": html})
     return screen(dict(phase="screen", screen=view, source_mode="selenium", job="rates", **options))
@@ -39,6 +45,11 @@ class SeleniumGeneratorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "GET"):
             build(PAGE.replace('method="get"', 'method="post"'))
 
+    def test_multiple_filters(self):
+        self.assertEqual(build(MULTI)["calls"], 4)
+        self.assertEqual(build(MULTI, products=["B"])["calls"], 1)
+        self.assertIn("OPTIONS = ['region']", build(MULTI)["code"])
+
     @unittest.skipUnless(os.getenv("TEST_DAS_CHROME") == "1", "실제 das_common 및 Chrome 필요")
     def test_real_common_and_pages(self):
         calls = []
@@ -50,10 +61,10 @@ class SeleniumGeneratorTests(unittest.TestCase):
                     self.send_error(404)
                     return
                 product = query["product"][0]
-                calls.append(product)
+                calls.append((product, query["region"][0]))
                 data = PAGE
                 if "page" not in query:
-                    data += f'<a rel="next" href="/rates?product={product}&page=2">Next</a>'
+                    data += f'<a rel="next" href="/rates?product={product}&region={query["region"][0]}&page=2">Next</a>'
                 else:
                     data = data.replace("4.50", "5.00")
                 self.send_response(200)
@@ -66,29 +77,51 @@ class SeleniumGeneratorTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
         env = {"__name__": "fixture"}
-        exec(build(save_mode="item", save_path="out")["code"], env)  # noqa: S102
+        exec(build(MULTI, save_mode="item", save_path="out")["code"], env)  # noqa: S102
         env["URL"] = f"http://127.0.0.1:{server.server_port}/rates"
         env["process"]()
-        self.assertEqual(calls, ["A", "A", "B", "B"])
+        self.assertEqual(calls, [(p, r) for p in "AB" for r in ("01", "02") for _ in range(2)])
         for item in "AB":
             with Path(f"out/rates_{item}.csv").open(encoding="utf-8-sig") as file:
-                self.assertEqual(list(csv.reader(file)), [["Bank", "Rate", "JOB_ITEM"],
-                    ["K", "3.250", item], ["K", "4.50", item], ["K", "5.00", item]])
+                expected = [["Bank", "Rate", "JOB_ITEM", "OPTION_region"]]
+                expected.extend(["K", rate, item, region] for region in ("01", "02")
+                                for rate in ("3.250", "4.50", "5.00"))
+                self.assertEqual(list(csv.reader(file)), expected)
 
     @unittest.skipUnless(os.getenv("PYNOTE_LIVE") == "1" and os.getenv("TEST_DAS_CHROME") == "1",
                          "FSB 공개 화면과 실제 das_common 필요")
     def test_fsb_public_rates(self):
         from das_common import das_common
         from engine.fetcher_screen import _firewall_block
+        from selenium.webdriver.support.ui import WebDriverWait
 
-        url = "https://www.fsb.or.kr/ratcodi_0100.act"
-        with tempfile.TemporaryDirectory() as folder, das_common(url, folder, headless=True, removefile=False) as common:
-            html = common.driver.page_source
-            self.assertFalse(_firewall_block(html), "FSB 웹 방화벽 차단")
-            self.assertNotIn("upstream connect error", html, "FSB 중계망 연결 실패")
-            view = screen({"phase": "open", "url": url, "html": html})
-            tables = [t for t in view["tables"] if "금리" in " ".join(t["headers"]) and t["rows"]]
-            self.assertTrue(tables, "금리표 확인 불가")
-            made = screen({"phase": "screen", "screen": view, "source_mode": "selenium",
-                           "selector": tables[0]["selector"], "job": "rates"})
-            self.assertIn("with das_common(", made["code"])
+        pages = ["ratcodi_0100", "ratloanconf_0100", "ratloanconf_0500", "mobratcodi_0100"]
+        root = "https://www.fsb.or.kr/"
+        first = root + pages[0] + ".act"
+        with tempfile.TemporaryDirectory() as folder, das_common(first, folder, headless=True, removefile=False) as common:
+            for index, name in enumerate(pages):
+                url = root + name + ".act"
+                if index:
+                    common.driver.get(url)
+                    common.wait_for_page_load()
+                html = common.driver.page_source
+                self.assertFalse(_firewall_block(html), f"{name} FSB 웹 방화벽 차단")
+                with self.subTest(page=name):
+                    self.assertFalse("upstream connect error" in html, f"{name} FSB 중계망 연결 실패")
+                    WebDriverWait(common.driver, 15).until(
+                        lambda driver: "금리" in driver.page_source and driver.find_elements("css selector", "table td"))
+                    view = screen({"phase": "open", "url": url, "html": common.driver.page_source})
+                    tables = [t for t in view["tables"] if "금리" in " ".join(t["headers"]) and t["rows"]]
+                    self.assertTrue(tables, "금리표 확인 불가")
+                    for number, table in enumerate(tables, 1):
+                        job = f"{name}_{number}"
+                        made = screen({"phase": "screen", "screen": view, "source_mode": "selenium",
+                                       "period_mode": "all", "products": None, "save_mode": "one",
+                                       "selector": table["selector"], "job": job})
+                        self.assertIn("with das_common(", made["code"])
+                        print(job, "기본 조회 조합", made["calls"], made["notes"])
+                        if os.getenv("PYNOTE_FSB_EXPORT") == "1":
+                            output = Path("fsb_generated")
+                            output.mkdir(exist_ok=True)
+                            with (output / f"{job}.py").open("x", encoding="utf-8") as file:
+                                file.write(made["code"])

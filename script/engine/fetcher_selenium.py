@@ -2,7 +2,31 @@
 from urllib.parse import parse_qsl, urlsplit
 
 
-def table_source(job, folder, url, jobs, selector, save, comments):
+def expand_options(jobs, fields, mapped, limit):
+    """Expand additional static filter lists, leaving navigation controls alone."""
+    from .fetcher_screen import NAME, _value
+
+    dimensions = []
+    for field in fields:
+        key = field.get("name", "")
+        if (field.get("kind") not in {"select", "radio"} or not NAME.fullmatch(key)
+                or key in mapped or key in dimensions or field.get("multiple")
+                or key.lower().replace("_", "") in {
+                    "page", "pageno", "pageindex", "pagesize", "rowcount", "limit", "sort", "orderby",
+                    "order", "perpage", "searchtype", "language", "lang", "format", "pages", "rows"}):
+            continue
+        values = list(dict.fromkeys(_value(opt["value"]) for opt in field.get("options", [])
+                                    if opt.get("value") and not opt.get("disabled")))
+        if len(values) < 2:
+            continue
+        if len(jobs) * len(values) > limit:
+            raise ValueError("전체 항목 조합이 500건을 넘습니다. 기간이나 항목을 나누세요.")
+        jobs = [dict(job, params={**job["params"], key: value}) for job in jobs for value in values]
+        dimensions.append(key)
+    return jobs, dimensions
+
+
+def table_source(job, folder, url, jobs, selector, save, comments, dimensions):
     from .fetcher_screen import _hang, _pretty, _show_job
 
     fixed = parse_qsl(urlsplit(url).query, keep_blank_values=True)
@@ -24,6 +48,7 @@ FIXED = {fixed!r}
 TABLE = {selector!r}
 OUT = Path({folder!r})
 SAVE = {save!r}
+OPTIONS = {dimensions!r}
 
 
 def process():
@@ -76,6 +101,8 @@ def process():
                 for field in ("freq", "item"):
                     if job[field]:
                         frame.insert(len(frame.columns), "JOB_" + field.upper(), job[field])
+                for key in OPTIONS:
+                    frame.insert(len(frame.columns), "OPTION_" + key, job["params"][key])
                 groups.setdefault(job.get(SAVE, "") if SAVE != "one" else "", []).append(frame)
 
                 # 같은 사이트의 다음 페이지 링크만 따라갑니다.
