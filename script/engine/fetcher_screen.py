@@ -10,7 +10,9 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 from app.safety import contains_secret
 
-MAX_HTML = 1_500_000
+MAX_HTML = 2_000_000
+_COOKIES = None
+_KR_SITE = {"go.kr", "or.kr", "co.kr", "ac.kr", "ne.kr", "re.kr", "pe.kr", "hs.kr", "ms.kr", "es.kr", "sc.kr", "kg.kr"}
 MAX_CALLS = 500
 MAX_OPTIONS = 250
 UNIT_ORDER = ("y", "q", "m", "w", "d")
@@ -89,6 +91,8 @@ def _page_url(url):
 
 def _read_view(url, method, fields):
     html, final, content_type, attachment = _fetch(url, method, fields)
+    if method == "GET" and not fields:
+        html, final, content_type, attachment = _follow_client(html, final, content_type, attachment)
     is_api = _api_media(content_type)
     is_file = attachment or content_type in _FILE_MEDIA or _xml_media(content_type)
     view = _view("" if is_api or is_file else html, final)
@@ -177,6 +181,88 @@ def _origin(url):
     return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
 
 
+def _site(host):
+    labels = (host or "").lower().rstrip(".").split(".")
+    if len(labels) >= 3 and ".".join(labels[-2:]) in _KR_SITE:
+        return ".".join(labels[-3:])
+    if len(labels) >= 2:
+        return ".".join(labels[-2:])
+    return host or ""
+
+
+def _cookie_jar():
+    global _COOKIES
+    import http.cookiejar
+
+    if _COOKIES is None:
+        _COOKIES = http.cookiejar.CookieJar()
+    return _COOKIES
+
+
+def _client_target(html, base):
+    if not html or len(html) > 12000:
+        return None
+    found = []
+    for match in re.finditer(
+            r"""<meta[^>]+http-equiv=["']?refresh["']?[^>]*content=["'][^"']*url=([^"'>\s]+)""", html, re.I):
+        found.append(match.group(1))
+    for match in re.finditer(
+            r"""(?:(?:document|window|top)\.)?location(?:\.href)?\s*=\s*["']([^"']+)["']""", html, re.I):
+        found.append(match.group(1))
+    for match in re.finditer(
+            r"""(?:(?:document|window|top)\.)?location\.replace\(\s*["']([^"']+)["']""", html, re.I):
+        found.append(match.group(1))
+    assigned = dict(re.findall(r"""(?:var|let|const)\s+(\w+)\s*=\s*["']([^"']+)["']""", html))
+    for match in re.finditer(r"""(?:(?:document|window|top)\.)?location(?:\.href)?\s*=\s*(\w+)\b""", html):
+        if match.group(1) in assigned:
+            found.append(assigned[match.group(1)])
+    if not found:
+        for match in re.finditer(r"""["'](/[A-Za-z0-9_./-]{2,})["']""", html):
+            path = match.group(1)
+            if path.lower().endswith((".js", ".css", ".png", ".gif", ".jpg", ".ico", ".svg")):
+                continue
+            found.append(path)
+    chosen = None
+    for raw in found:
+        if "error" in raw.lower() or "browser.html" in raw.lower():
+            continue
+        try:
+            target = _page_url(urljoin(base, raw.strip()))
+        except ValueError:
+            continue
+        host = urlsplit(target).hostname or ""
+        if host.startswith(("m.", "dev", "mobile.")):
+            continue
+        if target.rstrip("/") != base.rstrip("/"):
+            chosen = target
+    if chosen is None and "index.do" in html and re.search(r"location\.href\s*=", html):
+        try:
+            target = _page_url(urljoin(base if base.endswith("/") else base + "/", "index.do"))
+        except ValueError:
+            target = None
+        if target and target.rstrip("/") != base.rstrip("/"):
+            chosen = target
+    return chosen
+
+
+def _follow_client(html, final, content_type, attachment):
+    if attachment or _api_media(content_type) or content_type in _FILE_MEDIA or _xml_media(content_type):
+        return html, final, content_type, attachment
+    seen = {final}
+    for _ in range(4):
+        view = _view(html, final)
+        if any(view.get(key) for key in ("request", "tables", "downloads", "api", "menus", "more_menus")):
+            break
+        target = _client_target(html, final)
+        if not target or target in seen:
+            break
+        seen.add(target)
+        html, final, content_type, attachment = _fetch(target, "GET", None)
+        if attachment or _api_media(content_type) or content_type in _FILE_MEDIA or _xml_media(content_type):
+            break
+    return html, final, content_type, attachment
+
+
 def _advertised_api(html, base):
     from bs4 import BeautifulSoup
 
@@ -217,14 +303,21 @@ def _fetch(url, method, fields):
     import time
     import urllib.error
 
+    import http.client
+
     started = time.monotonic()
+    agent = "PyNote/1.0"
     for attempt in range(2):
         try:
-            return _fetch_once(url, method, fields)
-        except (urllib.error.URLError, TimeoutError, ConnectionResetError) as exc:
+            return _fetch_once(url, method, fields, agent)
+        except (urllib.error.URLError, TimeoutError, ConnectionResetError, http.client.IncompleteRead) as exc:
             code = getattr(exc, "code", None)
             reason = getattr(exc, "reason", exc)
-            transient = code in (502, 503, 504) or isinstance(reason, (TimeoutError, ConnectionResetError))
+            transient = (code in (502, 503, 504) or isinstance(exc, http.client.IncompleteRead)
+                         or isinstance(reason, (TimeoutError, ConnectionResetError)))
+            if code == 403 and method == "GET" and not attempt:
+                agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                continue
             delay = (getattr(exc, "headers", None) or {}).get("Retry-After")
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()
@@ -251,7 +344,7 @@ def _fetch(url, method, fields):
             raise ValueError(f"화면을 불러오지 못했습니다{status}. {detail}{retry}") from exc
 
 
-def _fetch_once(url, method, fields):
+def _fetch_once(url, method, fields, agent="PyNote/1.0"):
     import urllib.error
     import urllib.request
 
@@ -270,8 +363,8 @@ def _fetch_once(url, method, fields):
     elif method == "POST":
         data = urlencode(fields or {}, doseq=True).encode()
     request = urllib.request.Request(
-        target, data=data, method=method, headers={"User-Agent": "PyNote/1.0", "Accept": "*/*"})
-    opener = urllib.request.build_opener(Guard)
+        target, data=data, method=method, headers={"User-Agent": agent, "Accept": "*/*"})
+    opener = urllib.request.build_opener(Guard, urllib.request.HTTPCookieProcessor(_cookie_jar()))
     try:
         with opener.open(request, timeout=20) as response:
             final = _page_url(response.geturl())
@@ -306,9 +399,27 @@ def _fetch_once(url, method, fields):
         raise
     except PermissionError as exc:
         raise ValueError(str(exc)) from exc
+    except urllib.error.HTTPError as exc:
+        body = b""
+        try:
+            body = exc.read(MAX_HTML + 1)
+        except Exception:
+            body = b""
+        if method == "GET" and exc.code >= 500 and b"<html" in body[:2000].lower() and len(body) > 500:
+            final = _page_url(exc.geturl() or url)
+            charset = exc.headers.get_content_charset() if exc.headers else None
+            try:
+                text = body.decode(charset or "utf-8")
+            except (LookupError, UnicodeDecodeError):
+                text = body.decode("cp949", "replace")
+            return text, final, "text/html", False
+        raise
     except (urllib.error.URLError, TimeoutError, ConnectionResetError):
         raise
     except Exception as exc:
+        import http.client
+        if isinstance(exc, http.client.IncompleteRead):
+            raise
         raise ValueError("화면을 불러오지 못했습니다.") from exc
     if len(blob) > MAX_HTML:
         raise ValueError("화면이 너무 깁니다.")
@@ -459,7 +570,8 @@ def _navigation(soup, url):
         if len(label) > 80 or not label or href.startswith("#"):
             continue
         target = urljoin(url, href)
-        if urlsplit(target).hostname != parts.hostname or target == url:
+        host = urlsplit(target).hostname
+        if not host or _site(host) != _site(parts.hostname) or target == url:
             continue
         try:
             _page_url(target)

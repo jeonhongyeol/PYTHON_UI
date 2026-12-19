@@ -1076,7 +1076,7 @@ class FetcherScreenTests(unittest.TestCase):
                        side_effect=HTTPError(url, code, "failed", headers, None)) as fetch:
                 with self.assertRaisesRegex(ValueError, str(code)):
                     _fetch(url, method, {})
-                fetch.assert_called_once()
+                self.assertEqual(fetch.call_count, 2 if code == 403 else 1)
 
     def test_slow_timeout_and_proxy_refusal_do_not_repeat(self):
         from urllib.error import URLError
@@ -1596,6 +1596,74 @@ class FetcherScreenTests(unittest.TestCase):
     def test_local_page_is_rejected(self):
         with self.assertRaises(ValueError):
             screen({"phase": "open", "url": "http://localhost/admin"})
+
+    def test_script_shell_opens_the_query_page(self):
+        pages = {
+            "https://agency.example/": (
+                '<html><body><script>location.href="/index.do"</script></body></html>',
+                "https://agency.example/", "text/html", False),
+            "https://agency.example/index.do": (
+                '<a href="/rates">금리 조회</a><table><tr><th>금리</th></tr><tr><td>3.5</td></tr></table>',
+                "https://agency.example/index.do", "text/html", False),
+        }
+
+        def fake(url, method, fields):
+            return pages[url]
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake):
+            view = screen({"phase": "open", "url": "https://agency.example/"})
+        self.assertEqual(view["url"], "https://agency.example/index.do")
+        self.assertEqual(view["tables"][0]["rows"][0][0], "3.5")
+        self.assertEqual(view["menus"][0]["label"], "금리 조회")
+
+    def test_same_agency_host_menu_is_kept(self):
+        html = '<a href="https://stat.agency.go.kr/">통계누리</a><a href="https://other.example/">다른 기관</a>'
+        view = screen({"phase": "open", "url": "https://www.agency.go.kr/", "html": html})
+        labels = [item["label"] for item in view["menus"]]
+        self.assertEqual(labels, ["통계누리"])
+        self.assertEqual(view["menus"][0]["action"], "https://stat.agency.go.kr/")
+
+    def test_literal_index_redirect_is_not_replaced_by_root_index(self):
+        pages = {
+            "https://agency.example/": (
+                '<script>location.href = "/www/index.do";</script>',
+                "https://agency.example/", "text/html", False),
+            "https://agency.example/www/index.do": (
+                '<a href="/stats">통계 조회</a>',
+                "https://agency.example/www/index.do", "text/html", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]):
+            view = screen({"phase": "open", "url": "https://agency.example/"})
+        self.assertEqual(view["url"], "https://agency.example/www/index.do")
+        self.assertEqual(view["menus"][0]["label"], "통계 조회")
+
+    def test_computed_index_redirect_opens_the_home_page(self):
+        pages = {
+            "https://agency.example/": (
+                '<html><body><script>location.href=origin + pathname + "index.do";</script>'
+                '<script>var path = "//";</script></body></html>',
+                "https://agency.example/", "text/html", False),
+            "https://agency.example/index.do": (
+                '<a href="/rates">금리 조회</a>',
+                "https://agency.example/index.do", "text/html", False),
+        }
+
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda url, method, fields: pages[url]):
+            view = screen({"phase": "open", "url": "https://agency.example/"})
+        self.assertEqual(view["url"], "https://agency.example/index.do")
+        self.assertEqual(view["menus"][0]["label"], "금리 조회")
+
+    def test_statistics_menu_ranks_ahead_of_main_news(self):
+        html = ('<main><a href="/news">보도자료 더보기</a></main>'
+                '<a href="https://stat.agency.go.kr/">통계누리</a>')
+        view = screen({"phase": "open", "url": "https://www.agency.go.kr/", "html": html})
+        self.assertEqual(view["menus"][0]["label"], "통계누리")
+
+    def test_screen_opens_html_longer_than_the_old_limit(self):
+        html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
+        view = screen({"phase": "open", "url": "https://agency.example/", "html": html})
+        self.assertEqual(view["menus"][0]["label"], "금리 조회")
 
 
 if __name__ == "__main__":
