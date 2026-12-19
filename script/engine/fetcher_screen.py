@@ -245,6 +245,20 @@ def _http_view(url, method, fields, focus=()):
                     view["notes"].insert(0, "브라우저가 그린 공개 표를 das_common으로 읽습니다.")
                 elif view.get("downloads"):
                     view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
+        if method == "GET" and not fields:
+            tree = _kosis_tree_menus(final or url)
+            if tree:
+                seen = {item.get("action") for item in tree}
+                menus = tree + [item for item in (view.get("menus") or []) if item.get("action") not in seen]
+                view["menus"] = menus[:80]
+                if not view.get("downloads") and not any("메뉴를 누르면" in note for note in view.get("notes") or []):
+                    view["notes"].insert(0, "메뉴를 누르면 해당 화면을 불러옵니다.")
+            if not view.get("downloads"):
+                found = _kosis_table_downloads(url, final)
+                if found:
+                    view["downloads"] = found
+                    view["notes"] = [note for note in view.get("notes") or [] if "메뉴를 누르면" not in note]
+                    view["notes"].insert(0, "통계표 받기 화면에서 CSV를 만듭니다. 그 파일을 받아 저장합니다.")
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
@@ -1775,6 +1789,10 @@ def _view(html, url, focus=()):
     menus = _menus(html, url)
     if not menus or focus:
         menus.extend(_navigation(soup, url, focus))
+    scripted = _kosis_script_menus(soup, url)
+    if scripted:
+        seen = {item.get("action") for item in scripted}
+        menus = scripted + [item for item in menus if item.get("action") not in seen]
     for element in soup.select("[data-url], [data-href], button[onclick], a[onclick], a[href^='javascript:'], iframe[src], frame[src]"):
         label = element.get_text(" ", strip=True) or element.get("title") or element.get("aria-label") or ""
         path = element.get("data-url") or element.get("data-href")
@@ -1862,6 +1880,237 @@ def _job(title):
     if not JOB.fullmatch(slug):
         slug = "sample"
     return slug
+
+
+def _kosis_host(url):
+    host = (urlsplit(str(url or "")).hostname or "").lower()
+    return host == "kosis.kr" or host.endswith(".kosis.kr")
+
+
+def _kosis_origin(url):
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme or "https", parts.netloc or "kosis.kr", "", "", ""))
+
+
+def _kosis_label(anchor):
+    label = " ".join(anchor.get_text(" ", strip=True).split())
+    if label and label != "통계표":
+        return label[:80]
+    parent = anchor.find_parent(["strong", "li", "p", "div"])
+    text = " ".join(parent.get_text(" ", strip=True).split()) if parent else ""
+    head = text.split("통계표", 1)[0].strip()
+    if head:
+        return (head + " 통계표")[:80]
+    return label[:80]
+
+
+def _kosis_script_menus(soup, url):
+    """주소 없이 스크립트로 여는 국가통계포털 메뉴를 같은 사이트 주소로 바꿉니다."""
+    if not _kosis_host(url):
+        return []
+    menus = []
+    seen = set()
+    origin = _kosis_origin(url)
+    for anchor in soup.find_all("a"):
+        code = " ".join(part for part in (anchor.get("onclick"), anchor.get("href")) if part)
+        label = _kosis_label(anchor)
+        target = ""
+        listed = re.search(
+            r"""fnStatisticsList\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]""",
+            code)
+        table = re.search(
+            r"""tblLinkUrl\(\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]\s*,\s*['"]([^'"]+)['"]""",
+            code)
+        if listed:
+            path, view, menu = listed.groups()
+            joined = urljoin(origin + "/", path.lstrip("/"))
+            glue = "&" if "?" in joined else "?"
+            target = f"{joined}{glue}vwcd={view}&menuId={menu}"
+        elif table:
+            org, tbl, stat = table.groups()
+            target = f"{origin}/statHtml/statHtml.do?orgId={org}&tblId={tbl}&docId={stat}&markType=M"
+        if not label or not target or target in seen or contains_secret(label):
+            continue
+        try:
+            target = _page_url(target)
+        except ValueError:
+            continue
+        seen.add(target)
+        menus.append({"label": label, "action": target, "method": "GET", "fields": {}})
+        if len(menus) >= 80:
+            break
+    return menus
+
+
+def _kosis_post(url, fields, referer=None):
+    """JSON 응답은 화면 조회가 본문을 비우므로, 같은 누리집 목록만 본문까지 읽습니다."""
+    text, _final, kind, _attachment = _fetch(url, "POST", fields, referer=referer)
+    if text or not _kosis_host(url):
+        return text
+    if kind not in {"application/json", "text/json"} and not str(kind).endswith("+json"):
+        return text
+    import urllib.request
+
+    target = _page_url(url)
+    data = urlencode(fields or {}).encode()
+    headers = {"User-Agent": "PyNote/1.0", "Accept": "*/*"}
+    if referer:
+        headers["Referer"] = referer
+    request = urllib.request.Request(target, data=data, method="POST", headers=headers)
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(_cookie_jar()))
+    with opener.open(request, timeout=20) as response:
+        blob = response.read(MAX_HTML + 1)
+    if len(blob) > MAX_HTML:
+        raise ValueError("화면이 너무 깁니다.")
+    return blob.decode("utf-8", "replace")
+
+
+def _kosis_tree_root(parent):
+    text = str(parent or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9_]+\.\d+", text):
+        return text.split(".", 1)[0], 2
+    if re.fullmatch(r"[A-Za-z0-9_]+", text):
+        return text, text.count("_") + 2
+    return "", 1
+
+
+def _kosis_tree_menus(url):
+    """통계표 목록의 나무 메뉴가 나중에 채워지면 그 폴더와 통계표를 메뉴에 넣습니다."""
+    if not _kosis_host(url) or "statisticsListIndex.do" not in urlsplit(url).path:
+        return []
+    query = dict(parse_qsl(urlsplit(url).query, keep_blank_values=True))
+    view = query.get("vwcd") or query.get("vwCd") or "MT_ZTITLE"
+    menu = query.get("menuId") or "M_01_01"
+    root, level = _kosis_tree_root(query.get("parentId"))
+    endpoint = _kosis_origin(url) + "/statisticsList/selectTreeData.do"
+    try:
+        payload = _kosis_post(
+            endpoint,
+            {"vwcd": view, "rootId": root, "lev": str(level), "themaAll": "false", "orderChk": "0", "depth": "0"},
+            referer=url)
+        rows = json.loads(payload).get("resultTreeList") or []
+    except (ValueError, json.JSONDecodeError, AttributeError, TypeError):
+        return []
+    menus = []
+    origin = _kosis_origin(url)
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        label = " ".join(str(row.get("name") or "").split())[:80]
+        table = str(row.get("tblId") or "").strip()
+        org = str(row.get("orgId") or "").strip()
+        folder = str(row.get("id") or "").strip()
+        if not label:
+            continue
+        if table and org:
+            action = (f"{origin}/statHtml/statHtml.do?orgId={org}&tblId={table}"
+                      f"&vw_cd={view}&list_id={folder or root}")
+        elif folder:
+            action = (f"{origin}/statisticsList/statisticsListIndex.do"
+                      f"?vwcd={view}&menuId={menu}&parentId={folder}")
+        else:
+            continue
+        try:
+            action = _page_url(action)
+        except ValueError:
+            continue
+        menus.append({"label": label, "action": action, "method": "GET", "fields": {}})
+        if len(menus) >= 40:
+            break
+    return menus
+
+
+def _kosis_table_ids(url):
+    parts = urlsplit(str(url or ""))
+    query = dict(parse_qsl(parts.query, keep_blank_values=True))
+    returned = query.get("returnurl") or ""
+    if returned:
+        query = {**dict(parse_qsl(urlsplit(returned).query, keep_blank_values=True)), **query}
+    org = str(query.get("orgId") or "").strip()
+    table = str(query.get("tblId") or "").strip()
+    if not org or not table or not re.fullmatch(r"[A-Za-z0-9_]+", org) or not re.fullmatch(r"[A-Za-z0-9_]+", table):
+        return None
+    return {
+        "orgId": org,
+        "tblId": table,
+        "vwCd": str(query.get("vw_cd") or query.get("vwCd") or "MT_ZTITLE"),
+        "listId": str(query.get("list_id") or query.get("listId") or ""),
+    }
+
+
+def _kosis_table_downloads(page, final):
+    """통계표 화면의 직접 받기가 CSV를 만들면 그 조회 값을 받기 목록에 넣습니다."""
+    if not (_kosis_host(page) or _kosis_host(final)):
+        return []
+    ids = _kosis_table_ids(page) or _kosis_table_ids(final)
+    if not ids or "statHtml" not in str(page) + str(final):
+        return []
+    origin = _kosis_origin(page if _kosis_host(page) else final)
+    form_url = origin + "/statHtml/directDownDiv.do"
+    try:
+        html, _final, _kind, _attachment = _fetch(
+            form_url, "POST",
+            {"orgId": ids["orgId"], "tblId": ids["tblId"], "vwCd": ids["vwCd"], "listId": ids["listId"]},
+            referer=page or final)
+    except ValueError:
+        return []
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html or "", "html.parser")
+    form = soup.find("form")
+    if form is None or not soup.find("select", id="downLargeFileType"):
+        return []
+    fields = {}
+    for element in form.find_all(["input", "select"]):
+        name = element.get("name")
+        if not name or not (QUERY.fullmatch(name) or NAME.fullmatch(name)):
+            continue
+        if element.name == "select":
+            option = element.find("option", selected=True) or element.find("option")
+            fields[name] = option.get("value") if option and option.get("value") is not None else ""
+        elif element.get("type") in {"checkbox", "radio"} and not element.has_attr("checked"):
+            continue
+        else:
+            fields[name] = element.get("value") or ""
+    kinds = {str(option.get("value") or "") for option in soup.select("#downLargeFileType option")}
+    if "csv" not in kinds:
+        return []
+    period = ""
+    try:
+        periods, _final, _kind, _attachment = _fetch(
+            origin + "/statHtml/directDownPrdDe.do", "POST",
+            {"orgId": ids["orgId"], "tblId": ids["tblId"], "prdSe": "M", "pub": "", "dbUser": fields.get("dbUser") or "NSI.", "st": ""},
+            referer=form_url)
+        found = re.search(r"""<(?:option|input)[^>]*value=["'](\d{6})["']""", periods or "")
+        period = found.group(1) if found else ""
+    except ValueError:
+        period = ""
+    if not period:
+        return []
+    fields.update({
+        "downLargeFileType": "csv",
+        "prdSe": "M",
+        "prdDe": period + ",",
+        "PRD_DE": period,
+    })
+    try:
+        fields = _fields(fields)
+    except ValueError:
+        return []
+    label = "통계표 CSV"
+    title = soup.find("title")
+    heading = " ".join((title.get_text(" ", strip=True) if title else "").split())
+    if heading and heading != "KOSIS":
+        label = heading[:60] + " CSV"
+    return [{
+        "label": label,
+        "url": origin + "/statHtml/makeLarge.do",
+        "method": "POST",
+        "params": fields,
+        "media": "text/csv",
+        "kosis_file": origin + "/statHtml/downLarge.do",
+        "kosis_home": origin + "/",
+    }]
 
 
 def _menus(html, url):
@@ -3865,6 +4114,9 @@ def _generate(body):
         kind = "selenium"
     elif output == "json":
         source = _raw_json_source(job, save_path, url, method, jobs, page, comments, roles, json_body)
+    elif download and download.get("kosis_file") and output == "csv" and save_mode == "one" and len(jobs) == 1:
+        source = _compact_kosis(job, save_path, download, page, comments)
+        kind = "file"
     elif (_csv_media(media) or path.endswith((".csv", ".tsv"))) and output == "csv" and save_mode == "one" and len(jobs) == 1:
         source = _compact_csv(job, save_path, url, method, jobs[0], page, comments,
                               dated_pair=(api or download or {}).get("dated_pair") is True)
@@ -5140,6 +5392,69 @@ def _compact_zip(job, save_path, url, method, request_job, page, comments):
         "        records = [row + [''] * (width - len(row)) for row in grid if any(str(cell).strip() for cell in row)]",
         "    else:",
         "        raise ValueError('ZIP 안에 CSV나 엑셀이 없습니다.')",
+        "    if not records:",
+        "        raise ValueError('저장할 데이터가 없습니다.')",
+        "",
+        "    # 조회와 검증을 통과한 행을 CSV 하나에 저장합니다.",
+        "    OUTPUT.parent.mkdir(parents=True, exist_ok=True)",
+        '    with OUTPUT.open("w", encoding="utf-8-sig", newline="") as handle:',
+        '        writer = csv.writer(handle, lineterminator="\\n")',
+        "        writer.writerow(headers)",
+        "        writer.writerows(records)",
+        '    print(f"저장 완료 · {OUTPUT} · {len(records):,}행")',
+        "    return [OUTPUT]",
+        "",
+        'if __name__ == "__main__":',
+        "    process()",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def _compact_kosis(job, save_path, download, page, comments):
+    """통계표 받기는 파일 이름을 만든 뒤 그 이름으로 CSV를 받습니다."""
+    out = f"{save_path.rstrip('/')}/{job}.csv"
+    params = download.get("params") or {}
+    lines = [
+        f'"""{job} 자료를 조회해 CSV로 저장합니다."""',
+        *comments,
+        "",
+        "import csv",
+        "import json",
+        "from io import StringIO",
+        "from pathlib import Path",
+        "",
+        "import requests",
+        "",
+        f"HOME = {str(download.get('kosis_home') or '')!r}",
+        f"MAKE = {str(download.get('url') or '')!r}",
+        f"DOWN = {str(download.get('kosis_file') or '')!r}",
+        f"PAGE = {str(page or '')!r}",
+        "HEADERS = {",
+        '    "User-Agent": "Mozilla/5.0",',
+        '    "Referer": PAGE,',
+        "}",
+        f"OUTPUT = Path({out!r})",
+        f"PARAMS = {params!r}",
+        "",
+        "def process():",
+        "    # 통계표 받기 화면이 파일을 만들기 전에 같은 누리집을 먼저 엽니다.",
+        "    session = requests.Session()",
+        "    session.get(HOME, headers=HEADERS, timeout=60)",
+        "    made = session.post(MAKE, data=PARAMS, headers=HEADERS, timeout=60)",
+        "    made.raise_for_status()",
+        "    payload = made.json()",
+        '    name = str(payload.get("file") or "")',
+        "    if not name:",
+        "        raise ValueError('통계표 파일 이름을 받지 못했습니다.')",
+        "    response = session.post(DOWN, params={\"file\": name}, data=PARAMS, headers=HEADERS, timeout=60)",
+        "    response.raise_for_status()",
+        *["    " + line for line in _decode_lines("response.content")],
+        '    if not text or text.startswith(("<", "{", "[")):',
+        "        raise ValueError('확인된 CSV 형식과 응답이 다릅니다.')",
+        "",
+        "    # 구분자와 헤더를 읽고 가격과 금리의 소수 자릿수를 보존합니다.",
+        indent(_CSV_GRID.rstrip() + "\n" + _GRID_HEADERS, "    "),
         "    if not records:",
         "        raise ValueError('저장할 데이터가 없습니다.')",
         "",

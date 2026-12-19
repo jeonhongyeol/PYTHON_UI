@@ -1,6 +1,7 @@
 import ast
 import csv
 import http.client
+import json
 import os
 import sys
 import tempfile
@@ -3250,6 +3251,75 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(made["kind"], "selenium")
         self.assertIn("from das_common import das_common", made["code"])
         self.assertIn("def process():", made["code"])
+
+    def test_kosis_script_menu_opens_the_topic_and_table(self):
+        url = "https://kosis.kr/index/index.do"
+        html = """
+        <html><body>
+        <a href="javascript:void(0)" onclick="javascript:fnStatisticsList('/statisticsList/statisticsListIndex.do?parentId=P2.1', 'MT_ZTITLE', 'M_01_01', this); return false;">물가</a>
+        <li><strong>소비자물가지수 <span class="link_tool"><a href="javascript:tblLinkUrl('101','DT_1M25003','8397')" title="새창열림"><span>통계표</span></a></span></strong></li>
+        </body></html>
+        """
+        view = screen({"phase": "open", "url": url, "html": html})
+        labels = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertEqual(
+            labels["물가"],
+            "https://kosis.kr/statisticsList/statisticsListIndex.do?parentId=P2.1&vwcd=MT_ZTITLE&menuId=M_01_01")
+        self.assertEqual(
+            labels["소비자물가지수 통계표"],
+            "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1M25003&docId=8397&markType=M")
+
+    def test_kosis_tree_and_csv_download_make_acquisition_code(self):
+        listing = "https://kosis.kr/statisticsList/statisticsListIndex.do?vwcd=MT_ZTITLE&menuId=M_01_01&parentId=P2.1"
+        table = "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1M25003&vw_cd=MT_ZTITLE&list_id=P2_6"
+        tree = json.dumps({"resultTreeList": [
+            {"name": "소비자물가조사", "id": "P2_6", "tblId": None, "orgId": None},
+        ]})
+        tables = json.dumps({"resultTreeList": [
+            {"name": "소비자물가지수(2025=100)", "id": None, "tblId": "DT_1M25003", "orgId": "101"},
+        ]})
+        form = """
+        <html><body><form>
+        <input type="hidden" name="orgId" value="101"/>
+        <input type="hidden" name="tblId" value="DT_1M25003"/>
+        <input type="hidden" name="dbUser" value="NSI."/>
+        <select id="downLargeFileType" name="downLargeFileType"><option value="csv">CSV</option></select>
+        <select id="prdSe" name="prdSe"><option value="M">월</option></select>
+        </form></body></html>
+        """
+        periods = '<option value="202611">2026.11</option>'
+
+        def fake_fetch(target, method, fields, referer=None):
+            if target.endswith("statisticsListIndex.do") or "statisticsListIndex.do?" in target:
+                parent = "P2_6" if "parentId=P2_6" in target else "P2.1"
+                return "<html><body><h1>주제별 통계</h1><a href='/index/index.do'>홈</a></body></html>", target, "text/html", False
+            if target.endswith("selectTreeData.do"):
+                body = tables if (fields or {}).get("rootId") == "P2_6" else tree
+                return body, target, "application/json", False
+            if target.endswith("statHtml.do") or "statHtml.do?" in target:
+                return "<html><body><a href='#skip'>메뉴 바로가기</a></body></html>", target, "text/html", False
+            if target.endswith("directDownDiv.do"):
+                return form, target, "text/html", False
+            if target.endswith("directDownPrdDe.do"):
+                return periods, target, "text/html", False
+            raise AssertionError(target)
+
+        with patch("engine.fetcher_screen._fetch", side_effect=fake_fetch):
+            folder = screen({"phase": "open", "url": listing})
+            child = screen({"phase": "open", "url": folder["menus"][0]["action"]})
+            view = screen({"phase": "open", "url": child["menus"][0]["action"]})
+        self.assertEqual(folder["menus"][0]["label"], "소비자물가조사")
+        self.assertIn("parentId=P2_6", folder["menus"][0]["action"])
+        self.assertEqual(child["menus"][0]["label"], "소비자물가지수(2025=100)")
+        self.assertEqual(child["menus"][0]["action"], table)
+        self.assertEqual(view["downloads"][0]["params"]["prdDe"], "202611,")
+        self.assertEqual(view["downloads"][0]["kosis_file"], "https://kosis.kr/statHtml/downLarge.do")
+        made = screen({"phase": "screen", "screen": view, "job": "kosis", "save_path": "crawled", "download": 0})
+        self.assertIn("makeLarge.do", made["code"])
+        self.assertIn("downLarge.do", made["code"])
+        self.assertIn("def process():", made["code"])
+        self.assertIn('if __name__ == "__main__":', made["code"])
+        self.assertIn("# 진입 경로", made["code"])
 
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
