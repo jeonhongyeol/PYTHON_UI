@@ -231,6 +231,20 @@ def _http_view(url, method, fields, focus=()):
             if endpoint and _same_site(endpoint, final):
                 _set_api(view, {**_response_request(endpoint, "GET", None), "media": "application/json"})
                 view["notes"].insert(0, "화면 스크립트가 부르는 공개 API를 읽습니다.")
+        if (method == "GET" and not fields and html and _script_shell(html)
+                and not any(view.get(key) for key in ("request", "tables", "menus", "downloads", "api"))):
+            rendered = _render_html(final)
+            if rendered and rendered != html and not _challenge_shell(rendered):
+                html = rendered
+                view = _view(html, final, focus)
+                view = _attach_frame(view, html, final)
+                view["notes"].insert(0, "브라우저에서 그린 화면의 메뉴와 파일을 읽습니다.")
+                view["downloads"] = _published_files(view.get("downloads") or [], final)
+                if view.get("tables") and not _file_downloads(view.get("downloads") or []):
+                    view["via"] = "selenium"
+                    view["notes"].insert(0, "브라우저가 그린 공개 표를 das_common으로 읽습니다.")
+                elif view.get("downloads"):
+                    view["notes"].insert(0, "파일 주소를 찾았습니다. 파라미터만 바꿔 받고 CSV로 저장합니다.")
     # A result page may omit the form that produced it.
     if method == "POST" or fields is not None:
         view["submitted"] = {"url": url, "method": method, "fields": fields or {}}
@@ -760,6 +774,13 @@ def _attach_frame(view, html, page):
         view["notes"].insert(0, "화면 안 표는 iframe에 있습니다. 그 표를 CSV로 저장합니다.")
         break
     return view
+
+
+def _script_shell(html):
+    """링크 없이 스크립트만 있고, 브라우저가 나중에 메뉴를 그리는 화면인지 봅니다."""
+    text = html or ""
+    main = re.sub(r"<(footer|noscript)\b[^>]*>.*?</\1>", "", text, flags=re.I | re.S)
+    return not re.search(r"<a\s", main, re.I) and bool(re.search(r"<script\b", text, re.I))
 
 
 def _app_shell(html):
