@@ -2658,6 +2658,22 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertNotIn("pandas", made["code"])
         self.assertIn("process()", made["code"])
 
+    def test_icon_only_release_link_uses_the_nearby_title(self):
+        releases = "".join(
+            f'<li><div class="notice-title">Consumer Price Indices, release {index}</div>'
+            f'<a href="/release/{index}"><svg></svg></a></li>'
+            for index in range(90)
+        )
+        html = f'<nav><a href="/prices">Prices</a></nav><ul>{releases}</ul>'
+        view = screen({"phase": "open", "url": "https://stats.example/cpi", "html": html})
+        labels = [item["label"] for item in view["menus"]]
+        actions = {item["label"]: item["action"] for item in view["menus"]}
+        self.assertIn("Prices", labels)
+        self.assertEqual(actions["Consumer Price Indices, release 0"], "https://stats.example/release/0")
+        self.assertLess(labels.index("Prices"), labels.index("Consumer Price Indices, release 0"))
+        self.assertLessEqual(len(labels), 80)
+        self.assertNotIn("https://stats.example/release/89", actions.values())
+
     def test_screen_opens_html_longer_than_the_old_limit(self):
         html = "<html><body><a href='/rates'>금리 조회</a>" + ("x" * 1_600_000) + "</body></html>"
         view = screen({"phase": "open", "url": "https://agency.example/", "html": html})

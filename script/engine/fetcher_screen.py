@@ -923,9 +923,29 @@ def _pxweb_folder(url, href):
     return urlunsplit((parts.scheme, parts.netloc, root.group(1) + token + "/", "", ""))
 
 
+def _blank_link_label(anchor):
+    """글 없는 받기 아이콘은 옆 제목으로 메뉴 이름을 만듭니다."""
+    for parent in anchor.parents:
+        if parent.name not in {"li", "article", "tr", "div"}:
+            continue
+        for child in parent.find_all(True):
+            classes = " ".join(child.get("class") or [])
+            if not re.search(r"title|heading", classes, re.I):
+                continue
+            text = " ".join(child.get_text(" ", strip=True).split())
+            if text:
+                return text[:80]
+        if parent.name in {"li", "article", "tr"}:
+            text = " ".join(parent.get_text(" ", strip=True).split())
+            if 8 <= len(text) <= 180:
+                return text[:80]
+    return ""
+
+
 def _navigation(soup, url):
     parts = urlsplit(url)
     found = {}
+    icons = []
     main_links = set()
     subject = re.compile(
         r"통계|데이터|금리|공시|물가|지표|환율|가격|統計|金利|物価|數據|статист|"
@@ -934,9 +954,13 @@ def _navigation(soup, url):
     )
     for anchor in soup.select("a[href]"):
         label = anchor.get_text(" ", strip=True)
+        icon = False
         if not label:
             image = anchor.find("img", alt=True)
             label = (anchor.get("aria-label") or anchor.get("title") or (image["alt"] if image else "")).strip()
+        if not label:
+            label = _blank_link_label(anchor)
+            icon = bool(label)
         if re.fullmatch(r"read more|weiter lesen|learn more|더 보기", label, re.I):
             heading = anchor.find_previous(["h1", "h2", "h3", "h4"])
             heading_text = heading.get_text(" ", strip=True) if heading else ""
@@ -954,8 +978,14 @@ def _navigation(soup, url):
         host = urlsplit(target).hostname
         if not host or _site(host) != _site(parts.hostname) or target == url:
             continue
+        if icon and re.search(r"\.(?:xlsx?|ods|csv|tsv|zip|xml|pdf)$", urlsplit(target).path, re.I):
+            continue
         if anchor.find_parent(["main", "article"]) or anchor.find_parent(attrs={"role": "main"}):
             main_links.add(target)
+        if icon:
+            if target not in found and all(item["action"] != target for item in icons):
+                icons.append({"action": target, "label": label, "method": "GET", "fields": {}})
+            continue
         if target not in found or (subject.search(label) and not subject.search(found[target]["label"])):
             found[target] = {"action": target, "label": label, "method": "GET", "fields": {}}
 
@@ -976,7 +1006,17 @@ def _navigation(soup, url):
                 break
             chosen[drop] = item
         chosen = sorted(chosen, key=priority)
-    return chosen[:80]
+    chosen = chosen[:80]
+    if len(chosen) < 80:
+        seen = {item["action"] for item in chosen}
+        for item in icons:
+            if item["action"] in seen:
+                continue
+            chosen.append(item)
+            seen.add(item["action"])
+            if len(chosen) >= 80:
+                break
+    return chosen
 
 
 def _menu_label(html, end):
