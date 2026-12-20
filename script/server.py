@@ -532,6 +532,9 @@ class Workspace:
         if action == "nocode-json":
             from engine.nocode_json import build as build_json
             return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
+        if action in {"google-preview", "google-answer"}:
+            from engine.google_search import handle
+            return handle(action, body)
         if action == "nocode-fetcher":
             from engine.fetcher_plan import plan as plan_fetcher
             if body.get("phase") in {"open", "query", "discover", "inspect_query"} and not (
