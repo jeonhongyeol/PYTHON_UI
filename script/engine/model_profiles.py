@@ -59,7 +59,7 @@ QWEN = {
 QWEN4B_ID = "qwen3-4b-instruct-2507"
 QWEN4B_REVISION = "a06e946bb6b655725eafa393f4a9745d460374c9"
 QWEN4B = {
-    "id": QWEN4B_ID, "level": 3, "name": "Qwen3-4B-Instruct-2507",
+    "id": QWEN4B_ID, "level": 3, "name": "Qwen3-4B-Instruct-2507 Q4_K_M",
     "quant": "Q4_K_M", "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
     "filename": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
     "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
@@ -67,6 +67,15 @@ QWEN4B = {
     "license_note": "선택 설치 · Unsloth GGUF 변환본",
     "official": False, "architecture": "qwen3",
     "llama": "로컬 llama.cpp로 실행합니다.",
+}
+
+
+QWEN6_ID = "qwen3-4b-instruct-2507-q6-k"
+QWEN6 = {
+    **QWEN4B, "id": QWEN6_ID, "name": "Qwen3-4B-Instruct-2507 Q6_K",
+    "quant": "Q6_K", "filename": "Qwen3-4B-Instruct-2507-Q6_K.gguf",
+    "sha256": "cd7b21b38b3e71400587c184b6a9b04d3beb4d13fdae6464d4075dee4f1bc5ad",
+    "bytes": 3306261600,
 }
 
 
@@ -98,7 +107,7 @@ MINISTRAL = {
 }
 
 
-PERFORMANCE_IDS = {"phi4-mini", QWEN35_ID, QWEN4B_ID}
+PERFORMANCE_IDS = {"phi4-mini", QWEN35_ID, QWEN4B_ID, QWEN6_ID}
 _ARTICLE = re.compile(
     r'<article data-file="([^"]+)" data-bytes="(\d+)"><strong class="badge">[^<]*</strong>'
 )
@@ -121,7 +130,7 @@ def download_catalog(folder):
             "filename": row["filename"],
             "bytes": row["bytes"],
             "installed": installed_file(folder, row["filename"], row["bytes"]),
-            "download_url": row["url"] if row["id"] == QWEN4B_ID else "",
+            "download_url": row["url"] if row["id"] in (QWEN4B_ID, QWEN6_ID) else "",
             "in_settings": row["id"] in PERFORMANCE_IDS,
         })
     return rows
@@ -142,7 +151,7 @@ def annotate_download_html(html, folder):
 
 def optional():
     rows = []
-    for profile, revision in ((QWEN35, QWEN35_REVISION), (QWEN, QWEN_REVISION), (QWEN4B, QWEN4B_REVISION), (GRANITE_8B, GRANITE_8B_REVISION), (MINISTRAL, MINISTRAL_REVISION)):
+    for profile, revision in ((QWEN35, QWEN35_REVISION), (QWEN, QWEN_REVISION), (QWEN6, QWEN4B_REVISION), (QWEN4B, QWEN4B_REVISION), (GRANITE_8B, GRANITE_8B_REVISION), (MINISTRAL, MINISTRAL_REVISION)):
         row = catalog_entry(profile)
         rows.append({**row, "url": row["url"].replace("/resolve/main/", f"/resolve/{revision}/")})
     return rows

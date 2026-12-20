@@ -96,6 +96,25 @@ class OfflineQwenTests(unittest.TestCase):
             studio.chat("코드를 설명해 주세요.")
             self.assertEqual(run.call_args.kwargs["model"], QWEN4B_ID)
 
+    def test_qwen6_download_selection_and_context(self):
+        from engine.model_profiles import download_catalog, QWEN6_ID
+        root = Path(__file__).resolve().parents[1]
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        row = next(r for r in download_catalog(base) if r["id"] == QWEN6_ID)
+        self.assertEqual(row["bytes"], 3306261600)
+        self.assertTrue(row["download_url"].endswith("-Q6_K.gguf"))
+        self.assertIn(row["download_url"], (root / "Model/download.html").read_text(encoding="utf8"))
+        self.assertIn(QWEN6_ID, (root / "web/index.html").read_text(encoding="utf8"))
+        with patch.object(Phi, "available", return_value=[QWEN4B_ID, QWEN6_ID]):
+            studio = Studio(base, model_dir=base)
+            self.assertEqual(studio.active_model(), QWEN6_ID)
+            self.assertEqual(studio.phi.context, 8192)
+            with patch.object(studio.phi, "run", return_value="답변") as run:
+                studio.chat("코드를 설명해 주세요.", model=QWEN6_ID)
+                self.assertEqual(run.call_args.kwargs["model"], QWEN6_ID)
+            studio.remember_model(QWEN4B_ID)
+            self.assertEqual(studio.active_model(), QWEN4B_ID)
+
     def test_granite8b_optional_and_selectable(self):
         from engine.studio import Studio
         row = next(row for row in optional() if row["id"] == GRANITE_8B_ID)

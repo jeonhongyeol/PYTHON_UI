@@ -20,7 +20,7 @@ from app.offline import local_opener, require_local_url
 from engine.adaptive import ThreadBudget
 from engine import kv_policy
 from engine.memory_manager import _cpu, snapshot
-from engine.model_profiles import defaults, optional, QWEN_ID, QWEN4B_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID
+from engine.model_profiles import defaults, optional, QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID
 
 GIB = 1024**3
 EMERGENCY_BYTES = GIB // 2
@@ -349,7 +349,7 @@ class Phi:
 
     def watch(self, child):
         busy_samples = 0
-        if self.current in (QWEN_ID, QWEN4B_ID, QWEN35_ID):
+        if self.current in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID):
             # psutil needs a baseline on the watcher thread before the first interval.
             _cpu()
         while child.poll() is None:
@@ -365,7 +365,7 @@ class Phi:
                     else 0
                 )
                 self.stop_reason = pressure_reason(mem, self.settings)
-                if (not self.stop_reason and self.current in (QWEN_ID, QWEN4B_ID, QWEN35_ID)
+                if (not self.stop_reason and self.current in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID)
                         and (mem.get("cpu") or 0) >= QWEN35_EMERGENCY_CPU):
                     self.stop_reason = f"시스템 CPU 긴급 보호 · {mem['cpu']}% · 기준 {QWEN35_EMERGENCY_CPU}%"
                 if not self.stop_reason and busy_samples >= 4 * self.settings["seconds"]:
@@ -406,7 +406,7 @@ class Phi:
             root = Path(__file__).resolve().parents[2]
             if os.name == "nt":
                 bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
-                binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN4B_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
+                binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
             else:
                 binary = shutil.which("llama-server")
             row = getattr(self.override, "row", None) or self.profiles[self.current]
@@ -420,7 +420,7 @@ class Phi:
                 raise ValueError(f"llama-server 미설치. {instruction}")
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)
-            if self.current in (QWEN_ID, QWEN4B_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID):
+            if self.current in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID):
                 if model.is_symlink():
                     raise ValueError("선택 모델은 일반 로컬 GGUF 파일이어야 합니다.")
                 stat = model.stat()
