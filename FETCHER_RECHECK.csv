@@ -1,0 +1,50 @@
+﻿번호,기관,시작 주소,최초 검사,재조회 A,A 소요 초,재조회 B,B 소요 초,B 판정 및 후속 확인
+3,주택금융공사,https://www.hf.go.kr/ko/sub01/sub01_01_04.do,ReadTimeout,503,7.64,503,13.61,별도 확인에서 301 이동 후 중계망 연결 시간 초과
+4,한국장학재단,https://www.kosaf.go.kr/ko/tuition.do?pg=tuition04_01_01,ReadTimeout,503,5.76,503,12.36,서비스 불가. 기관과 중계망 원인 구분 필요
+6,금융감독원,https://www.fss.or.kr,ReadTimeout,503,5.46,503,11.74,서비스 불가. 기관과 중계망 원인 구분 필요
+7,금융위원회,https://www.fsc.go.kr,ReadTimeout,503,6.01,503,12.14,서비스 불가. 기관과 중계망 원인 구분 필요
+9,기업은행,https://www.ibk.co.kr,ReadTimeout,503,6.08,503,12.42,서비스 불가. 기관과 중계망 원인 구분 필요
+10,국민은행,https://www.kbstar.com,ReadTimeout,503,6.45,503,13.44,서비스 불가. 기관과 중계망 원인 구분 필요
+11,신한은행,https://www.shinhan.com,ReadTimeout,503,5.64,503,11.86,서비스 불가. 기관과 중계망 원인 구분 필요
+14,카카오뱅크,https://www.kakaobank.com/products/creditLoan,ReadTimeout,503,5.14,503,11.28,서비스 불가. 기관과 중계망 원인 구분 필요
+15,토스뱅크,https://www.tossbank.com,ReadTimeout,503,5.16,503,11.36,서비스 불가. 기관과 중계망 원인 구분 필요
+16,케이뱅크,https://www.kbanknow.com,ReadTimeout,503,5.47,503,11.88,서비스 불가. 기관과 중계망 원인 구분 필요
+19,부산은행,https://www.busanbank.co.kr,ReadTimeout,503,5.65,503,12.3,서비스 불가. 기관과 중계망 원인 구분 필요
+20,경남은행,https://www.knbank.co.kr,ReadTimeout,TimeoutError,22.61,TimeoutError,43.68,응답 시간 초과
+23,제주은행,https://www.e-jejubank.com,ProxyError,URLError,0.23,URLError,0.25,프록시 터널 거부
+25,저축은행중앙회,https://www.fsb.or.kr,ReadTimeout,503,5.39,503,11.74,서비스 불가. 기관과 중계망 원인 구분 필요
+26,새마을금고,https://www.kfcc.co.kr,ReadTimeout,503,5.89,503,12.33,서비스 불가. 기관과 중계망 원인 구분 필요
+28,한국수출입은행,https://www.koreaexim.go.kr,503,503,5.62,503,4.23,서비스 불가. 기관과 중계망 원인 구분 필요
+32,손해보험협회,https://www.knia.or.kr,ReadTimeout,503,5.6,503,12.07,서비스 불가. 기관과 중계망 원인 구분 필요
+33,보험개발원,https://www.kidi.or.kr,ReadTimeout,503,6.34,503,15.18,서비스 불가. 기관과 중계망 원인 구분 필요
+36,한화생명,https://www.hanwhalife.com,ReadTimeout,TimeoutError,20.24,TimeoutError,41.46,응답 시간 초과
+38,신한라이프,https://www.shinhanlife.co.kr,ReadTimeout,503,9.15,503,20.5,서비스 불가. 기관과 중계망 원인 구분 필요
+40,삼성화재,https://www.samsungfire.com,ReadTimeout,503,6.03,503,12.93,서비스 불가. 기관과 중계망 원인 구분 필요
+45,한화손해보험,https://www.hwgeneralins.com,ReadTimeout,503,5.46,503,11.89,서비스 불가. 기관과 중계망 원인 구분 필요
+51,국가통계포털,https://kosis.kr,ReadTimeout,200,4.07,503,12.12,서비스 불가. 기관과 중계망 원인 구분 필요
+52,국가주요지표,https://www.index.go.kr,ReadTimeout,503,5.83,503,12.66,서비스 불가. 기관과 중계망 원인 구분 필요
+53,공공데이터포털,https://www.data.go.kr,ReadTimeout,503,5.74,503,11.68,서비스 불가. 기관과 중계망 원인 구분 필요
+60,한국예탁결제원,https://www.ksd.or.kr,503,503,5.23,403,11.25,접근 거부. 공개 주소·이용 조건 확인
+64,농산물유통정보,https://www.kamis.or.kr,ProxyError,URLError,0.49,URLError,0.42,프록시 터널 거부
+69,전력거래소,https://www.kpx.or.kr,ReadTimeout,503,5.81,503,12.09,서비스 불가. 기관과 중계망 원인 구분 필요
+70,가스공사,https://www.kogas.or.kr,ReadTimeout,503,10.27,503,18.37,서비스 불가. 기관과 중계망 원인 구분 필요
+72,관세청,https://www.customs.go.kr,ReadTimeout,503,5.72,503,12.08,서비스 불가. 기관과 중계망 원인 구분 필요
+74,대한무역투자진흥공사,https://www.kotra.or.kr,ReadTimeout,503,6.0,503,12.11,서비스 불가. 기관과 중계망 원인 구분 필요
+75,국토교통부,https://www.molit.go.kr,ReadTimeout,503,5.61,503,12.06,서비스 불가. 기관과 중계망 원인 구분 필요
+76,고용노동부,https://www.moel.go.kr,ReadTimeout,503,5.33,503,11.63,서비스 불가. 기관과 중계망 원인 구분 필요
+77,농림축산식품부,https://www.mafra.go.kr,ReadTimeout,503,5.7,503,12.16,서비스 불가. 기관과 중계망 원인 구분 필요
+78,해양수산부,https://www.mof.go.kr,ReadTimeout,503,5.62,503,12.2,서비스 불가. 기관과 중계망 원인 구분 필요
+79,중소벤처기업부,https://www.mss.go.kr,ReadTimeout,503,6.06,503,12.44,서비스 불가. 기관과 중계망 원인 구분 필요
+80,공정거래위원회,https://www.ftc.go.kr,ReadTimeout,503,5.06,503,11.56,서비스 불가. 기관과 중계망 원인 구분 필요
+81,미국연준FRED,https://fred.stlouisfed.org/graph/fredgraph.csv?id=MORTGAGE30US,403,200,0.65,200,0.15,화면 응답 확인. application/csv
+94,포르투갈중앙은행,https://www.bportugal.pt,403,403,0.8,403,0.73,접근 거부. 공개 주소·이용 조건 확인
+106,폴란드중앙은행,https://nbp.pl,403,403,0.91,403,0.9,접근 거부. 공개 주소·이용 조건 확인
+116,몰타중앙은행,https://www.centralbankmalta.org,403,403,0.23,403,0.3,접근 거부. 공개 주소·이용 조건 확인
+139,케냐중앙은행,https://www.centralbank.go.ke,307,307,5.39,307,2.59,주소 이동 미완료. 최종 공개 주소 확인
+144,카타르중앙은행,https://www.qcb.gov.qa,503,503,1.47,503,3.86,서비스 불가. 기관과 중계망 원인 구분 필요
+147,스리랑카중앙은행,https://www.cbsl.gov.lk,403,403,3.83,403,2.4,접근 거부. 공개 주소·이용 조건 확인
+149,방글라데시중앙은행,https://www.bb.org.bd,403,200,12.97,200,8.37,화면 응답 확인. text/html request
+168,프랑스통계청,https://www.insee.fr/en/,500,500,0.77,500,0.8,서버 처리 오류. 조회 조건 확인
+183,폴란드통계청,https://stat.gov.pl,500,500,1.15,500,1.05,서버 처리 오류. 조회 조건 확인
+185,그리스통계청,https://www.statistics.gr,ReadTimeout,503,5.84,503,11.77,서비스 불가. 기관과 중계망 원인 구분 필요
+190,이스라엘통계청,https://www.cbs.gov.il,ReadTimeout,503,5.15,503,11.41,서비스 불가. 기관과 중계망 원인 구분 필요

@@ -20,7 +20,7 @@ from app.offline import local_opener, require_local_url
 from engine.adaptive import ThreadBudget
 from engine import kv_policy
 from engine.memory_manager import _cpu, snapshot
-from engine.model_profiles import defaults, optional, QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID
+from engine.model_profiles import defaults, optional, QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID
 
 GIB = 1024**3
 EMERGENCY_BYTES = GIB // 2
@@ -37,6 +37,14 @@ OPTIONS = {
     "context": [4096, 8192, 2048, 3072],
 }
 DEFAULTS = {key: values[0] for key, values in OPTIONS.items()}
+
+
+def token_log(message):
+    """Console only. Never include prompts, code, or generated text."""
+    try:
+        print(f"[AI {time.strftime('%H:%M:%S')}] {message}", flush=True)
+    except (OSError, ValueError):
+        pass  # A closed console must not interrupt inference.
 
 
 class ResponseLimitError(ValueError):
@@ -200,6 +208,7 @@ class Phi:
         self.stage = ""
         self.workflow_active = False
         self.settings = DEFAULTS.copy()
+        self.linux_low_ram = os.name != "nt" and os.environ.get("PYNOTE_LINUX_LOW_RAM") == "1"
         self.context = 4096
         self.threads = 1
         self.effective_threads = 1
@@ -257,7 +266,9 @@ class Phi:
             self.override.row = row
             self.context = min(4096, max(2048, row["context"]))
             self.threads = 1
-            if row["id"] == "gemma4-12b":
+            if self.linux_low_ram:
+                self.context = min(self.context, self.settings["context"])
+            elif row["id"] == "gemma4-12b":
                 self.settings = GEMMA12_SETTINGS.copy()
                 self.context = 2048
             self.peak = 0
@@ -287,7 +298,7 @@ class Phi:
         ]
 
     @contextmanager
-    def workflow(self, *, keep_warm=False, chat_id=""):
+    def workflow(self, *, keep_warm=False, chat_id="", idle_seconds=None):
         if not self.gate.acquire(False):
             raise ValueError("다른 AI 작업이 진행 중입니다.")
         completed = False
@@ -295,6 +306,8 @@ class Phi:
             self.cancel.clear()
             self.workflow_active = True
             self.idle = (20 if low_memory_mode(self.settings) else 120) if keep_warm else 10
+            if keep_warm and idle_seconds is not None:
+                self.idle = min(self.idle, idle_seconds)
             self.chat_partial = ""
             self.chat_phase = ""
             self.chat_metrics = {}
@@ -304,6 +317,10 @@ class Phi:
         finally:
             try:
                 self.used = time.monotonic()
+                if self.child is not None and keep_warm and idle_seconds is not None:
+                    mem = snapshot()
+                    if (mem.get("available") or 0) < max(2 * GIB, reserve(mem, self.settings) + GIB):
+                        keep_warm = False
                 if self.child is not None and (
                     not keep_warm or not completed or self.cancel.is_set() or self.pressure_stop
                 ):
@@ -332,7 +349,7 @@ class Phi:
 
     def watch(self, child):
         busy_samples = 0
-        if self.current == QWEN35_ID:
+        if self.current in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID):
             # psutil needs a baseline on the watcher thread before the first interval.
             _cpu()
         while child.poll() is None:
@@ -348,15 +365,16 @@ class Phi:
                     else 0
                 )
                 self.stop_reason = pressure_reason(mem, self.settings)
-                if (not self.stop_reason and self.current == QWEN35_ID
+                if (not self.stop_reason and self.current in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID)
                         and (mem.get("cpu") or 0) >= QWEN35_EMERGENCY_CPU):
                     self.stop_reason = f"시스템 CPU 긴급 보호 · {mem['cpu']}% · 기준 {QWEN35_EMERGENCY_CPU}%"
                 if not self.stop_reason and busy_samples >= 4 * self.settings["seconds"]:
                     self.stop_reason = f"CPU 고부하 · {mem.get('cpu')}% · 기준 {self.settings['stop']}% · {self.settings['seconds']}초"
                 self.pressure_stop = bool(self.stop_reason)
-                if self.pressure_stop or (
-                    not self.active and not self.workflow_active and time.monotonic() - self.used >= self.idle
-                ):
+                # Release an idle worker early when another app needs memory.
+                idle = not self.active and not self.workflow_active
+                low_headroom = (mem.get("available") or 0) < max(2 * GIB, reserve(mem, self.settings) + GIB)
+                if self.pressure_stop or (idle and (low_headroom or time.monotonic() - self.used >= self.idle)):
                     self.cancel.set()
                     if self.pressure_stop:
                         child.kill()
@@ -374,7 +392,7 @@ class Phi:
             return json.loads(response.read(1_000_000))
 
     def start(self):
-        pair = self.cache_override or (self.kv.get(self.current) if self.kv else kv_policy.default_pair(self.current))
+        pair = self.cache_override or (self.kv.get(self.current, automatic=True) if self.kv else kv_policy.default_pair(self.current))
         self._start_worker(pair)
 
     def _start_worker(self, pair, fallback=False, legacy=False):
@@ -386,23 +404,23 @@ class Phi:
             if self.child and self.child.poll() is None:
                 return
             root = Path(__file__).resolve().parents[2]
-            bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
-            binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
+            if os.name == "nt":
+                bundled = next((root / "runtime").glob("**/llama-server.exe"), None)
+                binary = bundled or (shutil.which("llama-server") if self.current not in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID) else None)
+            else:
+                binary = shutil.which("llama-server")
             row = getattr(self.override, "row", None) or self.profiles[self.current]
             model = (
                 Path(row["path"]) if "path" in row else self.folder / row["filename"]
             )
-            if (
-                not binary
-                or not model.is_file()
-                or model.stat().st_size != row["bytes"]
-            ):
-                raise ValueError(
-                    f"{self.current} 미설치. install_windows.bat 또는 Model 폴더를 확인하세요."
-                )
+            if not model.is_file() or model.stat().st_size != row["bytes"]:
+                raise ValueError(f"{self.current} 미설치 또는 GGUF 크기 불일치. Model 폴더를 확인하세요.")
+            if not binary:
+                instruction = "install_windows.bat를 실행하세요." if os.name == "nt" else "Linux용 llama-server를 설치하고 PATH에 추가하세요."
+                raise ValueError(f"llama-server 미설치. {instruction}")
             mem = snapshot()
             check_budget(mem, model.stat().st_size, self.context, self.settings)
-            if self.current in (QWEN_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID):
+            if self.current in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID, GRANITE_8B_ID, MINISTRAL_ID):
                 if model.is_symlink():
                     raise ValueError("선택 모델은 일반 로컬 GGUF 파일이어야 합니다.")
                 stat = model.stat()
@@ -423,9 +441,12 @@ class Phi:
             self.used = time.monotonic()
             self.pressure_stop = False
             self.stop_reason = ""
+            thread_cap = self.threads
+            if self.linux_low_ram and model.stat().st_size < 2 * GIB:
+                thread_cap = min(thread_cap, 2)
             self.effective_threads = self.thread_budget.choose(
-                self.current, self.context, self.settings, self.threads, mem, reserve(mem,self.settings),
-                getattr(_cpu_sample, "value", None))
+                self.current, self.context, self.settings, thread_cap, mem, reserve(mem,self.settings),
+                getattr(_cpu_sample, "value", None), cpu_priority=self.linux_low_ram)
             args = [
                 str(binary),
                 "-m",
@@ -443,9 +464,9 @@ class Phi:
                 "--threads-batch",
                 str(self.effective_threads),
                 "--batch-size",
-                "64" if self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
+                "64" if self.linux_low_ram or self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
                 "--ubatch-size",
-                "32" if self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
+                "32" if self.linux_low_ram or self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
                 "--poll",
                 "0",
                 "--poll-batch",
@@ -547,6 +568,8 @@ class Phi:
             json.dumps(payload).encode(),
             {"Content-Type": "application/json"},
         )
+        if prompt:
+            token_log(f"Ollama 전송 · phi4-mini · 출력 한도 {payload['options']['num_predict']}토큰")
         try:
             with self.client.open(req, timeout=900) as response:
                 body = json.loads(response.read(200001))
@@ -559,6 +582,8 @@ class Phi:
         if not prompt:
             return "Ollama 준비 완료"
         content = body.get("message", {}).get("content", "")
+        status = "출력 한도 도달" if body.get("done_reason") == "length" else "응답 수신"
+        token_log(f"Ollama {status} · 입력 {body.get('prompt_eval_count', '미제공')} · 생성 {body.get('eval_count', '미제공')} 토큰")
         if body.get("done_reason") == "length":
             raise ResponseLimitError(self.current, self.stage, self.context,
                                      body.get("prompt_eval_count"), payload["options"]["num_predict"],
@@ -642,6 +667,7 @@ class Phi:
         parts, finish, timing, usage = [], None, {}, {}
         received = published = 0
         last_publish = 0.0
+        last_log = None
         generation_started = None
         structured = bool(self.chat_metrics.get("structured"))
         try:
@@ -676,6 +702,11 @@ class Phi:
                         if received > 200_000:
                             raise ValueError("로컬 AI 응답 크기 제한에 도달했습니다.")
                         now = time.monotonic()
+                        if last_log is None or now - last_log >= 5:
+                            last_log = now
+                            tokens = usage.get("completion_tokens", timing.get("predicted_n"))
+                            progress = f"{tokens}토큰" if isinstance(tokens, int) else f"{received}자 수신"
+                            token_log(f"생성 중 · {progress}")
                         if generation_started is None:
                             generation_started = now
                             self.chat_metrics["first_seconds"] = round(now-self.chat_metrics.get("generation_id",now),3)
@@ -745,7 +776,8 @@ class Phi:
         if budget < 256:
             raise InputContextError(f"AI 입력 컨텍스트 부족 · 모델 {self.current} · 단계 {self.stage or '답변'} · 컨텍스트 {self.context} · 입력 {count}토큰 · 남은 출력 예산 {budget}토큰. 선택 범위를 줄이거나 메모리가 충분할 때 8192로 변경하세요.")
         output_limit = min(limit or budget, budget)
-        payload = dict(**opts, model=self.current, temperature=0.15, max_tokens=output_limit)
+        payload = dict(**opts, model=self.current, temperature=0.15, max_tokens=output_limit, cache_prompt=True)
+        token_log(f"전송 · {self.current} · 입력 {count}토큰 · 출력 한도 {output_limit}토큰 · 컨텍스트 {self.context}")
         if live:
             self.chat_metrics = {**self.chat_metrics, "input_tokens": count, "output_limit": output_limit}
             self.chat_phase = f"입력 분석 중 · {count}토큰"
@@ -764,16 +796,20 @@ class Phi:
             and timing.get("predicted_n")
         ):
             self.speed = timing["predicted_n"] * 1000 / timing["predicted_ms"]
+        generated = (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n"))
+        item = response["choices"][0]
+        status = "출력 한도 도달" if item.get("finish_reason") == "length" else "응답 수신"
+        amount = f"{generated}토큰" if isinstance(generated, int) else "토큰 수 미제공"
+        speed = f" · {self.speed:.2f}토큰/초" if isinstance(self.speed, (int, float)) else ""
+        token_log(f"{status} · 생성 {amount}{speed}")
         if live:
             self.chat_metrics = {**self.chat_metrics, "tokens_s": self.speed,
-                                 "generated_tokens": (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n")),
+                                 "generated_tokens": generated,
                                  "prompt_seconds": timing["prompt_ms"] / 1000 if isinstance(timing.get("prompt_ms"), (int, float)) else None,
                                  "generation_seconds": timing["predicted_ms"] / 1000 if isinstance(timing.get("predicted_ms"), (int, float)) else None}
-        item = response["choices"][0]
         if live:
             self.chat_metrics = {**self.chat_metrics, "finish_reason": item.get("finish_reason")}
         if item["finish_reason"] == "length":
-            generated = (response.get("usage") or {}).get("completion_tokens", timing.get("predicted_n"))
             raise ResponseLimitError(self.current, self.stage, self.context, count, output_limit, generated,
                                      partial=item["message"].get("content") or "", available_output=budget)
         if item["finish_reason"] != "stop" or not item["message"]["content"]:

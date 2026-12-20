@@ -18,18 +18,25 @@ def check(version, maxsize):
 
 
 def check_packages():
+    import os
     import re
-    from importlib.metadata import version
+    from importlib.metadata import PackageNotFoundError, version
 
-    for name, minimum, maximum in (
+    packages = [
         ("beautifulsoup4", (4, 12), (5, 0)),
         ("ruff", (0, 14), None),
-    ):
-        installed = version(name)
+    ]
+    if os.environ.get("PYNOTE_FETCHER_ONLINE") == "1":
+        packages.extend([("playwright", (1, 51), (2, 0)), ("requests", (2, 32), (3, 0))])
+    for name, minimum, maximum in packages:
+        try:
+            installed = version(name)
+        except PackageNotFoundError:
+            raise SystemExit(f"패키지 설치 정보 없음 · {name} · Python {sys.version.split()[0]}") from None
         match = re.match(r"^(\d+)\.(\d+)", installed)
         pair = tuple(map(int, match.groups())) if match else ()
         if pair < minimum or (maximum and pair >= maximum):
-            raise SystemExit(f"{name} {installed} incompatible")
+            raise SystemExit(f"패키지 버전 호환 확인 필요 · {name} {installed}")
 
 
 def smoke():
@@ -74,4 +81,7 @@ if __name__ == "__main__":
 
     print(f"SQLite {sqlite3.sqlite_version}")
     if "--smoke" in sys.argv:
-        smoke()
+        try:
+            smoke()
+        except ModuleNotFoundError as exc:
+            raise SystemExit(f"필수 모듈을 찾을 수 없습니다 · {exc.name}") from None

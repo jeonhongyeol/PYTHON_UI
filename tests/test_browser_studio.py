@@ -12,6 +12,203 @@ from server import Handler, Workspace
 
 @unittest.skipUnless(os.getenv("TEST_CHROME") == "1", "Chrome 통합 검사")
 class BrowserTests(unittest.TestCase):
+    def test_nocode_fetcher_clicks_download_and_generate_runnable_python(self):
+        import ast
+        import csv
+        import io
+        import types
+        from contextlib import chdir
+        from unittest.mock import patch
+
+        from selenium import webdriver
+        from selenium.webdriver.support.ui import Select, WebDriverWait
+        from engine.fetcher_screen import screen
+
+        page = """
+        <title>Prices</title>
+        <main><a href="/rates">금리 추이</a><a href="/guide">기관 안내</a></main>
+        <form action="/prices">
+          <label>Bank<select name="bank"><option value="01">Bank 1</option>
+          <option value="02">Bank 2</option></select></label>
+          <label>Series<select name="series"><option value="A">Oil</option>
+          <option value="B">Gas</option></select></label>
+        </form>
+        <a href="/monthly.csv?series=A">Monthly CSV</a>
+        <a href="/daily.csv?series=A">Daily CSV</a>
+        <table id="prices"><tr><th>Price</th></tr><tr><td>1</td></tr></table>
+        """
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (base / "source").mkdir()
+        downloads = base / "downloads"
+        downloads.mkdir()
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.workspace = Workspace(base / "source", base / "state", base / "out")
+        original = Workspace._handle
+
+        def fixture(workspace, action, body):
+            if action == "nocode-fetcher" and body.get("phase") == "open":
+                if body["url"].endswith("/blocked"):
+                    raise ValueError("웹 방화벽 차단")
+                return screen({**body, "html": page})
+            if action == "nocode-fetcher" and body.get("phase") == "query":
+                updated = page.replace('value="02"', 'value="02" selected')
+                updated = updated.replace('value="B">Gas', 'value="C">Fixed loan')
+                updated = updated.replace("?series=A", "?bank=02&amp;series=A")
+                return screen({"phase": "open", "url": body["url"], "html": updated})
+            return original(workspace, action, body)
+
+        self.enterContext(patch.object(Workspace, "_handle", fixture))
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        opts = webdriver.ChromeOptions()
+        opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1400,1050")
+        browser = self.enterContext(webdriver.Chrome(options=opts))
+        browser.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(browser, 10)
+
+        def find(selector):
+            return browser.find_element("css selector", selector)
+
+        find("#fetcherOpen").click()
+        self.assertFalse(find("#fetcherExtractBtn").is_enabled())
+        find("#fetcherUrl").send_keys("https://agency.example/blocked")
+        find("#fetcherGoBtn").click()
+        wait.until(lambda _: find("#fetcherFallback").get_property("open"))
+        self.assertIn("방화벽", find("#fetcherFailure").text)
+        find("#fetcherFallback details summary").click()
+        for button, endpoint in (("Deposit", "depositProductsSearch"), ("Credit", "creditLoanProductsSearch")):
+            find("#fetcher" + button).click()
+            wait.until(lambda _: endpoint in find("#fetcherCode").text)
+            self.assertIn("FINLIFE_API_KEY", find("#fetcherCode").text)
+            find('#fetcherSteps button[data-step="1"]').click()
+        sample = base / "rates.csv"
+        sample.write_text("bank,rate\nSample,3.25\n", encoding="utf-8")
+        find("#fetcherFile").send_keys(str(sample))
+        wait.until(lambda _: find('#fetcherMain section[data-step="2"]').is_displayed())
+        self.assertIn("csv", find("#fetcherMode").text.lower())
+        find('#fetcherSteps button[data-step="1"]').click()
+        find("#fetcherUrl").clear()
+        find("#fetcherUrl").send_keys("https://agency.example/prices")
+        find("#fetcherGoBtn").click()
+        wait.until(lambda _: find("#fetcherExtractBtn").is_enabled())
+        find("#fetcherScreen details summary").click()
+        find('#fetcherScreen input[type="search"]').send_keys("금리")
+        visible = [button.text for button in browser.find_elements("css selector", ".fetcherMenus button")
+                   if button.is_displayed()]
+        self.assertEqual(visible, ["금리 추이"])
+        Select(find('[data-name="bank"]')).select_by_value("02")
+        find("#fetcherQueryBtn").click()
+        wait.until(lambda b: b.find_elements("css selector", '[data-name="series"] option[value="C"]'))
+        self.assertFalse(browser.find_elements("css selector", '[data-name="series"] option[value="B"]'))
+        Select(find('[data-name="series"]')).select_by_value("C")
+        self.assertEqual(find("#fetcherAllItems").text, "선택 항목만")
+        Select(find("#fetcherDownloadChoice")).select_by_index(1)
+        find("#fetcherExtractBtn").click()
+        wait.until(lambda _: find("#fetcherDownload").is_displayed())
+        browser.execute_cdp_cmd("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(downloads)})
+        find("#fetcherDownload").click()
+        path = downloads / "fetcher.py"
+        wait.until(lambda _: path.exists())
+        code = path.read_text(encoding="utf-8")
+        self.assertEqual([node.name for node in ast.parse(code).body if isinstance(node, ast.FunctionDef)],
+                         ["process"])
+        work = base / "work"
+        work.mkdir()
+        response = types.SimpleNamespace(content=b"Date,Price\n2025-01-02,1.250\n",
+                                         status_code=200, raise_for_status=lambda: None)
+        with chdir(work), patch("requests.request", return_value=response) as request:
+            exec(code, {"__name__": "__main__"})
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args, ("GET", "https://agency.example/daily.csv"))
+        self.assertEqual(request.call_args.kwargs["params"], {"bank": "02", "series": "C"})
+        output, = (base / "crawled").glob("*.csv")
+        records = list(csv.DictReader(io.StringIO(output.read_text(encoding="utf-8-sig"))))
+        self.assertEqual(records, [{"Date": "2025-01-02", "Price": "1.250", "ITEM": "02"}])
+
+        find('#fetcherSteps button[data-step="1"]').click()
+        Select(find("#fetcherSourceMode")).select_by_value("selenium")
+        find("#fetcherExtractBtn").click()
+        wait.until(lambda _: "with das_common(" in find("#fetcherCode").text)
+        self.assertNotIn("daily.csv", find("#fetcherCode").text)
+
+    def test_shared_reply_code(self):
+        from selenium import webdriver
+        from selenium.webdriver.support.ui import WebDriverWait
+
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (base / "source").mkdir()
+        server = self.enterContext(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+        server.workspace = Workspace(base / "source", base / "state", base / "out")
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        opts = webdriver.ChromeOptions()
+        opts.add_argument("--headless=new")
+        opts.add_argument("--window-size=1400,1050")
+        browser = self.enterContext(webdriver.Chrome(options=opts))
+        browser.get(f"http://127.0.0.1:{server.server_port}/")
+        wait = WebDriverWait(browser, 10)
+        def find(selector):
+            return browser.find_element("css selector", selector)
+        wait.until(lambda _: find("#prompt").is_enabled())
+        find("#prompt").send_keys('{"statusCode":500 , message : internal server error} 에러원인은?')
+        find("#chatSend").click()
+        wait.until(lambda _: "서버 내부 오류" in find("#thread").text)
+        self.assertFalse(browser.find_elements("css selector", "#thread .bot .chatCode"))
+        find("#agentNew").click()
+        self.assertEqual(browser.execute_script("return formatChatProse('Change mode: replace')"), "변경 방식: 교체")
+        self.assertEqual(browser.execute_script("return formatChatProse('`change mode`')"), "`change mode`")
+        browser.execute_script(r"""
+            setEditor("log.py","import requests\nrequests.get(url)\n",false);
+            $("codeview").setSelectionRange(16,33);
+            captureDraggedRows();
+        """)
+        find('#questionModes [data-scope="none"]').click()
+        self.assertIn("원인 분석만", find("#questionScopeStatus").text)
+        find("#prompt").send_keys("에러로그야 확인해줘")
+        browser.execute_script(r"""$("pyLog").value='File "other.py", line 955\nrequests.exceptions.ReadTimeout: error';""")
+        find("#chatSend").click()
+        wait.until(lambda _: "응답 읽기 시간 초과" in find("#thread").text)
+        self.assertIn("2행", find("#thread").text)
+        self.assertFalse(browser.find_elements("css selector","#thread .mergeActions"))
+        find("#agentNew").click()
+        question = '<option value="01">서울</option> JSON으로 만들어줘'
+        find("#prompt").send_keys(question)
+        find("#composer .solid").click()
+        wait.until(lambda _: browser.find_elements("css selector","#thread .htmlExtractor .chatCode pre"))
+        source = find("#thread .htmlExtractor pre").get_property("textContent")
+        self.assertIn("def extract(html)", source)
+        find("#openStudio").click()
+        find('nav [data-view="chat"]').click()
+        find("#question").send_keys(question)
+        find("#ask .send").click()
+        wait.until(lambda _: browser.find_elements("css selector","#messages .htmlExtractor .chatCode pre"))
+        self.assertFalse(find("#assistantWelcome").is_displayed())
+        self.assertEqual(find("#messages .user pre").get_property("textContent"), question.split(" JSON")[0])
+        self.assertIn("JSON으로 만들어줘",find("#messages .user .chatProse").text)
+        self.assertEqual(find("#messages .htmlExtractor pre").get_property("textContent"), source)
+        self.assertTrue(find("#messages .htmlExtractor .syntax-keyword"))
+        self.assertIn("편집기로 보내기", find("#messages .htmlExtractor").text)
+        self.assertIn("서울", find("#messages .bot .chatCode:last-child pre").text)
+        answer = "예시입니다.\n```python\ndef run():\n    return '<img src=x>'\n```\n끝"
+        browser.execute_script("""
+            session.messages.push({role:'bot', text:arguments[0]});
+            redraw();
+        """, answer)
+        panel = "#messages .bubble:last-child .chatCode"
+        self.assertEqual(find(panel+" pre").get_property("textContent"),"def run():\n    return '<img src=x>'\n")
+        self.assertFalse(browser.find_elements("css selector",panel+" img"))
+        self.assertEqual(len(browser.find_elements("css selector",panel+" button")),2)
+        self.assertEqual(browser.execute_script("return chatAnswer('import os').querySelector('pre').textContent"),"import os")
+
+        mixed = "예시입니다.\nfrom pathlib import Path\nprint(Path.cwd())\n결과를 확인해 주세요."
+        self.assertEqual(browser.execute_script("return chatAnswer(arguments[0]).querySelector('pre').textContent", mixed),
+                         "from pathlib import Path\nprint(Path.cwd())\n")
+        self.assertTrue(browser.execute_script("return chatAnswer('```py\\nprint(').querySelector('button:last-child').disabled"))
+
+        find("#messages .htmlExtractor > button").click()
+        self.assertEqual(find("#code").get_property("value"),source)
+
     def test_common_module_download(self):
         from selenium import webdriver
         from selenium.webdriver.support.ui import WebDriverWait
@@ -231,7 +428,7 @@ class BrowserTests(unittest.TestCase):
         el("chatExtrasToggle").click()
         self.assertTrue(el("chatExtras").get_attribute("hidden"))
         self.assertEqual(el("agencyTag").get_attribute("value"), "분류 테스트")
-        el("chatSettingsToggle").click()
+        self.assertEqual(el("chatSettingsToggle").get_attribute("aria-expanded"), "false")
         self.assertTrue(el("chatInputSettings").get_attribute("hidden"))
         from selenium.webdriver.common.keys import Keys
         divider = el("chatResize")
@@ -571,20 +768,41 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("def extract(html)", panels[-1].text)
         self.assertIn("Python 코드 복사", panels[-1].text)
         self.assertIn("extract_html.py 저장", panels[-1].text)
+        browser.execute_script("""
+            document.getElementById("nocodeOpen").click();
+            const input=document.getElementById("nocodeHtml");
+            input.value='<select><option value="01">서울</option></select>';
+            input.dispatchEvent(new Event("input"));
+        """)
+        wait.until(lambda _: el("nocodeCopy").is_enabled())
+        self.assertIn("서울", el("nocodeResults").text)
+        self.assertFalse(el("nocodeAdvanced").get_property("open"))
+        browser.execute_script("""
+            const input=document.getElementById("nocodeHtml");
+            input.value=JSON.stringify({items:[{name:"연필",price:1000}]});
+            input.dispatchEvent(new Event("input"));
+        """)
+        wait.until(lambda _: el("nocodeCopy").is_enabled() and "연필" in el("nocodeResults").text)
+        el("nocodeClose").click()
         el("openStudio").click()
+        el("sampleBody").send_keys('[{"name":"pen","price":1000}]')
+        browser.find_element("css selector", "#studioPlan .solid").click()
+        wait.until(lambda _: "응답 표본용 파싱 코드" in el("previewStats").text)
+        self.assertTrue(el("collectSave").is_enabled())
+        self.assertEqual(el("req").get_property("value"), "")
         el("studioDemo").click()
         browser.find_element("css selector", "#studioPlan .solid").click()
         wait.until(lambda _: el("collectSave").is_enabled())
         self.assertIn("실행하지 않음", el("previewStats").text)
         self.assertIn("10000", el("previewStats").text)
-        self.assertNotIn("openpyxl", el("studioOut").text)
-        self.assertNotIn("def export", el("studioOut").text)
+        self.assertNotIn("openpyxl", el("studioCodePreview").text)
+        self.assertNotIn("def export", el("studioCodePreview").text)
         el("req").clear()
         el("req").send_keys("https://example.org/items?ym=202301")
         el("studioAsk").clear()
         el("studioAsk").send_keys("2023년 12월부터 2024년 2월까지 월별 CSV 저장")
         browser.find_element("css selector", "#studioPlan .solid").click()
-        wait.until(lambda _: "run_months" in el("studioOut").text)
+        wait.until(lambda _: "run_months" in el("studioCodePreview").text)
         self.assertIn("2023-12", el("previewStats").text)
         el("studioEdit").click()
         el("studioCode").send_keys("def f():\n    total = 2\n    return total")

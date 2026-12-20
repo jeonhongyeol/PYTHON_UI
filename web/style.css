@@ -1,6 +1,8 @@
 body.ide{display:flex;flex-direction:column;height:100dvh;overflow:hidden;background:#181818;color:#cccccc;font:13px/1.45 ui-sans-serif,"Segoe UI","Malgun Gothic",sans-serif}
 body.ide header.top{height:42px;display:flex;align-items:center;gap:12px;padding:0 14px;background:#181818;border-bottom:1px solid #2b2b2b;color:#cccccc}
 body.ide header.top strong{font:600 13px/1 ui-sans-serif,"Segoe UI",sans-serif;letter-spacing:0}
+#activeModel{max-width:min(340px,46vw);margin-left:8px;padding:3px 10px;border-radius:999px;background:#f0c27a;color:#1b1408;border:1px solid #ffe3ad;font-size:13px;font-weight:800;line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#activeModel.missing{background:#ffb020;color:#1b1408;border-color:#ffe3ad}
 #projectName{color:#9d9d9d;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.ide #state{margin-left:auto}
 #workspace{--tree-w:268px;--chat-w:360px}
@@ -108,11 +110,11 @@ header strong{font-size:16px}
 main{min-width:0}
 section{margin:0 auto;max-width:876px;padding:48px 36px}
 #chat{display:flex;flex-direction:column;min-height:calc(100dvh - 75px);max-width:858px;padding-top:clamp(55px,13vh,170px);padding-bottom:26px}
-#welcome{text-align:center;margin-bottom:33px;word-break:keep-all;text-wrap:balance}
+#assistantWelcome{text-align:center;margin-bottom:33px;word-break:keep-all;text-wrap:balance}
 .hero{width:116px;margin-bottom:13px}
 h1,h2,p{margin:0}
 h1{letter-spacing:-1.45px;font-size:29px;line-height:1.45}
-#welcome h1{font-size:clamp(25px,2.6vw,34px);font-weight:750}
+#assistantWelcome h1{font-size:clamp(25px,2.6vw,34px);font-weight:750}
 p{color:var(--muted);margin:10px 0 0;letter-spacing:-.3px}
 #ask{padding:20px 19px 15px 23px;background:white;border:1px solid #bfcec8;box-shadow:0 6px 22px #1848310c,0 2px 4px #193b3106;border-radius:21px}
 #ask:focus-within{border-color:var(--green)}
@@ -190,7 +192,7 @@ body{grid-template-columns:212px minmax(0,1fr)}aside{padding:20px 10px}section{p
 @media(max-width:740px){
 body{display:block}aside{display:none;position:fixed;width:252px;box-shadow:8px 0 26px #17312c20}aside.show{display:flex}
 header{padding:0 12px;height:60px}#menu{display:flex}#chat,#chat.talking{min-height:calc(100dvh - 60px);height:auto;padding-top:32px}#chat.talking{height:calc(100dvh - 60px)}
-section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome p{font-size:14px}
+section{padding:22px 15px}.hero{width:84px}#assistantWelcome{margin-bottom:24px}#assistantWelcome p{font-size:14px}
 #ask{padding:14px}#suggestions{grid-template-columns:1fr;margin:14px 0 25px}
 #suggestions button{display:flex;justify-content:start;padding:10px}#suggestions span{margin-left:auto;font-size:12px}
 .panel{padding:15px}.row{gap:6px}.row button{font-size:13px;padding:10px}.privacy{font-size:11px}#panes{flex-direction:column}#panes textarea{flex:none;height:33vh}
@@ -234,6 +236,17 @@ section{padding:22px 15px}.hero{width:84px}#welcome{margin-bottom:24px}#welcome 
 #perfDialog h2{margin:0;font-size:20px;color:#f1f3f5}
 #perfDialog p{color:#c8cdd4;line-height:1.65}
 #perfStats{padding:12px;background:#16181b;border:1px solid #454c56;border-radius:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#perfDialog h3{margin:14px 0 8px;font-size:15px}
+#perfDialog .perfChoice{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;color:#f1f3f5;font-weight:650}
+#perfDialog .perfChoice select{flex:1 1 220px;min-height:36px;background:#30343b;color:#f1f3f5;border:1px solid #8ec1ff;border-radius:6px;padding:7px 10px}
+#perfModels li.chosen{outline:2px solid #8ec1ff}
+#perfModels{list-style:none;margin:0 0 8px;padding:0;display:grid;gap:6px}
+#perfModels li{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:6px;background:#16181b;border-left:3px solid #6b4e16}
+#perfModels li.installed{border-left-color:#3d9a6a}
+#perfModels li strong{flex:0 0 auto;font-size:12px;padding:2px 7px;border-radius:999px;background:#6b4e16}
+#perfModels li.installed strong{background:#1f6b45}
+#perfModels li span{flex:1 1 auto}
+#perfModels li small{color:#c8cdd4}
 #perfFields{display:grid;gap:4px}
 #perfFields label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;color:#e4e8ed}
 #perfFields select,#composerInput #sourceScope{color-scheme:dark;min-width:0;background:#30343b;color:#f1f3f5;border:1px solid #737b87;border-radius:6px;padding:7px 10px}
@@ -289,10 +302,10 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #chatMode{flex:1;min-width:0;background:#252526;color:#ddd;border:1px solid #555;border-radius:5px;padding:4px}
 #thread .aiLabel{display:block;color:#a5b6c4;font-size:11px;margin:2px 0 8px}
 #thread .chatProse{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65}
-#thread .chatCode{margin:10px 0;border:1px solid #3b4046;border-radius:7px;overflow:hidden;background:#16181b}
-#thread .chatCodeHeader{display:flex;align-items:center;justify-content:space-between;background:#292d32;padding:4px 8px}
-#thread .chatCodeHeader button{padding:3px 8px;color:#ddd}
-#thread .chatCode pre{margin:0;padding:10px;border-radius:0;white-space:pre;overflow:auto;overflow-wrap:normal;background:#16181b;color:#e0e7ed}
+:is(#messages,#thread) .chatCode{margin:10px 0;border:1px solid #3b4046;border-radius:7px;overflow:hidden;background:#16181b}
+:is(#messages,#thread) .chatCodeHeader{display:flex;align-items:center;justify-content:space-between;background:#292d32;padding:4px 8px}
+:is(#messages,#thread) .chatCodeHeader button{padding:3px 8px;color:#ddd}
+:is(#messages,#thread) .chatCode pre{margin:0;padding:10px;border-radius:0;white-space:pre;overflow:auto;overflow-wrap:normal;background:#16181b;color:#e0e7ed}
 
 /* Visible while a submitted chat request is running, including model loading. */
 #teamProgress:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;border:1px solid #3e5365;border-radius:6px;background:#202b35;color:#c3d9ee;font-size:12px}
@@ -326,7 +339,7 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 #codeview::placeholder{color:#858585;opacity:1}
 #codeview:focus-visible{outline:1px solid #527fa8;outline-offset:-1px}
 #editorStatus{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;min-height:24px;padding:3px 12px;background:#252526;color:#bbc5ce;border-top:1px solid #343434;font-size:11px;line-height:1.4;font-variant-numeric:tabular-nums}
-#codeHighlight span,#thread .chatCode pre span{font:inherit;letter-spacing:inherit;word-spacing:inherit}
+#codeHighlight span,:is(#messages,#thread) .chatCode pre span{font:inherit;letter-spacing:inherit;word-spacing:inherit}
 .syntax-keyword{color:#c586c0}
 .syntax-function{color:#dcdcaa}
 .syntax-class{color:#4ec9b0}
@@ -374,16 +387,16 @@ body.ide .chat-title label{font-size:11px;white-space:nowrap}
 /* Korean prose and long code lines wrap visually; copying keeps original source. */
 #thread .msg,#thread .chatProse,#thread .waitingPreview{min-width:0;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;line-break:strict;line-height:1.7}
 #thread .chatProse{margin:0 0 8px}
-#thread .chatCode,#thread .chatCode pre,#thread pre{min-width:0;max-width:100%}
-#thread .chatCode pre,#thread pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;tab-size:4;line-height:1.6}
-#thread .chatCode pre span{white-space:inherit;overflow-wrap:inherit}
+:is(#messages,#thread) .chatCode,:is(#messages,#thread) .chatCode pre,#thread pre{min-width:0;max-width:100%}
+:is(#messages,#thread) .chatCode pre,#thread pre{white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal;tab-size:4;line-height:1.6}
+:is(#messages,#thread) .chatCode pre span{white-space:inherit;overflow-wrap:inherit}
 
 #thread .mergeActions{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:9px;padding-top:8px;border-top:1px solid #3b4046}#thread .mergeActions button{padding:6px 12px;border:1px solid #5c6570;border-radius:5px;color:#e3e8ed}#thread .mergeActions button.solid{background:#0e639c;border-color:#0e639c;color:#fff}#chatInputSettings #autoMerge{flex:0 0 auto;width:15px;height:15px;margin:0}
 
 #chatInputSettings #chatDisplay,#chatInputSettings #codeIntent{flex:1;min-width:0;color-scheme:dark;background:#30343b;color:#f1f3f5;border:1px solid #737b87;border-radius:5px;padding:4px}#chatInputSettings #chatDisplay option,#chatInputSettings #codeIntent option{background:#30343b;color:#f1f3f5}
 
 /* Diagnostics are visual annotations only; never modify the source. */
-#codeHighlight .syntax-error,#thread .chatCode pre .syntax-error{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#ff626e;text-decoration-thickness:1.5px;text-underline-offset:2px}
+#codeHighlight .syntax-error,:is(#messages,#thread) .chatCode pre .syntax-error{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#ff626e;text-decoration-thickness:1.5px;text-underline-offset:2px}
 #codeHighlight .syntax-warn{text-decoration-line:underline;text-decoration-style:wavy;text-decoration-color:#e6b450;text-decoration-thickness:1.5px;text-underline-offset:2px}
 #linenos .errorLine{color:#ff737d;background:#49292e;border-radius:3px;font-weight:600}
 #linenos .warnLine{color:#e6b450;background:#3a3424;border-radius:3px;font-weight:600}
@@ -582,11 +595,11 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 /* Main IDE answer contrast: prose, code and diagnostics are separate. */
 #thread .bubble.user{background:#263e56;border:1px solid #405e7c;border-radius:9px;padding:10px 12px;color:#e5edf8}
 #thread .bubble.bot{background:transparent;color:#dce5ef;padding:6px 2px}
-#thread .chatCode{background:#161b22;border:1px solid #43566f;border-left:3px solid #68a9e0;border-radius:7px;margin:10px 0}
-#thread .chatCodeHeader{background:#27384b;color:#a9d5ff;padding:6px 9px}
-#thread .chatCodeHeader small{font-weight:650;color:#a9d5ff}
-#thread .chatCode pre{background:#161b22;color:#dce5ef;white-space:pre;overflow-x:auto;overflow-wrap:normal;word-break:normal;font-family:Consolas,"Cascadia Code",monospace}
-#thread .chatCode pre span{white-space:inherit;overflow-wrap:normal}
+:is(#messages,#thread) .chatCode{background:#161b22;border:1px solid #43566f;border-left:3px solid #68a9e0;border-radius:7px;margin:10px 0}
+:is(#messages,#thread) .chatCodeHeader{background:#27384b;color:#a9d5ff;padding:6px 9px}
+:is(#messages,#thread) .chatCodeHeader small{font-weight:650;color:#a9d5ff}
+:is(#messages,#thread) .chatCode pre{background:#161b22;color:#dce5ef;white-space:pre;overflow-x:auto;overflow-wrap:normal;word-break:normal;font-family:Consolas,"Cascadia Code",monospace}
+:is(#messages,#thread) .chatCode pre span{white-space:inherit;overflow-wrap:normal}
 .chatErrorPanel{display:flex;flex-direction:column;gap:5px;background:#34252b;border:1px solid #80505a;border-left:3px solid #ff929c;border-radius:6px;padding:9px;margin:7px 0;color:#ffd2d6;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.5}
 .chatErrorPanel strong{color:#ff9ca6;font-size:13px}
 .chatErrorPanel small,.chatErrorPanel .errorHint{color:#dec2c9}
@@ -647,3 +660,62 @@ body.ide .tab #saveFile:enabled {color:var(--accent);border:1px solid #447971}
 #nocodeResults th{position:sticky;top:0;background:#263749}
 #nocodeStatus{font-size:12px;color:#a8c9dd}
 #nocodeCode{white-space:pre;overflow:auto;max-height:35vh;background:#111923;padding:9px}
+#fetcherOpen{color:#8ec1ff}
+#fetcherDialog{width:min(1180px,96vw);height:min(900px,92vh);flex-direction:column;padding:0;background:#fff;color:#0f172a;border:0;border-radius:12px}
+#fetcherDialog[open]{display:flex}
+#fetcherDialog::backdrop{background:#0f172a99}
+#fetcherDialog button,#fetcherDialog input,#fetcherDialog textarea,#fetcherDialog select{color:#0f172a}
+#fetcherDialog button{border:1px solid #cbd5e1;background:#fff;padding:6px 12px;border-radius:6px}
+#fetcherDialog button.solid{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+#fetcherDialog button[aria-current="true"]{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+#fetcherDialog textarea,#fetcherDialog input,#fetcherDialog select{box-sizing:border-box;width:100%;background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:7px}
+#fetcherDialog input[type=checkbox],#fetcherDialog input[type=radio]{width:auto;padding:0}
+#fetcherDialog textarea,#fetcherCode{font:12px/1.5 Consolas,monospace}
+.fetcherBar,.fetcherFoot{display:flex;align-items:center;gap:10px;padding:0 14px;background:#f8fafc}
+.fetcherBar{height:52px;border-bottom:1px solid #e2e8f0}
+.fetcherBar strong{font-size:16px}
+.fetcherBar label{display:flex;align-items:center;gap:6px;margin:0;font-size:12px;white-space:nowrap}
+.fetcherBar input{width:140px}
+.fetcherBadge{margin-left:auto;background:#0f766e;color:#fff;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:700}
+.fetcherFrame{flex:1;display:flex;min-height:0}
+#fetcherSteps{width:220px;flex:none;display:flex;flex-direction:column;gap:6px;padding:12px;background:#f8fafc;border-right:1px solid #e2e8f0}
+#fetcherSteps button{justify-content:flex-start}
+#fetcherMain{flex:1;overflow:auto;padding:16px 18px;min-width:0}
+#fetcherMain h3{margin:0 0 8px;font-size:18px}
+#fetcherMain p,#fetcherSide li{color:#334155;line-height:1.5}
+#fetcherMain label{display:block;margin:10px 0 4px;font-size:13px;font-weight:650}
+#fetcherSide{width:280px;flex:none;overflow:auto;padding:14px;background:#f8fafc;border-left:1px solid #e2e8f0}
+#fetcherSide h3{margin:0 0 8px;font-size:13px}
+#fetcherSide dl{display:grid;grid-template-columns:64px 1fr;gap:6px 8px;margin:0}
+#fetcherSide dt{color:#64748b}
+#fetcherSide dd{margin:0;font-weight:700}
+#fetcherNotes{margin:12px 0 0;padding-left:18px}
+.fetcherRow,.fetcherChecks{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.fetcherFile{display:flex;align-items:center;gap:8px;margin:0}
+.fetcherLoop{border:1px solid #e2e8f0;border-radius:8px;padding:8px;margin:8px 0}
+.fetcherLoop label{display:flex;gap:6px;align-items:center;margin:0 0 6px;font-weight:650}
+.fetcherFoot{height:48px;border-top:1px solid #e2e8f0}
+#fetcherStatus{flex:1;margin:0;font-size:12px;color:#334155}
+#fetcherPreview{overflow:auto;max-height:280px;border:1px solid #e2e8f0;border-radius:6px}
+#fetcherPreview table{border-collapse:collapse;width:100%;font-size:12px}
+#fetcherPreview th,#fetcherPreview td{border-bottom:1px solid #e2e8f0;padding:5px 7px;text-align:left;white-space:nowrap}
+#fetcherCode{white-space:pre;overflow:auto;max-height:360px;background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px}
+.fetcherGo{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
+.fetcherGo input{flex:1;min-width:180px}
+.fetcherGo label{display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap}
+.fetcherGo label input{width:180px;flex:none}
+#fetcherDialog button[aria-pressed="true"]{background:#1d4ed8;color:#fff;border-color:#1d4ed8}
+#fetcherDialog[data-mode="acquire"] .validOnly{display:none}
+#fetcherDialog[data-mode="valid"] .acquireOnly{display:none}
+#fetcherValidLive{white-space:pre;overflow:auto;max-height:180px;background:#0f172a;color:#e2e8f0;padding:10px;border-radius:8px}
+#fetcherScreen{border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin:8px 0;max-height:280px;overflow:auto;background:#fff}
+#fetcherScreen h4{margin:8px 0 4px;font-size:14px}
+#fetcherScreen table{border-collapse:collapse;width:100%;font-size:12px}
+#fetcherScreen th,#fetcherScreen td{border-bottom:1px solid #e2e8f0;padding:4px 6px;text-align:left;white-space:nowrap}
+#fetcherScreen button[aria-pressed="true"]{outline:2px solid #1d4ed8}
+.fetcherMenus{display:flex;flex-wrap:wrap;gap:6px}
+@media (max-width:980px){
+  .fetcherFrame{flex-direction:column}
+  #fetcherSteps{width:auto;flex-direction:row;overflow:auto;border-right:0;border-bottom:1px solid #e2e8f0}
+  #fetcherSide{width:auto;border-left:0;border-top:1px solid #e2e8f0}
+}

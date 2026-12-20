@@ -22,3 +22,5 @@ runtime.zip
 # Manually downloaded runtime archives are local assets.
 /Model/*.zip
 /Model/*.crdownload
+
+.venv-linux/

@@ -72,7 +72,7 @@ class LinuxTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.assertEqual(response.read(), b"published-ai")
         server.web_root = Path(__file__).parents[1] / "web"
-        for path, expected in [("/", 200), ("/app.js", 200), ("/server.py", 404)]:
+        for path, expected in [("/", 200), ("/app.js", 200), ("/fetcher.js", 200), ("/server.py", 404)]:
             connection.request("GET", path)
             response = connection.getresponse()
             self.assertEqual(response.status, expected)
@@ -120,3 +120,41 @@ class LinuxTests(unittest.TestCase):
         for bad in ["#x '실패", "#x 클릭 →", "#x #y 클릭", "#x 선택", "99단계 삭제"]:
             with self.assertRaises(ValueError):
                 self.app.handle("plan", {"history": [bad]})
+
+    def test_download_page_marks_installed_and_missing(self):
+        from engine.model_profiles import annotate_download_html, download_catalog, installed_file
+        folder = self.base / "models"
+        folder.mkdir()
+        (folder / "ready.gguf").write_bytes(b"abc")
+        self.assertTrue(installed_file(folder, "ready.gguf", 3))
+        self.assertFalse(installed_file(folder, "ready.gguf", 4))
+        page = (
+            '<article data-file="ready.gguf" data-bytes="3"><strong class="badge">미확인</strong>A</article>'
+            '<article data-file="later.gguf" data-bytes="3"><strong class="badge">미확인</strong>B</article>'
+        )
+        marked = annotate_download_html(page, folder)
+        self.assertIn('class="installed"', marked)
+        self.assertIn("설치됨", marked)
+        self.assertIn('class="missing"', marked)
+        self.assertIn("미설치", marked)
+        catalog = self.app.handle("engine-performance", {})["catalog"]
+        self.assertEqual(len(catalog), len(download_catalog(self.app.studio.phi.folder)))
+        self.assertTrue(any(row["in_settings"] for row in catalog))
+        self.assertTrue(any(not row["in_settings"] for row in catalog))
+        guide = (Path(__file__).parents[1] / "Model" / "download.html").read_text(encoding="utf-8")
+        self.assertIn("성능 설정에 없는 추가 모델", guide)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.workspace = self.app
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        connection = HTTPConnection(*server.server_address, timeout=3)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/model-download.html")
+        response = connection.getresponse()
+        body = response.read().decode("utf-8")
+        self.assertEqual(response.status, 200)
+        self.assertIn("성능 설정에 없는 추가 모델", body)
+        self.assertIn("미설치", body)
+        self.assertNotIn(">미확인<", body)

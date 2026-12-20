@@ -14,7 +14,7 @@ class ThreadBudget:
         if count >= 64 and ms > 0:
             self.samples.append((model, context, threads, count * 1000 / ms))
 
-    def choose(self, model, context, settings, cap, mem, reserve, sampled_cpu=None):
+    def choose(self, model, context, settings, cap, mem, reserve, sampled_cpu=None, *, cpu_priority=False):
         if cap <= 1 or not settings["start"]:
             return cap
         available = mem.get("available")
@@ -23,10 +23,10 @@ class ThreadBudget:
             available is None
             or available - reserve < 1024**3
             or cpu is not None
-            and cpu >= settings["start"] * 0.8
+            and cpu >= settings["start"] * (1 if cpu_priority else 0.8)
         ):
             return 1
-        if cpu is not None and cpu >= settings["start"] * 0.55:
+        if cpu is not None and cpu >= settings["start"] * (0.8 if cpu_priority else 0.55):
             return min(2, cap)
         rates = {}
         for name, size, n, speed in self.samples:

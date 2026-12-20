@@ -2,3 +2,6 @@
 beautifulsoup4>=4.12,<5
 psutil
 ruff>=0.14.0
+# Browser inspection uses the installed Chrome or Edge, only when explicitly requested.
+playwright>=1.51,<2
+requests>=2.32,<3

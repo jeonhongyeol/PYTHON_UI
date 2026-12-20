@@ -10,6 +10,7 @@ import sqlite3
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer as _ThreadingHTTPServer
 import socket
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -31,6 +32,7 @@ from engine.journal import FOLLOW, Journal
 from engine.feedback import repair, inline_feedback
 from engine.preview import monthly_chat
 from app.site_layout import prepare
+from engine.model_profiles import annotate_download_html
 from engine.studio import Studio
 from engine.learning_domain import code_reference
 from app.chrome_policy import valid_path, chrome_request, preference, example
@@ -38,7 +40,8 @@ from app.chrome_policy import valid_path, chrome_request, preference, example
 HOME = Path(__file__).resolve().parent.parent
 WEB = HOME / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/index.html": ("index.html", "text/html"),
-          "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css"),
+          "/app.js": ("app.js", "text/javascript"), "/fetcher.js": ("fetcher.js", "text/javascript"),
+          "/style.css": ("style.css", "text/css"),
           "/icon.svg": ("icon.svg", "image/svg+xml"), "/config.js": ("config.js", "text/javascript")}
 
 
@@ -65,7 +68,14 @@ class Workspace:
         self.web_dir = Path(web_dir) if web_dir else WEB
         self.state_dir = None
         self.output = Path(output or self.root.parent / "craweld").absolute()
-        if self.output.resolve().is_relative_to(self.root):
+        managed_test = HOME / ".pynote" / "linux-test"
+        inside_managed_test = (
+            os.name != "nt"
+            and managed_test.resolve() == managed_test
+            and Path(state).resolve() == managed_test / "state"
+            and self.output.resolve() == managed_test / "output"
+        )
+        if self.output.resolve().is_relative_to(self.root) and not inside_managed_test:
             raise ValueError("생성 폴더는 학습 폴더 밖에 지정하세요.")
         if self.root == Path(self.root.anchor):
             raise ValueError("서버 루트 전체를 지정할 수 없습니다.")
@@ -109,10 +119,13 @@ class Workspace:
         from app.runtime import snapshot
         display = "예시 · examples/das" if self.root == WEB.parent / "examples/das" else str(self.root)
         health = snapshot(HOME, self.root, self.web_dir, self.state_dir or (HOME / ".state"))
+        chosen = self.studio.active_model()
         return dict(app="pynote", root=display, stats=self.stats, busy=self.busy,
                     startup_warning=os.environ.get("PYNOTE_STARTUP_WARNING", ""),
                     error=self.error, progress=self.count, knowledge=self.knowledge_stats, topics=len(guide.TOPICS),
-                    local_model=bool(self.local.url), local_name=self.local.model, health=health)
+                    local_model=bool(self.local.url), local_name=self.local.model, health=health,
+                    model=chosen, model_name=self.studio.phi.profiles[chosen]["name"],
+                    model_installed=chosen in self.studio.phi.available())
 
     def diagnose(self):
         from app.runtime import repair_hint, snapshot
@@ -387,6 +400,22 @@ class Workspace:
         body = dict(body)
         body.pop("_past", None)
         body.pop("_skip_journal", None)
+        # Resolve error intent before sample extraction can recast a response as parsing input.
+        if (action == "ask" and body.get("source_scope") in (None, "", "none")
+                and body.get("code_intent") != "edit"
+                and not any(body.get(k) for k in ("focus", "code", "selection", "editor_base",
+                                                  "console", "merge_request", "mentions", "journal_id"))):
+            from engine.network_review import response_explanation
+            explanation = response_explanation(body.get("question"), body.get("sample", ""))
+            if explanation:
+                return explanation
+        if (action == "ask" and body.get("source_scope") in (None, "", "none")
+                and body.get("code_intent") != "edit" and not body.get("merge_request")
+                and not body.get("console") and not body.get("selection")):
+            from app.chrome_policy import html_click_answer
+            click = html_click_answer(body.get("question"), body.get("sample", ""), body.get("code", ""))
+            if click:
+                return click
         # A row-number request with a known file is a scoped editor request,
         # even when the client left the reference mode on "question only".
         if action == "ask" and body.get("chat_mode") == "ai" and not body.get("console"):
@@ -503,6 +532,31 @@ class Workspace:
         if action == "nocode-json":
             from engine.nocode_json import build as build_json
             return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
+        if action in {"google-preview", "google-answer"}:
+            from engine.google_search import handle
+            return handle(action, body)
+        if action == "nocode-fetcher":
+            from engine.fetcher_plan import plan as plan_fetcher
+            if body.get("phase") in {"open", "query", "discover", "inspect_query"} and not (
+                body.get("phase") == "open" and str(body.get("html") or "").strip()
+            ):
+                if os.environ.get("PYNOTE_FETCHER_ONLINE") != "1":
+                    raise ValueError("공개 화면 조회가 꺼져 있습니다. F12 표본을 붙여 넣거나 PYNOTE_FETCHER_ONLINE=1로 실행하세요.")
+                import subprocess
+                import sys
+                try:
+                    process = subprocess.run(
+                        [sys.executable, "-X", "utf8", "-m", "engine.fetcher_online"],
+                        cwd=HOME / "script", input=json.dumps(body), encoding="utf-8",
+                        capture_output=True, timeout=120 if body.get("phase") in {"discover", "inspect_query"} else 100, check=True,
+                    )
+                    result = json.loads(process.stdout)
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                    raise ValueError("공개 화면 조회에 실패했거나 제한 시간을 초과했습니다.") from exc
+                if result.get("error"):
+                    raise ValueError(result["error"])
+                return result
+            return plan_fetcher(body)
         if action == "nocode-build":
             from engine.nocode_codegen import build as build_job
             return build_job(body, db_path=str(self.catalogue.db), root=self.root)
@@ -512,6 +566,25 @@ class Workspace:
         if action == "nocode-merge":
             from engine.nocode_codegen import merge_sources
             return merge_sources(body.get("base", ""), body.get("generated", ""), body.get("selection"), str(body.get("path") or ""))
+        if action == "common-function-source":
+            from app.body_samples import enclosing_function
+            from engine.journal import safe
+            path, line = body.get("path"), body.get("line")
+            if not isinstance(path, str) or type(line) is not int or line < 1:
+                raise ValueError("학습 파일과 행 번호를 확인하세요.")
+            data = self.view(path, full=True) if code_reference(path) and path.lower().endswith(".py") else {}
+            if not data.get("editable") or data.get("clipped") or data.get("note"):
+                raise ValueError("원본 Python 파일을 읽을 수 없습니다.")
+            try:
+                sample = enclosing_function(data["code"], line)
+            except (SyntaxError, ValueError, RecursionError) as exc:
+                raise ValueError("현재 Python 파일의 함수 구조를 읽을 수 없습니다.") from exc
+            if not sample:
+                raise ValueError("해당 행에서 함수를 찾지 못했습니다. 파일이 바뀌었다면 다시 학습하세요.")
+            if len(sample["code"]) > 160000 or not safe(sample["code"]):
+                return {"name": sample["name"], "start": sample["start"], "end": sample["end"],
+                        "notice": "민감한 값이 의심되거나 함수가 너무 깁니다. 표시된 위치에서 원본을 확인하세요."}
+            return sample
         if action == "common-recipes":
             from app.common_patterns import catalogue, library
             role = body.get("role", "PY")
@@ -540,14 +613,19 @@ class Workspace:
             if body.get("dependencies") is True and str(body.get("path", "")).lower().endswith(".py") and not any(e.get("kind") != "unresolved" for e in result["errors"]):
                 from app.ide_runtime import environment_report, import_diagnostics, interpreter
                 from app.project import editor_file
-                editor_file(self.root, body["path"])
-                chosen = self.runner.chosen()
-                result["errors"].extend(import_diagnostics(code, self.root, body["path"], executable=chosen))
-                result["interpreter"] = chosen
-                result["environment"] = environment_report(chosen)
-                result["dependencies_checked"] = chosen == interpreter()
-                if not result["dependencies_checked"]:
-                    result["dependency_note"] = "선택 환경은 실행하지 않고 패키지 메타데이터만 확인합니다. import 성공 여부는 미검증입니다."
+                try:
+                    editor_file(self.root, body["path"])
+                except FileNotFoundError:
+                    result["dependencies_checked"] = False
+                    result["dependency_note"] = "파일이 디스크에 없어 편집 중인 코드만 검사했습니다."
+                else:
+                    chosen = self.runner.chosen()
+                    result["errors"].extend(import_diagnostics(code, self.root, body["path"], executable=chosen))
+                    result["interpreter"] = chosen
+                    result["environment"] = environment_report(chosen)
+                    result["dependencies_checked"] = chosen == interpreter()
+                    if not result["dependencies_checked"]:
+                        result["dependency_note"] = "선택 환경은 실행하지 않고 패키지 메타데이터만 확인합니다. import 성공 여부는 미검증입니다."
             baseline = body.get("baseline")
             if baseline is not None:
                 if not isinstance(baseline, str) or len(baseline.encode("utf-8")) > LIMIT:
@@ -606,6 +684,15 @@ class Workspace:
         if action == "diff":
             return self.diff(body.get("path"), body.get("code") if isinstance(body.get("code"), str) else "")
         if action=="ask" and body.get("console"):
+            from engine.network_review import check_only, diagnosis as network_diagnosis, review
+            log = body["console"]
+            task = body.get("question", "")
+            if (isinstance(log, str) and isinstance(task, str) and task.strip() and check_only(task)
+                    and body.get("chat_style", "fast") == "fast" and not body.get("clipped")
+                    and str(body.get("focus") or "").lower().endswith(".py")
+                    and isinstance(body.get("code"), str) and 0 < len(body["code"].encode()) <= LIMIT
+                    and network_diagnosis(log)):
+                return {"text":"로컬 빠른 점검\n\n" + review(log, body["code"]), "local":True, "network_review":True}
             return repair(self.studio,body)
         if action=="ask" and body.get("chat_mode") != "ai" and not body.get("sample") and body.get("focus") and body.get("code") and body.get("auto_roles") is True:
             parsed=inline_feedback(body.get("question",""))
@@ -786,10 +873,19 @@ class Workspace:
             intent = body.get("code_intent", "auto")
             if intent not in ("auto", "explain", "edit"):
                 raise ValueError("코드 처리 방식을 확인하세요.")
+            from engine.network_review import MARKER, check_only, diagnosis as network_diagnosis, review
+            task = question.split(MARKER, 1)[0]
+            scoped_python = scope in ("selection", "file") and focus.lower().endswith(".py")
+            network = scoped_python and network_diagnosis(question)
             bounds = None
-            surroundings = []
             if scope == "selection" and editor_base:
                 bounds = selection_bounds(editor_base, code, selection)
+            if (network and intent != "edit" and check_only(question) and not attached
+                    and not sample and not body.get("manual_model") and style == "fast"):
+                return {"text": "로컬 빠른 점검 · " + label + "\n\n" + review(question, editor_base or code, bounds),
+                        "network_review": True, "local": True, "focus": focus}
+            surroundings = []
+            if scope == "selection" and editor_base:
                 surroundings = indexed_refs if indexed_status else selection_context(editor_base, bounds, min(1800, self.studio.phi.context // 2))
                 if body.get("auto_related", True) is True and focus.lower().endswith(".py"):
                     from engine.related_data import related_data
@@ -805,7 +901,9 @@ class Workspace:
                     explicit = {item["path"] for item in attached}
                     surroundings.extend(item for item in related
                                         if item["path"] not in explicit and code_reference(item["path"]) and safe(item["code"]))
-            edit_requested = should_prepare_patch(question, intent, body.get("merge_request") is True)
+            edit_requested = should_prepare_patch(task, intent, body.get("merge_request") is True)
+            if network and intent == "auto" and check_only(question):
+                edit_requested = False
             if (intent != "edit" and not body.get("merge_request") and not attached
                     and not indexed_status and not body.get("console")):
                 markup = sample
@@ -844,11 +942,14 @@ class Workspace:
                 result = self.studio.file_edit(question, base, focus, style=style, model=model,
                                              request_id=request_id, references=references, sample=sample,
                                              selection=bounds, history=recent, surrounding=surroundings)
+                if network:
+                    result["text"] = review(question, base, bounds, editing=True) + "\n\n수정안 검토\n" + result["text"]
+                    result["network_review"] = True
                 # Ambiguous requests require review even when auto-merge is on.
                 if indexed_status:
                     result["source_status"] = indexed_status + " · " + result.get("source_status", "")
                     result["indexed_selection"] = {k: body["selection"][k] for k in ("from", "to")}
-                return {**result, "merge_auto_allowed": not result.get("merge_warnings") and not indexed_status and not result.get("chunk_count") and (intent == "edit" or wants_edit(question))}
+                return {**result, "merge_auto_allowed": not result.get("merge_warnings") and not indexed_status and not result.get("chunk_count") and (intent == "edit" or wants_edit(task))}
             if scope in ("selection", "file") and other:
                 sample = "\n\n".join(part for part in (sample, "추가 참고 파일 (현재 원문과 별도)\n" + other) if part)
             result = self.studio.chat(question, source, past=body.get("_past"), history=recent,
@@ -1097,7 +1198,12 @@ class Handler(BaseHTTPRequestHandler):
         if guide:
             source = HOME / "Model" / guide[0]
             if source.is_file():
-                return self.respond(200, source.read_bytes(), guide[1])
+                data = source.read_bytes()
+                if guide[0] == "download.html":
+                    folder = getattr(getattr(self.server, "workspace", None), "studio", None)
+                    folder = folder.phi.folder if folder is not None else HOME / "Model"
+                    data = annotate_download_html(data.decode("utf-8"), folder).encode("utf-8")
+                return self.respond(200, data, guide[1])
         asset = ASSETS.get(urlsplit(self.path).path)
         if asset and (root / asset[0]).is_file():
             return self.respond(200, (root / asset[0]).read_bytes(), asset[1])
@@ -1158,6 +1264,24 @@ def bind_server(port, auto_port=False):
         return ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 
 
+@contextmanager
+def bind_apache_socket(path, port):
+    """Only the local Apache worker group can connect to this socket."""
+    from socketserver import ThreadingMixIn, UnixStreamServer
+
+    class UnixHTTPServer(ThreadingMixIn, UnixStreamServer):
+        daemon_threads = True
+        server_port = port
+        server_name = "localhost"
+
+    with UnixHTTPServer(str(path), Handler) as server:
+        try:
+            path.chmod(0o660)
+            yield server
+        finally:
+            path.unlink(missing_ok=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description="PyNote · 로컬 프로젝트 학습")
     if os.name == "nt" and Path("D:/das").is_dir():
@@ -1172,6 +1296,7 @@ def main():
     parser.add_argument("--state", type=Path, default=Path.home() / ".local/share/pynote")
     parser.add_argument("--port", type=int, default=8731)
     parser.add_argument("--auto-port", action="store_true")
+    parser.add_argument("--apache-socket", action="store_true", help="Linux Apache용 Unix 소켓")
     parser.add_argument("--scan", action="store_true", help="서버 시작 시 분석")
     parser.add_argument("--no-auto-learn", action="store_true", help="자동 원본 학습 끄기")
     parser.add_argument("--scan-only", action="store_true", help="색인만 갱신하고 종료")
@@ -1186,7 +1311,15 @@ def main():
     os.umask(0o077)
     # Runtime is always local-only. Downloads are a separate manual installation step.
     from app.offline import enforce_offline
-    enforce_offline()
+    apache_socket = None
+    if args.apache_socket:
+        if os.name != "posix" or args.browser or args.auto_port or args.scan_only:
+            parser.error("Apache 소켓은 Linux에서 고정 경로로 실행하세요.")
+        managed = HOME / ".pynote" / "linux-test"
+        if managed.resolve() != managed or args.state.resolve() != managed / "state":
+            parser.error("Apache 소켓은 start_linux.sh --background --apache-socket으로 시작하세요.")
+        apache_socket = managed / "apache.sock"
+    enforce_offline(str(apache_socket) if apache_socket else None)
     os.environ['PYNOTE_AUTO_DOWNLOAD'] = '0'
     layout = None
     if not args.scan_only:
@@ -1205,7 +1338,8 @@ def main():
             parser.error(workspace.error)
         print(json.dumps(workspace.stats, ensure_ascii=False))
         return
-    with bind_server(args.port, args.auto_port) as server:
+    listener = bind_apache_socket(apache_socket, args.port) if apache_socket else bind_server(args.port, args.auto_port)
+    with listener as server:
         if server.server_port != args.port:
             print(f"포트 {args.port} 사용 중 · {server.server_port}로 자동 변경", flush=True)
             args.port = server.server_port
@@ -1219,7 +1353,8 @@ def main():
             import webbrowser
             webbrowser.open(f"http://127.0.0.1:{args.port}")
         report = workspace.diagnose()
-        print(f"PyNote http://127.0.0.1:{args.port} · {workspace.root} · v{report['version']}", flush=True)
+        address = str(apache_socket) if apache_socket else f"http://127.0.0.1:{args.port}"
+        print(f"PyNote {address} · {workspace.root} · v{report['version']}", flush=True)
         print(f"오프라인 {report['program_mb']}MB · 모델 {layout.model}", flush=True)
         if not report["ok"]:
             print(report["text"], flush=True)

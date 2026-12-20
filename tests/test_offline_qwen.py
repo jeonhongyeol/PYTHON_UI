@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 from app.offline import NoRedirect, loopback, network_guard, require_local_url
-from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID
+from engine.model_profiles import defaults, optional, QWEN_ID, QWEN4B_ID, GRANITE_8B_ID
 from engine.phi import Phi
 from engine.studio import Studio
 
@@ -56,9 +56,64 @@ class OfflineQwenTests(unittest.TestCase):
             self.assertEqual(result["model"], QWEN_ID)
             self.assertEqual(run.call_args.kwargs["model"], QWEN_ID)
             result = studio.chat("코드를 설명해 주세요.")
-            self.assertEqual(result["model"], "phi4-mini")
+            self.assertEqual(result["model"], QWEN_ID)
+            self.assertTrue(studio.dispatch("engine-kv", {})["automatic"])
+            studio.remember_model("phi4-mini")
+            self.assertEqual(studio.active_model(), "phi4-mini")
         with self.assertRaisesRegex(ValueError, "수동"):
             studio.dispatch("engine-download", {"id": QWEN_ID})
+
+    def test_qwen4b_download_and_chat(self):
+        root = Path(__file__).resolve().parents[1]
+        row = next(r for r in optional() if r["id"] == QWEN4B_ID)
+        guide = (root / "Model/download.html").read_text(encoding="utf-8")
+        from engine.model_profiles import download_catalog, annotate_download_html
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for installed in (False, True):
+            with patch("engine.model_profiles.installed_file", return_value=installed):
+                entry = next(r for r in download_catalog(folder) if r["id"] == QWEN4B_ID)
+                self.assertEqual(entry["installed"], installed)
+                self.assertTrue(entry["in_settings"])
+                self.assertEqual(entry["download_url"], row["url"])
+                status = "installed" if installed else "missing"
+                self.assertIn(f'<article class="{status}" data-file="{row["filename"]}"',
+                              annotate_download_html(guide, folder))
+        self.assertIn(row["url"], guide)
+        self.assertIn(f'data-file="{row["filename"]}" data-bytes="{row["bytes"]}"', guide)
+        self.assertIn("--qwen4b", guide)
+        self.assertIn(QWEN4B_ID, (root / "web/index.html").read_text(encoding="utf-8"))
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        studio = Studio(base, model_dir=base)
+        with (
+            patch.object(studio.phi, "available", return_value=[QWEN_ID, QWEN4B_ID]),
+            patch.object(studio.phi, "run", return_value="로컬 답변입니다.") as run,
+        ):
+            self.assertEqual(studio.active_model(), QWEN4B_ID)
+            studio.remember_model(QWEN_ID)
+            self.assertEqual(studio.active_model(), QWEN_ID)
+            studio.remember_model(QWEN4B_ID)
+            self.assertEqual(studio.phi.context, 8192)
+            studio.chat("코드를 설명해 주세요.")
+            self.assertEqual(run.call_args.kwargs["model"], QWEN4B_ID)
+
+    def test_qwen6_download_selection_and_context(self):
+        from engine.model_profiles import download_catalog, QWEN6_ID
+        root = Path(__file__).resolve().parents[1]
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        row = next(r for r in download_catalog(base) if r["id"] == QWEN6_ID)
+        self.assertEqual(row["bytes"], 3306261600)
+        self.assertTrue(row["download_url"].endswith("-Q6_K.gguf"))
+        self.assertIn(row["download_url"], (root / "Model/download.html").read_text(encoding="utf8"))
+        self.assertIn(QWEN6_ID, (root / "web/index.html").read_text(encoding="utf8"))
+        with patch.object(Phi, "available", return_value=[QWEN4B_ID, QWEN6_ID]):
+            studio = Studio(base, model_dir=base)
+            self.assertEqual(studio.active_model(), QWEN6_ID)
+            self.assertEqual(studio.phi.context, 8192)
+            with patch.object(studio.phi, "run", return_value="답변") as run:
+                studio.chat("코드를 설명해 주세요.", model=QWEN6_ID)
+                self.assertEqual(run.call_args.kwargs["model"], QWEN6_ID)
+            studio.remember_model(QWEN4B_ID)
+            self.assertEqual(studio.active_model(), QWEN4B_ID)
 
     def test_granite8b_optional_and_selectable(self):
         from engine.studio import Studio

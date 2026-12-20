@@ -1,0 +1,201 @@
+﻿번호,기관,검증대상,시작주소
+1,한국은행,금리·금융공시,https://www.bok.or.kr/portal/singl/baseRate/list.do?dataSeCd=01&menuNo=200643
+2,은행연합회,금리·금융공시,https://portal.kfb.or.kr/compare/loan_household.php
+3,주택금융공사,금리·금융공시,https://www.hf.go.kr/ko/sub01/sub01_01_04.do
+4,한국장학재단,금리·금융공시,https://www.kosaf.go.kr/ko/tuition.do?pg=tuition04_01_01
+5,예금보험공사,금리·금융공시,https://www.kdic.or.kr
+6,금융감독원,금리·금융공시,https://www.fss.or.kr
+7,금융위원회,금리·금융공시,https://www.fsc.go.kr
+8,산업은행,금리·금융공시,https://www.kdb.co.kr
+9,기업은행,금리·금융공시,https://www.ibk.co.kr
+10,국민은행,금리·금융공시,https://www.kbstar.com
+11,신한은행,금리·금융공시,https://www.shinhan.com
+12,하나은행,금리·금융공시,https://www.kebhana.com
+13,우리은행,금리·금융공시,https://www.wooribank.com
+14,카카오뱅크,금리·금융공시,https://www.kakaobank.com/products/creditLoan
+15,토스뱅크,금리·금융공시,https://www.tossbank.com
+16,케이뱅크,금리·금융공시,https://www.kbanknow.com
+17,SC제일은행,금리·금융공시,https://www.standardchartered.co.kr
+18,한국씨티은행,금리·금융공시,https://www.citibank.co.kr
+19,부산은행,금리·금융공시,https://www.busanbank.co.kr
+20,경남은행,금리·금융공시,https://www.knbank.co.kr
+21,광주은행,금리·금융공시,https://www.kjbank.com
+22,전북은행,금리·금융공시,https://www.jbbank.co.kr
+23,제주은행,금리·금융공시,https://www.e-jejubank.com
+24,수협은행,금리·금융공시,https://www.suhyup-bank.com
+25,저축은행중앙회,금리·금융공시,https://www.fsb.or.kr
+26,새마을금고,금리·금융공시,https://www.kfcc.co.kr
+27,신협중앙회,금리·금융공시,https://www.cu.co.kr
+28,한국수출입은행,금리·금융공시,https://www.koreaexim.go.kr
+29,금융투자협회,금리·금융공시,https://www.kofia.or.kr
+30,여신금융협회,금리·금융공시,https://www.crefia.or.kr
+31,생명보험협회,보험공시,https://www.klia.or.kr
+32,손해보험협회,보험공시,https://www.knia.or.kr
+33,보험개발원,보험공시,https://www.kidi.or.kr
+34,보험연구원,보험공시,https://www.kiri.or.kr
+35,삼성생명,보험공시,https://www.samsunglife.com
+36,한화생명,보험공시,https://www.hanwhalife.com
+37,교보생명,보험공시,https://www.kyobo.co.kr
+38,신한라이프,보험공시,https://www.shinhanlife.co.kr
+39,농협생명,보험공시,https://www.nhlife.co.kr
+40,삼성화재,보험공시,https://www.samsungfire.com
+41,현대해상,보험공시,https://www.hi.co.kr
+42,DB손해보험,보험공시,https://www.idbins.com
+43,KB손해보험,보험공시,https://www.kbinsure.co.kr
+44,메리츠화재,보험공시,https://www.meritzfire.com
+45,한화손해보험,보험공시,https://www.hwgeneralins.com
+46,AXA손해보험,보험공시,https://www.axa.co.kr
+47,롯데손해보험,보험공시,https://www.lotteins.co.kr
+48,서울보증보험,보험공시,https://www.sgic.co.kr
+49,국민건강보험,보험공시,https://www.nhis.or.kr
+50,국민연금,보험공시,https://www.nps.or.kr
+51,국가통계포털,경제·산업지표,https://kosis.kr
+52,국가주요지표,경제·산업지표,https://www.index.go.kr
+53,공공데이터포털,경제·산업지표,https://www.data.go.kr
+54,한국개발연구원,경제·산업지표,https://www.kdi.re.kr
+55,대외경제정책연구원,경제·산업지표,https://www.kiep.go.kr
+56,산업연구원,경제·산업지표,https://www.kiet.re.kr
+57,농촌경제연구원,경제·산업지표,https://www.krei.re.kr
+58,노동연구원,경제·산업지표,https://www.kli.re.kr
+59,한국거래소,경제·산업지표,https://www.krx.co.kr
+60,한국예탁결제원,경제·산업지표,https://www.ksd.or.kr
+61,한국부동산원,경제·산업지표,https://www.reb.or.kr
+62,한국토지주택공사,경제·산업지표,https://www.lh.or.kr
+63,주택도시보증공사,경제·산업지표,https://www.khug.or.kr
+64,농산물유통정보,경제·산업지표,https://www.kamis.or.kr
+65,오피넷,경제·산업지표,https://www.opinet.co.kr
+66,페트로넷,경제·산업지표,https://www.petronet.co.kr/v4/sub.jsp
+67,에너지통계,경제·산업지표,https://www.kesis.net
+68,에너지경제연구원,경제·산업지표,https://www.keei.re.kr
+69,전력거래소,경제·산업지표,https://www.kpx.or.kr
+70,가스공사,경제·산업지표,https://www.kogas.or.kr
+71,석유공사,경제·산업지표,https://www.knoc.co.kr
+72,관세청,경제·산업지표,https://www.customs.go.kr
+73,무역협회,경제·산업지표,https://www.kita.net
+74,대한무역투자진흥공사,경제·산업지표,https://www.kotra.or.kr
+75,국토교통부,경제·산업지표,https://www.molit.go.kr
+76,고용노동부,경제·산업지표,https://www.moel.go.kr
+77,농림축산식품부,경제·산업지표,https://www.mafra.go.kr
+78,해양수산부,경제·산업지표,https://www.mof.go.kr
+79,중소벤처기업부,경제·산업지표,https://www.mss.go.kr
+80,공정거래위원회,경제·산업지표,https://www.ftc.go.kr
+81,미국연준FRED,해외 금리·환율,https://fred.stlouisfed.org/graph/fredgraph.csv?id=MORTGAGE30US
+82,미국연준,해외 금리·환율,https://www.federalreserve.gov/releases/h15/
+83,캐나다중앙은행,해외 금리·환율,"https://www.bankofcanada.ca/valet/observations/FXUSDCAD,FXEURCAD/json"
+84,유럽중앙은행,해외 금리·환율,https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?format=csvdata
+85,영란은행,해외 금리·환율,https://www.bankofengland.co.uk/boeapps/database/Bank-Rate.asp
+86,일본은행,해외 금리·환율,https://www.boj.or.jp/en/
+87,호주중앙은행,해외 금리·환율,https://www.rba.gov.au/statistics/cash-rate/
+88,뉴질랜드중앙은행,해외 금리·환율,https://www.rbnz.govt.nz
+89,스위스중앙은행,해외 금리·환율,https://www.snb.ch
+90,독일중앙은행,해외 금리·환율,https://www.bundesbank.de
+91,프랑스중앙은행,해외 금리·환율,https://www.banque-france.fr
+92,이탈리아중앙은행,해외 금리·환율,https://www.bancaditalia.it
+93,스페인중앙은행,해외 금리·환율,https://www.bde.es
+94,포르투갈중앙은행,해외 금리·환율,https://www.bportugal.pt
+95,네덜란드중앙은행,해외 금리·환율,https://www.dnb.nl
+96,벨기에중앙은행,해외 금리·환율,https://www.nbb.be
+97,오스트리아중앙은행,해외 금리·환율,https://www.oenb.at
+98,아일랜드중앙은행,해외 금리·환율,https://www.centralbank.ie
+99,그리스중앙은행,해외 금리·환율,https://www.bankofgreece.gr
+100,핀란드중앙은행,해외 금리·환율,https://www.suomenpankki.fi
+101,스웨덴중앙은행,해외 금리·환율,https://www.riksbank.se
+102,노르웨이중앙은행,해외 금리·환율,https://www.norges-bank.no
+103,덴마크중앙은행,해외 금리·환율,https://www.nationalbanken.dk
+104,아이슬란드중앙은행,해외 금리·환율,https://www.cb.is
+105,체코중앙은행,해외 금리·환율,https://www.cnb.cz
+106,폴란드중앙은행,해외 금리·환율,https://nbp.pl
+107,헝가리중앙은행,해외 금리·환율,https://www.mnb.hu
+108,루마니아중앙은행,해외 금리·환율,https://www.bnr.ro
+109,불가리아중앙은행,해외 금리·환율,https://www.bnb.bg
+110,크로아티아중앙은행,해외 금리·환율,https://www.hnb.hr
+111,슬로베니아중앙은행,해외 금리·환율,https://www.bsi.si
+112,슬로바키아중앙은행,해외 금리·환율,https://nbs.sk
+113,리투아니아중앙은행,해외 금리·환율,https://www.lb.lt
+114,라트비아중앙은행,해외 금리·환율,https://www.bank.lv
+115,에스토니아중앙은행,해외 금리·환율,https://www.eestipank.ee
+116,몰타중앙은행,해외 금리·환율,https://www.centralbankmalta.org
+117,키프로스중앙은행,해외 금리·환율,https://www.centralbank.cy
+118,룩셈부르크중앙은행,해외 금리·환율,https://www.bcl.lu
+119,튀르키예중앙은행,해외 금리·환율,https://www.tcmb.gov.tr
+120,이스라엘중앙은행,해외 금리·환율,https://www.boi.org.il
+121,인도중앙은행,해외 금리·환율,https://www.rbi.org.in
+122,싱가포르통화청,해외 금리·환율,https://www.mas.gov.sg
+123,홍콩금융관리국,해외 금리·환율,https://www.hkma.gov.hk
+124,대만중앙은행,해외 금리·환율,https://www.cbc.gov.tw
+125,말레이시아중앙은행,해외 금리·환율,https://www.bnm.gov.my
+126,태국중앙은행,해외 금리·환율,https://www.bot.or.th
+127,인도네시아중앙은행,해외 금리·환율,https://www.bi.go.id
+128,필리핀중앙은행,해외 금리·환율,https://www.bsp.gov.ph
+129,베트남중앙은행,해외 금리·환율,https://www.sbv.gov.vn
+130,중국인민은행,해외 금리·환율,https://www.pbc.gov.cn
+131,브라질중앙은행,해외 금리·환율,https://www.bcb.gov.br
+132,멕시코중앙은행,해외 금리·환율,https://www.banxico.org.mx
+133,칠레중앙은행,해외 금리·환율,https://www.bcentral.cl
+134,콜롬비아중앙은행,해외 금리·환율,https://www.banrep.gov.co
+135,페루중앙은행,해외 금리·환율,https://www.bcrp.gob.pe
+136,아르헨티나중앙은행,해외 금리·환율,https://www.bcra.gob.ar
+137,남아공중앙은행,해외 금리·환율,https://www.resbank.co.za
+138,이집트중앙은행,해외 금리·환율,https://www.cbe.org.eg
+139,케냐중앙은행,해외 금리·환율,https://www.centralbank.go.ke
+140,가나중앙은행,해외 금리·환율,https://www.bog.gov.gh
+141,나이지리아중앙은행,해외 금리·환율,https://www.cbn.gov.ng
+142,UAE중앙은행,해외 금리·환율,https://www.centralbank.ae
+143,사우디중앙은행,해외 금리·환율,https://www.sama.gov.sa
+144,카타르중앙은행,해외 금리·환율,https://www.qcb.gov.qa
+145,쿠웨이트중앙은행,해외 금리·환율,https://www.cbk.gov.kw
+146,바레인중앙은행,해외 금리·환율,https://www.cbb.gov.bh
+147,스리랑카중앙은행,해외 금리·환율,https://www.cbsl.gov.lk
+148,파키스탄중앙은행,해외 금리·환율,https://www.sbp.org.pk
+149,방글라데시중앙은행,해외 금리·환율,https://www.bb.org.bd
+150,네팔중앙은행,해외 금리·환율,https://www.nrb.org.np
+151,미국노동통계국,물가·고용·생산,https://www.bls.gov/news.release/ppi.t01.htm
+152,미국에너지정보청,물가·고용·생산,https://www.eia.gov/dnav/pet/hist/LeafHandler.ashx?n=PET&s=RWTC&f=D
+153,미국경제분석국,물가·고용·생산,https://www.bea.gov
+154,미국인구조사국,물가·고용·생산,https://www.census.gov/economic-indicators/
+155,캐나다통계청,물가·고용·생산,https://www.statcan.gc.ca
+156,영국통계청,물가·고용·생산,https://www.ons.gov.uk/economy/inflationandpriceindices
+157,호주통계청,물가·고용·생산,https://www.abs.gov.au/statistics/economy/price-indexes-and-inflation
+158,뉴질랜드통계청,물가·고용·생산,https://www.stats.govt.nz
+159,일본통계국,물가·고용·생산,https://www.stat.go.jp/english/data/cpi/
+160,중국통계국,물가·고용·생산,https://www.stats.gov.cn/english/
+161,싱가포르통계청,물가·고용·생산,https://www.singstat.gov.sg
+162,홍콩통계처,물가·고용·생산,https://www.censtatd.gov.hk
+163,말레이시아통계청,물가·고용·생산,https://www.dosm.gov.my
+164,인도네시아통계청,물가·고용·생산,https://www.bps.go.id
+165,필리핀통계청,물가·고용·생산,https://psa.gov.ph
+166,인도통계부,물가·고용·생산,https://www.mospi.gov.in
+167,독일통계청,물가·고용·생산,https://www.destatis.de/EN/
+168,프랑스통계청,물가·고용·생산,https://www.insee.fr/en/
+169,이탈리아통계청,물가·고용·생산,https://www.istat.it
+170,스페인통계청,물가·고용·생산,https://www.ine.es
+171,포르투갈통계청,물가·고용·생산,https://www.ine.pt
+172,네덜란드통계청,물가·고용·생산,https://www.cbs.nl/en-gb
+173,벨기에통계청,물가·고용·생산,https://statbel.fgov.be
+174,오스트리아통계청,물가·고용·생산,https://www.statistik.at
+175,스위스통계청,물가·고용·생산,https://www.bfs.admin.ch
+176,아일랜드통계청,물가·고용·생산,https://www.cso.ie
+177,스웨덴통계청,물가·고용·생산,https://www.scb.se
+178,노르웨이통계청,물가·고용·생산,https://www.ssb.no/en
+179,덴마크통계청,물가·고용·생산,https://www.dst.dk
+180,핀란드통계청,물가·고용·생산,https://stat.fi
+181,아이슬란드통계청,물가·고용·생산,https://www.statice.is
+182,체코통계청,물가·고용·생산,https://www.czso.cz
+183,폴란드통계청,물가·고용·생산,https://stat.gov.pl
+184,헝가리통계청,물가·고용·생산,https://www.ksh.hu
+185,그리스통계청,물가·고용·생산,https://www.statistics.gr
+186,브라질통계청,물가·고용·생산,https://www.ibge.gov.br
+187,멕시코통계청,물가·고용·생산,https://www.inegi.org.mx
+188,남아공통계청,물가·고용·생산,https://www.statssa.gov.za
+189,튀르키예통계청,물가·고용·생산,https://www.tuik.gov.tr
+190,이스라엘통계청,물가·고용·생산,https://www.cbs.gov.il
+191,세계은행,국제경제·원자재,https://api.worldbank.org/v2/country/KR/indicator/FP.CPI.TOTL.ZG?format=json&per_page=200
+192,국제통화기금,국제경제·원자재,https://www.imf.org/en/Data
+193,OECD,국제경제·원자재,https://www.oecd.org/en/data.html
+194,국제결제은행,국제경제·원자재,https://www.bis.org/statistics/
+195,유엔식량농업기구,국제경제·원자재,https://www.fao.org/worldfoodsituation/foodpricesindex/en/
+196,국제노동기구,국제경제·원자재,https://ilostat.ilo.org
+197,국제에너지기구,국제경제·원자재,https://www.iea.org/data-and-statistics
+198,석유수출국기구,국제경제·원자재,https://www.opec.org
+199,세계무역기구,국제경제·원자재,https://www.wto.org/english/res_e/statis_e/statis_e.htm
+200,아시아개발은행,국제경제·원자재,https://www.adb.org/data

@@ -1,5 +1,6 @@
 """Default local models and extra registrations. URLs are built only from an allowlisted repository id."""
 import re
+from pathlib import Path
 
 REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 FILE = re.compile(r"^[A-Za-z0-9_.-]+\.gguf$")
@@ -55,6 +56,29 @@ QWEN = {
 }
 
 
+QWEN4B_ID = "qwen3-4b-instruct-2507"
+QWEN4B_REVISION = "a06e946bb6b655725eafa393f4a9745d460374c9"
+QWEN4B = {
+    "id": QWEN4B_ID, "level": 3, "name": "Qwen3-4B-Instruct-2507 Q4_K_M",
+    "quant": "Q4_K_M", "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+    "filename": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+    "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+    "bytes": 2497281120, "license": "Apache-2.0",
+    "license_note": "선택 설치 · Unsloth GGUF 변환본",
+    "official": False, "architecture": "qwen3",
+    "llama": "로컬 llama.cpp로 실행합니다.",
+}
+
+
+QWEN6_ID = "qwen3-4b-instruct-2507-q6-k"
+QWEN6 = {
+    **QWEN4B, "id": QWEN6_ID, "name": "Qwen3-4B-Instruct-2507 Q6_K",
+    "quant": "Q6_K", "filename": "Qwen3-4B-Instruct-2507-Q6_K.gguf",
+    "sha256": "cd7b21b38b3e71400587c184b6a9b04d3beb4d13fdae6464d4075dee4f1bc5ad",
+    "bytes": 3306261600,
+}
+
+
 GRANITE_8B_ID = "granite-4.2-8b"
 GRANITE_8B_REVISION = "93f3f6a8938ee922b784cf4e5b4203cd3428df8f"
 GRANITE_8B = {
@@ -83,9 +107,51 @@ MINISTRAL = {
 }
 
 
+PERFORMANCE_IDS = {"phi4-mini", QWEN35_ID, QWEN4B_ID, QWEN6_ID}
+_ARTICLE = re.compile(
+    r'<article data-file="([^"]+)" data-bytes="(\d+)"><strong class="badge">[^<]*</strong>'
+)
+
+
+def installed_file(folder, filename, size):
+    path = Path(folder) / filename
+    try:
+        return path.is_file() and not path.is_symlink() and path.stat().st_size == size
+    except OSError:
+        return False
+
+
+def download_catalog(folder):
+    rows = []
+    for row in defaults() + optional():
+        rows.append({
+            "id": row["id"],
+            "name": row["name"],
+            "filename": row["filename"],
+            "bytes": row["bytes"],
+            "installed": installed_file(folder, row["filename"], row["bytes"]),
+            "download_url": row["url"] if row["id"] in (QWEN4B_ID, QWEN6_ID) else "",
+            "in_settings": row["id"] in PERFORMANCE_IDS,
+        })
+    return rows
+
+
+def annotate_download_html(html, folder):
+    def repl(match):
+        filename, size = match.group(1), int(match.group(2))
+        installed = installed_file(folder, filename, size)
+        label = "설치됨" if installed else "미설치"
+        kind = "installed" if installed else "missing"
+        return (
+            f'<article class="{kind}" data-file="{filename}" data-bytes="{size}">'
+            f'<strong class="badge">{label}</strong>'
+        )
+    return _ARTICLE.sub(repl, html)
+
+
 def optional():
     rows = []
-    for profile, revision in ((QWEN35, QWEN35_REVISION), (QWEN, QWEN_REVISION), (GRANITE_8B, GRANITE_8B_REVISION), (MINISTRAL, MINISTRAL_REVISION)):
+    for profile, revision in ((QWEN35, QWEN35_REVISION), (QWEN, QWEN_REVISION), (QWEN6, QWEN4B_REVISION), (QWEN4B, QWEN4B_REVISION), (GRANITE_8B, GRANITE_8B_REVISION), (MINISTRAL, MINISTRAL_REVISION)):
         row = catalog_entry(profile)
         rows.append({**row, "url": row["url"].replace("/resolve/main/", f"/resolve/{revision}/")})
     return rows

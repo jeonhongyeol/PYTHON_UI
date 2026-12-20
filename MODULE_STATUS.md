@@ -257,3 +257,7 @@ engine.web_tasks가 옵션 추출, HTML 구간 수정과 표본 기반 코드 �
 ## 자동 설치와 복구
 
 windows_python.bat가 호환 Python을 선택하거나 사용자용 Python을 설치한다. autostart.py는 패키지 자체 검사, 캐시 복구와 서버 실행을 담당한다. install_model.py는 고정된 배포판과 모델의 해시를 검사한다. server.bind_server는 포트 충돌을 처리하며 Phi.run은 일시적인 통신 오류에 한 번 재시도한다.
+
+## Google 검색
+
+`engine.google_search`가 질문과 선택 코드의 로컬 마스킹, 검색 HTML 구분, 이름 복원, 선택 줄 병합 후보를 담당합니다. 웹 화면의 `google-preview`와 `google-answer`가 이 경로를 호출합니다. 검색 하위 프로세스만 Google에 요청합니다. 실제 AI 개요 수신은 이 환경에서 확인되지 않았습니다.
