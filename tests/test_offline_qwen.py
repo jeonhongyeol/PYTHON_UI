@@ -67,6 +67,17 @@ class OfflineQwenTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         row = next(r for r in optional() if r["id"] == QWEN4B_ID)
         guide = (root / "Model/download.html").read_text(encoding="utf-8")
+        from engine.model_profiles import download_catalog, annotate_download_html
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for installed in (False, True):
+            with patch("engine.model_profiles.installed_file", return_value=installed):
+                entry = next(r for r in download_catalog(folder) if r["id"] == QWEN4B_ID)
+                self.assertEqual(entry["installed"], installed)
+                self.assertTrue(entry["in_settings"])
+                self.assertEqual(entry["download_url"], row["url"])
+                status = "installed" if installed else "missing"
+                self.assertIn(f'<article class="{status}" data-file="{row["filename"]}"',
+                              annotate_download_html(guide, folder))
         self.assertIn(row["url"], guide)
         self.assertIn(f'data-file="{row["filename"]}" data-bytes="{row["bytes"]}"', guide)
         self.assertIn("--qwen4b", guide)

@@ -3442,6 +3442,19 @@ $("perfOpen").onclick=$("perfStudio").onclick=async()=>{
     row.dataset.id=item.id;
     row.className=item.installed?"installed":"missing";
     row.append(node("strong",item.installed?"설치됨":"미설치"),node("span",item.name),node("small",item.in_settings?"성능 설정":"추가 다운로드"));
+    if(item.download_url){
+      const link=node("a",item.installed?"다시 다운로드":"직접 다운로드");
+      link.href=item.download_url;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      link.title=item.filename+" · Model 폴더에 저장";
+      link.setAttribute("aria-label",item.name+" "+link.textContent);
+      link.onclick=event=>{
+        event.stopPropagation();
+        $("perfError").textContent=item.filename+" 파일을 Model 폴더에 저장한 뒤 성능 설정을 다시 열어 주세요.";
+      };
+      row.lastElementChild.replaceChildren(link);
+    }
     row.onclick=()=>{
       if(!item.installed){$("perfError").textContent=item.name+" 파일이 없습니다. 모델 다운로드에서 받은 뒤 저장하세요.";return;}
       $("perfModel").value=item.id;

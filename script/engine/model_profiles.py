@@ -98,7 +98,7 @@ MINISTRAL = {
 }
 
 
-PERFORMANCE_IDS = {"phi4-mini", QWEN35_ID}
+PERFORMANCE_IDS = {"phi4-mini", QWEN35_ID, QWEN4B_ID}
 _ARTICLE = re.compile(
     r'<article data-file="([^"]+)" data-bytes="(\d+)"><strong class="badge">[^<]*</strong>'
 )
@@ -121,6 +121,7 @@ def download_catalog(folder):
             "filename": row["filename"],
             "bytes": row["bytes"],
             "installed": installed_file(folder, row["filename"], row["bytes"]),
+            "download_url": row["url"] if row["id"] == QWEN4B_ID else "",
             "in_settings": row["id"] in PERFORMANCE_IDS,
         })
     return rows
