@@ -13,6 +13,7 @@ from app.source_parse import parse_source
 from engine import network_review
 from engine.diagnostic_rules import DATABASE, RULES
 from engine.file_merge import finalize_changes
+from engine.incident_guide import GUIDES, VERIFY, evidence
 
 FRAME = re.compile(r'File "([^"\n]+)", line (\d{1,8})(?:, in [^\n]*)?')
 SHORT = re.compile(
@@ -83,7 +84,13 @@ def locate(root, focus, log):
         frames.append((m[1], int(m[2]), m.end()))
     if not frames:
         # JSON decoder positions refer to the response, not the Python source.
-        m = LINE.search(re.sub(r"line \d+ column \d+", "", log))
+        positions = re.sub(
+            r"line \d+ column \d+|fields in line \d+|at line \d+, column \d+",
+            "",
+            log,
+            flags=re.IGNORECASE,
+        )
+        m = LINE.search(positions)
         return focus, int(m[1] or m[2]) if m else 0, "", ""
     paths = None
     for raw, number, end in reversed(frames[-50:]):
@@ -443,7 +450,11 @@ def diagnose(root, db, body):
     if not focus.lower().endswith(".py"):
         focus = ""
     log = re.sub(r"\x1b\[[0-9;]*m", "", log)
-    log = log.rsplit("Traceback (most recent call last):", 1)[-1]
+    earlier, _, log = log.rpartition("Traceback (most recent call last):")
+    previous_errors = re.findall(
+        r"(?m)^(?:[\w.]+\.)?([a-zA-Z]+(?:Error|Exception|Timeout)):", earlier
+    )
+    previous_kind = next((v for v in reversed(previous_errors) if v in RULES), "")
     matches = list(ERROR.finditer(log))
     exc = [m for m in matches if log[m.end() : m.end() + 1] == ":"]
     kind = (exc or matches)[-1][1] if matches else ""
@@ -478,6 +489,15 @@ def diagnose(root, db, body):
     path, number, sample, warning = locate(root, focus, log)
     result = {"matched": True}
     notes = []
+    facts = evidence(log, kind)
+    if previous_kind and previous_kind != kind:
+        facts.append(
+            f"앞선 예외 · {previous_kind} — {RULES[previous_kind][0]}. 마지막 예외가 복구 과정에서 발생했는지도 확인하세요."
+        )
+    if status and "status" in status[0].lower():
+        facts.append(
+            f"본문 상태값 {code}이 기록됐습니다. 실제 HTTP 상태는 응답 헤더에서 별도로 확인하세요."
+        )
     source = ""
     if path and (number or (body.get("review") and network_review.diagnosis(log))):
         try:
@@ -572,7 +592,7 @@ def diagnose(root, db, body):
     if stage:
         label, possible, action = stage
         result["stage"] = label
-        cause = (cause + " " if kind else "") + possible
+        cause = (cause.rstrip(".") + ". " if kind else "") + possible
         details.insert(1 if code else 0, action)
         if not kind:
             fix = "실패 시각과 마지막 오류 메시지를 확인하고 정상 파일을 보존하세요."
@@ -606,6 +626,28 @@ def diagnose(root, db, body):
         notes.append(
             "수정안은 구문만 검증했습니다. 예외처리는 서버 원인 자체를 해결하지 않습니다."
         )
+    guide = GUIDES.get(kind)
+    if guide:
+        cause, check = guide
+        details.insert(1 if code else 0, check)
+    elif stage and kind in RULES and RULES[kind][0] in cause:
+        cause = cause.replace(RULES[kind][0] + ". ", RULES[kind][0] + ".\n")
+    if code and kind in GUIDES:
+        cause += f" 함께 기록된 상태값 {code} 때문에 정상 데이터 대신 오류 본문을 받았는지 확인하세요."
+    if result.get("stage") == "통신" and code in (502, 503, 504, 500):
+        details.insert(
+            1,
+            "같은 조회가 어제는 성공했고 오늘 전체 옵션에서 실패한다면 점검 공지를 확인하세요. 특정 기간만 실패하면 해당 기간의 데이터와 조회량을 비교하세요.",
+        )
+    if kind == "KeyError" and "codelist" in result.get("anchor", "").lower():
+        details.insert(
+            0,
+            "코드표 대조 · 입수 원본에만 새 항목이 있으면 기관의 분류표 변경을 확인하세요. 기존 코드를 임의로 대입하지 마세요.",
+        )
+    if kind == "PermissionError" and "winerror 32" in low:
+        cause = "Windows에서 다른 프로세스가 파일을 사용 중이라고 보고했습니다. 읽기나 교체 요청이 거부된 상태입니다."
+    actions = list(dict.fromkeys(details[:5] + [fix]))
+    verify = VERIFY.get(result.get("stage"))
     result["text"] = (
         "로컬 오류 진단 · "
         + (" · ".join(filter(None, (result.get("stage"), kind))) or "위치 검토")
@@ -616,9 +658,15 @@ def diagnose(root, db, body):
             if body.get("review")
             or not n.startswith(("앞선 할당 후보", "관련 import 후보"))
         )
+        + (
+            "\n\n로그에서 확인한 내용\n" + "\n".join("• " + fact for fact in facts)
+            if facts
+            else ""
+        )
         + "\n\n오류 원인\n"
         + cause
         + "\n\n해결 방법\n"
-        + "\n".join(f"{i}. {v}" for i, v in enumerate(details[:4] + [fix], 1))
+        + "\n".join(f"{i}. {v}" for i, v in enumerate(actions, 1))
+        + ("\n\n복구 확인\n" + verify if verify else "")
     )
     return result

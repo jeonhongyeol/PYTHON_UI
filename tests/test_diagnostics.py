@@ -156,3 +156,41 @@ class DiagnosticTests(unittest.TestCase):
 
     def test_nonempty_size(self):
         self.assertFalse(self.ask("정상 파일 120 bytes", review=False)["matched"])
+
+    def test_explains_data_coordinates(self):
+        d = self.ask(self.log, review=False)
+        self.assertIn("JSON 본문 1행 1열", d["text"])
+        self.assertNotIn("char 0", d["text"])
+        self.assertIn("char 0", self.ask(self.log + " (char 0)", review=False)["text"])
+        self.assertIn("복구 확인", d["text"])
+        self.assertEqual(d["line"], 4)
+        d = self.ask("ParserError: Expected 5 fields in line 26, saw 7", review=False)
+        self.assertIn("26행에서 예상 5열, 실제 7열", d["text"])
+        self.assertNotIn("line", d)
+
+    def test_evidence_without_secrets(self):
+        for log, phrase in [
+            (
+                "ReadTimeout: https://example.invalid?token=secret (read timeout=12.5)",
+                "12.5초",
+            ),
+            ("PermissionError: [WinError 32] secret", "다른 프로세스"),
+            (
+                "UnicodeDecodeError: can't decode byte 0xec in position 48: secret",
+                "위치 48",
+            ),
+            ("JSONDecodeError: bad\nContent-Type: text/html; secret", "text/html"),
+            ('{"statusCode":500, "message":"secret"}', "본문 상태값 500"),
+        ]:
+            d = self.ask(log, review=False)
+            self.assertIn(phrase, d["text"])
+            self.assertNotIn("secret", d["text"])
+
+    def test_chain_and_recovery(self):
+        d = self.ask(
+            "Traceback (most recent call last):\nReadTimeout: waiting\n" + self.log,
+            review=False,
+        )
+        self.assertIn("앞선 예외 · ReadTimeout", d["text"])
+        self.assertEqual(d["signature"], "JSONDecodeError")
+        self.assertNotIn("diff", d)
