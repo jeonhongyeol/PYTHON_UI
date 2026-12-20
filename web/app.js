@@ -1627,7 +1627,7 @@ function drawThread(forceBottom=false){
     }
     if(msg.errorInfo)box.append(errorPanel(msg.errorInfo,msg.errorMessage||""));
     if(msg.ai){
-      box.append(node("small","로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
+      box.append(node("small",msg.model==="Google 검색"?"Google 검색":"로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
       const m=msg.metrics||{}, stats=[];
       if(m.cache_status)stats.push(m.cache_status);
       if(Number.isFinite(m.total_seconds))stats.push("서버 전체 "+m.total_seconds.toFixed(2)+"초");
@@ -2150,12 +2150,19 @@ async function askGoogle(payload){
   reviewLabel.append(review,document.createTextNode(" 선택 줄에 적용할 수정안 검토"));
   const accept=node("button","Google 직접 검색","solid");
   const cancel=node("button","닫기");
+  const local=node("button","로컬 AI로 전환 (전송 안 함)");
+  local.hidden=true;
+  local.onclick=()=>{
+    $("chatProvider").value="local";
+    dialog.close();
+  };
   accept.disabled=true;
   const status=node("p",selected
     ?"전송 문구를 확인하세요. 코드 구조와 공개 기술 이름은 검색어에 남을 수 있습니다. 사내 정보가 남아 있으면 닫고 질문을 수정하세요."
     :"전송 문구를 확인하세요. 전체 파일은 보내지 않습니다. 코드 구조가 질문에 남을 수 있습니다. 사내 정보가 남아 있으면 닫고 질문을 수정하세요.");
   const searchControls=node("div");
-  searchControls.append(accept,cancel);
+  searchControls.append(accept,local,cancel);
+  status.setAttribute("role","status");
   dialog.append(node("h3","Google 검색으로 질문"),followLabel,preview,
     reviewLabel,searchControls,status);
   dialog.style.width="min(700px, 90vw)";
@@ -2173,7 +2180,7 @@ async function askGoogle(payload){
       if(id!==serial || !dialog.open)return;
       current=data;
       preview.value=data.query;
-      if(data.warning)status.textContent=data.warning;
+      if(data.warning)status.textContent=(selected?"":"전체 파일은 보내지 않습니다. ")+data.warning;
       accept.disabled=false;
     }catch(error){if(id===serial)status.textContent=error.message;}
   }
@@ -2182,9 +2189,10 @@ async function askGoogle(payload){
     cancel.onclick=()=>dialog.close();
     follow.onchange=refresh;
     accept.onclick=async()=>{
-      if(!current)return;
+      if(!current||accept.disabled)return;
       const request=current;
-      accept.disabled=follow.disabled=true;
+      current=null;
+      accept.disabled=follow.disabled=review.disabled=true;
       status.textContent="Google 검색 결과를 가져오는 중…";
       try{
         const data=await api("google-answer",{session:request.session,query:request.query,
@@ -2195,9 +2203,11 @@ async function askGoogle(payload){
         resolve(data);
         dialog.close();
       }catch(error){
-        status.textContent=error.message;
-        accept.disabled=false;
-        follow.disabled=!googlePrevious || googlePrevious.path!==payload.focus || googlePrevious.code!==payload.code;
+        if(!dialog.open)return;
+        status.textContent=error.message+" 질문을 수정하거나 로컬 AI로 전환한 뒤 전송할 수 있습니다.";
+        accept.hidden=true;
+        local.hidden=false;
+        cancel.textContent="질문으로 돌아가기";
       }
     };
   });

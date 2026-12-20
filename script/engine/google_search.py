@@ -1,4 +1,4 @@
-"""Local masking and review of answers pasted from Google Search."""
+"""Mask locally and review static results from one approved Google GET."""
 import io
 import json
 import keyword
@@ -199,6 +199,7 @@ def _suspicious(old, new):
 
 
 def handle(action, body):
+    global _answer_blocked
     if action == "google-preview":
         question, code = body.get("question", ""), body.get("code", "")
         if not isinstance(question, str) or not isinstance(code, str) or len(question) + len(code) > 16000:
@@ -237,9 +238,12 @@ def handle(action, body):
         masker = _sessions.get(body.get("session"))
         if masker is None:
             raise ValueError("검색 세션이 종료됐습니다. 검색을 다시 준비하세요.")
-        query = _queries[masker.session]
+        query = _queries.get(masker.session)
+        if query is None:
+            raise ValueError("이미 전송한 미리보기입니다. 새 미리보기를 확인하세요.")
         if body.get("query") != query:
             raise ValueError("검색 미리보기가 변경됐습니다. 다시 확인하세요.")
+        del _queries[masker.session]
         originals = masker.originals.copy()
     import subprocess
     import sys
@@ -249,12 +253,15 @@ def handle(action, body):
                                  cwd=Path(__file__).resolve().parents[1], input=json.dumps(query),
                                  encoding="utf-8", capture_output=True, timeout=20, check=True)
         found = json.loads(process.stdout)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Google 검색이 20초를 초과해 중단했습니다.") from exc
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError("Google 검색 프로세스가 실패했습니다.") from exc
     if found.get("error"):
         message = found["error"]
-        if any(word in message for word in ("거절", "한도", "접근 제한", "자동 요청")):
-            globals()["_answer_blocked"] = message
+        if found.get("blocked"):
+            with _lock:
+                _answer_blocked = message
         raise ValueError(message)
     snapshot = CodeMasker()
     snapshot.originals = originals
@@ -327,19 +334,25 @@ class GoogleResultParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        classes = set(attrs.get("class", "").split())
+        classes = set((attrs.get("class") or "").split())
         parent = self.stack[-1][1] if self.stack else ""
         region = parent
-        if parent == "ignore" or tag in {"script", "style", "noscript", "svg", "nav", "header", "footer", "template"} or "hidden" in attrs or attrs.get("aria-hidden") == "true":
+        style = re.sub(r"\s+", "", (attrs.get("style") or "").lower())
+        if (parent == "ignore" or tag in {"script", "style", "noscript", "svg", "nav", "header", "footer", "template", "h3"}
+                or "hidden" in attrs or attrs.get("aria-hidden") == "true"
+                or "display:none" in style or "visibility:hidden" in style
+                or attrs.get("id") in {"tads", "bottomads"} or "data-text-ad" in attrs):
             region = "ignore"
-        elif classes & {"m-x-content"} or attrs.get("aria-label") in {"AI Overview", "AI 개요"}:
+        elif not parent and ("m-x-content" in classes or attrs.get("aria-label") in {"AI Overview", "AI 개요"}):
             region = "overview"
-        elif not parent and (tag == "h3" or classes & {"VwiC3b", "BNeawe", "IsZvec"}):
+        elif not parent and (classes & {"VwiC3b", "IsZvec", "aCOpRe"} or {"BNeawe", "s3v9rd"} <= classes):
             region = "results"
         if region in self.parts:
+            if not parent:
+                self.parts[region].append("\n")
             if tag == "pre":
                 self.parts[region].append("\n```\n")
-            elif tag in {"div", "p", "br", "li", "h3"}:
+            elif tag in {"div", "p", "br", "li"}:
                 self.parts[region].append("\n")
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}:
             self.stack.append((tag, region))
@@ -351,7 +364,7 @@ class GoogleResultParser(HTMLParser):
                 if region in self.parts:
                     if tag == "pre":
                         self.parts[region].append("\n```\n")
-                    elif tag in {"div", "p", "li", "h3"}:
+                    elif tag in {"div", "p", "li"}:
                         self.parts[region].append("\n")
                 del self.stack[i:]
                 break
@@ -360,8 +373,23 @@ class GoogleResultParser(HTMLParser):
         if self.stack and self.stack[-1][1] in self.parts:
             self.parts[self.stack[-1][1]].append(data)
 
-    def result(self):
-        return {key: "".join(chunks).strip()[:24000] for key, chunks in self.parts.items()}
+    def result(self, query=""):
+        def normalize(text):
+            return " ".join(text.split()).casefold()
+
+        ignored = {"", "ai overview", "ai 개요", normalize(query)}
+        overview = "".join(self.parts["overview"]).strip()
+        if normalize(overview) in ignored or all(normalize(line) in ignored for line in overview.splitlines()):
+            overview = ""
+        # Never shorten a code proposal into what looks like a complete answer.
+        if len(overview) > 24000:
+            raise ValueError("Google AI 개요가 너무 길어 답변을 자르지 않고 중단했습니다.")
+        snippets = {}
+        for line in "".join(self.parts["results"]).splitlines():
+            key = normalize(line)
+            if key not in ignored:
+                snippets.setdefault(key, line.strip())
+        return {"overview": overview, "results": "\n".join(snippets.values())[:24000]}
 
 
 def fetch_google(query):
@@ -383,13 +411,15 @@ def fetch_google(query):
         raise ValueError("검색어가 비어 있거나 검색 주소가 너무 깁니다. 원문을 자르지 않고 중단했습니다.")
     from urllib.request import ProxyHandler
     try:
-        with build_opener(ProxyHandler({}), NoRedirect).open(Request(url, headers={"Accept": "text/html"}), timeout=12) as response:
+        request = Request(url, headers={"Accept": "text/html", "Accept-Language": "ko-KR,ko;q=0.9"})
+        with build_opener(ProxyHandler({}), NoRedirect).open(request, timeout=12) as response:
             raw = response.read(2_000_001)
             encoding = response.headers.get_content_charset() or "utf-8"
             status = getattr(response, "status", 200)
             last_fetch["status"] = status
-            last_fetch["bytes"] = None
     except HTTPError as exc:
+        last_fetch["status"] = exc.code
+        exc.close()
         if exc.code in {403, 429}:
             _BLOCKED = "Google이 요청을 거절했거나 한도를 알렸습니다. 다시 요청하지 않습니다."
             raise ValueError(_BLOCKED) from None
@@ -405,22 +435,28 @@ def fetch_google(query):
     last_fetch["charset"] = encoding
     if len(raw) > 2_000_000:
         raise ValueError("Google 검색 응답 크기가 제한을 초과했습니다.")
-    html = raw.decode(encoding, errors="replace")
-    lowered = html[:8000].lower()
-    if status in {403, 429} or "captcha" in lowered or "unusual traffic" in lowered:
+    try:
+        html = raw.decode(encoding)
+    except (LookupError, UnicodeError) as exc:
+        raise ValueError("Google 응답의 문자 인코딩을 읽지 못했습니다.") from exc
+    lowered = html.lower()
+    if (status in {403, 429} or "unusual traffic" in lowered or "비정상적인 트래픽" in html
+            or "captcha" in lowered or "/sorry/index" in lowered):
         _BLOCKED = "Google이 자동 요청 확인이나 접근 제한을 보여 검색을 멈췄습니다."
         raise ValueError(_BLOCKED)
-    if "enablejs" in lowered or "/httpservice/retry/enablejs" in lowered:
-        raise ValueError("Google이 스크립트 실행을 요구해 답변을 읽지 못했습니다.")
-    if "consent.google" in lowered or "계속하기 전에" in html:
+    if re.search(r"""<form\b[^>]*action=["'](?:https:)?//consent\.google""", lowered) or "계속하기 전에 동의" in html:
         raise ValueError("Google 동의 화면이 나와 답변을 읽지 못했습니다.")
     if not html.strip():
         raise ValueError("Google 응답 본문이 비어 있습니다.")
     parser = GoogleResultParser()
     parser.feed(html)
     parser.close()
-    result = parser.result()
+    result = parser.result(query)
     if not any(result.values()):
+        if "enablejs" in lowered:
+            raise ValueError("Google이 스크립트 실행을 요구했습니다. 직접 받은 HTML에는 읽을 수 있는 AI 개요나 일반 검색 설명이 없습니다.")
+        if "consent.google" in lowered or "계속하기 전에" in html:
+            raise ValueError("Google 동의 화면이 나와 답변을 읽지 못했습니다.")
         raise ValueError("응답 HTML에 읽을 수 있는 검색 결과가 없습니다. AI 개요가 동적으로 로드될 수 있습니다.")
     return result
 
@@ -435,4 +471,4 @@ if __name__ == "__main__":
     try:
         print(json.dumps(fetch_google(json.load(sys.stdin))))
     except (ValueError, LookupError) as exc:
-        print(json.dumps({"error": str(exc)}))
+        print(json.dumps({"error": str(exc), "blocked": bool(_BLOCKED)}))

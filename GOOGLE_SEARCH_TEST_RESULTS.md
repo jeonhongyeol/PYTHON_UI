@@ -4,6 +4,14 @@
 
 ## 실제 수신
 
+직접 HTTP 개선 후 공개 질문 1건을 다시 확인했습니다. HTTP 200, 94,251바이트, 0.101초였습니다. HTML 전체에서 정적 답변을 먼저 찾아도 스크립트 실행 안내만 확인됐습니다. AI 개요와 일반 설명, 코드 블록은 수신하지 못했습니다. 아래 94,383바이트 기록은 개선 전 측정입니다.
+
+### 개선 후 회귀 검사
+
+- `python3 -m unittest discover -s tests -p 'test_google*.py'`: 모의·로컬 검사 34건 통과, 실검색 1건 제외. 실검색은 `PYNOTE_GOOGLE_LIVE=1 python3 -m unittest tests.test_google_live`로 별도 실행합니다. AI 개요가 없으면 통과 수에 넣지 않습니다.
+- `node tests/google_dialog.cjs`: 모의 화면에서 중복 클릭 1회 전송, 오류 후 로컬 전환과 자동 전송 없음 확인.
+- `PYTHONPATH=script python3 -m unittest tests.test_file_merge tests.test_nocode`: 병합 19건, 노코드 115건 통과.
+
 공개 질문 한 건을 `https://www.google.com/search`로 직접 요청했습니다. HTTP 200, 응답 94,383바이트, 0.099초였습니다. 본문은 스크립트 실행을 요구하는 안내였고, AI 개요와 코드 블록은 없었습니다. HTTP 200만으로 성공으로 보지 않았습니다. 같은 요청을 반복하지 않았습니다. 403, 429, 자동 요청 확인 화면은 이번 한 건에서 나오지 않았습니다.
 
 실제 AI 개요를 받지 못했으므로, 실제 응답의 원본 복원과 선택 영역 병합은 확인하지 못했습니다. 합성 HTML과 모의 전송으로 파서, 복원, Diff 후보를 따로 확인했습니다.

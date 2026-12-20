@@ -20,7 +20,6 @@ class GoogleLiveTests(unittest.TestCase):
         except ValueError as exc:
             elapsed = time.monotonic() - started
             message = str(exc)
-            self.assertTrue(message)
             print(
                 "live",
                 google.last_fetch.get("status"),
@@ -28,7 +27,9 @@ class GoogleLiveTests(unittest.TestCase):
                 round(elapsed, 3),
                 message,
             )
-            return
+            if google._BLOCKED or any(word in message for word in ("스크립트", "동의 화면", "읽을 수 있는 검색 결과")):
+                self.skipTest(message)
+            raise
         elapsed = time.monotonic() - started
         print(
             "live",
@@ -39,3 +40,5 @@ class GoogleLiveTests(unittest.TestCase):
             found.get("overview", "").count("```") // 2,
         )
         self.assertTrue(found.get("overview") or found.get("results"))
+        if not found.get("overview"):
+            self.skipTest("일반 검색 결과만 수신했습니다.")
