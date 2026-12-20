@@ -53,7 +53,7 @@
     </details>
     <div id="perfFields"></div>
     <p>CPU 시작 보류 기준이 켜져 있으면 모델을 시작할 때 부하와 여유 RAM에 따라 스레드를 줄입니다. GGUF는 이번 실행에서 측정한 생성 속도도 참고합니다. 저장한 상한은 유지됩니다.</p>
-    <p>Qwen3.5 9B는 시스템 전체 CPU 사용률이 95% 이상으로 한 번만 측정돼도 추론을 강제 종료합니다. 일반 고부하 중지 설정을 해제해도 이 보호는 유지됩니다. 최소 여유 0.5 GiB에서 시스템 RAM 또는 Windows 커밋 여유가 512 MiB 이하이면 PyNote가 시작한 추론 프로세스를 강제 종료합니다. 메모리 부족으로 PC가 느려질 수 있습니다.</p>
+    <p>Qwen2.5-Coder 7B와 Qwen3.5 9B는 시스템 전체 CPU 사용률이 95% 이상으로 한 번만 측정돼도 추론을 강제 종료합니다. 일반 고부하 중지 설정을 해제해도 이 보호는 유지됩니다. 최소 여유 0.5 GiB에서 시스템 RAM 또는 Windows 커밋 여유가 512 MiB 이하이면 PyNote가 시작한 추론 프로세스를 강제 종료합니다. 메모리 부족으로 PC가 느려질 수 있습니다.</p>
     <p>다른 작업을 하지 않을 때는 AI 집중 설정을 선택하고 저장하세요. CPU 시작·중지 기준과 앱 메모리 상한을 해제합니다. 시스템 전체 여유 메모리는 최소 1GiB 또는 전체 RAM의 5% 중 큰 값을 확보합니다. 모델 로드 전 예상 필요 메모리 검사도 유지합니다. 대형 모델 저메모리 모드는 Windows 커밋 여유가 측정될 때만 실행 중 RAM 보호 기준을 0.50GiB로 낮춥니다. 커밋 여유 0.50GiB 미만 또는 RAM 여유 0.50GiB 미만이면 중단합니다. SSD 가상 메모리 사용 시 속도가 크게 느려질 수 있습니다. 기본값 복원은 기존 보호 설정으로 돌아갑니다.</p>
     <div role="alert" id="perfError"></div>
     <div class="row"><button type="button" id="perfFocus">AI 집중 설정</button><button type="button" id="perfLowMemory">대형 모델 저메모리 모드</button><button type="button" id="perfReset">기본값 복원</button>
@@ -387,7 +387,7 @@
         <label class="chatMode">답변 방식 <select id="chatMode" aria-label="답변 방식"><option value="ai" selected>AI 채팅 (기본)</option><option value="tools">내장 도구 · 코드 검증</option></select></label>
         <div class="chatQuickOptions">
           <label class="chatMode">답변 방식 <select id="chatProvider" aria-label="AI 답변 방식"><option value="local">로컬 경량 AI</option><option value="google">Google 검색 AI</option></select></label>
-          <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Qwen3.5 9B 설치 시 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="ministral-3-8b">Ministral 3 8B · 로컬</option><option value="granite-4.2-8b">IBM Granite 4.2 8B · 로컬</option><option value="phi4-mini">Phi-4-mini</option><option value="qwen3.5-9b">Qwen3.5 9B · 로컬</option><option value="qwen2.5-coder-7b">Qwen2.5-Coder 7B · 로컬</option></select></label>
+          <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Qwen2.5-Coder 7B 설치 시 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="ministral-3-8b">Ministral 3 8B · 로컬</option><option value="granite-4.2-8b">IBM Granite 4.2 8B · 로컬</option><option value="phi4-mini">Phi-4-mini</option><option value="qwen3.5-9b">Qwen3.5 9B · 로컬</option><option value="qwen2.5-coder-7b">Qwen2.5-Coder 7B · 로컬</option></select></label>
           <label class="chatMode">답변 길이 <select id="chatStyle" aria-label="AI 답변 길이"><option value="fast" selected>빠른 답변</option><option value="normal">일반 답변</option><option value="detail">상세 · 전체 분석</option></select></label>
         </div>
         <select id="sourceScope" hidden aria-label="내부 코드 참조 범위"><option value="none">질문</option><option value="indexed">일부 선택</option><option value="selection">일부 선택</option><option value="file">전체 코드</option></select>

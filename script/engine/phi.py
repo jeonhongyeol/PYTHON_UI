@@ -349,7 +349,7 @@ class Phi:
 
     def watch(self, child):
         busy_samples = 0
-        if self.current == QWEN35_ID:
+        if self.current in (QWEN_ID, QWEN35_ID):
             # psutil needs a baseline on the watcher thread before the first interval.
             _cpu()
         while child.poll() is None:
@@ -365,7 +365,7 @@ class Phi:
                     else 0
                 )
                 self.stop_reason = pressure_reason(mem, self.settings)
-                if (not self.stop_reason and self.current == QWEN35_ID
+                if (not self.stop_reason and self.current in (QWEN_ID, QWEN35_ID)
                         and (mem.get("cpu") or 0) >= QWEN35_EMERGENCY_CPU):
                     self.stop_reason = f"시스템 CPU 긴급 보호 · {mem['cpu']}% · 기준 {QWEN35_EMERGENCY_CPU}%"
                 if not self.stop_reason and busy_samples >= 4 * self.settings["seconds"]:
@@ -392,7 +392,7 @@ class Phi:
             return json.loads(response.read(1_000_000))
 
     def start(self):
-        pair = self.cache_override or (self.kv.get(self.current, automatic=self.linux_low_ram) if self.kv else kv_policy.default_pair(self.current))
+        pair = self.cache_override or (self.kv.get(self.current, automatic=True) if self.kv else kv_policy.default_pair(self.current))
         self._start_worker(pair)
 
     def _start_worker(self, pair, fallback=False, legacy=False):

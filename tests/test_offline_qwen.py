@@ -56,7 +56,10 @@ class OfflineQwenTests(unittest.TestCase):
             self.assertEqual(result["model"], QWEN_ID)
             self.assertEqual(run.call_args.kwargs["model"], QWEN_ID)
             result = studio.chat("코드를 설명해 주세요.")
-            self.assertEqual(result["model"], "phi4-mini")
+            self.assertEqual(result["model"], QWEN_ID)
+            self.assertTrue(studio.dispatch("engine-kv", {})["automatic"])
+            studio.remember_model("phi4-mini")
+            self.assertEqual(studio.active_model(), "phi4-mini")
         with self.assertRaisesRegex(ValueError, "수동"):
             studio.dispatch("engine-download", {"id": QWEN_ID})
 

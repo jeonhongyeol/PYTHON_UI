@@ -15,7 +15,7 @@ from engine.knowledge import Knowledge
 from engine.memory_manager import snapshot
 from engine.model_manager import Hub
 from engine.patch import Versions, describe, propose
-from engine.model_profiles import QWEN35_ID, download_catalog
+from engine.model_profiles import QWEN_ID, QWEN35_ID, download_catalog
 from engine.phi import DEFAULTS, GIB, OPTIONS, Phi, low_memory_mode, model_budget, validated
 from engine.pipeline import product_rows
 from engine.planner import plan_request, read_sample, render
@@ -52,6 +52,11 @@ class Studio:
                 **DEFAULTS, "threads": 3, "start": 75, "stop": 90,
                 "reserve": 4, "limit": 6, "context": 3072,
             }
+        elif self.active_model() == QWEN_ID and not ollama:
+            self.performance_defaults = {**DEFAULTS, "threads": 4, "limit": 6, "stop": 95}
+            previous = common.with_name("performance-qwen35-emergency.json")
+            if qwen35 and previous.exists():
+                self.settings_path = previous
         elif qwen35:
             self.settings_path = common.with_name("performance-qwen35-emergency.json")
             self.performance_defaults = {
@@ -83,6 +88,8 @@ class Studio:
         saved = self.saved_model()
         if saved and saved in installed:
             return saved
+        if QWEN_ID in installed and not self.phi.ollama:
+            return QWEN_ID
         if QWEN35_ID in installed:
             return QWEN35_ID
         if "phi4-mini" in installed:
@@ -164,7 +171,7 @@ class Studio:
         from engine.long_input import cost
         from engine.phi import InputContextError, ResponseLimitError
         from engine.team import CODE, DESIGN, LIGHT
-        from engine.model_profiles import QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
+        from engine.model_profiles import GRANITE_8B_ID, MINISTRAL_ID
 
         if not question.strip():
             raise ValueError("질문을 입력하세요.")
@@ -300,7 +307,7 @@ class Studio:
         from engine.chunked_source import chunked
         from engine.long_input import cost
         from engine.team import CODE, DESIGN, LIGHT
-        from engine.model_profiles import QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID
+        from engine.model_profiles import GRANITE_8B_ID, MINISTRAL_ID
         from app.chrome_policy import chrome_request, instruction
 
         if not source.strip():
@@ -524,28 +531,28 @@ class Studio:
                         phi.close(switching=True)
                 finally:
                     phi.gate.release()
-            pair = self.kv.get(model, automatic=phi.linux_low_ram and not phi.ollama)
+            pair = self.kv.get(model, automatic=not phi.ollama)
             last = phi.startup.describe() if phi.startup and phi.startup_model == model else "실행 전 · 미확인"
             rows=self.kv.results(model)
             return {"models":ids,"flash":pair[0],"cache":pair[1],"results":rows,"advice":kv_policy.advice(rows),
-                    "automatic":phi.linux_low_ram and not phi.ollama and self.kv.preference(model) is None,
+                    "automatic":not phi.ollama and self.kv.preference(model) is None,
                     "status":kv_policy.ollama_status() if phi.ollama else last,
                     "ollama":phi.ollama,"env":kv_policy.ollama_env(pair)}
         if action == "engine-performance":
             if "values" in body:
                 self.phi.configure(body["values"], self.settings_path)
                 self.settings_warning = ""
-            qwen = QWEN35_ID in self.phi.available()
-            warning = self.settings_warning
-            limit = self.phi.settings["limit"]
-            if qwen and limit:
-                needed = model_budget(self.phi.profiles[QWEN35_ID]["bytes"], self.phi.context)
-                if needed >= limit * GIB:
-                    warning = (warning + f" 기존 상한 {limit:g} GiB 유지 중 · Qwen3.5 9B 예상 추가 메모리 "
-                               f"{needed / GIB:.2f} GiB로 로딩이 보류됩니다. 더 작은 모델을 선택하세요.").strip()
             if "model" in body:
                 self.remember_model(body.get("model"))
             chosen = self.active_model()
+            warning = self.settings_warning
+            limit = self.phi.settings["limit"]
+            if chosen in (QWEN_ID, QWEN35_ID) and limit:
+                profile = self.phi.profiles[chosen]
+                needed = model_budget(profile["bytes"], self.phi.context)
+                if needed >= limit * GIB:
+                    warning = (warning + f" 기존 상한 {limit:g} GiB 유지 중 · {profile['name']} 예상 추가 메모리 "
+                               f"{needed / GIB:.2f} GiB로 로딩이 보류됩니다. 성능 설정을 확인하세요.").strip()
             return {"values": self.phi.settings, "options": OPTIONS, "defaults": self.performance_defaults,
                     "kv_model": "phi4-mini" if self.phi.ollama else chosen,
                     "model": chosen, "model_name": self.phi.profiles[chosen]["name"],
@@ -615,7 +622,9 @@ class Studio:
                 self.phi.close()
                 self.phi.context = context
             models = self.phi.available()
-            model = next((m for m in (QWEN35_ID, "phi4-mini") if m in models), models[0] if models else "phi4-mini")
+            model = self.active_model()
+            if model not in models and models:
+                model = models[0]
             return {"status": self.phi.run("", "", model=model)}
         if action == "engine-edit":
             question = body["question"]
