@@ -2151,7 +2151,9 @@ async function askGoogle(payload){
   const accept=node("button","Google 직접 검색","solid");
   const cancel=node("button","닫기");
   accept.disabled=true;
-  const status=node("p","전송 문구를 확인하세요. 사내 정보가 남아 있으면 닫고 질문을 수정하세요.");
+  const status=node("p",selected
+    ?"전송 문구를 확인하세요. 코드 구조와 공개 기술 이름은 검색어에 남을 수 있습니다. 사내 정보가 남아 있으면 닫고 질문을 수정하세요."
+    :"전송 문구를 확인하세요. 전체 파일은 보내지 않습니다. 코드 구조가 질문에 남을 수 있습니다. 사내 정보가 남아 있으면 닫고 질문을 수정하세요.");
   const searchControls=node("div");
   searchControls.append(accept,cancel);
   dialog.append(node("h3","Google 검색으로 질문"),followLabel,preview,
@@ -2171,6 +2173,7 @@ async function askGoogle(payload){
       if(id!==serial || !dialog.open)return;
       current=data;
       preview.value=data.query;
+      if(data.warning)status.textContent=data.warning;
       accept.disabled=false;
     }catch(error){if(id===serial)status.textContent=error.message;}
   }
@@ -3241,7 +3244,12 @@ $("composer").onsubmit=async e=>{
       outbound.editor_revision=ctx.revision;
     if(savedIndexed)delete outbound.code;
     data=useGoogle?await askGoogle({...payload,question}):await api("ask", outbound);
-    if(!data){if(!$("prompt").value)$("prompt").value=question;return;}
+    if(!data){
+      if(useGoogle&&agentMessages.at(-1)?.role==="user")agentMessages.pop();
+      drawThread();
+      if(!$("prompt").value)$("prompt").value=question;
+      return;
+    }
     if(Array.isArray(data.merge_changes)&&data.merge_changes.length){
       try{
         const request=payload.source_scope==="indexed"?{...payload,source_scope:"selection",editor_base:payload.code,selection:data.indexed_selection}:payload;

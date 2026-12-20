@@ -14,6 +14,20 @@ from engine.file_merge import finalize_changes
 
 
 TOKEN = re.compile(r"\bpn_[0-9a-f]{24}_[a-z]+_[0-9]+\b")
+PUBLIC = {
+    "requests", "pandas", "numpy", "BeautifulSoup", "selenium", "webdriver",
+    "read_csv", "read_excel", "to_csv", "json", "csv", "Path", "datetime",
+    "get", "post", "timeout",
+}
+SECRET = re.compile(
+    r"https?://[^\s'\"<>]+|[A-Za-z]:\\[^\s'\"<>]+|(?<![\w.])/(?:home|Users|das|var|opt|tmp)/[^\s'\"<>]+|"
+    r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|(?i:bearer\s+\S+|authorization\s*[:=]\s*\S+|cookie\s*[:=]\s*\S+)|"
+    r"\"[^\"]{2,}\"|'[^']{2,}'|(?i:\b(?:from|join|into|update|table)\s+[A-Za-z_][\w.]*)|"
+    r"\b\d{8,}\b|\b[A-Fa-f0-9]{32,}\b"
+)
+_BLOCKED = ""
+_answer_blocked = ""
+last_fetch = {}
 
 
 class CodeMasker:
@@ -46,6 +60,20 @@ class CodeMasker:
     def mask(self, source):
         if not source.strip():
             return ""
+        defined = set(re.findall(r"(?:^|\n)\s*(?:def|class)\s+([A-Za-z_]\w*)", source))
+        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+        previous = ""
+        for index, item in enumerate(tokens):
+            if item.type != tokenize.NAME:
+                if item.type not in {tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.COMMENT}:
+                    previous = item.string
+                continue
+            look = index + 1
+            while look < len(tokens) and tokens[look].type in {tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT}:
+                look += 1
+            if look < len(tokens) and tokens[look].string == "=" and previous not in {"(", ","}:
+                defined.add(item.string)
+            previous = item.string
         if source.lstrip().startswith(("{", "[")):
             try:
                 parsed = json.loads(source)
@@ -54,13 +82,34 @@ class CodeMasker:
             else:
                 return json.dumps(self.mask_json(parsed), ensure_ascii=False, indent=2)
         pairs = []
+        conversion = False
         for item in tokenize.generate_tokens(io.StringIO(source).readline):
             kind, value = item.type, item.string
+            if kind == tokenize.OP and value == "!":
+                conversion = True
+                pairs.append((kind, value))
+                continue
+            elif kind == tokenize.NAME and conversion and value in {"r", "s", "a"}:
+                conversion = False
+            else:
+                conversion = False
             if kind == tokenize.NAME and not keyword.iskeyword(value):
                 original = value
-                value = self.token("name", value)
-                self.terms[original] = value
+                if original in PUBLIC and original not in defined:
+                    value = original
+                else:
+                    value = self.token("name", value)
+                    self.terms[original] = value
+            elif kind in {getattr(tokenize, "FSTRING_START", -1), getattr(tokenize, "FSTRING_END", -2)}:
+                conversion = False
+            elif kind == getattr(tokenize, "FSTRING_MIDDLE", -3):
+                conversion = False
+                if value:
+                    original = value
+                    value = self.token("str", original)
+                    self.terms[original] = value
             elif kind == tokenize.STRING:
+                conversion = False
                 token = self.token("str", value)
                 try:
                     literal = ast.literal_eval(value)
@@ -75,12 +124,22 @@ class CodeMasker:
             elif kind == tokenize.COMMENT:
                 value = "# [주석 제거됨]"
             elif kind not in {tokenize.NAME, tokenize.OP, tokenize.INDENT, tokenize.DEDENT,
-                               tokenize.NEWLINE, tokenize.NL, tokenize.ENDMARKER}:
+                               tokenize.NEWLINE, tokenize.NL, tokenize.ENDMARKER,
+                               getattr(tokenize, "FSTRING_START", -1), getattr(tokenize, "FSTRING_END", -2),
+                               getattr(tokenize, "FSTRING_MIDDLE", -3)}:
                 raise ValueError("해석할 수 없는 코드 조각입니다. 범위를 다시 선택하세요.")
             pairs.append((kind, value))
         return tokenize.untokenize(pairs)
 
+    def hide_secrets(self, question):
+        def hide(match):
+            token = self.token("str", match.group(0))
+            self.terms[match.group(0)] = token
+            return token
+        return SECRET.sub(hide, question)
+
     def question(self, question):
+        question = self.hide_secrets(question)
         terms = {k: v for (kind, k), v in self.tokens.items() if kind in {"name", "key"}}
         terms.update(self.terms)
         if not terms:
@@ -109,7 +168,34 @@ class CodeMasker:
 
 _sessions = OrderedDict()
 _queries = {}
+_bound = {}
 _lock = Lock()
+
+
+def _hold(path, prefix, old, reason):
+    where = ""
+    if isinstance(path, str) and path and isinstance(prefix, str) and isinstance(old, str) and old:
+        start = prefix.count("\n") + 1
+        end = start + old.count("\n") - (1 if old.endswith("\n") else 0)
+        if end < start:
+            end = start
+        where = f" · {path} {start}~{end}행"
+    elif isinstance(path, str) and path:
+        where = f" · {path}"
+    return f"\n\n자동 병합 보류{where}\n{reason}\n수정 코드 보기 / 코드 복사 / 원본 위치 이동"
+
+
+def _leftover(text):
+    return bool(re.search(r"\bpn_[0-9a-fA-F_]*", text or ""))
+
+
+def _suspicious(old, new):
+    markers = ("subprocess", "os.system", "eval(", "exec(", "socket.", "__import__")
+    if any(marker in new and marker not in old for marker in markers):
+        return True
+    old_urls = set(re.findall(r"https?://[^\s'\"\\)]+", old))
+    new_urls = set(re.findall(r"https?://[^\s'\"\\)]+", new))
+    return bool(new_urls - old_urls)
 
 
 def handle(action, body):
@@ -118,21 +204,36 @@ def handle(action, body):
         if not isinstance(question, str) or not isinstance(code, str) or len(question) + len(code) > 16000:
             raise ValueError("검색할 질문과 코드 범위를 줄이세요.")
         with _lock:
-            masker = _sessions.get(body.get("session")) or CodeMasker()
+            session = body.get("session")
+            if session and session in _sessions and _bound.get(session) == code:
+                masker = _sessions[session]
+            else:
+                masker = CodeMasker()
             try:
                 masked = masker.mask(code)
-            except (SyntaxError, tokenize.TokenError) as exc:
+            except (SyntaxError, tokenize.TokenError, ValueError) as exc:
                 raise ValueError("완전한 Python 문장이 포함되도록 줄을 선택하세요.") from exc
             query = "\n\n".join(part for part in (masker.question(question), masked) if part)
+            from urllib.parse import urlencode
+            if len("https://www.google.com/search?" + urlencode({"q": query, "hl": "ko"})) > 8000:
+                raise ValueError("검색 주소가 너무 깁니다. 원문을 자르지 않고 중단했습니다.")
             _sessions[masker.session] = masker
             _queries[masker.session] = query
+            _bound[masker.session] = code
             _sessions.move_to_end(masker.session)
             while len(_sessions) > 12:
                 expired, _ = _sessions.popitem(last=False)
                 _queries.pop(expired, None)
-        return {"query": query, "session": masker.session}
+                _bound.pop(expired, None)
+        return {
+            "query": query,
+            "session": masker.session,
+            "warning": "코드 구조와 공개 기술 이름은 검색어에 남을 수 있습니다. 전송 전에 미리보기를 확인하세요.",
+        }
 
     with _lock:
+        if _answer_blocked:
+            raise ValueError(_answer_blocked)
         masker = _sessions.get(body.get("session"))
         if masker is None:
             raise ValueError("검색 세션이 종료됐습니다. 검색을 다시 준비하세요.")
@@ -151,28 +252,66 @@ def handle(action, body):
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError("Google 검색 프로세스가 실패했습니다.") from exc
     if found.get("error"):
-        raise ValueError(found["error"])
+        message = found["error"]
+        if any(word in message for word in ("거절", "한도", "접근 제한", "자동 요청")):
+            globals()["_answer_blocked"] = message
+        raise ValueError(message)
     snapshot = CodeMasker()
     snapshot.originals = originals
-    overview = snapshot.restore(found["overview"])
-    answer = overview or "AI 개요가 HTTP 응답에 없어 검색 결과만 표시합니다.\n\n" + snapshot.restore(found["results"])
-    result = {"text": answer, "model": "Google 검색", "answer_mode": "ai"}
+    try:
+        overview = snapshot.restore(found.get("overview") or "")
+        results = snapshot.restore(found.get("results") or "")
+    except ValueError as exc:
+        raise ValueError(str(exc)) from exc
+    if _leftover(overview) or _leftover(results):
+        raise ValueError("복원하지 못한 마스킹 토큰이 있어 답변을 표시하지 않았습니다.")
+    if overview:
+        answer = "Google AI 개요\n\n" + overview
+    elif results:
+        answer = "Google 일반 검색 결과\n\n" + results
+    else:
+        raise ValueError("유효한 답변을 확인하지 못했습니다.")
+    result = {"text": answer, "model": "Google 검색", "answer_mode": "ai" if overview else "search"}
     if not body.get("merge") or not overview:
+        if body.get("merge") and not overview:
+            result["text"] += _hold(body.get("path"), body.get("prefix"), body.get("old"),
+                                    "AI 개요가 아니어서 선택 줄에 적용하지 않습니다.")
         return result
     path, base, old, prefix = (body.get(k) for k in ("path", "base", "old", "prefix"))
     if not all(isinstance(v, str) for v in (path, base, old, prefix)) or not old or not base.startswith(prefix + old):
         raise ValueError("선택한 코드와 원본의 범위가 일치하지 않습니다.")
+    if answer.count("```") % 2:
+        result["text"] += _hold(path, prefix, old, "답변이 중간에 끊겨 교체 범위를 확정할 수 없습니다.")
+        return result
     blocks = re.findall(r"(?m)^\x60\x60\x60(?:python|py)?[ \t]*\n([\s\S]*?)^\x60\x60\x60[ \t]*$", answer)
     if len(blocks) != 1:
-        result["text"] += "\n\n병합 보류 · 교체 코드 블록 하나를 확인해야 합니다."
+        reason = ("교체할 코드 블록이 두 개여서 적용 범위를 확정할 수 없습니다."
+                  if len(blocks) == 2 else "교체 코드 블록 하나를 확인해야 합니다.")
+        result["text"] += _hold(path, prefix, old, reason)
         return result
     replacement = blocks[0].rstrip("\r\n")
+    if "..." in replacement or "# ..." in replacement:
+        result["text"] += _hold(path, prefix, old, "생략 표시가 있어 코드를 적용하지 않습니다.")
+        return result
+    if replacement.strip() == old.strip():
+        result["text"] += _hold(path, prefix, old, "원문과 같은 코드라 변경 없음으로 처리합니다.")
+        return result
+    if _leftover(replacement):
+        result["text"] += _hold(path, prefix, old, "복원하지 못한 토큰이 있어 병합하지 않습니다.")
+        return result
     if old.endswith("\n"):
         replacement += "\n"
+    restored_old = old
+    if _suspicious(restored_old, replacement):
+        result["text"] += _hold(path, prefix, old, "외부 전송이나 명령 실행이 새로 보여 병합을 보류합니다.")
+        return result
     try:
         proposal = finalize_changes(base, path, "", [(len(prefix), len(prefix) + len(old), old, replacement)])
     except ValueError as exc:
-        result["text"] += "\n\n병합 보류 · " + str(exc)
+        result["text"] += _hold(path, prefix, old, str(exc))
+        return result
+    if not proposal["diff"]:
+        result["text"] += _hold(path, prefix, old, "원문과 같은 코드라 변경 없음으로 처리합니다.")
         return result
     return dict(result, target=path, diff=proposal["diff"], merge_changes=proposal["changes"],
                 merge_spans=proposal["spans"], merge_warnings=proposal["warnings"])
@@ -232,22 +371,51 @@ def fetch_google(query):
 
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
+            raise ValueError("Google 검색이 다른 주소로 이동해 따라가지 않았습니다.")
 
+    global _BLOCKED
+    if _BLOCKED:
+        raise ValueError(_BLOCKED)
     url = "https://www.google.com/search?" + urlencode({"q": query, "hl": "ko"})
+    last_fetch.clear()
+    last_fetch["url_host"] = "www.google.com"
     if not query.strip() or len(url) > 8000:
-        raise ValueError("검색어가 비어 있거나 너무 깁니다. 코드 범위를 줄이세요.")
+        raise ValueError("검색어가 비어 있거나 검색 주소가 너무 깁니다. 원문을 자르지 않고 중단했습니다.")
+    from urllib.request import ProxyHandler
     try:
-        with build_opener(NoRedirect).open(Request(url, headers={"Accept": "text/html"}), timeout=12) as response:
+        with build_opener(ProxyHandler({}), NoRedirect).open(Request(url, headers={"Accept": "text/html"}), timeout=12) as response:
             raw = response.read(2_000_001)
             encoding = response.headers.get_content_charset() or "utf-8"
+            status = getattr(response, "status", 200)
+            last_fetch["status"] = status
+            last_fetch["bytes"] = None
     except HTTPError as exc:
+        if exc.code in {403, 429}:
+            _BLOCKED = "Google이 요청을 거절했거나 한도를 알렸습니다. 다시 요청하지 않습니다."
+            raise ValueError(_BLOCKED) from None
         raise ValueError(f"Google 검색 결과를 받지 못했습니다 (HTTP {exc.code}).") from None
-    except (URLError, OSError):
+    except ValueError:
+        raise
+    except (URLError, OSError) as exc:
+        reason = str(getattr(exc, "reason", exc))
+        if "CERTIFICATE" in reason.upper() or "SSL" in reason.upper():
+            raise ValueError("Google 인증서를 확인하지 못했습니다.") from None
         raise ValueError("Google 검색에 연결하지 못했거나 응답 시간이 초과됐습니다.") from None
+    last_fetch["bytes"] = len(raw)
+    last_fetch["charset"] = encoding
     if len(raw) > 2_000_000:
         raise ValueError("Google 검색 응답 크기가 제한을 초과했습니다.")
     html = raw.decode(encoding, errors="replace")
+    lowered = html[:8000].lower()
+    if status in {403, 429} or "captcha" in lowered or "unusual traffic" in lowered:
+        _BLOCKED = "Google이 자동 요청 확인이나 접근 제한을 보여 검색을 멈췄습니다."
+        raise ValueError(_BLOCKED)
+    if "enablejs" in lowered or "/httpservice/retry/enablejs" in lowered:
+        raise ValueError("Google이 스크립트 실행을 요구해 답변을 읽지 못했습니다.")
+    if "consent.google" in lowered or "계속하기 전에" in html:
+        raise ValueError("Google 동의 화면이 나와 답변을 읽지 못했습니다.")
+    if not html.strip():
+        raise ValueError("Google 응답 본문이 비어 있습니다.")
     parser = GoogleResultParser()
     parser.feed(html)
     parser.close()
@@ -258,7 +426,12 @@ def fetch_google(query):
 
 
 if __name__ == "__main__":
+    import os
     import sys
+    for key in tuple(os.environ):
+        if key.lower() in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}:
+            os.environ.pop(key, None)
+    os.environ["no_proxy"] = "*"
     try:
         print(json.dumps(fetch_google(json.load(sys.stdin))))
     except (ValueError, LookupError) as exc:

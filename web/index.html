@@ -386,7 +386,6 @@
         <div id="chatInputSettings" hidden>
         <label class="chatMode">답변 방식 <select id="chatMode" aria-label="답변 방식"><option value="ai" selected>AI 채팅 (기본)</option><option value="tools">내장 도구 · 코드 검증</option></select></label>
         <div class="chatQuickOptions">
-          <label class="chatMode">답변 방식 <select id="chatProvider" aria-label="AI 답변 방식"><option value="local">로컬 경량 AI</option><option value="google">Google 검색 AI</option></select></label>
           <label class="chatMode">모델 <select id="chatModel" aria-label="AI 채팅 모델"><option value="">자동 · Qwen3 4B 2507 Q6_K 설치 시 우선</option><option value="lfm3-1.7b">LFM3 1.7B</option><option value="granite-4.2-3b">Granite 3B</option><option value="ministral-3-8b">Ministral 3 8B · 로컬</option><option value="granite-4.2-8b">IBM Granite 4.2 8B · 로컬</option><option value="phi4-mini">Phi-4-mini</option><option value="qwen3.5-9b">Qwen3.5 9B · 로컬</option><option value="qwen3-4b-instruct-2507">Qwen3-4B-Instruct-2507 Q4_K_M · 로컬</option><option value="qwen3-4b-instruct-2507-q6-k">Qwen3-4B-Instruct-2507 Q6_K · 로컬</option><option value="qwen2.5-coder-7b">Qwen2.5-Coder 7B · 로컬</option></select></label>
           <label class="chatMode">답변 길이 <select id="chatStyle" aria-label="AI 답변 길이"><option value="fast" selected>빠른 답변</option><option value="normal">일반 답변</option><option value="detail">상세 · 전체 분석</option></select></label>
         </div>
@@ -397,6 +396,7 @@
         <label hidden>코드 처리 <select id="codeIntent" aria-label="코드 처리 방식" title="수정 요청은 첫 답변에서 변경안을 생성합니다. 병합할 때 AI를 다시 호출하지 않습니다."><option value="auto">자동 · 첫 응답에 수정안 포함</option><option value="explain">설명 · 원인 분석만</option><option value="edit">수정안 생성 · 바로 병합 가능</option></select></label>
         <input type="checkbox" id="autoMerge" hidden>
         </div>
+        <label class="chatMode">검색 대상 <select id="chatProvider" aria-label="검색 대상"><option value="local" selected>로컬 경량 AI</option><option value="google">Google 검색</option></select></label>
         <div id="questionModes" role="group" aria-label="질문 방식"><button type="button" data-scope="none" aria-pressed="true">질문</button><button type="button" data-scope="selection" aria-pressed="false">일부 선택 · 병합</button><button type="button" data-scope="file" aria-pressed="false">전체 코드 · 병합</button></div>
         <small id="questionScopeStatus" role="status" aria-live="polite"></small>
         <textarea id="prompt" rows="3" aria-label="새 채팅 질문" placeholder="무엇이든 질문하세요 · Enter 전송 · Shift+Enter 줄바꿈"></textarea>
