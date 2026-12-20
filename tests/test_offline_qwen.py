@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
 from app.offline import NoRedirect, loopback, network_guard, require_local_url
-from engine.model_profiles import defaults, optional, QWEN_ID, GRANITE_8B_ID
+from engine.model_profiles import defaults, optional, QWEN_ID, QWEN4B_ID, GRANITE_8B_ID
 from engine.phi import Phi
 from engine.studio import Studio
 
@@ -62,6 +62,24 @@ class OfflineQwenTests(unittest.TestCase):
             self.assertEqual(studio.active_model(), "phi4-mini")
         with self.assertRaisesRegex(ValueError, "수동"):
             studio.dispatch("engine-download", {"id": QWEN_ID})
+
+    def test_qwen4b_download_and_chat(self):
+        root = Path(__file__).resolve().parents[1]
+        row = next(r for r in optional() if r["id"] == QWEN4B_ID)
+        guide = (root / "Model/download.html").read_text(encoding="utf-8")
+        self.assertIn(row["url"], guide)
+        self.assertIn(f'data-file="{row["filename"]}" data-bytes="{row["bytes"]}"', guide)
+        self.assertIn("--qwen4b", guide)
+        self.assertIn(QWEN4B_ID, (root / "web/index.html").read_text(encoding="utf-8"))
+        base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        studio = Studio(base, model_dir=base)
+        with (
+            patch.object(studio.phi, "available", return_value=[QWEN_ID, QWEN4B_ID]),
+            patch.object(studio.phi, "run", return_value="로컬 답변입니다.") as run,
+        ):
+            self.assertEqual(studio.active_model(), QWEN_ID)
+            studio.chat("코드를 설명해 주세요.", model=QWEN4B_ID)
+            self.assertEqual(run.call_args.kwargs["model"], QWEN4B_ID)
 
     def test_granite8b_optional_and_selectable(self):
         from engine.studio import Studio

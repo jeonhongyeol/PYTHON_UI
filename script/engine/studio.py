@@ -15,7 +15,7 @@ from engine.knowledge import Knowledge
 from engine.memory_manager import snapshot
 from engine.model_manager import Hub
 from engine.patch import Versions, describe, propose
-from engine.model_profiles import QWEN_ID, QWEN35_ID, download_catalog
+from engine.model_profiles import QWEN_ID, QWEN4B_ID, QWEN35_ID, download_catalog
 from engine.phi import DEFAULTS, GIB, OPTIONS, Phi, low_memory_mode, model_budget, validated
 from engine.pipeline import product_rows
 from engine.planner import plan_request, read_sample, render
@@ -177,7 +177,7 @@ class Studio:
             raise ValueError("질문을 입력하세요.")
         if not self.phi.available():
             raise ValueError("로컬 AI 모델을 찾지 못했습니다. Model 폴더와 llama.cpp 설치 상태를 점검하세요.")
-        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN35_ID, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
+        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN35_ID, QWEN_ID, QWEN4B_ID, GRANITE_8B_ID, MINISTRAL_ID):
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
@@ -192,7 +192,7 @@ class Studio:
             if model and not team.manual and model not in team.models:
                 raise ValueError(f"선택한 {model} 모델이 설치되어 있지 않습니다.")
             saved = self.active_model()
-            primary = team.manual or model or (saved if saved in team.models else None) or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
+            primary = team.manual or model or (saved if saved in team.models else None) or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID, QWEN4B_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             team.preferred = primary
@@ -312,7 +312,7 @@ class Studio:
 
         if not source.strip():
             raise ValueError("수정할 파일의 원문이 없습니다.")
-        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN35_ID, QWEN_ID, GRANITE_8B_ID, MINISTRAL_ID):
+        if style not in ("fast", "normal", "detail") or model not in ("", CODE, DESIGN, LIGHT, QWEN35_ID, QWEN_ID, QWEN4B_ID, GRANITE_8B_ID, MINISTRAL_ID):
             raise ValueError("AI 답변 방식 또는 모델 선택을 확인하세요.")
         if not isinstance(request_id, str) or len(request_id) > 80:
             raise ValueError("AI 요청 ID를 확인하세요.")
@@ -326,7 +326,7 @@ class Studio:
             if model and not team.manual and model not in team.models:
                 raise ValueError("선택한 모델이 설치되어 있지 않습니다.")
             saved = self.active_model()
-            primary = team.manual or model or (saved if saved in team.models else None) or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID) if m in team.models), None)
+            primary = team.manual or model or (saved if saved in team.models else None) or next((m for m in (QWEN35_ID, CODE, DESIGN, LIGHT, GRANITE_8B_ID, MINISTRAL_ID, QWEN_ID, QWEN4B_ID) if m in team.models), None)
             if not primary:
                 raise ValueError("사용 가능한 로컬 모델이 없습니다.")
             team.preferred = primary
@@ -547,7 +547,7 @@ class Studio:
             chosen = self.active_model()
             warning = self.settings_warning
             limit = self.phi.settings["limit"]
-            if chosen in (QWEN_ID, QWEN35_ID) and limit:
+            if chosen in (QWEN_ID, QWEN4B_ID, QWEN35_ID) and limit:
                 profile = self.phi.profiles[chosen]
                 needed = model_budget(profile["bytes"], self.phi.context)
                 if needed >= limit * GIB:
