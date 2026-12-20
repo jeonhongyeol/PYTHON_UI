@@ -9,13 +9,13 @@ import tempfile
 import tokenize
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
-from urllib.parse import urlencode
-import webbrowser
+from queue import Empty, Queue
+from threading import Thread
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "script"))
 from engine.file_merge import finalize_changes
-from engine.google_search import CodeMasker
+from engine.google_search import CodeMasker, fetch_google
 
 
 def prepare_merge(source, path, start, end, replacement):
@@ -42,7 +42,7 @@ class GoogleSearchApp:
         controls.pack(fill="x")
         for title, command in (
             ("Python 파일 열기", self.open_file), ("전송 미리보기", self.preview),
-            ("Google 검색 열기", self.search), ("복원 및 diff", self.diff),
+            ("Google 직접 검색", self.search), ("복원 및 diff", self.diff),
             ("수정안 병합하기", self.save),
         ):
             ttk.Button(controls, text=title, command=lambda fn=command: self.run(fn)).pack(side="left")
@@ -56,7 +56,7 @@ class GoogleSearchApp:
         panes.add(right, weight=1)
         self.source = self.box(left, "원본 Python/JSON · 수정할 전체 줄을 선택하세요", 10)
         self.preview_box = self.box(right, "실제 전송 미리보기 · 사내 정보가 남았는지 확인하세요", 10)
-        self.answer = self.box(root, "브라우저 답변에서 교체할 Python 코드만 붙여넣기", 6)
+        self.answer = self.box(root, "Google 검색 결과 · 병합할 교체 코드 검토", 6)
         self.result = self.box(root, "복원 결과 및 변경 내용", 8)
         self.status = tk.StringVar(value="질문을 입력하고 전송 미리보기를 누르세요.")
         ttk.Label(root, textvariable=self.status).pack(anchor="w", padx=8)
@@ -114,11 +114,40 @@ class GoogleSearchApp:
             raise ValueError("먼저 전송 미리보기를 만드세요.")
         if self.preview_box.get("1.0", "end-1c") != self.query:
             raise ValueError("미리보기가 바뀌었습니다. 다시 생성하세요.")
-        url = "https://www.google.com/search?" + urlencode({"q": self.query, "hl": "ko"})
-        if len(url) > 8000:
-            raise ValueError("검색어가 너무 깁니다. 코드 선택 범위를 줄이세요.")
-        if messagebox.askyesno("Google 검색", "미리보기에 표시된 문구를 Google로 전송할까요?"):
-            webbrowser.open(url)
+        if not messagebox.askyesno("Google 검색", "미리보기에 표시된 문구를 Google로 전송할까요?"):
+            return
+        self.pending = None
+        query = self.query
+        masker = self.masker
+        results = Queue()
+        self.status.set("Google 검색 결과를 가져오는 중…")
+
+        def worker():
+            try:
+                results.put((fetch_google(query), None))
+            except (ValueError, LookupError) as exc:
+                results.put((None, str(exc)))
+
+        def poll():
+            try:
+                found, error = results.get_nowait()
+            except Empty:
+                self.root.after(100, poll)
+                return
+            if self.query != query or self.masker is not masker:
+                return
+            if error:
+                self.status.set(error)
+                return
+            self.put(self.result, masker.restore(found["overview"] or found["results"]))
+            self.put(self.answer, "")
+            self.status.set("Google 검색 결과 표시 완료")
+            blocks = re.findall(r"(?ms)^\x60\x60\x60[ \t]*\n(.*?)^\x60\x60\x60[ \t]*$", found["overview"])
+            if len(blocks) == 1:
+                self.put(self.answer, blocks[0])
+
+        Thread(target=worker, daemon=True).start()
+        self.root.after(100, poll)
 
     def diff(self):
         self.pending = None

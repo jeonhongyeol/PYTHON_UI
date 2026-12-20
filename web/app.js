@@ -2143,32 +2143,27 @@ async function askGoogle(payload){
   preview.readOnly=true;
   preview.rows=7;
   preview.setAttribute("aria-label","Google에 전송할 문구");
-  const answer=node("textarea");
-  answer.rows=8;
-  answer.setAttribute("aria-label","Google 답변");
   const review=node("input");
   review.type="checkbox";
   review.disabled=!selected || !payload.merge_request;
   const reviewLabel=node("label");
   reviewLabel.append(review,document.createTextNode(" 선택 줄에 적용할 수정안 검토"));
-  const open=node("button","Google 검색 열기");
-  const accept=node("button","답변 가져오기","solid");
+  const accept=node("button","Google 직접 검색","solid");
   const cancel=node("button","닫기");
-  open.disabled=accept.disabled=true;
+  accept.disabled=true;
   const status=node("p","전송 문구를 확인하세요. 사내 정보가 남아 있으면 닫고 질문을 수정하세요.");
   const searchControls=node("div");
-  searchControls.append(open,accept,cancel);
+  searchControls.append(accept,cancel);
   dialog.append(node("h3","Google 검색으로 질문"),followLabel,preview,
-    node("p","AI 개요 답변을 복사해 붙여넣으세요. 수정안 검토에는 교체 코드 또는 Python 코드 블록 하나를 사용하세요."),
-    answer,reviewLabel,searchControls,status);
+    reviewLabel,searchControls,status);
   dialog.style.width="min(700px, 90vw)";
-  preview.style.width=answer.style.width="100%";
+  preview.style.width="100%";
   document.body.append(dialog);
   let current, serial=0;
   async function refresh(){
     const id=++serial;
     current=null;
-    open.disabled=accept.disabled=true;
+    accept.disabled=true;
     preview.value="";
     try{
       const data=await api("google-preview",{question:payload.question,
@@ -2176,26 +2171,20 @@ async function askGoogle(payload){
       if(id!==serial || !dialog.open)return;
       current=data;
       preview.value=data.query;
-      open.disabled=accept.disabled=false;
+      accept.disabled=false;
     }catch(error){if(id===serial)status.textContent=error.message;}
   }
   const done=new Promise(resolve=>{
     dialog.addEventListener("close",()=>{dialog.remove();resolve(null);},{once:true});
     cancel.onclick=()=>dialog.close();
     follow.onchange=refresh;
-    open.onclick=()=>{
-      if(!current)return;
-      const url=new URL("https://www.google.com/search");
-      url.searchParams.set("q",current.query);
-      if(url.href.length>8000){status.textContent="검색어가 너무 깁니다. 선택 범위를 줄이세요.";return;}
-      window.open(url.href,"_blank","noopener,noreferrer");
-    };
     accept.onclick=async()=>{
       if(!current)return;
       const request=current;
       accept.disabled=follow.disabled=true;
+      status.textContent="Google 검색 결과를 가져오는 중…";
       try{
-        const data=await api("google-answer",{session:request.session,answer:answer.value,
+        const data=await api("google-answer",{session:request.session,query:request.query,
           merge:review.checked,path:payload.focus,base:payload.editor_base,old:payload.code,
           prefix:payload.editor_base?.slice(0,payload.selection?.from)});
         if(!dialog.open)return;
