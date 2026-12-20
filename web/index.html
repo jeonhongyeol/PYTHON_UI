@@ -348,7 +348,7 @@
         <input id="agencyTag" list="agencyChoices" placeholder="기관명 (기본 최상위 폴더)" aria-label="저장 기관">
         <input id="folderTag" list="folderChoices" placeholder="폴더 (기본 열린 파일 경로)" aria-label="저장 폴더">
       </div></details>
-      <details id="pyLogBox"><summary>PyCharm 오류·실행 결과 붙여넣기 / 로그 첨부</summary>
+      <details id="pyLogBox"><summary>PyCharm 로그 · AI 없이 오류 진단</summary>
       <input type="file" id="pyLogFile" accept=".log,.txt" aria-label="PyCharm 로그 파일">
       <button type="button" id="fixLog">로컬 AI로 수정안 만들기</button>
       <textarea id="pyLog" rows="6" spellcheck="false" placeholder="인증정보를 지운 Traceback 또는 실제 출력"></textarea>
@@ -399,7 +399,7 @@
         <label class="chatMode">검색 대상 <select id="chatProvider" aria-label="검색 대상"><option value="local" selected>로컬 경량 AI</option><option value="google">Google 검색</option></select></label>
         <div id="questionModes" role="group" aria-label="질문 방식"><button type="button" data-scope="none" aria-pressed="true">질문</button><button type="button" data-scope="selection" aria-pressed="false">일부 선택 · 병합</button><button type="button" data-scope="file" aria-pressed="false">전체 코드 · 병합</button></div>
         <small id="questionScopeStatus" role="status" aria-live="polite"></small>
-        <textarea id="prompt" rows="3" aria-label="새 채팅 질문" placeholder="무엇이든 질문하세요 · Enter 전송 · Shift+Enter 줄바꿈"></textarea>
+        <textarea id="prompt" rows="3" aria-label="새 채팅 질문" placeholder="질문 또는 오류 로그 붙여넣기 · 예: job.py:225 KeyError · AI 직접 질문은 AI: 로 시작"></textarea>
         <div id="chatQuickBar"><button type="button" id="quickSample" title="HTML, JSON, TXT 등 참고 파일 첨부">첨부</button><button type="button" id="quickModel" title="모델 및 상세 답변 설정">모델 자동</button><button id="chatSend" class="solid" type="submit">보내기</button></div>
       </div>
     </form>

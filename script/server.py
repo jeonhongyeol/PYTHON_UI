@@ -517,6 +517,8 @@ class Workspace:
     def _handle(self, action, body):
         if action == "status":
             data = self.status()
+            from engine.diagnostic_rules import RULES
+            data["diagnostic_names"] = [name for name in RULES if not name.endswith(("Error", "Exception", "Warning"))]
             data["engine"] = self.studio.status()
             warning = data["engine"].get("catalog_warning")
             if warning:
@@ -532,6 +534,15 @@ class Workspace:
         if action == "nocode-json":
             from engine.nocode_json import build as build_json
             return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
+        if action in {"diagnose", "diagnosis-confirm"}:
+            from engine.diagnostics import diagnose, history, RULES, DATABASE
+            db = self.journal.path.with_name(self.journal.path.stem + "-diagnosis.sqlite3")
+            if action == "diagnose":
+                return diagnose(self.root, db, body)
+            key = str(body.get("signature", ""))
+            if key not in RULES and key not in DATABASE and not re.fullmatch(r"HTTP [45][0-9]{2}", key):
+                raise ValueError("등록되지 않은 진단 유형입니다.")
+            return {"cases": history(db, key, body.get("action", 0))}
         if action in {"google-preview", "google-answer"}:
             from engine.google_search import handle
             return handle(action, body)

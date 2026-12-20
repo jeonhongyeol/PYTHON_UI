@@ -1,4 +1,5 @@
 "use strict";
+let diagnosticNames=new Set();
 const $ = id => document.getElementById(id);
 const icons = {
   plus:"M12 5v14M5 12h14",up:"M12 20V4m-7 7 7-7 7 7",arrow:"m9 6 6 6-6 6",
@@ -148,6 +149,7 @@ let statusTimer,initialized=false;
 async function refresh(){
   clearTimeout(statusTimer);
   const data=await api("status");
+  diagnosticNames=new Set(data.diagnostic_names||[]);
   if(data.startup_warning&&!initialized)notice(data.startup_warning);
   const s=data.stats;
   if(!data.busy&&recipeRevision!==s.updated){
@@ -1504,7 +1506,7 @@ function chatAnswer(text,incomplete=false,user=false){
   return content;
 }
 function recentConversation(){
-  return agentMessages.filter(msg=>msg.role==="user"||msg.ai)
+  return agentMessages.filter(msg=>!msg.localOnly&&(msg.role==="user"||msg.ai))
     .slice(-8).map(msg=>({role:msg.role==="user"?"user":"assistant",
       content:(msg.text+(msg.example?"\n"+msg.example:"")).slice(0,2500)}));
 }
@@ -1608,6 +1610,73 @@ function manualCandidateLocation(source, old){
   if(!ranges.size)return "질문 당시 원문에서 일치하는 위치를 찾지 못했습니다.";
   return (ranges.size===1?"질문 당시 원문 ":"질문 당시 원문 후보 ")+[...ranges].join(", ");
 }
+function diagnosticControls(box,msg){
+  const d=msg.diagnostic;
+  const controls=node("div","","mergeActions");
+  if(d.path&&d.line){
+    const jump=node("button",d.line+"행으로 이동");
+    jump.type="button";
+    jump.onclick=async()=>{
+      try{
+        if(openPath!==d.path&&!await openFile(d.path))return;
+        const lines=editorText().split("\n");
+        if(lines[d.line-1]!==d.anchor)return notice("코드가 변경되었습니다. 다시 진단하세요.");
+        const start=lines.slice(0,d.line-1).reduce((n,s)=>n+s.length+1,0);
+        jumpProblem({start,end:start+d.anchor.length,line:d.line});
+      }catch(e){notice(e.message);}
+    };
+    controls.append(jump);
+  }
+  if(d.signature){
+    const choice=node("select");
+    choice.setAttribute("aria-label","실제로 해결된 방법");
+    d.actions.forEach((label,i)=>choice.add(new Option(label,String(i))));
+    choice.value=String(msg.action||0);
+    choice.disabled=!!msg.confirmed;
+    controls.append(choice);
+    const done=node("button",msg.confirmed?"해결 확인됨":"실행 후 해결 확인");
+    done.type="button";
+    done.disabled=!!msg.confirmed;
+    done.onclick=async()=>{
+      done.disabled=true;
+      try{
+        msg.action=Number(choice.value);
+        await api("diagnosis-confirm",{signature:d.signature,action:msg.action});
+        choice.disabled=true;
+        msg.confirmed=true;
+        done.textContent="해결 확인됨";
+      }catch(e){done.disabled=false;notice(e.message);}
+    };
+    controls.append(done);
+  }
+  const more=node("button","AI 추가 질문 준비");
+  more.type="button";
+  more.onclick=()=>{
+    if($("prompt").value.trim())return notice("먼저 작성 중인 질문을 확인하세요.");
+    $("prompt").value="AI: "+(d.signature||"오류")+" 해결 방법을 더 자세히 설명해줘";
+    $("prompt").focus();
+    notice("원본 로그는 첨부하지 않았습니다. 엔진과 질문을 확인 후 보내세요.");
+  };
+  controls.append(more);
+  box.append(controls);
+}
+
+let diagnosing=false;
+async function localDiagnosis(ctx,question,log){
+  const focus=ctx.editable&&!ctx.clipped&&/\.py$/i.test(ctx.path)?ctx.path:"";
+  const d=await api("diagnose",{explicit:true,log:[question,log].join("\n"),focus,source:focus?ctx.text:"",
+    review:!/(설명만|수정하지|분석만|변경하지)/.test(question)});
+  const bot={role:"bot",text:d.text||"로컬 진단 · 일치하는 유형이 없습니다. 마지막 예외명과 파일 위치를 확인하세요.",diagnostic:d};
+  if(d.merge_spans?.length){
+    bot.merge=checkedMerge(d,{focus,source_scope:"file",code:ctx.text});
+    bot.diff=d.diff;
+  }
+  agentMessages.push({role:"user",text:"[로컬 오류 진단 요청]",localOnly:true},bot);
+  if($("prompt").value===question)$("prompt").value="";
+  if($("pyLog").value===log)$("pyLog").value="";
+  drawThread(true);
+}
+
 function drawThread(forceBottom=false){
   const thread=$("thread");
   const oldTop=thread.scrollTop;
@@ -1625,6 +1694,7 @@ function drawThread(forceBottom=false){
       back.onclick=()=>openFile(msg.origin).catch(error=>notice(error.message));
       box.append(back);
     }
+    if(msg.diagnostic)diagnosticControls(box,msg);
     if(msg.errorInfo)box.append(errorPanel(msg.errorInfo,msg.errorMessage||""));
     if(msg.ai){
       box.append(node("small","로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
@@ -3134,6 +3204,17 @@ $("composer").onsubmit=async e=>{
   const question=!typedQuestion.trim()&&!$("pyLog").value&&sampleText.trim()?(/^[\s\ufeff]*[\[{]/.test(sampleText)?"JSON 표본 구조와 파싱 방법을 알려줘":"첨부 표본의 구조와 파싱 방법을 알려줘"):typedQuestion;
   const url=$("sampleUrl").value.trim();
   const consoleText=$("pyLog").value;
+  if(diagnosing)return notice("오류 진단 중입니다.");
+  const localPattern=/^(?:_?csv\.Error|re\.error):|^진단|^\s*\d+\s*(?:라인|행|줄)\s*$|^\s*(?:오류|에러)\s*진단|ORA-\d{5}|SQLSTATE|ReadTimeout|ConnectTimeout|Traceback \(|File "[^"\n]+", line |\b\w+(?:Error|Exception|Warning)\b|\b(?:StopIteration|KeyboardInterrupt|SystemExit|gaierror|Timeout|BadZipFile)\b|(?:HTTP(?:\/\d\.\d)?\s*|status_?code["']?\s*[:=]\s*["']?)[45]\d\d|[45]\d\d\s*(?:오류|에러|Client Error|Server Error)|\.py\s*[:,]?\s*\d+|\d+\s*(?:라인|행|줄)\s*(?:오류|에러)|WinError \d+|Errno \d+/i;
+  const namedError=question.split(/[\s.:]+/,12).some(word=>diagnosticNames.has(word));
+  const explicitTask=/(?:파싱|변환|예제|코드).{0,12}(작성|생성|만들어)/.test(question)&&!/Traceback \(|File "[^"\n]+", line /.test(question);
+  if(!/^\s*AI\s*:/i.test(question)&&(consoleText.trim()||(!sampleText&&!url&&!explicitTask&&(namedError||localPattern.test(question))))){
+    diagnosing=true;
+    try{await localDiagnosis(ctx,question,consoleText);}
+    catch(err){notice(err.message);}
+    finally{diagnosing=false;}
+    return;
+  }
   const selection=pinned?.selection||pendingSelection;
   const autoRows=!!autoRowPrefix&&question.startsWith(autoRowPrefix)&&autoRowPath===ctx.path&&selection?.path===ctx.path;
   if(autoRows&&ctx.text.slice(selection.from,selection.to)!==selection.text)return notice("오류코드 604 · 선택한 코드가 변경되었습니다. 다시 드래그해 주세요.");
