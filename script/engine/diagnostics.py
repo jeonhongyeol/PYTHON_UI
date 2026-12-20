@@ -310,6 +310,131 @@ def history(db, key, action=None):
         ]
 
 
+# Evidence in the log takes precedence over speculation about source defects.
+def incident(kind, code, log, line):
+    def seen(pattern):
+        return re.search(pattern, log, re.IGNORECASE) is not None
+
+    if code or kind in {"HTTPError", "HTTPStatusError"}:
+        return (
+            "통신",
+            "오류 응답이 입수·파싱에 영향을 줬을 수 있습니다.",
+            "실패한 시각·기간·옵션을 직전 성공 요청과 비교하세요. 오류 본문을 정상 파일로 저장하지 마세요.",
+        )
+    if kind in {
+        "SSLError",
+        "SSLCertVerificationError",
+        "ProxyError",
+        "NameResolutionError",
+        "gaierror",
+    } or seen(r"CERTIFICATE_VERIFY_FAILED|getaddrinfo failed|인증서 검증 실패"):
+        return (
+            "연결 환경",
+            "서버와의 연결 준비 단계에서 문제가 발생했을 수 있습니다.",
+            "동일 PC의 브라우저와 실행 환경에서 DNS·프록시·인증서 체인을 비교하세요. 인증서 검증은 유지하세요.",
+        )
+    if kind in {
+        "ReadTimeout",
+        "ConnectTimeout",
+        "ConnectionError",
+        "MaxRetryError",
+        "ConnectionResetError",
+        "ConnectionRefusedError",
+        "ChunkedEncodingError",
+        "IncompleteRead",
+        "RemoteDisconnected",
+    } or seen(
+        r"read timed out|connection (?:reset|refused|aborted)|통신\s*(?:실패|오류|에러)|네트워크\s*오류"
+    ):
+        return (
+            "통신",
+            "서버 지연이나 연결 중단으로 응답 수신에 실패했을 수 있습니다.",
+            "같은 시각 다른 기관도 실패했는지 확인하세요. 한 기관만 실패하면 해당 사이트 공지와 동일 조건의 소량 조회 결과를 비교하세요. 전송 중단 시 부분 파일을 분리하세요.",
+        )
+    if seen(r"\.crdownload\b|\.part\b|다운로드\s*(?:미완료|도중|중단)"):
+        return (
+            "다운로드",
+            "다운로드가 끝나기 전에 파일을 읽었거나 전송이 중단됐을 수 있습니다.",
+            "브라우저 다운로드 상태와 파일 크기 변화를 확인하세요. 임시 확장자가 사라지고 최종 파일이 생성된 뒤 파싱하세요. 확장자만 바꾸지 마세요.",
+        )
+    if kind == "FileNotFoundError" or seen(
+        r"파일.{0,16}(?:안\s*받|못\s*받|없음|미수신|미입수|누락|안\s*내려|안\s*됨)|(?:다운로드|입수)\s*(?:실패|안\s*됨|안\s*돼)|no such file or directory"
+    ):
+        return (
+            "파일 확인",
+            "지정한 위치에 파일이 없거나 예상 이름과 다를 수 있습니다. 다운로드 실패로 단정할 수 없습니다.",
+            "선행 입수 작업의 종료 시각·성공 로그를 먼저 확인하세요. 실제 저장 폴더에서 날짜·옵션·확장자와 중복 이름 (1)을 비교하세요. 원본이 정상일 때만 파싱을 다시 실행하세요.",
+        )
+    if kind in {"PermissionError", "BlockingIOError"} or seen(r"WinError 32"):
+        return (
+            "파일 접근",
+            "파일 잠금 또는 실행 계정 권한 문제일 수 있습니다.",
+            "해당 파일을 연 Excel이나 다른 입수 작업이 있는지 확인하고 예약 실행 계정의 폴더 권한을 비교하세요.",
+        )
+    if seen(r"(?<![\d.])0\s*(?:바이트|bytes?\b)|빈\s*(?:파일|응답)"):
+        return (
+            "원본 응답",
+            "로그에 빈 파일 또는 빈 응답이 표시됐습니다. 정상적인 데이터 미공표와 수신 실패를 구분해야 합니다.",
+            "직전 정상본을 보존하고 해당 날짜의 공표 일정과 같은 조건의 수동 조회를 확인하세요. 원본이 0바이트면 파싱을 중지하고 수신이 끝난 뒤 재확인하세요.",
+        )
+    if kind in {
+        "EmptyDataError",
+        "BadZipFile",
+        "BadZipfile",
+        "JSONDecodeError",
+        "XMLSyntaxError",
+        "ParseError",
+        "InvalidFileException",
+        "XLRDError",
+        "ContentTypeError",
+    } or seen(r"text/html.{0,20}(?:오류|반환)"):
+        return (
+            "원본 응답",
+            "빈 결과, 불완전한 다운로드 또는 로그인·점검 HTML이 원본 대신 반환됐을 수 있습니다.",
+            "직전 정상본과 크기·수정일·첫 부분을 로컬에서 비교하세요. 응답 상태와 Content-Type을 확인하고 0바이트 또는 오류 화면이면 파싱을 멈추세요. 미공표·휴일 여부도 확인하세요.",
+        )
+    if kind in {
+        "NoSuchElementException",
+        "StaleElementReferenceException",
+        "ElementClickInterceptedException",
+        "ElementNotInteractableException",
+        "NoSuchFrameException",
+        "TimeoutException",
+        "UnexpectedAlertPresentException",
+        "NoSuchWindowException",
+    } or seen(
+        r"no such element|unable to locate element|element click intercepted|stale element reference|(?:엘리먼트|요소|버튼|클릭).{0,18}(?:실패|오류|안\s*됨|안\s*돼|안\s*눌|못\s*찾|없음)"
+    ):
+        return (
+            "화면 조작",
+            "예상한 조회 화면 또는 조작 가능한 상태에 도달하지 못했을 수 있습니다.",
+            "같은 메뉴를 직접 열어 세션 만료·공지 팝업·로딩 지연을 먼저 확인하세요. 창과 iframe이 맞으면 기존 ID·표시 문구·활성 상태를 비교하세요. 수동 조회도 실패하면 사이트 복구 여부를 먼저 확인하세요.",
+        )
+    if (
+        kind
+        in {
+            "ParserError",
+            "CSVError",
+            "UnicodeDecodeError",
+            "KeyError",
+            "IndexError",
+            "StopIteration",
+        }
+        or seen(r"파싱\s*(?:실패|오류|에러)|no tables found|no columns to parse")
+        or (
+            kind == "AttributeError"
+            and "NoneType" in log
+            and any(x in line for x in (".find(", ".select", ".text", ".get_text"))
+        )
+    ):
+        return (
+            "파싱",
+            "조회 결과가 없거나 공급처의 필드·헤더·표 구조가 바뀌었을 수 있습니다.",
+            "같은 옵션의 직전 정상 원본과 행 수, 헤더 위치, 필드명, 인코딩을 비교하세요. 특정 날짜만 비면 공표 일정을 확인하고 누락값을 0으로 채우지 마세요.",
+        )
+    return None
+
+
 def diagnose(root, db, body):
     log = str(body.get("log", "")).replace("\r\n", "\n")
     if len(log) > 500000:
@@ -334,12 +459,14 @@ def diagnose(root, db, body):
         kind = "PatternError"
     if dbcode in DATABASE:
         kind = dbcode
-    status = STATUS.search(log)
+    statuses = list(STATUS.finditer(log))
+    status = statuses[-1] if statuses else None
     code = int(status[1] or status[2]) if status else 0
     low = log.casefold()
     details = [v for k, v in DETAIL.items() if k in low]
     if not (
-        body.get("explicit")
+        incident(kind, code, log, "")
+        or body.get("explicit")
         or kind
         or code
         or details
@@ -352,7 +479,7 @@ def diagnose(root, db, body):
     result = {"matched": True}
     notes = []
     source = ""
-    if path and (number or network_review.diagnosis(log)):
+    if path and (number or (body.get("review") and network_review.diagnosis(log))):
         try:
             view = editor_preview(Path(root), path)
             if view["editable"] and not view["clipped"]:
@@ -441,7 +568,20 @@ def diagnose(root, db, body):
                 )
         except sqlite3.Error:
             notes.append("이력 조회 불가")
-    if source and network_review.diagnosis(log) and (not number or result.get("line")):
+    stage = incident(kind, code, log, result.get("anchor", ""))
+    if stage:
+        label, possible, action = stage
+        result["stage"] = label
+        cause = (cause + " " if kind else "") + possible
+        details.insert(1 if code else 0, action)
+        if not kind:
+            fix = "실패 시각과 마지막 오류 메시지를 확인하고 정상 파일을 보존하세요."
+    if (
+        body.get("review")
+        and source
+        and network_review.diagnosis(log)
+        and (not number or result.get("line"))
+    ):
         bounds = None
         if result.get("line"):
             start = sum(map(len, source.splitlines(keepends=True)[: number - 1]))
@@ -452,15 +592,30 @@ def diagnose(root, db, body):
             for part in review.split("\n\n")
             if part.startswith(("원문 ", "검증 방법", "입수 검증"))
         )
+    if not body.get("review"):
+        # Keep operational checks under the action heading, separate from facts.
+        for note in notes[:]:
+            if note.startswith(("JSON 변환 전에", "기존 das_common.py")):
+                notes.remove(note)
+            elif "후보 · " in note and not note.startswith(
+                ("앞선 할당", "관련 import")
+            ):
+                details.insert(0, note)
+                notes.remove(note)
     if result.get("diff"):
         notes.append(
             "수정안은 구문만 검증했습니다. 예외처리는 서버 원인 자체를 해결하지 않습니다."
         )
     result["text"] = (
         "로컬 오류 진단 · "
-        + (kind or "위치 검토")
+        + (" · ".join(filter(None, (result.get("stage"), kind))) or "위치 검토")
         + " · AI 미사용\n"
-        + "\n".join(notes)
+        + "\n".join(
+            n
+            for n in notes
+            if body.get("review")
+            or not n.startswith(("앞선 할당 후보", "관련 import 후보"))
+        )
         + "\n\n오류 원인\n"
         + cause
         + "\n\n해결 방법\n"

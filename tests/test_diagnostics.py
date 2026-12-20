@@ -124,3 +124,35 @@ class DiagnosticTests(unittest.TestCase):
     def test_error_aliases(self):
         self.assertEqual(self.ask("re.error: missing )")["signature"], "PatternError")
         self.assertEqual(self.ask("_csv.Error: field larger")["signature"], "CSVError")
+
+    def test_operational_default(self):
+        d = self.app.handle(
+            "diagnose", {"log": self.log, "focus": "job.py", "source": self.src}
+        )
+        self.assertNotIn("diff", d)
+        self.assertNotIn("merge_changes", d)
+        self.assertEqual(d["line"], 4)
+        self.assertIn("직전 정상본", d["text"])
+
+    def test_incident_checks(self):
+        for log, tip in [
+            ("파일이 안받아졌어요", "선행 입수"),
+            ("FileNotFoundError: file.csv", "실제 저장 폴더"),
+            ("data.csv.crdownload", "임시 확장자"),
+            ("원본 0바이트입니다", "공표 일정"),
+            ("통신에러", "다른 기관"),
+            ("ReadTimeout: read timed out", "다른 기관"),
+            ("SSLError: CERTIFICATE_VERIFY_FAILED", "인증서 검증"),
+            ("파싱 실패", "헤더 위치"),
+            ("버튼 클릭이 안돼요", "iframe"),
+            ("StaleElementReferenceException: stale element reference", "DOM"),
+            ("HTTP 500\nJSONDecodeError: invalid", "오류 본문"),
+        ]:
+            with self.subTest(log=log):
+                d = self.ask(log, review=False)
+                self.assertIn(tip, d["text"])
+                self.assertNotIn("diff", d)
+                self.assertNotIn("merge_spans", d)
+
+    def test_nonempty_size(self):
+        self.assertFalse(self.ask("정상 파일 120 bytes", review=False)["matched"])

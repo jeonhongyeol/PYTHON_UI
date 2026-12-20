@@ -1665,7 +1665,8 @@ let diagnosing=false;
 async function localDiagnosis(ctx,question,log){
   const focus=ctx.editable&&!ctx.clipped&&/\.py$/i.test(ctx.path)?ctx.path:"";
   const d=await api("diagnose",{explicit:true,log:[question,log].join("\n"),focus,source:focus?ctx.text:"",
-    review:!/(설명만|수정하지|분석만|변경하지)/.test(question)});
+    review:/(?:코드\s*)?(?:수정해|고쳐|수정안\s*(?:작성|만들|보여|제시)|병합해)/.test(question)
+      &&!/(설명만|분석만|해결\s*방법만|(?:수정|변경|병합)\s*(?:하지|없이|말고))/.test(question)});
   const bot={role:"bot",text:d.text||"로컬 진단 · 일치하는 유형이 없습니다. 마지막 예외명과 파일 위치를 확인하세요.",diagnostic:d};
   if(d.merge_spans?.length){
     bot.merge=checkedMerge(d,{focus,source_scope:"file",code:ctx.text});
@@ -3074,7 +3075,7 @@ $("pyLogFile").onchange=async e=>{
 $("fixLog").onclick=()=>{
   if(!$("pyLog").value.trim())return notice("오류 로그를 붙여넣거나 첨부하세요.");
   if(!$("prompt").value.trim()||$("prompt").value===autoRowPrefix)
-    $("prompt").value=autoRowPrefix+"오류 원인을 찾아 최소 범위로 수정해줘";
+    $("prompt").value=autoRowPrefix+"오류 원인과 해결 방법을 알려줘";
   $("composer").requestSubmit();
 };
 async function readSampleFile(file){
@@ -3206,9 +3207,10 @@ $("composer").onsubmit=async e=>{
   const consoleText=$("pyLog").value;
   if(diagnosing)return notice("오류 진단 중입니다.");
   const localPattern=/^(?:_?csv\.Error|re\.error):|^진단|^\s*\d+\s*(?:라인|행|줄)\s*$|^\s*(?:오류|에러)\s*진단|ORA-\d{5}|SQLSTATE|ReadTimeout|ConnectTimeout|Traceback \(|File "[^"\n]+", line |\b\w+(?:Error|Exception|Warning)\b|\b(?:StopIteration|KeyboardInterrupt|SystemExit|gaierror|Timeout|BadZipFile)\b|(?:HTTP(?:\/\d\.\d)?\s*|status_?code["']?\s*[:=]\s*["']?)[45]\d\d|[45]\d\d\s*(?:오류|에러|Client Error|Server Error)|\.py\s*[:,]?\s*\d+|\d+\s*(?:라인|행|줄)\s*(?:오류|에러)|WinError \d+|Errno \d+/i;
+  const incidentPattern=/파일.{0,16}(?:안\s*받|못\s*받|없음|미수신|미입수|누락|안\s*내려|안\s*됨)|(?:입수|다운로드|파싱|통신|네트워크)\s*(?:오류|에러|실패|중단|미완료|안\s*됨|안\s*돼)|(?:엘리먼트|요소|클릭|버튼).{0,18}(?:실패|오류|안\s*됨|안\s*돼|안\s*눌|못\s*찾|없음)|\.crdownload\b|빈\s*(파일|응답)|(?<![\d.])0\s*(바이트|bytes?\b)|no such element|read timed out|no tables found|unable to locate element|element click intercepted|CERTIFICATE_VERIFY_FAILED/i;
   const namedError=question.split(/[\s.:]+/,12).some(word=>diagnosticNames.has(word));
   const explicitTask=/(?:파싱|변환|예제|코드).{0,12}(작성|생성|만들어)/.test(question)&&!/Traceback \(|File "[^"\n]+", line /.test(question);
-  if(!/^\s*AI\s*:/i.test(question)&&(consoleText.trim()||(!sampleText&&!url&&!explicitTask&&(namedError||localPattern.test(question))))){
+  if(!/^\s*AI\s*:/i.test(question)&&(consoleText.trim()||(!sampleText&&!url&&!explicitTask&&(namedError||localPattern.test(question)||incidentPattern.test(question))))){
     diagnosing=true;
     try{await localDiagnosis(ctx,question,consoleText);}
     catch(err){notice(err.message);}
