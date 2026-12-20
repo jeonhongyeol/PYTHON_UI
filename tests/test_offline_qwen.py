@@ -77,8 +77,12 @@ class OfflineQwenTests(unittest.TestCase):
             patch.object(studio.phi, "available", return_value=[QWEN_ID, QWEN4B_ID]),
             patch.object(studio.phi, "run", return_value="로컬 답변입니다.") as run,
         ):
+            self.assertEqual(studio.active_model(), QWEN4B_ID)
+            studio.remember_model(QWEN_ID)
             self.assertEqual(studio.active_model(), QWEN_ID)
-            studio.chat("코드를 설명해 주세요.", model=QWEN4B_ID)
+            studio.remember_model(QWEN4B_ID)
+            self.assertEqual(studio.phi.context, 8192)
+            studio.chat("코드를 설명해 주세요.")
             self.assertEqual(run.call_args.kwargs["model"], QWEN4B_ID)
 
     def test_granite8b_optional_and_selectable(self):

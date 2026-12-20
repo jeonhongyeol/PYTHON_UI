@@ -38,31 +38,13 @@ class Studio:
         self.catalogue = catalogue
         self.phi = Phi(model_dir or "Model")
         self.phi.ollama = ollama
-        qwen35 = QWEN35_ID in self.phi.available()
         self.settings_warning = ""
         common = Path(state) / "performance.json"
         common.parent.mkdir(parents=True, exist_ok=True)
         self.kv = self.phi.kv = kv_policy.Profiles(common.with_name("cache_profiles.sqlite3"))
         self.settings_path = common
         self.model_choice_path = common.with_name("selected-model.json")
-        self.performance_defaults = DEFAULTS
-        if self.phi.linux_low_ram:
-            self.settings_path = common.with_name("performance-linux-low-ram.json")
-            self.performance_defaults = {
-                **DEFAULTS, "threads": 3, "start": 75, "stop": 90,
-                "reserve": 4, "limit": 6, "context": 3072,
-            }
-        elif self.active_model() == QWEN_ID and not ollama:
-            self.performance_defaults = {**DEFAULTS, "threads": 4, "limit": 6, "stop": 95}
-            previous = common.with_name("performance-qwen35-emergency.json")
-            if qwen35 and previous.exists():
-                self.settings_path = previous
-        elif qwen35:
-            self.settings_path = common.with_name("performance-qwen35-emergency.json")
-            self.performance_defaults = {
-                **DEFAULTS, "threads": 3, "start": 0, "stop": 0, "limit": 0, "reserve": 0.5,
-            }
-        self.phi.configure(self._read_performance(self.settings_path) or self.performance_defaults)
+        self._load_performance(self.active_model())
         self.knowledge = Knowledge(Path(state) / f"knowledge-{key}.db")
         self.review = None
         self.versions = Versions(
@@ -74,6 +56,34 @@ class Studio:
         self.hub.success_cases = True
         self.web_dir = str(web_dir or "")
         self.model = "미설치"
+
+    def _load_performance(self, active):
+        common = self.model_choice_path.with_name("performance.json")
+        self.settings_path = common
+        qwen35 = QWEN35_ID in self.phi.available()
+        self.performance_defaults = DEFAULTS
+        if self.phi.linux_low_ram:
+            self.settings_path = common.with_name("performance-linux-low-ram.json")
+            self.performance_defaults = {
+                **DEFAULTS, "threads": 3, "start": 75, "stop": 90,
+                "reserve": 4, "limit": 6, "context": 3072,
+            }
+        elif active == QWEN4B_ID and not self.phi.ollama:
+            self.settings_path = common.with_name("performance-qwen3-4b-2507.json")
+            self.performance_defaults = {
+                **DEFAULTS, "context": 8192, "threads": 4, "limit": 6, "stop": 95,
+            }
+        elif active == QWEN_ID and not self.phi.ollama:
+            self.performance_defaults = {**DEFAULTS, "threads": 4, "limit": 6, "stop": 95}
+            previous = common.with_name("performance-qwen35-emergency.json")
+            if qwen35 and previous.exists():
+                self.settings_path = previous
+        elif qwen35:
+            self.settings_path = common.with_name("performance-qwen35-emergency.json")
+            self.performance_defaults = {
+                **DEFAULTS, "threads": 3, "start": 0, "stop": 0, "limit": 0, "reserve": 0.5,
+            }
+        self.phi.configure(self._read_performance(self.settings_path) or self.performance_defaults)
 
     def saved_model(self):
         try:
@@ -88,6 +98,8 @@ class Studio:
         saved = self.saved_model()
         if saved and saved in installed:
             return saved
+        if QWEN4B_ID in installed and not self.phi.ollama:
+            return QWEN4B_ID
         if QWEN_ID in installed and not self.phi.ollama:
             return QWEN_ID
         if QWEN35_ID in installed:
@@ -104,12 +116,15 @@ class Studio:
             raise ValueError("설치되지 않은 모델입니다. 모델 다운로드에서 받은 뒤 저장하세요.")
         if self.phi.workflow_active or self.phi.active:
             raise ValueError("AI 작업이 끝난 후 저장하세요.")
+        previous = self.active_model()
         temporary = self.model_choice_path.with_suffix(".tmp")
         temporary.write_text(json.dumps({"id": model_id}), encoding="utf8")
         temporary.replace(self.model_choice_path)
         if self.phi.current != model_id:
             self.phi.close(switching=True)
             self.phi.current = model_id
+        if previous != model_id and QWEN4B_ID in (previous, model_id):
+            self._load_performance(model_id)
 
     def _read_performance(self, path):
         try:
