@@ -298,7 +298,7 @@ class Phi:
         ]
 
     @contextmanager
-    def workflow(self, *, keep_warm=False, chat_id=""):
+    def workflow(self, *, keep_warm=False, chat_id="", idle_seconds=None):
         if not self.gate.acquire(False):
             raise ValueError("다른 AI 작업이 진행 중입니다.")
         completed = False
@@ -306,6 +306,8 @@ class Phi:
             self.cancel.clear()
             self.workflow_active = True
             self.idle = (20 if low_memory_mode(self.settings) else 120) if keep_warm else 10
+            if keep_warm and idle_seconds is not None:
+                self.idle = min(self.idle, idle_seconds)
             self.chat_partial = ""
             self.chat_phase = ""
             self.chat_metrics = {}
@@ -315,6 +317,10 @@ class Phi:
         finally:
             try:
                 self.used = time.monotonic()
+                if self.child is not None and keep_warm and idle_seconds is not None:
+                    mem = snapshot()
+                    if (mem.get("available") or 0) < max(2 * GIB, reserve(mem, self.settings) + GIB):
+                        keep_warm = False
                 if self.child is not None and (
                     not keep_warm or not completed or self.cancel.is_set() or self.pressure_stop
                 ):
@@ -365,9 +371,10 @@ class Phi:
                 if not self.stop_reason and busy_samples >= 4 * self.settings["seconds"]:
                     self.stop_reason = f"CPU 고부하 · {mem.get('cpu')}% · 기준 {self.settings['stop']}% · {self.settings['seconds']}초"
                 self.pressure_stop = bool(self.stop_reason)
-                if self.pressure_stop or (
-                    not self.active and not self.workflow_active and time.monotonic() - self.used >= self.idle
-                ):
+                # Release an idle worker early when another app needs memory.
+                idle = not self.active and not self.workflow_active
+                low_headroom = (mem.get("available") or 0) < max(2 * GIB, reserve(mem, self.settings) + GIB)
+                if self.pressure_stop or (idle and (low_headroom or time.monotonic() - self.used >= self.idle)):
                     self.cancel.set()
                     if self.pressure_stop:
                         child.kill()
@@ -769,7 +776,7 @@ class Phi:
         if budget < 256:
             raise InputContextError(f"AI 입력 컨텍스트 부족 · 모델 {self.current} · 단계 {self.stage or '답변'} · 컨텍스트 {self.context} · 입력 {count}토큰 · 남은 출력 예산 {budget}토큰. 선택 범위를 줄이거나 메모리가 충분할 때 8192로 변경하세요.")
         output_limit = min(limit or budget, budget)
-        payload = dict(**opts, model=self.current, temperature=0.15, max_tokens=output_limit)
+        payload = dict(**opts, model=self.current, temperature=0.15, max_tokens=output_limit, cache_prompt=True)
         token_log(f"전송 · {self.current} · 입력 {count}토큰 · 출력 한도 {output_limit}토큰 · 컨텍스트 {self.context}")
         if live:
             self.chat_metrics = {**self.chat_metrics, "input_tokens": count, "output_limit": output_limit}
