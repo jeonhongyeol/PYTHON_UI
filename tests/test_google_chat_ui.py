@@ -56,9 +56,17 @@ class GoogleChatTests(unittest.TestCase):
                         const provider=document.getElementById('chatProvider');
                         provider.value='google';
                         provider.dispatchEvent(new Event('change'));
-                        document.getElementById('prompt').value='HTTP 500 오류 원인은?';
-                        document.getElementById('chatSend').click();
+                        document.getElementById('prompt').value='오늘 날짜는?';
                     """)
+                    self.assertIn(
+                        "자동 검색",
+                        browser.find_element("id", "googleSendMode").get_attribute(
+                            "textContent"
+                        ),
+                    )
+                    from selenium.webdriver.common.keys import Keys
+
+                    browser.find_element("id", "prompt").send_keys(Keys.ENTER)
                     wait.until(
                         lambda d: (
                             "Chrome 시작 중" in d.find_element("id", "chatWaiting").text

@@ -2204,8 +2204,12 @@ function mergeBuffer(payload){
 let googlePrevious = null;
 function showGoogleOptions(){
   $("googleOptions").hidden=$("chatProvider").value!=="google";
+  $("googleSendMode").textContent=$("googleConfirm").checked
+    ?"미리보기 후 전송 · 채팅창에서 확인 필요"
+    :"자동 검색 · Enter로 바로 전송";
 }
 $("chatProvider").addEventListener("change",showGoogleOptions);
+$("googleConfirm").addEventListener("change",showGoogleOptions);
 showGoogleOptions();
 async function askGoogle(payload,task){
   function stage(label){
