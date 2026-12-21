@@ -207,6 +207,123 @@ def ask(driver, query, timeout=45):
     return WebDriverWait(driver, timeout).until(complete, "AI 답변 본문")
 
 
+def chrome_executable():
+    """Return the installed Chrome that a person would open on this PC."""
+    import shutil
+    from pathlib import Path
+
+    if sys.platform == "win32":
+        roots = (
+            os.environ.get("PROGRAMFILES"),
+            os.environ.get("PROGRAMFILES(X86)"),
+            os.environ.get("LOCALAPPDATA"),
+        )
+        for root in roots:
+            if not root:
+                continue
+            candidate = Path(root) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            if candidate.is_file():
+                return str(candidate)
+        found = shutil.which("chrome.exe") or shutil.which("chrome")
+    else:
+        found = shutil.which("google-chrome") or shutil.which("google-chrome-stable")
+    if found:
+        return found
+    raise ValueError("설치된 Chrome을 찾지 못했습니다.")
+
+
+def open_debug_port():
+    import socket
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def wait_debug_port(port, process, timeout=15):
+    import socket
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise ValueError("Chrome 검색 실패 · Chrome이 바로 종료됐습니다.")
+        try:
+            socket.create_connection(("127.0.0.1", port), 0.2).close()
+            return
+        except OSError:
+            time.sleep(0.1)
+    raise ValueError("Chrome 검색 실패 · Chrome 창을 열지 못했습니다.")
+
+
+def finish_search(driver, query, visible, started):
+    from selenium.common.exceptions import TimeoutException, WebDriverException
+
+    driver.set_page_load_timeout(15)
+    try:
+        answer = ask(driver, query)
+    except (ValueError, TimeoutException):
+        if visible:
+            progress("inspect")
+            deadline = min(started + 85, time.monotonic() + 30)
+            try:
+                while time.monotonic() < deadline and driver.window_handles:
+                    time.sleep(0.5)
+            except WebDriverException:
+                pass
+        raise
+    progress("received")
+    return {"overview": answer, "provider": "Google AI 모드"}
+
+
+def search_with_open_chrome(query):
+    """Start the installed Chrome like a normal window, then type and click."""
+    import subprocess
+    from pathlib import Path
+
+    from selenium import webdriver
+
+    profile = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PythonUI" / "google-chrome"
+    profile.mkdir(parents=True, exist_ok=True)
+    port = open_debug_port()
+    process = subprocess.Popen(
+        [
+            chrome_executable(),
+            f"--user-data-dir={profile}",
+            f"--remote-debugging-port={port}",
+            "--remote-debugging-address=127.0.0.1",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--lang=ko-KR",
+            "--window-size=1360,900",
+            "--window-position=40,40",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    driver = None
+    try:
+        progress("chrome")
+        wait_debug_port(port, process)
+        options = webdriver.ChromeOptions()
+        options.add_experimental_option("debuggerAddress", f"127.0.0.1:{port}")
+        options.accept_insecure_certs = False
+        driver = webdriver.Chrome(options=options)
+        return finish_search(driver, query, True, time.monotonic())
+    finally:
+        if driver is not None:
+            try:
+                driver.quit()
+            except Exception:
+                pass
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+
+
 def search(query):
     from selenium import webdriver
     from selenium.common.exceptions import (
@@ -214,6 +331,35 @@ def search(query):
         TimeoutException,
         WebDriverException,
     )
+
+    if sys.platform == "win32":
+        try:
+            return search_with_open_chrome(query)
+        except InsecureCertificateException:
+            raise ValueError(
+                "Chrome 인증서 검증 실패 · Windows 시간과 사내 인증서 신뢰 설정을 확인하세요."
+            ) from None
+        except TimeoutException as exc:
+            stage = (
+                exc.msg
+                if exc.msg in ("AI 모드 탭", "Google 검색창", "AI 답변 본문")
+                else "Google 연결"
+            )
+            raise ValueError(
+                f"{stage} 대기 시간 초과 · 네트워크 및 AI 모드 제공 여부를 확인하세요."
+            ) from None
+        except WebDriverException as exc:
+            import re
+
+            reason = re.search(r"net::ERR_[A-Z_]+", str(exc))
+            raise ValueError(
+                "Chrome 검색 실패 · "
+                + (
+                    reason[0]
+                    if reason
+                    else "Chrome과 ChromeDriver 설치 및 버전을 확인하세요."
+                )
+            ) from None
 
     options = webdriver.ChromeOptions()
     # Windows always shows a normal Chrome window. Linux stays headless only without a display.
@@ -243,22 +389,7 @@ def search(query):
                 "Page.addScriptToEvaluateOnNewDocument",
                 {"source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"},
             )
-            driver.set_page_load_timeout(15)
-            started = time.monotonic()
-            try:
-                answer = ask(driver, query)
-            except (ValueError, TimeoutException):
-                if visible:
-                    progress("inspect")
-                    deadline = min(started + 85, time.monotonic() + 30)
-                    try:
-                        while time.monotonic() < deadline and driver.window_handles:
-                            time.sleep(0.5)
-                    except WebDriverException:
-                        pass
-                raise
-            progress("received")
-            return {"overview": answer, "provider": "Google AI 모드"}
+            return finish_search(driver, query, visible, time.monotonic())
     except InsecureCertificateException:
         raise ValueError(
             "Chrome 인증서 검증 실패 · Windows 시간과 사내 인증서 신뢰 설정을 확인하세요."

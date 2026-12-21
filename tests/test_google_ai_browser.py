@@ -133,22 +133,29 @@ class BrowserSearchTests(unittest.TestCase):
             sleep.assert_called_once()
 
     def test_windows_always_opens_visible_chrome(self):
-        from unittest.mock import patch
+        from unittest.mock import Mock, patch
         from engine import google_ai_browser as browser
 
+        process = Mock()
+        process.poll.return_value = None
         with (
             patch.object(browser.sys, "platform", "win32"),
-            patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}),
+            patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": "", "LOCALAPPDATA": "/tmp"}),
+            patch.object(browser, "chrome_executable", return_value=r"C:\Chrome\chrome.exe"),
+            patch.object(browser, "open_debug_port", return_value=9333),
+            patch.object(browser, "wait_debug_port"),
+            patch("subprocess.Popen", return_value=process) as launch,
             patch("selenium.webdriver.Chrome") as chrome,
             patch.object(browser, "ask", return_value="답변"),
         ):
             self.assertEqual(browser.search("예시")["overview"], "답변")
+            command = launch.call_args.args[0]
+            self.assertEqual(command[0], r"C:\Chrome\chrome.exe")
+            self.assertFalse(any("--headless" in arg for arg in command))
+            self.assertFalse(any("enable-automation" in arg for arg in command))
+            self.assertIn("--remote-debugging-address=127.0.0.1", command)
             options = chrome.call_args.kwargs["options"]
-            self.assertFalse(any("--headless" in arg for arg in options.arguments))
-            self.assertFalse(options.experimental_options.get("useAutomationExtension"))
             self.assertEqual(
-                options.experimental_options["prefs"]["intl.accept_languages"], "ko-KR,ko"
+                options.experimental_options["debuggerAddress"], "127.0.0.1:9333"
             )
-            self.assertTrue(
-                any(arg.startswith("--user-data-dir=") for arg in options.arguments)
-            )
+            process.terminate.assert_called()
