@@ -236,6 +236,7 @@ def _suspicious(old, new):
 _jobs = {}
 _STAGES = {
     "chrome": "Chrome 시작 중 · 질문 전송 전",
+    "inspect": "검색 중단 · Chrome 화면 확인 중 (최대 30초, 창을 닫으면 종료)",
     "opening": "Google 접속 중 · 질문 전송 전",
     "tab": "AI 모드 탭 찾는 중 · 질문 전송 전",
     "direct": "AI 모드 페이지 여는 중 · 질문 전송 전",

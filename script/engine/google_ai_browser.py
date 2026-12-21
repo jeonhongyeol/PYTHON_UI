@@ -1,6 +1,7 @@
 """Isolated Chrome session. Receives only the masked question on stdin."""
 
 import json
+import os
 import sys
 import time
 from urllib.parse import urlsplit
@@ -224,7 +225,11 @@ def search(query):
     )
 
     options = webdriver.ChromeOptions()
-    options.add_argument("--headless=new")
+    visible = not sys.platform.startswith("linux") or bool(
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    )
+    if not visible:
+        options.add_argument("--headless=new")
     options.add_argument("--lang=ko")
     options.add_argument("--window-size=1360,900")
     options.accept_insecure_certs = False
@@ -232,7 +237,19 @@ def search(query):
         progress("chrome")
         with webdriver.Chrome(options=options) as driver:
             driver.set_page_load_timeout(15)
-            answer = ask(driver, query)
+            started = time.monotonic()
+            try:
+                answer = ask(driver, query)
+            except (ValueError, TimeoutException):
+                if visible:
+                    progress("inspect")
+                    deadline = min(started + 85, time.monotonic() + 30)
+                    try:
+                        while time.monotonic() < deadline and driver.window_handles:
+                            time.sleep(0.5)
+                    except WebDriverException:
+                        pass
+                raise
             progress("received")
             return {"overview": answer, "provider": "Google AI 모드"}
     except InsecureCertificateException:

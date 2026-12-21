@@ -101,3 +101,28 @@ class BrowserSearchTests(unittest.TestCase):
                     f'<form action="{origin}/saync/flowr"><input name=srtst value="{value}"></form>',
                 )
                 self.assertEqual(flow_answer(Local(), "테스트 & +?"), expected or None)
+
+    def test_visible_search_preserves_error_when_window_closed(self):
+        from unittest.mock import patch
+        from engine import google_ai_browser as browser
+
+        with (
+            patch.dict(os.environ, {"DISPLAY": ":1"}),
+            patch("selenium.webdriver.Chrome") as chrome,
+            patch.object(browser, "ask", side_effect=ValueError("AI 모드 미지원")),
+            patch.object(browser, "progress") as stage,
+            patch.object(browser.time, "sleep") as sleep,
+        ):
+            driver = chrome.return_value.__enter__.return_value
+            driver.window_handles = ["tab"]
+            sleep.side_effect = lambda _: setattr(driver, "window_handles", [])
+            with self.assertRaisesRegex(ValueError, "AI 모드 미지원"):
+                browser.search("예시")
+            self.assertFalse(
+                any(
+                    "--headless" in arg
+                    for arg in chrome.call_args.kwargs["options"].arguments
+                )
+            )
+            stage.assert_called_with("inspect")
+            sleep.assert_called_once()
