@@ -543,7 +543,7 @@ class Workspace:
             if key not in RULES and key not in DATABASE and not re.fullmatch(r"HTTP [45][0-9]{2}", key):
                 raise ValueError("등록되지 않은 진단 유형입니다.")
             return {"cases": history(db, key, body.get("action", 0))}
-        if action in {"google-preview", "google-answer"}:
+        if action in {"google-preview", "google-answer", "google-status"}:
             from engine.google_search import handle
             return handle(action, body)
         if action == "nocode-fetcher":

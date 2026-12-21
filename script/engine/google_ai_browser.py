@@ -6,6 +6,17 @@ import time
 from urllib.parse import urlsplit
 
 
+def progress(stage):
+    # Only fixed stage names cross the process boundary, never the question or URL.
+    if __name__ == "__main__" and len(sys.argv) == 2:
+        from pathlib import Path
+
+        try:
+            (Path(sys.argv[1]) / stage).touch()
+        except OSError:
+            pass
+
+
 def check_page(driver):
     url = urlsplit(driver.current_url)
     text = driver.execute_script("return document.body?.innerText.slice(0,1800) || ''")
@@ -34,6 +45,11 @@ def check_page(driver):
 def flow_answer(driver, query):
     """Use only a flow advertised by this live Google page. Keep srtst in Chrome."""
     check_page(driver)
+    if not driver.execute_script(
+        """return !!document.querySelector('form[action*="/flowr"],a[href*="/flowr"]')"""
+    ):
+        return None
+    progress("flow")
     result = driver.execute_async_script(
         r"""
       const [q, done] = arguments;
@@ -106,6 +122,7 @@ def ask(driver, query, timeout=45):
         )
 
     wait = WebDriverWait(driver, 8)
+    progress("opening")
     driver.get("https://www.google.com/?hl=ko")
     from selenium.common.exceptions import TimeoutException
 
@@ -114,6 +131,7 @@ def ask(driver, query, timeout=45):
         return answer
 
     try:
+        progress("tab")
         tab = WebDriverWait(driver, 3).until(
             lambda d: (
                 visible('a[href*="udm=50"],a[href*="/ai_mode"]')
@@ -135,6 +153,7 @@ def ask(driver, query, timeout=45):
         tab.click()
     except TimeoutException:
         check_page(driver)
+        progress("direct")
         driver.get("https://www.google.com/search?udm=50&hl=ko")
     wait.until(
         lambda d: "udm=50" in d.current_url or "/ai_mode" in d.current_url, "AI 모드 탭"
@@ -142,6 +161,7 @@ def ask(driver, query, timeout=45):
     answer = flow_answer(driver, query)
     if answer:
         return answer
+    progress("input")
     box = wait.until(
         lambda d: visible(
             "textarea,[contenteditable=true][role=textbox],input[name=q]"
@@ -160,7 +180,9 @@ def ask(driver, query, timeout=45):
     if entered.replace("\r\n", "\n").strip() != query.replace("\r\n", "\n").strip():
         raise ValueError("입력창의 내용이 마스킹본과 달라 검색을 중단했습니다.")
     check_page(driver)
+    progress("submit")
     box.send_keys(Keys.ENTER)
+    progress("waiting")
     last, changed = "", time.monotonic()
 
     def complete(d):
@@ -207,9 +229,12 @@ def search(query):
     options.add_argument("--window-size=1360,900")
     options.accept_insecure_certs = False
     try:
+        progress("chrome")
         with webdriver.Chrome(options=options) as driver:
             driver.set_page_load_timeout(15)
-            return {"overview": ask(driver, query), "provider": "Google AI 모드"}
+            answer = ask(driver, query)
+            progress("received")
+            return {"overview": answer, "provider": "Google AI 모드"}
     except InsecureCertificateException:
         raise ValueError(
             "Chrome 인증서 검증 실패 · Windows 시간과 사내 인증서 신뢰 설정을 확인하세요."

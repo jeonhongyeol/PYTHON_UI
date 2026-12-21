@@ -233,7 +233,32 @@ def _suspicious(old, new):
     return bool(new_urls - old_urls)
 
 
+_jobs = {}
+_STAGES = {
+    "chrome": "Chrome 시작 중 · 질문 전송 전",
+    "opening": "Google 접속 중 · 질문 전송 전",
+    "tab": "AI 모드 탭 찾는 중 · 질문 전송 전",
+    "direct": "AI 모드 페이지 여는 중 · 질문 전송 전",
+    "flow": "Google 검색 요청 경로 및 응답 확인 중",
+    "input": "AI 입력창 확인 중 · 질문 전송 전",
+    "submit": "질문 제출 시도 중",
+    "waiting": "입력창에서 Enter 전송 · 답변 확인 중",
+    "received": "답변 수신 · Chrome 종료 및 이름 복원 준비",
+}
+
+
+def _stage(folder):
+    stages = [(path.stat().st_mtime_ns, _STAGES[path.name]) for path in folder.iterdir() if path.name in _STAGES]
+    if stages:
+        return max(stages, key=lambda item: item[0])[1]
+    return "검색 프로세스 시작 중 · 질문 전송 전"
+
+
 def handle(action, body):
+    if action == "google-status":
+        with _lock:
+            folder = _jobs.get(body.get("session"))
+            return {"stage": _stage(folder) if folder else ""}
     if action == "google-preview":
         question, code = body.get("question", ""), body.get("code", "")
         if not isinstance(question, str) or not isinstance(code, str) or len(question) + len(code) > 16000:
@@ -283,20 +308,32 @@ def handle(action, body):
     import subprocess
     import sys
     from pathlib import Path
-    try:
-        process = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine.google_ai_browser"],
-                                 cwd=Path(__file__).resolve().parents[1], input=json.dumps(query),
-                                 encoding="utf-8", capture_output=True, timeout=110, check=True)
-        found = json.loads(process.stdout)
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError("Google AI 모드 대기 시간 초과 · Chrome 및 네트워크 상태를 확인하세요.") from exc
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise ValueError("Google 검색 프로세스가 실패했습니다.") from exc
+    from tempfile import TemporaryDirectory
+    session = body["session"]
+    with TemporaryDirectory(prefix="pynote-search-") as folder:
+        with _lock:
+            if session in _jobs:
+                raise ValueError("이미 같은 검색이 진행 중입니다.")
+            _jobs[session] = Path(folder)
+        try:
+            process = subprocess.run(
+                [sys.executable, "-X", "utf8", "-m", "engine.google_ai_browser", folder],
+                cwd=Path(__file__).resolve().parents[1], input=json.dumps(query),
+                encoding="utf-8", capture_output=True, timeout=110, check=True,
+            )
+            found = json.loads(process.stdout)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"{_stage(Path(folder))} · 110초 시간 초과") from exc
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"{_stage(Path(folder))} · Google 검색 프로세스 실패") from exc
+        finally:
+            with _lock:
+                stage = _stage(_jobs.pop(session))
     if found.get("error"):
         message = found["error"]
         if any(word in message for word in ("거절", "한도", "접근 제한", "자동 요청")):
             globals()["_answer_blocked"] = message
-        raise ValueError(message)
+        raise ValueError(f"{stage} · {message}")
     snapshot = CodeMasker()
     snapshot.originals = originals
     snapshot.kinds = kinds

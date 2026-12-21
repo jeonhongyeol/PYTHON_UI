@@ -18,12 +18,18 @@ class GoogleChatTests(unittest.TestCase):
         from server import Handler, Workspace
         from engine.google_search import handle
 
+        from threading import Event
+
+        release = Event()
         calls = []
 
         def local(action, body):
+            if action == "google-status":
+                return {"stage": "Chrome 시작 중 · 질문 전송 전"}
             calls.append(action)
             if action == "google-preview":
                 return handle(action, body)
+            release.wait(6)
             return {"text": "검색 응답 확인", "answer_mode": "search"}
 
         with (
@@ -55,6 +61,12 @@ class GoogleChatTests(unittest.TestCase):
                     """)
                     wait.until(
                         lambda d: (
+                            "Chrome 시작 중" in d.find_element("id", "chatWaiting").text
+                        )
+                    )
+                    release.set()
+                    wait.until(
+                        lambda d: (
                             "검색 응답 확인"
                             in d.find_element("id", "thread").get_attribute(
                                 "textContent"
@@ -65,3 +77,20 @@ class GoogleChatTests(unittest.TestCase):
                         browser.find_elements("css selector", "dialog[open]")
                     )
                     self.assertEqual(calls, ["google-preview", "google-answer"])
+                    browser.execute_script("""
+                        document.getElementById('googleConfirm').checked=true;
+                        document.getElementById('prompt').value='Python 정렬';
+                        document.getElementById('chatSend').click();
+                    """)
+                    wait.until(
+                        lambda d: (
+                            "아래 질문 버튼" in d.find_element("id", "chatWaiting").text
+                        )
+                    )
+                    self.assertFalse(
+                        browser.find_elements("css selector", "dialog[open]")
+                    )
+                    self.assertEqual(calls[-1], "google-preview")
+                    browser.find_element("css selector", "#chatWaiting button").click()
+                    wait.until(lambda d: not d.find_elements("id", "chatWaiting"))
+                    self.assertEqual(calls.count("google-answer"), 2)

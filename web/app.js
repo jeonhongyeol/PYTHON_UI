@@ -2207,13 +2207,35 @@ function showGoogleOptions(){
 }
 $("chatProvider").addEventListener("change",showGoogleOptions);
 showGoogleOptions();
-async function askGoogle(payload){
+async function askGoogle(payload,task){
+  function stage(label){
+    if(chatWait!==task)return;
+    task.title.textContent=label;
+    $("teamStage").textContent=label;
+  }
   const selected=payload.source_scope==="selection" && payload.focus?.toLowerCase().endsWith(".py");
   async function search(request,merge){
     const body={session:request.session,query:request.query};
     if(merge)Object.assign(body,{merge:true,path:payload.focus,base:payload.editor_base,
       old:payload.code,prefix:payload.editor_base?.slice(0,payload.selection?.from)});
-    const data=await api("google-answer",body);
+    $("chatSend").textContent="검색 진행 중…";
+    stage("Google 검색 준비 중 · 마스킹 완료");
+    task.bubble.querySelector(".waitingDots").hidden=false;
+    task.start=performance.now();
+    task.elapsed.textContent="경과 0초";
+    let polling=false, active=true;
+    const timer=setInterval(async()=>{
+      if(polling||chatWait!==task)return;
+      polling=true;
+      try{
+        const state=await api("google-status",{session:request.session});
+        if(active&&state.stage)stage(state.stage);
+      }catch{if(active)stage("진행 상태 확인 실패 · 검색 결과 대기 중");}
+      finally{polling=false;}
+    },700);
+    let data;
+    try{ data=await api("google-answer",body); }
+    finally{ active=false;clearInterval(timer); }
     googlePrevious={session:request.session,path:payload.focus,code:selected?payload.code:""};
     return data;
   }
@@ -2221,7 +2243,10 @@ async function askGoogle(payload){
     const request=await api("google-preview",{question:payload.question,code:selected?payload.code:""});
     return search(request,selected && payload.merge_request);
   }
-  const dialog=node("dialog");
+  const dialog=node("div");
+  task.bubble.querySelector(".waitingDots").hidden=true;
+  $("chatSend").textContent="미리보기 확인 중";
+  stage("마스킹 미리보기 준비 중 · 전송 전");
   const follow=node("input");
   follow.type="checkbox";
   follow.disabled=!googlePrevious || googlePrevious.path!==payload.focus || googlePrevious.code!==payload.code;
@@ -2246,9 +2271,10 @@ async function askGoogle(payload){
   searchControls.append(accept,cancel);
   dialog.append(node("h3","Google 검색으로 질문"),followLabel,preview,
     reviewLabel,searchControls,status);
-  dialog.style.width="min(700px, 90vw)";
-  preview.style.width="100%";
-  document.body.append(dialog);
+  dialog.style.cssText="width:100%;min-width:0;overflow-wrap:anywhere";
+  preview.style.cssText="width:100%;box-sizing:border-box";
+  task.bubble.append(dialog);
+  $("thread").scrollTop=$("thread").scrollHeight;
   let current, serial=0;
   async function refresh(){
     const id=++serial;
@@ -2258,37 +2284,22 @@ async function askGoogle(payload){
     try{
       const data=await api("google-preview",{question:payload.question,
         code:selected?payload.code:"",session:follow.checked?googlePrevious?.session:undefined});
-      if(id!==serial || !dialog.open)return;
+      if(id!==serial || !dialog.isConnected)return;
+      stage("전송 전 · 아래 질문 버튼을 눌러 검색하세요");
       current=data;
       preview.value=data.query;
       if(data.warning)status.textContent=data.warning;
       accept.disabled=false;
-    }catch(error){if(id===serial)status.textContent=error.message;}
+    }catch(error){if(id===serial){stage("마스킹 실패 · 전송 안 됨");status.textContent=error.message;}}
   }
-  const done=new Promise(resolve=>{
-    dialog.addEventListener("close",()=>{dialog.remove();resolve(null);},{once:true});
-    cancel.onclick=()=>dialog.close();
+  const confirmed=await new Promise(resolve=>{
+    cancel.onclick=()=>resolve(null);
     follow.onchange=refresh;
-    accept.onclick=async()=>{
-      if(!current)return;
-      const request=current;
-      accept.disabled=follow.disabled=true;
-      status.textContent="Google 검색 결과를 가져오는 중…";
-      try{
-        const data=await search(request,review.checked);
-        if(!dialog.open)return;
-        resolve(data);
-        dialog.close();
-      }catch(error){
-        status.textContent=error.message;
-        accept.disabled=false;
-        follow.disabled=!googlePrevious || googlePrevious.path!==payload.focus || googlePrevious.code!==payload.code;
-      }
-    };
+    accept.onclick=()=>{if(current)resolve(current);};
+    refresh();
   });
-  dialog.showModal();
-  refresh();
-  return done;
+  dialog.remove();
+  return confirmed?search(confirmed,review.checked):null;
 }
 function checkedMerge(data,payload){
   const base=mergeBuffer(payload);
@@ -3334,13 +3345,13 @@ $("composer").onsubmit=async e=>{
   const savedIndexed=payload.source_scope==="indexed"&&!!payload.source_revision&&payload.code===ctx.saved&&!consoleText;
   let data;
   answeringPath=payload.focus;questionBar();drawTabs();updateQuestionModes();
-  const waiting=useGoogle?beginChatWait("Google AI 모드 답변 대기 중…",false,"",false):beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
+  const waiting=useGoogle?beginChatWait("질문 마스킹 중 · Google 전송 전",false,"",false):beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
     const outbound={...payload};
     if(payload.focus===ctx.path&&ctx.revision&&["file","selection"].includes(payload.source_scope))
       outbound.editor_revision=ctx.revision;
     if(savedIndexed)delete outbound.code;
-    data=useGoogle?await askGoogle({...payload,question:question.trim()||"선택한 코드를 설명해 주세요."}):await api("ask", outbound);
+    data=useGoogle?await askGoogle({...payload,question:question.trim()||"선택한 코드를 설명해 주세요."},waiting):await api("ask", outbound);
     if(!data){
       if(useGoogle&&agentMessages.at(-1)?.role==="user")agentMessages.pop();
       drawThread();
@@ -3369,7 +3380,7 @@ $("composer").onsubmit=async e=>{
     if(payload.journal_id&&journalId===payload.journal_id)pickJournal(null);
     if(data.journal_status&&mode!=="ai")data.text=(data.text||"")+"\n"+data.journal_status;
   }
-  catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:"요청을 완료하지 못했습니다.",error_info:error.info||{code:699,title:"처리 오류",action:"ask"},error_message:error.message};}
+  catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:useGoogle?"Google 검색 중단 · "+error.message:"요청을 완료하지 못했습니다.",error_info:error.info||{code:699,title:"처리 오류",action:"ask"},error_message:error.message};}
   finally{
     if(waiting)finishChatWait(waiting);
     else{answeringPath=null;questionBar();drawTabs();updateQuestionModes();}
