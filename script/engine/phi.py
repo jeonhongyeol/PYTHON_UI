@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 from contextlib import contextmanager
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
@@ -213,6 +214,7 @@ class Phi:
         self.threads = 1
         self.effective_threads = 1
         self.thread_budget = ThreadBudget()
+        self.cpu_backoff = {}
         self.kv = None
         self.cache_override = None
         self.startup = None
@@ -297,13 +299,21 @@ class Phi:
             and (self.folder / row["filename"]).stat().st_size == row["bytes"]
         ]
 
+    def _begin_request(self):
+        if self.pressure_stop:
+            self.close(switching=True)
+            self.pressure_stop = False
+            self.stop_reason = ""
+        self.cancel.clear()
+
+
     @contextmanager
     def workflow(self, *, keep_warm=False, chat_id="", idle_seconds=None):
         if not self.gate.acquire(False):
             raise ValueError("다른 AI 작업이 진행 중입니다.")
         completed = False
         try:
-            self.cancel.clear()
+            self._begin_request()
             self.workflow_active = True
             self.idle = (20 if low_memory_mode(self.settings) else 120) if keep_warm else 10
             if keep_warm and idle_seconds is not None:
@@ -371,6 +381,8 @@ class Phi:
                 if not self.stop_reason and busy_samples >= 4 * self.settings["seconds"]:
                     self.stop_reason = f"CPU 고부하 · {mem.get('cpu')}% · 기준 {self.settings['stop']}% · {self.settings['seconds']}초"
                 self.pressure_stop = bool(self.stop_reason)
+                if self.pressure_stop and "CPU" in self.stop_reason:
+                    self.cpu_backoff[self.current] = max(1, min(2, self.effective_threads // 2))
                 # Release an idle worker early when another app needs memory.
                 idle = not self.active and not self.workflow_active
                 low_headroom = (mem.get("available") or 0) < max(2 * GIB, reserve(mem, self.settings) + GIB)
@@ -441,7 +453,7 @@ class Phi:
             self.used = time.monotonic()
             self.pressure_stop = False
             self.stop_reason = ""
-            thread_cap = self.threads
+            thread_cap = min(self.threads, self.cpu_backoff.get(self.current, self.threads))
             if self.linux_low_ram and model.stat().st_size < 2 * GIB:
                 thread_cap = min(thread_cap, 2)
             self.effective_threads = self.thread_budget.choose(
@@ -522,6 +534,10 @@ class Phi:
                 break
             try:
                 if self.request("/health", timeout=1).get("status") == "ok":
+                    with self.lock:
+                        if self.pressure_stop:
+                            break
+                        self.cpu_backoff.pop(self.current, None)
                     startup.ready = True
                     return
             except OSError:
@@ -598,7 +614,7 @@ class Phi:
         self.active = True
         try:
             if not self.workflow_active:
-                self.cancel.clear()
+                self._begin_request()
             if self.cancel.is_set():
                 raise ValueError("자동 처리를 중지했습니다.")
             manual = getattr(self.override, "row", None)
@@ -643,7 +659,11 @@ class Phi:
                     wait_for_headroom(self.cancel, self.settings["start"])
                     if self.cancel.is_set():
                         raise ValueError("처리를 중지했습니다.") from exc
-        except (KeyError, OSError, IndexError, json.JSONDecodeError) as err:
+        except (KeyError, OSError, IndexError, ValueError, IncompleteRead) as err:
+            # Streaming may notice cancellation before the killed worker closes its socket.
+            if isinstance(err, ValueError) and not isinstance(err, json.JSONDecodeError):
+                if not (self.pressure_stop and self.cancel.is_set()):
+                    raise
             self.close()
             if self.pressure_stop:
                 raise ValueError(
