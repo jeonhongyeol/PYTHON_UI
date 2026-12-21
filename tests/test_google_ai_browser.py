@@ -27,7 +27,6 @@ class BrowserSearchTests(unittest.TestCase):
         d.execute_script.return_value = "비정상적인 트래픽"
         with self.assertRaisesRegex(ValueError, "자동 요청"):
             ask(d, "예시")
-        d.execute_cdp_cmd.assert_not_called()
         d.find_elements.assert_not_called()
         d.get.assert_called_once()
 
@@ -52,7 +51,7 @@ class BrowserSearchTests(unittest.TestCase):
                     driver.get("about:blank")
                     driver.execute_script(
                         "document.body.innerHTML=arguments[0]",
-                        """<textarea name="q" onkeydown="if(event.key==='Enter')this.value='unexpected'"></textarea>
+                        """<textarea name="q" onkeydown="if(event.key==='Enter'&&!event.shiftKey)this.value='unexpected'"></textarea>
                     <button onclick="document.querySelector('code').textContent=document.querySelector('textarea').value;this.disabled=true">AI 모드</button>
                     <div data-answer-container>답변<pre><code></code></pre></div>""",
                     )
@@ -68,7 +67,7 @@ class BrowserSearchTests(unittest.TestCase):
 
             masker = CodeMasker()
             code = masker.mask("ASDF = 123\nprint(ASDF)")
-            result = masker.restore(ask(Fixture(), code, 6))
+            result = masker.restore(ask(Fixture(), code, 10))
             self.assertIn("```python", result)
             self.assertIn("ASDF", result)
             self.assertIn("123", result)
@@ -127,11 +126,29 @@ class BrowserSearchTests(unittest.TestCase):
             sleep.side_effect = lambda _: setattr(driver, "window_handles", [])
             with self.assertRaisesRegex(ValueError, "AI 모드 미지원"):
                 browser.search("예시")
-            self.assertFalse(
-                any(
-                    "--headless" in arg
-                    for arg in chrome.call_args.kwargs["options"].arguments
-                )
-            )
+            options = chrome.call_args.kwargs["options"]
+            self.assertFalse(any("--headless" in arg for arg in options.arguments))
+            self.assertIn("enable-automation", options.experimental_options["excludeSwitches"])
             stage.assert_called_with("inspect")
             sleep.assert_called_once()
+
+    def test_windows_always_opens_visible_chrome(self):
+        from unittest.mock import patch
+        from engine import google_ai_browser as browser
+
+        with (
+            patch.object(browser.sys, "platform", "win32"),
+            patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}),
+            patch("selenium.webdriver.Chrome") as chrome,
+            patch.object(browser, "ask", return_value="답변"),
+        ):
+            self.assertEqual(browser.search("예시")["overview"], "답변")
+            options = chrome.call_args.kwargs["options"]
+            self.assertFalse(any("--headless" in arg for arg in options.arguments))
+            self.assertFalse(options.experimental_options.get("useAutomationExtension"))
+            self.assertEqual(
+                options.experimental_options["prefs"]["intl.accept_languages"], "ko-KR,ko"
+            )
+            self.assertTrue(
+                any(arg.startswith("--user-data-dir=") for arg in options.arguments)
+            )

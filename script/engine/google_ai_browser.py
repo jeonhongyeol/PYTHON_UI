@@ -107,7 +107,22 @@ def flow_answer(driver, query):
     return result["answer"]
 
 
+def type_question(box, query):
+    """Type like a person. Newlines use Shift+Enter so the search box does not submit."""
+    from selenium.webdriver.common.keys import Keys
+
+    box.click()
+    box.send_keys(Keys.CONTROL, "a")
+    lines = query.replace("\r\n", "\n").split("\n")
+    for index, line in enumerate(lines):
+        if line:
+            box.send_keys(line)
+        if index < len(lines) - 1:
+            box.send_keys(Keys.SHIFT, Keys.ENTER)
+
+
 def ask(driver, query, timeout=45):
+    from selenium.webdriver.common.keys import Keys
     from selenium.webdriver.support.ui import WebDriverWait
 
     def visible(css):
@@ -128,9 +143,11 @@ def ask(driver, query, timeout=45):
     box = wait.until(
         lambda d: visible('textarea[name="q"],input[name="q"]'), "Google 검색창"
     )
-    box.click()
     check_page(driver)
-    driver.execute_cdp_cmd("Input.insertText", {"text": query})
+    time.sleep(0.4)
+    type_question(box, query)
+    box.send_keys(Keys.ESCAPE)
+    time.sleep(0.4)
     progress("tab")
 
     def ai_button(d):
@@ -199,17 +216,33 @@ def search(query):
     )
 
     options = webdriver.ChromeOptions()
+    # Windows always shows a normal Chrome window. Linux stays headless only without a display.
     visible = not sys.platform.startswith("linux") or bool(
         os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
     )
     if not visible:
         options.add_argument("--headless=new")
-    options.add_argument("--lang=ko")
+    options.add_argument("--lang=ko-KR")
     options.add_argument("--window-size=1360,900")
+    options.add_argument("--disable-blink-features=AutomationControlled")
+    options.add_argument("--no-first-run")
+    options.add_argument("--no-default-browser-check")
+    options.add_experimental_option("excludeSwitches", ["enable-automation"])
+    options.add_experimental_option("useAutomationExtension", False)
+    options.add_experimental_option("prefs", {"intl.accept_languages": "ko-KR,ko"})
+    from pathlib import Path
+
+    profile = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PythonUI" / "google-chrome"
+    profile.mkdir(parents=True, exist_ok=True)
+    options.add_argument(f"--user-data-dir={profile}")
     options.accept_insecure_certs = False
     try:
         progress("chrome")
         with webdriver.Chrome(options=options) as driver:
+            driver.execute_cdp_cmd(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {"source": "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})"},
+            )
             driver.set_page_load_timeout(15)
             started = time.monotonic()
             try:
