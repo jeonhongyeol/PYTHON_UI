@@ -63,3 +63,41 @@ class BrowserSearchTests(unittest.TestCase):
             self.assertIn("```python", result)
             self.assertIn("ASDF", result)
             self.assertIn("123", result)
+
+    @unittest.skipUnless(os.getenv("TEST_CHROME") == "1", "Chrome integration")
+    def test_browser_flow(self):
+        from selenium import webdriver
+        from engine.google_ai_browser import flow_answer
+
+        options = webdriver.ChromeOptions()
+        options.add_argument("--headless=new")
+        with webdriver.Chrome(options=options) as driver:
+            driver.get("about:blank")
+
+            class Local:
+                current_url = "https://www.google.com/"
+                execute_script = driver.execute_script
+
+                def execute_async_script(self, script, query):
+                    return driver.execute_async_script(
+                        """
+                    const location = new URL('https://www.google.com/');
+                    const fetch=async url=>{
+                      if(url.searchParams.get('q')!=='테스트 & +?'||url.searchParams.get('srtst')!=='fixture') throw Error();
+                      return {ok:true,text:async()=>JSON.stringify({answer:'검색 성공'})};
+                    };
+                    """
+                        + script,
+                        query,
+                    )
+
+            for origin, value, expected in [
+                ("https://www.google.com", "", ""),
+                ("https://example.org", "fixture", ""),
+                ("https://www.google.com", "fixture", "검색 성공"),
+            ]:
+                driver.execute_script(
+                    "document.body.innerHTML=arguments[0]",
+                    f'<form action="{origin}/saync/flowr"><input name=srtst value="{value}"></form>',
+                )
+                self.assertEqual(flow_answer(Local(), "테스트 & +?"), expected or None)

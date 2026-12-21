@@ -31,6 +31,65 @@ def check_page(driver):
         )
 
 
+def flow_answer(driver, query):
+    """Use only a flow advertised by this live Google page. Keep srtst in Chrome."""
+    check_page(driver)
+    result = driver.execute_async_script(
+        r"""
+      const [q, done] = arguments;
+      if (location.origin !== 'https://www.google.com') return done(null);
+      for (const node of document.querySelectorAll('form[action],a[href*="/flowr"]')) {
+        const url = new URL(node.action || node.href, location.href);
+        if (url.origin !== location.origin || !['/saync/flowr','/async/flowr'].includes(url.pathname)) continue;
+        const params = new URLSearchParams(url.search);
+        if (node.tagName === 'FORM') {
+          if (node.method !== 'get') continue;
+          for (const [k,v] of new FormData(node)) params.set(k,v);
+        }
+        if (!params.get('srtst')?.trim() || (params.get('q') && params.get('q') !== q)) continue;
+        params.set('q',q);
+        url.search = params;
+        fetch(url, {mode:'same-origin',credentials:'same-origin',redirect:'error',
+                    cache:'no-store',signal:AbortSignal.timeout(15000)})
+          .then(async r=>{
+            if (!r.ok) return done({error:true});
+            const body=await r.text();
+            if (/captcha|unusual traffic|비정상적인 트래픽/i.test(body)) return done({blocked:true});
+            let answer;
+            try {
+              const obj=JSON.parse(body);
+              answer=obj.answer ?? obj.overview;
+            } catch {
+              const template=document.createElement('template');
+              template.innerHTML=body;
+              const el=template.content.querySelector('[data-answer-container],[data-message-author-role=assistant]');
+              if(el){
+                el.querySelectorAll('script,style,button').forEach(n=>n.remove());
+                el.querySelectorAll('pre').forEach(n=>n.replaceWith('\\n```\\n'+n.textContent+'\\n```\\n'));
+                el.querySelectorAll('br').forEach(n=>n.replaceWith('\\n'));
+                answer=el.textContent;
+              }
+            }
+            if(typeof answer!=='string'||!answer.trim()||answer.trim()===q.trim()||answer.includes(params.get('srtst'))) return done({unsupported:true});
+            done({answer:answer.trim()});
+          }).catch(()=>done({error:true}));
+        return;
+      }
+      done(null);
+    """,
+        query,
+    )
+    if result is None:
+        return None
+    if result.get("blocked"):
+        raise ValueError("Google에서 자동 요청을 제한했습니다. 검색을 중단했습니다.")
+    if not result.get("answer"):
+        raise ValueError(
+            "Google flowr 응답을 확인하지 못했습니다. 중복 전송을 중단했습니다."
+        )
+    return result["answer"]
+
+
 def ask(driver, query, timeout=45):
     from selenium.webdriver.common.keys import Keys
     from selenium.webdriver.support.ui import WebDriverWait
@@ -49,6 +108,10 @@ def ask(driver, query, timeout=45):
     wait = WebDriverWait(driver, 8)
     driver.get("https://www.google.com/?hl=ko")
     from selenium.common.exceptions import TimeoutException
+
+    answer = flow_answer(driver, query)
+    if answer:
+        return answer
 
     try:
         tab = WebDriverWait(driver, 3).until(
@@ -76,6 +139,9 @@ def ask(driver, query, timeout=45):
     wait.until(
         lambda d: "udm=50" in d.current_url or "/ai_mode" in d.current_url, "AI 모드 탭"
     )
+    answer = flow_answer(driver, query)
+    if answer:
+        return answer
     box = wait.until(
         lambda d: visible(
             "textarea,[contenteditable=true][role=textbox],input[name=q]"
