@@ -28,7 +28,7 @@ class BrowserSearchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "자동 요청"):
             ask(d, "예시")
         d.find_elements.assert_not_called()
-        d.get.assert_called_once()
+        d.get.assert_not_called()
 
     def test_unavailable(self):
         d = Mock(current_url="https://www.google.com/search?udm=50")
@@ -67,7 +67,9 @@ class BrowserSearchTests(unittest.TestCase):
 
             masker = CodeMasker()
             code = masker.mask("ASDF = 123\nprint(ASDF)")
-            result = masker.restore(ask(Fixture(), code, 10))
+            fixture = Fixture()
+            fixture.get("about:blank")
+            result = masker.restore(ask(fixture, code, 10))
             self.assertIn("```python", result)
             self.assertIn("ASDF", result)
             self.assertIn("123", result)

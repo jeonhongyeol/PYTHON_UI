@@ -235,6 +235,7 @@ def _suspicious(old, new):
 
 _jobs = {}
 _STAGES = {
+    "blocked": "Google 비정상 트래픽 감지 · 검색 중단",
     "chrome": "Chrome 시작 중 · 질문 전송 전",
     "inspect": "검색 중단 · Chrome 화면 확인 중 (최대 30초, 창을 닫으면 종료)",
     "opening": "Google 접속 중 · 질문 전송 전",
@@ -313,8 +314,10 @@ def handle(action, body):
     session = body["session"]
     with TemporaryDirectory(prefix="pynote-search-") as folder:
         with _lock:
-            if session in _jobs:
-                raise ValueError("이미 같은 검색이 진행 중입니다.")
+            if _answer_blocked:
+                raise ValueError(_answer_blocked)
+            if _jobs:
+                raise ValueError("다른 Google 검색이 진행 중입니다. 중복 전송을 취소했습니다.")
             _jobs[session] = Path(folder)
         try:
             process = subprocess.run(
@@ -323,6 +326,9 @@ def handle(action, body):
                 encoding="utf-8", capture_output=True, timeout=110, check=True,
             )
             found = json.loads(process.stdout)
+            if found.get("error") and any(word in found["error"] for word in ("거절", "한도", "접근 제한", "자동 요청")):
+                with _lock:
+                    globals()["_answer_blocked"] = found["error"] + " 이번 실행에서는 Google 검색을 중단합니다. 로컬 경량 AI를 선택하세요."
         except subprocess.TimeoutExpired as exc:
             raise ValueError(f"{_stage(Path(folder))} · 110초 시간 초과") from exc
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
@@ -332,8 +338,8 @@ def handle(action, body):
                 stage = _stage(_jobs.pop(session))
     if found.get("error"):
         message = found["error"]
-        if any(word in message for word in ("거절", "한도", "접근 제한", "자동 요청")):
-            globals()["_answer_blocked"] = message
+        if _answer_blocked:
+            message = _answer_blocked
         raise ValueError(f"{stage} · {message}")
     snapshot = CodeMasker()
     snapshot.originals = originals

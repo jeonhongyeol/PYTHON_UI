@@ -3384,7 +3384,14 @@ $("composer").onsubmit=async e=>{
     if(payload.journal_id&&journalId===payload.journal_id)pickJournal(null);
     if(data.journal_status&&mode!=="ai")data.text=(data.text||"")+"\n"+data.journal_status;
   }
-  catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:useGoogle?"Google 검색 중단 · "+error.message:"요청을 완료하지 못했습니다.",error_info:error.info||{code:699,title:"처리 오류",action:"ask"},error_message:error.message};}
+  catch(error){
+    if(useGoogle && error.message.includes("자동 요청") && $("chatProvider").value==="google"){
+      $("chatProvider").value="local";
+      showGoogleOptions();
+      error.message+=" 로컬 AI로 전환했습니다. 자동 재전송하지 않았습니다.";
+    }
+    if(!$("prompt").value)$("prompt").value=question;
+    data={text:useGoogle?"Google 검색 중단 · "+error.message:"요청을 완료하지 못했습니다.",error_info:error.info||{code:699,title:"처리 오류",action:"ask"},error_message:error.message};}
   finally{
     if(waiting)finishChatWait(waiting);
     else{answeringPath=null;questionBar();drawTabs();updateQuestionModes();}

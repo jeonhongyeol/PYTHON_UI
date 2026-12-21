@@ -135,3 +135,18 @@ class GoogleSearchTests(unittest.TestCase):
         self.assertEqual(sent, preview["query"])
         self.assertTrue(result["text"].startswith("Google 일반 검색 결과"))
         self.assertEqual(result["answer_mode"], "search")
+
+    def test_block_stops_parallel_and_future_searches(self):
+        first = handle("google-preview", {"question": "first"})
+        other = handle("google-preview", {"question": "second"})
+
+        def challenge(*args, **kwargs):
+            with self.assertRaisesRegex(ValueError, "중복 전송"):
+                handle("google-answer", other)
+            return type("Output", (), {"stdout": json.dumps({"error": "자동 요청 제한"})})
+
+        with patch("subprocess.run", side_effect=challenge) as run:
+            for request in (first, other):
+                with self.assertRaisesRegex(ValueError, "로컬 경량 AI"):
+                    handle("google-answer", request)
+            run.assert_called_once()

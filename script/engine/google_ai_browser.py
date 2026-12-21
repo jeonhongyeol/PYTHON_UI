@@ -138,7 +138,8 @@ def ask(driver, query, timeout=45):
 
     wait = WebDriverWait(driver, 8)
     progress("opening")
-    driver.get("https://www.google.com/?hl=ko")
+    # das_common already navigated. Never reload a challenge or repeat the request.
+    check_page(driver)
     progress("input")
     box = wait.until(
         lambda d: visible('textarea[name="q"],input[name="q"]'), "Google 검색창"
@@ -213,7 +214,10 @@ def finish_search(driver, query, visible, started):
     driver.set_page_load_timeout(15)
     try:
         answer = ask(driver, query)
-    except (ValueError, TimeoutException):
+    except (ValueError, TimeoutException) as exc:
+        if "자동 요청" in str(exc):
+            progress("blocked")
+            raise
         if visible:
             progress("inspect")
             deadline = min(started + 85, time.monotonic() + 30)
