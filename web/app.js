@@ -1519,7 +1519,7 @@ function shouldRevealChunk(text, shown, elapsed){
   return added.length>=96 || (added.length>=24 && /[.!?。！？\n]\s*$/.test(added))
     || (added.length>=16 && elapsed>=3500);
 }
-function beginChatWait(label, canStop=true, requestId=""){
+function beginChatWait(label, canStop=true, requestId="", pollModel=true){
   const bubble=node("div","","bubble bot chatWaiting");
   bubble.id="chatWaiting";
   const dots=node("span","","waitingDots");
@@ -1546,7 +1546,7 @@ function beginChatWait(label, canStop=true, requestId=""){
   task.timer=setInterval(async()=>{
     if(chatWait!==task)return;
     task.elapsed.textContent="경과 "+Math.floor((performance.now()-task.start)/1000)+"초";
-    if(task.polling||task.stopping)return;
+    if(!pollModel||task.polling||task.stopping)return;
     task.polling=true;
     try{
       const state=await api("engine-phi-status",{request_id:requestId,brief:true,preview:task.display!=="complete"});
@@ -2202,8 +2202,25 @@ function mergeBuffer(payload){
   return payload.source_scope==="selection"?payload.editor_base:payload.code;
 }
 let googlePrevious = null;
+function showGoogleOptions(){
+  $("googleOptions").hidden=$("chatProvider").value!=="google";
+}
+$("chatProvider").addEventListener("change",showGoogleOptions);
+showGoogleOptions();
 async function askGoogle(payload){
   const selected=payload.source_scope==="selection" && payload.focus?.toLowerCase().endsWith(".py");
+  async function search(request,merge){
+    const body={session:request.session,query:request.query};
+    if(merge)Object.assign(body,{merge:true,path:payload.focus,base:payload.editor_base,
+      old:payload.code,prefix:payload.editor_base?.slice(0,payload.selection?.from)});
+    const data=await api("google-answer",body);
+    googlePrevious={session:request.session,path:payload.focus,code:selected?payload.code:""};
+    return data;
+  }
+  if(!$("googleConfirm").checked){
+    const request=await api("google-preview",{question:payload.question,code:selected?payload.code:""});
+    return search(request,selected && payload.merge_request);
+  }
   const dialog=node("dialog");
   const follow=node("input");
   follow.type="checkbox";
@@ -2258,11 +2275,8 @@ async function askGoogle(payload){
       accept.disabled=follow.disabled=true;
       status.textContent="Google 검색 결과를 가져오는 중…";
       try{
-        const data=await api("google-answer",{session:request.session,query:request.query,
-          merge:review.checked,path:payload.focus,base:payload.editor_base,old:payload.code,
-          prefix:payload.editor_base?.slice(0,payload.selection?.from)});
+        const data=await search(request,review.checked);
         if(!dialog.open)return;
-        googlePrevious={session:request.session,path:payload.focus,code:payload.code};
         resolve(data);
         dialog.close();
       }catch(error){
@@ -3208,9 +3222,10 @@ $("composer").onsubmit=async e=>{
   if(diagnosing)return notice("오류 진단 중입니다.");
   const localPattern=/^(?:_?csv\.Error|re\.error):|^진단|^\s*\d+\s*(?:라인|행|줄)\s*$|^\s*(?:오류|에러)\s*진단|ORA-\d{5}|SQLSTATE|ReadTimeout|ConnectTimeout|Traceback \(|File "[^"\n]+", line |\b\w+(?:Error|Exception|Warning)\b|\b(?:StopIteration|KeyboardInterrupt|SystemExit|gaierror|Timeout|BadZipFile)\b|(?:HTTP(?:\/\d\.\d)?\s*|status_?code["']?\s*[:=]\s*["']?)[45]\d\d|[45]\d\d\s*(?:오류|에러|Client Error|Server Error)|\.py\s*[:,]?\s*\d+|\d+\s*(?:라인|행|줄)\s*(?:오류|에러)|WinError \d+|Errno \d+/i;
   const incidentPattern=/파일.{0,16}(?:안\s*받|못\s*받|없음|미수신|미입수|누락|안\s*내려|안\s*됨)|(?:입수|다운로드|파싱|통신|네트워크)\s*(?:오류|에러|실패|중단|미완료|안\s*됨|안\s*돼)|(?:엘리먼트|요소|클릭|버튼).{0,18}(?:실패|오류|안\s*됨|안\s*돼|안\s*눌|못\s*찾|없음)|\.crdownload\b|빈\s*(파일|응답)|(?<![\d.])0\s*(바이트|bytes?\b)|no such element|read timed out|no tables found|unable to locate element|element click intercepted|CERTIFICATE_VERIFY_FAILED/i;
+  const useGoogle=mode==="ai"&&$("chatProvider").value==="google";
   const namedError=question.split(/[\s.:]+/,12).some(word=>diagnosticNames.has(word));
   const explicitTask=/(?:파싱|변환|예제|코드).{0,12}(작성|생성|만들어)/.test(question)&&!/Traceback \(|File "[^"\n]+", line /.test(question);
-  if(!/^\s*AI\s*:/i.test(question)&&(consoleText.trim()||(!sampleText&&!url&&!explicitTask&&(namedError||localPattern.test(question)||incidentPattern.test(question))))){
+  if((!useGoogle||consoleText.trim()||/Traceback \(|File ".+", line \d+/.test(question))&&!/^\s*AI\s*:/i.test(question)&&(consoleText.trim()||(!sampleText&&!url&&!explicitTask&&(namedError||localPattern.test(question)||incidentPattern.test(question))))){
     diagnosing=true;
     try{await localDiagnosis(ctx,question,consoleText);}
     catch(err){notice(err.message);}
@@ -3319,14 +3334,13 @@ $("composer").onsubmit=async e=>{
   const savedIndexed=payload.source_scope==="indexed"&&!!payload.source_revision&&payload.code===ctx.saved&&!consoleText;
   let data;
   answeringPath=payload.focus;questionBar();drawTabs();updateQuestionModes();
-  const useGoogle=mode==="ai"&&$("chatProvider").value==="google";
-  const waiting=useGoogle?null:beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
+  const waiting=useGoogle?beginChatWait("Google 검색 중…",false,"",false):beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
     const outbound={...payload};
     if(payload.focus===ctx.path&&ctx.revision&&["file","selection"].includes(payload.source_scope))
       outbound.editor_revision=ctx.revision;
     if(savedIndexed)delete outbound.code;
-    data=useGoogle?await askGoogle({...payload,question}):await api("ask", outbound);
+    data=useGoogle?await askGoogle({...payload,question:question.trim()||"선택한 코드를 설명해 주세요."}):await api("ask", outbound);
     if(!data){
       if(useGoogle&&agentMessages.at(-1)?.role==="user")agentMessages.pop();
       drawThread();
