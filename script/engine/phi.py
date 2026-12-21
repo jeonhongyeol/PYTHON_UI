@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 from contextlib import contextmanager
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
@@ -213,6 +214,8 @@ class Phi:
         self.threads = 1
         self.effective_threads = 1
         self.thread_budget = ThreadBudget()
+        self.cpu_backoff = {}
+        self.cpu_backoff_until = {}
         self.kv = None
         self.cache_override = None
         self.startup = None
@@ -297,13 +300,21 @@ class Phi:
             and (self.folder / row["filename"]).stat().st_size == row["bytes"]
         ]
 
+    def _begin_request(self):
+        if self.pressure_stop:
+            self.close(switching=True)
+            self.pressure_stop = False
+            self.stop_reason = ""
+        self.cancel.clear()
+
+
     @contextmanager
     def workflow(self, *, keep_warm=False, chat_id="", idle_seconds=None):
         if not self.gate.acquire(False):
             raise ValueError("다른 AI 작업이 진행 중입니다.")
         completed = False
         try:
-            self.cancel.clear()
+            self._begin_request()
             self.workflow_active = True
             self.idle = (20 if low_memory_mode(self.settings) else 120) if keep_warm else 10
             if keep_warm and idle_seconds is not None:
@@ -347,7 +358,60 @@ class Phi:
                     child.kill()
                     child.wait()
 
+    def _input_batches(self, mem, size):
+        if self.linux_low_ram or self.current == "gemma4-12b":
+            return 64, 32
+        if self.current == QWEN35_ID or low_memory_mode(self.settings):
+            return 128, 64
+        if self.settings["limit"] == 0:
+            return 256, 128
+        if self.current in (QWEN4B_ID, QWEN6_ID) and self.current not in self.cpu_backoff:
+            # Reserve room for model, context and extra prompt processing buffers.
+            needed = model_budget(size, self.context) + GIB // 2
+            if ((mem.get("available") or 0) >= reserve(mem, self.settings) + needed
+                    and (mem.get("rss") or 0) + needed <= self.settings["limit"] * GIB
+                    and (mem.get("commit_available") is None or mem["commit_available"] >= needed + EMERGENCY_BYTES)):
+                return 256, 128
+        return 64, 32
+
+    def _thread_cap(self):
+        if time.monotonic() >= self.cpu_backoff_until.get(self.current, float("inf")):
+            self.cpu_backoff_until.pop(self.current, None)
+            self.cpu_backoff.pop(self.current, None)
+        return min(self.threads, self.cpu_backoff.get(self.current, self.threads))
+
+    def _worker_monitor(self, child):
+        if self.current not in (QWEN4B_ID, QWEN6_ID) or type(child.pid) is not int or child.pid <= 0:
+            return None
+        try:
+            import psutil
+        except ImportError:
+            return None
+        try:
+            worker = psutil.Process(child.pid)
+            worker.cpu_percent()
+            count = psutil.cpu_count() or 1
+        except (psutil.Error, OSError):
+            return None
+        # Bound helper threads too, without widening inherited CPU permissions.
+        if os.name == "nt":
+            try:
+                allowed = worker.cpu_affinity()
+                if len(allowed) > self.effective_threads:
+                    worker.cpu_affinity((allowed[::2] + allowed[1::2])[:self.effective_threads])
+            except (psutil.Error, OSError, ValueError, AttributeError):
+                pass
+
+        def sample():
+            try:
+                return worker.cpu_percent() / count
+            except (psutil.Error, OSError):
+                return None
+
+        return sample
+
     def watch(self, child):
+        monitor = self._worker_monitor(child)
         busy_samples = 0
         if self.current in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID):
             # psutil needs a baseline on the watcher thread before the first interval.
@@ -358,6 +422,7 @@ class Phi:
                 if child is not self.child:
                     return
                 mem = snapshot()
+                worker_cpu = monitor() if monitor else None
                 self.peak = max(self.peak, mem["rss"] or 0)
                 busy_samples = (
                     busy_samples + 1
@@ -371,6 +436,13 @@ class Phi:
                 if not self.stop_reason and busy_samples >= 4 * self.settings["seconds"]:
                     self.stop_reason = f"CPU 고부하 · {mem.get('cpu')}% · 기준 {self.settings['stop']}% · {self.settings['seconds']}초"
                 self.pressure_stop = bool(self.stop_reason)
+                if self.pressure_stop and "CPU" in self.stop_reason:
+                    self.cpu_backoff[self.current] = max(1, min(2, self.effective_threads // 2))
+                    if self.current in (QWEN4B_ID, QWEN6_ID):
+                        self.cpu_backoff_until[self.current] = time.monotonic() + 300
+                        if worker_cpu is not None:
+                            self.stop_reason += f" · AI 실행기 약 {worker_cpu:.1f}%"
+                        self.stop_reason += f" · {self.effective_threads}스레드 · 5분 내 재시작 시 최대 {self.cpu_backoff[self.current]}스레드"
                 # Release an idle worker early when another app needs memory.
                 idle = not self.active and not self.workflow_active
                 low_headroom = (mem.get("available") or 0) < max(2 * GIB, reserve(mem, self.settings) + GIB)
@@ -441,12 +513,13 @@ class Phi:
             self.used = time.monotonic()
             self.pressure_stop = False
             self.stop_reason = ""
-            thread_cap = self.threads
+            thread_cap = self._thread_cap()
             if self.linux_low_ram and model.stat().st_size < 2 * GIB:
                 thread_cap = min(thread_cap, 2)
             self.effective_threads = self.thread_budget.choose(
                 self.current, self.context, self.settings, thread_cap, mem, reserve(mem,self.settings),
                 getattr(_cpu_sample, "value", None), cpu_priority=self.linux_low_ram)
+            batch, ubatch = self._input_batches(mem, row["bytes"])
             args = [
                 str(binary),
                 "-m",
@@ -463,10 +536,8 @@ class Phi:
                 str(self.effective_threads),
                 "--threads-batch",
                 str(self.effective_threads),
-                "--batch-size",
-                "64" if self.linux_low_ram or self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
-                "--ubatch-size",
-                "32" if self.linux_low_ram or self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
+                "--batch-size", str(batch),
+                "--ubatch-size", str(ubatch),
                 "--poll",
                 "0",
                 "--poll-batch",
@@ -522,6 +593,11 @@ class Phi:
                 break
             try:
                 if self.request("/health", timeout=1).get("status") == "ok":
+                    with self.lock:
+                        if self.pressure_stop:
+                            break
+                        if self.current not in self.cpu_backoff_until:
+                            self.cpu_backoff.pop(self.current, None)
                     startup.ready = True
                     return
             except OSError:
@@ -598,7 +674,7 @@ class Phi:
         self.active = True
         try:
             if not self.workflow_active:
-                self.cancel.clear()
+                self._begin_request()
             if self.cancel.is_set():
                 raise ValueError("자동 처리를 중지했습니다.")
             manual = getattr(self.override, "row", None)
@@ -643,7 +719,11 @@ class Phi:
                     wait_for_headroom(self.cancel, self.settings["start"])
                     if self.cancel.is_set():
                         raise ValueError("처리를 중지했습니다.") from exc
-        except (KeyError, OSError, IndexError, json.JSONDecodeError) as err:
+        except (KeyError, OSError, IndexError, ValueError, IncompleteRead) as err:
+            # Streaming may notice cancellation before the killed worker closes its socket.
+            if isinstance(err, ValueError) and not isinstance(err, json.JSONDecodeError):
+                if not (self.pressure_stop and self.cancel.is_set()):
+                    raise
             self.close()
             if self.pressure_stop:
                 raise ValueError(

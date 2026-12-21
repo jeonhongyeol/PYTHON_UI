@@ -1,4 +1,5 @@
 "use strict";
+let diagnosticNames=new Set();
 const $ = id => document.getElementById(id);
 const icons = {
   plus:"M12 5v14M5 12h14",up:"M12 20V4m-7 7 7-7 7 7",arrow:"m9 6 6 6-6 6",
@@ -148,6 +149,7 @@ let statusTimer,initialized=false;
 async function refresh(){
   clearTimeout(statusTimer);
   const data=await api("status");
+  diagnosticNames=new Set(data.diagnostic_names||[]);
   if(data.startup_warning&&!initialized)notice(data.startup_warning);
   const s=data.stats;
   if(!data.busy&&recipeRevision!==s.updated){
@@ -1504,7 +1506,7 @@ function chatAnswer(text,incomplete=false,user=false){
   return content;
 }
 function recentConversation(){
-  return agentMessages.filter(msg=>msg.role==="user"||msg.ai)
+  return agentMessages.filter(msg=>!msg.localOnly&&(msg.role==="user"||msg.ai))
     .slice(-8).map(msg=>({role:msg.role==="user"?"user":"assistant",
       content:(msg.text+(msg.example?"\n"+msg.example:"")).slice(0,2500)}));
 }
@@ -1517,7 +1519,7 @@ function shouldRevealChunk(text, shown, elapsed){
   return added.length>=96 || (added.length>=24 && /[.!?。！？\n]\s*$/.test(added))
     || (added.length>=16 && elapsed>=3500);
 }
-function beginChatWait(label, canStop=true, requestId=""){
+function beginChatWait(label, canStop=true, requestId="", pollModel=true){
   const bubble=node("div","","bubble bot chatWaiting");
   bubble.id="chatWaiting";
   const dots=node("span","","waitingDots");
@@ -1544,7 +1546,7 @@ function beginChatWait(label, canStop=true, requestId=""){
   task.timer=setInterval(async()=>{
     if(chatWait!==task)return;
     task.elapsed.textContent="경과 "+Math.floor((performance.now()-task.start)/1000)+"초";
-    if(task.polling||task.stopping)return;
+    if(!pollModel||task.polling||task.stopping)return;
     task.polling=true;
     try{
       const state=await api("engine-phi-status",{request_id:requestId,brief:true,preview:task.display!=="complete"});
@@ -1608,6 +1610,74 @@ function manualCandidateLocation(source, old){
   if(!ranges.size)return "질문 당시 원문에서 일치하는 위치를 찾지 못했습니다.";
   return (ranges.size===1?"질문 당시 원문 ":"질문 당시 원문 후보 ")+[...ranges].join(", ");
 }
+function diagnosticControls(box,msg){
+  const d=msg.diagnostic;
+  const controls=node("div","","mergeActions");
+  if(d.path&&d.line){
+    const jump=node("button",d.line+"행으로 이동");
+    jump.type="button";
+    jump.onclick=async()=>{
+      try{
+        if(openPath!==d.path&&!await openFile(d.path))return;
+        const lines=editorText().split("\n");
+        if(lines[d.line-1]!==d.anchor)return notice("코드가 변경되었습니다. 다시 진단하세요.");
+        const start=lines.slice(0,d.line-1).reduce((n,s)=>n+s.length+1,0);
+        jumpProblem({start,end:start+d.anchor.length,line:d.line});
+      }catch(e){notice(e.message);}
+    };
+    controls.append(jump);
+  }
+  if(d.signature){
+    const choice=node("select");
+    choice.setAttribute("aria-label","실제로 해결된 방법");
+    d.actions.forEach((label,i)=>choice.add(new Option(label,String(i))));
+    choice.value=String(msg.action||0);
+    choice.disabled=!!msg.confirmed;
+    controls.append(choice);
+    const done=node("button",msg.confirmed?"해결 확인됨":"실행 후 해결 확인");
+    done.type="button";
+    done.disabled=!!msg.confirmed;
+    done.onclick=async()=>{
+      done.disabled=true;
+      try{
+        msg.action=Number(choice.value);
+        await api("diagnosis-confirm",{signature:d.signature,action:msg.action});
+        choice.disabled=true;
+        msg.confirmed=true;
+        done.textContent="해결 확인됨";
+      }catch(e){done.disabled=false;notice(e.message);}
+    };
+    controls.append(done);
+  }
+  const more=node("button","AI 추가 질문 준비");
+  more.type="button";
+  more.onclick=()=>{
+    if($("prompt").value.trim())return notice("먼저 작성 중인 질문을 확인하세요.");
+    $("prompt").value="AI: "+(d.signature||"오류")+" 해결 방법을 더 자세히 설명해줘";
+    $("prompt").focus();
+    notice("원본 로그는 첨부하지 않았습니다. 엔진과 질문을 확인 후 보내세요.");
+  };
+  controls.append(more);
+  box.append(controls);
+}
+
+let diagnosing=false;
+async function localDiagnosis(ctx,question,log){
+  const focus=ctx.editable&&!ctx.clipped&&/\.py$/i.test(ctx.path)?ctx.path:"";
+  const d=await api("diagnose",{explicit:true,log:[question,log].join("\n"),focus,source:focus?ctx.text:"",
+    review:/(?:코드\s*)?(?:수정해|고쳐|수정안\s*(?:작성|만들|보여|제시)|병합해)/.test(question)
+      &&!/(설명만|분석만|해결\s*방법만|(?:수정|변경|병합)\s*(?:하지|없이|말고))/.test(question)});
+  const bot={role:"bot",text:d.text||"로컬 진단 · 일치하는 유형이 없습니다. 마지막 예외명과 파일 위치를 확인하세요.",diagnostic:d};
+  if(d.merge_spans?.length){
+    bot.merge=checkedMerge(d,{focus,source_scope:"file",code:ctx.text});
+    bot.diff=d.diff;
+  }
+  agentMessages.push({role:"user",text:"[로컬 오류 진단 요청]",localOnly:true},bot);
+  if($("prompt").value===question)$("prompt").value="";
+  if($("pyLog").value===log)$("pyLog").value="";
+  drawThread(true);
+}
+
 function drawThread(forceBottom=false){
   const thread=$("thread");
   const oldTop=thread.scrollTop;
@@ -1625,9 +1695,10 @@ function drawThread(forceBottom=false){
       back.onclick=()=>openFile(msg.origin).catch(error=>notice(error.message));
       box.append(back);
     }
+    if(msg.diagnostic)diagnosticControls(box,msg);
     if(msg.errorInfo)box.append(errorPanel(msg.errorInfo,msg.errorMessage||""));
     if(msg.ai){
-      box.append(node("small",msg.model==="Google 검색"?"Google 검색":"로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
+      box.append(node("small","로컬 AI · "+(msg.model||"PyNote"),"aiLabel"));
       const m=msg.metrics||{}, stats=[];
       if(m.cache_status)stats.push(m.cache_status);
       if(Number.isFinite(m.total_seconds))stats.push("서버 전체 "+m.total_seconds.toFixed(2)+"초");
@@ -2131,9 +2202,55 @@ function mergeBuffer(payload){
   return payload.source_scope==="selection"?payload.editor_base:payload.code;
 }
 let googlePrevious = null;
-async function askGoogle(payload){
+function showGoogleOptions(){
+  $("googleOptions").hidden=$("chatProvider").value!=="google";
+  $("googleSendMode").textContent=$("googleConfirm").checked
+    ?"미리보기 후 전송 · 채팅창에서 확인 필요"
+    :"자동 검색 · Enter로 바로 전송";
+}
+$("chatProvider").addEventListener("change",showGoogleOptions);
+$("googleConfirm").addEventListener("change",showGoogleOptions);
+showGoogleOptions();
+async function askGoogle(payload,task){
+  function stage(label){
+    if(chatWait!==task)return;
+    task.title.textContent=label;
+    $("teamStage").textContent=label;
+  }
   const selected=payload.source_scope==="selection" && payload.focus?.toLowerCase().endsWith(".py");
-  const dialog=node("dialog");
+  async function search(request,merge){
+    const body={session:request.session,query:request.query};
+    if(merge)Object.assign(body,{merge:true,path:payload.focus,base:payload.editor_base,
+      old:payload.code,prefix:payload.editor_base?.slice(0,payload.selection?.from)});
+    $("chatSend").textContent="검색 진행 중…";
+    stage("Google 검색 준비 중 · 마스킹 완료");
+    task.bubble.querySelector(".waitingDots").hidden=false;
+    task.start=performance.now();
+    task.elapsed.textContent="경과 0초";
+    let polling=false, active=true;
+    const timer=setInterval(async()=>{
+      if(polling||chatWait!==task)return;
+      polling=true;
+      try{
+        const state=await api("google-status",{session:request.session});
+        if(active&&state.stage)stage(state.stage);
+      }catch{if(active)stage("진행 상태 확인 실패 · 검색 결과 대기 중");}
+      finally{polling=false;}
+    },700);
+    let data;
+    try{ data=await api("google-answer",body); }
+    finally{ active=false;clearInterval(timer); }
+    googlePrevious={session:request.session,path:payload.focus,code:selected?payload.code:""};
+    return data;
+  }
+  if(!$("googleConfirm").checked){
+    const request=await api("google-preview",{question:payload.question,code:selected?payload.code:""});
+    return search(request,selected && payload.merge_request);
+  }
+  const dialog=node("div");
+  task.bubble.querySelector(".waitingDots").hidden=true;
+  $("chatSend").textContent="미리보기 확인 중";
+  stage("마스킹 미리보기 준비 중 · 전송 전");
   const follow=node("input");
   follow.type="checkbox";
   follow.disabled=!googlePrevious || googlePrevious.path!==payload.focus || googlePrevious.code!==payload.code;
@@ -2148,26 +2265,20 @@ async function askGoogle(payload){
   review.disabled=!selected || !payload.merge_request;
   const reviewLabel=node("label");
   reviewLabel.append(review,document.createTextNode(" 선택 줄에 적용할 수정안 검토"));
-  const accept=node("button","Google 직접 검색","solid");
+  const accept=node("button","Google AI 모드로 질문","solid");
   const cancel=node("button","닫기");
-  const local=node("button","로컬 AI로 전환 (전송 안 함)");
-  local.hidden=true;
-  local.onclick=()=>{
-    $("chatProvider").value="local";
-    dialog.close();
-  };
   accept.disabled=true;
   const status=node("p",selected
     ?"전송 문구를 확인하세요. 코드 구조와 공개 기술 이름은 검색어에 남을 수 있습니다. 사내 정보가 남아 있으면 닫고 질문을 수정하세요."
     :"전송 문구를 확인하세요. 전체 파일은 보내지 않습니다. 코드 구조가 질문에 남을 수 있습니다. 사내 정보가 남아 있으면 닫고 질문을 수정하세요.");
   const searchControls=node("div");
-  searchControls.append(accept,local,cancel);
-  status.setAttribute("role","status");
+  searchControls.append(accept,cancel);
   dialog.append(node("h3","Google 검색으로 질문"),followLabel,preview,
     reviewLabel,searchControls,status);
-  dialog.style.width="min(700px, 90vw)";
-  preview.style.width="100%";
-  document.body.append(dialog);
+  dialog.style.cssText="width:100%;min-width:0;overflow-wrap:anywhere";
+  preview.style.cssText="width:100%;box-sizing:border-box";
+  task.bubble.append(dialog);
+  $("thread").scrollTop=$("thread").scrollHeight;
   let current, serial=0;
   async function refresh(){
     const id=++serial;
@@ -2177,43 +2288,22 @@ async function askGoogle(payload){
     try{
       const data=await api("google-preview",{question:payload.question,
         code:selected?payload.code:"",session:follow.checked?googlePrevious?.session:undefined});
-      if(id!==serial || !dialog.open)return;
+      if(id!==serial || !dialog.isConnected)return;
+      stage("전송 전 · 아래 질문 버튼을 눌러 검색하세요");
       current=data;
       preview.value=data.query;
-      if(data.warning)status.textContent=(selected?"":"전체 파일은 보내지 않습니다. ")+data.warning;
+      if(data.warning)status.textContent=data.warning;
       accept.disabled=false;
-    }catch(error){if(id===serial)status.textContent=error.message;}
+    }catch(error){if(id===serial){stage("마스킹 실패 · 전송 안 됨");status.textContent=error.message;}}
   }
-  const done=new Promise(resolve=>{
-    dialog.addEventListener("close",()=>{dialog.remove();resolve(null);},{once:true});
-    cancel.onclick=()=>dialog.close();
+  const confirmed=await new Promise(resolve=>{
+    cancel.onclick=()=>resolve(null);
     follow.onchange=refresh;
-    accept.onclick=async()=>{
-      if(!current||accept.disabled)return;
-      const request=current;
-      current=null;
-      accept.disabled=follow.disabled=review.disabled=true;
-      status.textContent="Google 검색 결과를 가져오는 중…";
-      try{
-        const data=await api("google-answer",{session:request.session,query:request.query,
-          merge:review.checked,path:payload.focus,base:payload.editor_base,old:payload.code,
-          prefix:payload.editor_base?.slice(0,payload.selection?.from)});
-        if(!dialog.open)return;
-        googlePrevious={session:request.session,path:payload.focus,code:payload.code};
-        resolve(data);
-        dialog.close();
-      }catch(error){
-        if(!dialog.open)return;
-        status.textContent=error.message+" 질문을 수정하거나 로컬 AI로 전환한 뒤 전송할 수 있습니다.";
-        accept.hidden=true;
-        local.hidden=false;
-        cancel.textContent="질문으로 돌아가기";
-      }
-    };
+    accept.onclick=()=>{if(current)resolve(current);};
+    refresh();
   });
-  dialog.showModal();
-  refresh();
-  return done;
+  dialog.remove();
+  return confirmed?search(confirmed,review.checked):null;
 }
 function checkedMerge(data,payload){
   const base=mergeBuffer(payload);
@@ -3014,7 +3104,7 @@ $("pyLogFile").onchange=async e=>{
 $("fixLog").onclick=()=>{
   if(!$("pyLog").value.trim())return notice("오류 로그를 붙여넣거나 첨부하세요.");
   if(!$("prompt").value.trim()||$("prompt").value===autoRowPrefix)
-    $("prompt").value=autoRowPrefix+"오류 원인을 찾아 최소 범위로 수정해줘";
+    $("prompt").value=autoRowPrefix+"오류 원인과 해결 방법을 알려줘";
   $("composer").requestSubmit();
 };
 async function readSampleFile(file){
@@ -3144,6 +3234,19 @@ $("composer").onsubmit=async e=>{
   const question=!typedQuestion.trim()&&!$("pyLog").value&&sampleText.trim()?(/^[\s\ufeff]*[\[{]/.test(sampleText)?"JSON 표본 구조와 파싱 방법을 알려줘":"첨부 표본의 구조와 파싱 방법을 알려줘"):typedQuestion;
   const url=$("sampleUrl").value.trim();
   const consoleText=$("pyLog").value;
+  if(diagnosing)return notice("오류 진단 중입니다.");
+  const localPattern=/^(?:_?csv\.Error|re\.error):|^진단|^\s*\d+\s*(?:라인|행|줄)\s*$|^\s*(?:오류|에러)\s*진단|ORA-\d{5}|SQLSTATE|ReadTimeout|ConnectTimeout|Traceback \(|File "[^"\n]+", line |\b\w+(?:Error|Exception|Warning)\b|\b(?:StopIteration|KeyboardInterrupt|SystemExit|gaierror|Timeout|BadZipFile)\b|(?:HTTP(?:\/\d\.\d)?\s*|status_?code["']?\s*[:=]\s*["']?)[45]\d\d|[45]\d\d\s*(?:오류|에러|Client Error|Server Error)|\.py\s*[:,]?\s*\d+|\d+\s*(?:라인|행|줄)\s*(?:오류|에러)|WinError \d+|Errno \d+/i;
+  const incidentPattern=/파일.{0,16}(?:안\s*받|못\s*받|없음|미수신|미입수|누락|안\s*내려|안\s*됨)|(?:입수|다운로드|파싱|통신|네트워크)\s*(?:오류|에러|실패|중단|미완료|안\s*됨|안\s*돼)|(?:엘리먼트|요소|클릭|버튼).{0,18}(?:실패|오류|안\s*됨|안\s*돼|안\s*눌|못\s*찾|없음)|\.crdownload\b|빈\s*(파일|응답)|(?<![\d.])0\s*(바이트|bytes?\b)|no such element|read timed out|no tables found|unable to locate element|element click intercepted|CERTIFICATE_VERIFY_FAILED/i;
+  const useGoogle=mode==="ai"&&$("chatProvider").value==="google";
+  const namedError=question.split(/[\s.:]+/,12).some(word=>diagnosticNames.has(word));
+  const explicitTask=/(?:파싱|변환|예제|코드).{0,12}(작성|생성|만들어)/.test(question)&&!/Traceback \(|File "[^"\n]+", line /.test(question);
+  if((!useGoogle||consoleText.trim()||/Traceback \(|File ".+", line \d+/.test(question))&&!/^\s*AI\s*:/i.test(question)&&(consoleText.trim()||(!sampleText&&!url&&!explicitTask&&(namedError||localPattern.test(question)||incidentPattern.test(question))))){
+    diagnosing=true;
+    try{await localDiagnosis(ctx,question,consoleText);}
+    catch(err){notice(err.message);}
+    finally{diagnosing=false;}
+    return;
+  }
   const selection=pinned?.selection||pendingSelection;
   const autoRows=!!autoRowPrefix&&question.startsWith(autoRowPrefix)&&autoRowPath===ctx.path&&selection?.path===ctx.path;
   if(autoRows&&ctx.text.slice(selection.from,selection.to)!==selection.text)return notice("오류코드 604 · 선택한 코드가 변경되었습니다. 다시 드래그해 주세요.");
@@ -3246,14 +3349,13 @@ $("composer").onsubmit=async e=>{
   const savedIndexed=payload.source_scope==="indexed"&&!!payload.source_revision&&payload.code===ctx.saved&&!consoleText;
   let data;
   answeringPath=payload.focus;questionBar();drawTabs();updateQuestionModes();
-  const useGoogle=mode==="ai"&&$("chatProvider").value==="google";
-  const waiting=useGoogle?null:beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
+  const waiting=useGoogle?beginChatWait("질문 마스킹 중 · Google 전송 전",false,"",false):beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
     const outbound={...payload};
     if(payload.focus===ctx.path&&ctx.revision&&["file","selection"].includes(payload.source_scope))
       outbound.editor_revision=ctx.revision;
     if(savedIndexed)delete outbound.code;
-    data=useGoogle?await askGoogle({...payload,question}):await api("ask", outbound);
+    data=useGoogle?await askGoogle({...payload,question:question.trim()||"선택한 코드를 설명해 주세요."},waiting):await api("ask", outbound);
     if(!data){
       if(useGoogle&&agentMessages.at(-1)?.role==="user")agentMessages.pop();
       drawThread();
@@ -3282,7 +3384,7 @@ $("composer").onsubmit=async e=>{
     if(payload.journal_id&&journalId===payload.journal_id)pickJournal(null);
     if(data.journal_status&&mode!=="ai")data.text=(data.text||"")+"\n"+data.journal_status;
   }
-  catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:"요청을 완료하지 못했습니다.",error_info:error.info||{code:699,title:"처리 오류",action:"ask"},error_message:error.message};}
+  catch(error){if(!$("prompt").value)$("prompt").value=question;data={text:useGoogle?"Google 검색 중단 · "+error.message:"요청을 완료하지 못했습니다.",error_info:error.info||{code:699,title:"처리 오류",action:"ask"},error_message:error.message};}
   finally{
     if(waiting)finishChatWait(waiting);
     else{answeringPath=null;questionBar();drawTabs();updateQuestionModes();}

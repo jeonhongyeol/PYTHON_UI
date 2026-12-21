@@ -1,4 +1,4 @@
-"""Mask locally and review static results from one approved Google GET."""
+"""Local masking and review of Google AI Mode answers."""
 import io
 import json
 import keyword
@@ -13,7 +13,7 @@ from threading import Lock
 from engine.file_merge import finalize_changes
 
 
-TOKEN = re.compile(r"\bpn_[0-9a-f]{24}_[a-z]+_[0-9]+\b")
+TOKEN = re.compile(r"(?<![A-Za-z0-9_])ZX[A-Z]{4}(?![A-Za-z0-9_])")
 PUBLIC = {
     "requests", "pandas", "numpy", "BeautifulSoup", "selenium", "webdriver",
     "read_csv", "read_excel", "to_csv", "json", "csv", "Path", "datetime",
@@ -36,11 +36,17 @@ class CodeMasker:
         self.tokens = {}
         self.originals = {}
         self.terms = {}
+        self.kinds = {}
+        self.reserved = set()
 
     def token(self, kind, original):
         key = kind, original
         if key not in self.tokens:
-            token = f"pn_{self.session}_{kind}_{len(self.tokens) + 1}"
+            while True:
+                token = "ZX" + "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(4))
+                if token not in self.originals and token not in self.reserved and token != original:
+                    break
+            self.kinds[token] = kind
             self.tokens[key] = token
             self.originals[token] = original
         return self.tokens[key]
@@ -139,7 +145,36 @@ class CodeMasker:
         return SECRET.sub(hide, question)
 
     def question(self, question):
-        question = self.hide_secrets(question)
+        # Retain public HTTP diagnostics while anonymizing private JSON fields.
+        public = {"statusCode", "status", "message", "error", "code", "detail"}
+        from http import HTTPStatus
+        phrases = {item.phrase.lower() for item in HTTPStatus}
+
+        def field(match):
+            raw = match[0]
+            if raw.startswith('"'):
+                value = json.loads(raw)
+                if value in public or value.lower() in phrases:
+                    return raw
+            return json.dumps(self.token("val", raw))
+
+        def protect(part):
+            if not part[0].startswith("{"):
+                return self.hide_secrets(part[0])
+            try:
+                json.loads(part[0])
+            except ValueError:
+                return self.hide_secrets(part[0])
+            return re.sub(r'"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?',
+                          lambda m: m[0] if re.fullmatch("[45][0-9]{2}", m[0]) else field(m), part[0])
+
+        question = re.sub(r'\{[^{}]*\}|[^{}]+|[{}]', protect, question)
+        def short_name(match):
+            name = match[0]
+            if name in {"HTTP","HTTPS","JSON","HTML","POST","UTF","SQL","API","CSV","XML","GET","URL","DATA","ERROR"} or name in self.originals:
+                return name
+            return self.terms.get(name) or self.token("name", name)
+        question = re.sub(r"(?<![A-Za-z0-9_])[A-Z][A-Z_0-9]{3,}(?![A-Za-z0-9_])", short_name, question)
         terms = {k: v for (kind, k), v in self.tokens.items() if kind in {"name", "key"}}
         terms.update(self.terms)
         if not terms:
@@ -156,13 +191,13 @@ class CodeMasker:
                 raise ValueError("현재 질문에 없는 마스킹 토큰이 있습니다.")
             original = self.originals[token]
             if match[0] != token:
-                if "_str_" in token or "_val_" in token:
+                if self.kinds[token] in ("str", "val"):
                     return original
-                if "_key_" in token:
+                if self.kinds[token] == "key":
                     return json.dumps(original, ensure_ascii=False)
                 return match[0][0] + original + match[0][-1]
             return original
-        return re.sub(r"""(['"])(pn_[0-9a-f]{24}_[a-z]+_[0-9]+)\1|""" + TOKEN.pattern,
+        return re.sub(r"""(['"])(ZX[A-Z]{4})\1|""" + TOKEN.pattern,
                       replace, answer)
 
 
@@ -198,8 +233,32 @@ def _suspicious(old, new):
     return bool(new_urls - old_urls)
 
 
+_jobs = {}
+_STAGES = {
+    "chrome": "Chrome 시작 중 · 질문 전송 전",
+    "opening": "Google 접속 중 · 질문 전송 전",
+    "tab": "AI 모드 탭 찾는 중 · 질문 전송 전",
+    "direct": "AI 모드 페이지 여는 중 · 질문 전송 전",
+    "flow": "Google 검색 요청 경로 및 응답 확인 중",
+    "input": "AI 입력창 확인 중 · 질문 전송 전",
+    "submit": "질문 제출 시도 중",
+    "waiting": "입력창에서 Enter 전송 · 답변 확인 중",
+    "received": "답변 수신 · Chrome 종료 및 이름 복원 준비",
+}
+
+
+def _stage(folder):
+    stages = [(path.stat().st_mtime_ns, _STAGES[path.name]) for path in folder.iterdir() if path.name in _STAGES]
+    if stages:
+        return max(stages, key=lambda item: item[0])[1]
+    return "검색 프로세스 시작 중 · 질문 전송 전"
+
+
 def handle(action, body):
-    global _answer_blocked
+    if action == "google-status":
+        with _lock:
+            folder = _jobs.get(body.get("session"))
+            return {"stage": _stage(folder) if folder else ""}
     if action == "google-preview":
         question, code = body.get("question", ""), body.get("code", "")
         if not isinstance(question, str) or not isinstance(code, str) or len(question) + len(code) > 16000:
@@ -211,10 +270,13 @@ def handle(action, body):
             else:
                 masker = CodeMasker()
             try:
+                masker.reserved.update(TOKEN.findall(question + " " + code))
                 masked = masker.mask(code)
             except (SyntaxError, tokenize.TokenError, ValueError) as exc:
                 raise ValueError("완전한 Python 문장이 포함되도록 줄을 선택하세요.") from exc
-            query = "\n\n".join(part for part in (masker.question(question), masked) if part)
+            from engine.request_date import CALENDAR, calendar_hint
+            calendar = calendar_hint(question).strip() if CALENDAR.search(question) else ""
+            query = "\n\n".join(part for part in (calendar, masker.question(question), masked) if part)
             from urllib.parse import urlencode
             if len("https://www.google.com/search?" + urlencode({"q": query, "hl": "ko"})) > 8000:
                 raise ValueError("검색 주소가 너무 깁니다. 원문을 자르지 않고 중단했습니다.")
@@ -238,33 +300,43 @@ def handle(action, body):
         masker = _sessions.get(body.get("session"))
         if masker is None:
             raise ValueError("검색 세션이 종료됐습니다. 검색을 다시 준비하세요.")
-        query = _queries.get(masker.session)
-        if query is None:
-            raise ValueError("이미 전송한 미리보기입니다. 새 미리보기를 확인하세요.")
+        query = _queries[masker.session]
         if body.get("query") != query:
             raise ValueError("검색 미리보기가 변경됐습니다. 다시 확인하세요.")
-        del _queries[masker.session]
         originals = masker.originals.copy()
+        kinds = masker.kinds.copy()
     import subprocess
     import sys
     from pathlib import Path
-    try:
-        process = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine.google_search"],
-                                 cwd=Path(__file__).resolve().parents[1], input=json.dumps(query),
-                                 encoding="utf-8", capture_output=True, timeout=20, check=True)
-        found = json.loads(process.stdout)
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError("Google 검색이 20초를 초과해 중단했습니다.") from exc
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        raise ValueError("Google 검색 프로세스가 실패했습니다.") from exc
+    from tempfile import TemporaryDirectory
+    session = body["session"]
+    with TemporaryDirectory(prefix="pynote-search-") as folder:
+        with _lock:
+            if session in _jobs:
+                raise ValueError("이미 같은 검색이 진행 중입니다.")
+            _jobs[session] = Path(folder)
+        try:
+            process = subprocess.run(
+                [sys.executable, "-X", "utf8", "-m", "engine.google_ai_browser", folder],
+                cwd=Path(__file__).resolve().parents[1], input=json.dumps(query),
+                encoding="utf-8", capture_output=True, timeout=110, check=True,
+            )
+            found = json.loads(process.stdout)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"{_stage(Path(folder))} · 110초 시간 초과") from exc
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"{_stage(Path(folder))} · Google 검색 프로세스 실패") from exc
+        finally:
+            with _lock:
+                stage = _stage(_jobs.pop(session))
     if found.get("error"):
         message = found["error"]
-        if found.get("blocked"):
-            with _lock:
-                _answer_blocked = message
-        raise ValueError(message)
+        if any(word in message for word in ("거절", "한도", "접근 제한", "자동 요청")):
+            globals()["_answer_blocked"] = message
+        raise ValueError(f"{stage} · {message}")
     snapshot = CodeMasker()
     snapshot.originals = originals
+    snapshot.kinds = kinds
     try:
         overview = snapshot.restore(found.get("overview") or "")
         results = snapshot.restore(found.get("results") or "")
@@ -273,12 +345,12 @@ def handle(action, body):
     if _leftover(overview) or _leftover(results):
         raise ValueError("복원하지 못한 마스킹 토큰이 있어 답변을 표시하지 않았습니다.")
     if overview:
-        answer = "Google AI 개요\n\n" + overview
+        answer = ("Google AI 모드" if found.get("provider") else "Google AI 개요") + "\n\n" + overview
     elif results:
         answer = "Google 일반 검색 결과\n\n" + results
     else:
         raise ValueError("유효한 답변을 확인하지 못했습니다.")
-    result = {"text": answer, "model": "Google 검색", "answer_mode": "ai" if overview else "search"}
+    result = {"text": answer, "model": found.get("provider", "Google 검색"), "answer_mode": "ai" if overview else "search"}
     if not body.get("merge") or not overview:
         if body.get("merge") and not overview:
             result["text"] += _hold(body.get("path"), body.get("prefix"), body.get("old"),
@@ -334,25 +406,19 @@ class GoogleResultParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        classes = set((attrs.get("class") or "").split())
+        classes = set(attrs.get("class", "").split())
         parent = self.stack[-1][1] if self.stack else ""
         region = parent
-        style = re.sub(r"\s+", "", (attrs.get("style") or "").lower())
-        if (parent == "ignore" or tag in {"script", "style", "noscript", "svg", "nav", "header", "footer", "template", "h3"}
-                or "hidden" in attrs or attrs.get("aria-hidden") == "true"
-                or "display:none" in style or "visibility:hidden" in style
-                or attrs.get("id") in {"tads", "bottomads"} or "data-text-ad" in attrs):
+        if parent == "ignore" or tag in {"script", "style", "noscript", "svg", "nav", "header", "footer", "template"} or "hidden" in attrs or attrs.get("aria-hidden") == "true":
             region = "ignore"
-        elif not parent and ("m-x-content" in classes or attrs.get("aria-label") in {"AI Overview", "AI 개요"}):
+        elif classes & {"m-x-content"} or attrs.get("aria-label") in {"AI Overview", "AI 개요"}:
             region = "overview"
-        elif not parent and (classes & {"VwiC3b", "IsZvec", "aCOpRe"} or {"BNeawe", "s3v9rd"} <= classes):
+        elif not parent and (tag == "h3" or classes & {"VwiC3b", "BNeawe", "IsZvec"}):
             region = "results"
         if region in self.parts:
-            if not parent:
-                self.parts[region].append("\n")
             if tag == "pre":
                 self.parts[region].append("\n```\n")
-            elif tag in {"div", "p", "br", "li"}:
+            elif tag in {"div", "p", "br", "li", "h3"}:
                 self.parts[region].append("\n")
         if tag not in {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}:
             self.stack.append((tag, region))
@@ -364,7 +430,7 @@ class GoogleResultParser(HTMLParser):
                 if region in self.parts:
                     if tag == "pre":
                         self.parts[region].append("\n```\n")
-                    elif tag in {"div", "p", "li"}:
+                    elif tag in {"div", "p", "li", "h3"}:
                         self.parts[region].append("\n")
                 del self.stack[i:]
                 break
@@ -373,23 +439,8 @@ class GoogleResultParser(HTMLParser):
         if self.stack and self.stack[-1][1] in self.parts:
             self.parts[self.stack[-1][1]].append(data)
 
-    def result(self, query=""):
-        def normalize(text):
-            return " ".join(text.split()).casefold()
-
-        ignored = {"", "ai overview", "ai 개요", normalize(query)}
-        overview = "".join(self.parts["overview"]).strip()
-        if normalize(overview) in ignored or all(normalize(line) in ignored for line in overview.splitlines()):
-            overview = ""
-        # Never shorten a code proposal into what looks like a complete answer.
-        if len(overview) > 24000:
-            raise ValueError("Google AI 개요가 너무 길어 답변을 자르지 않고 중단했습니다.")
-        snippets = {}
-        for line in "".join(self.parts["results"]).splitlines():
-            key = normalize(line)
-            if key not in ignored:
-                snippets.setdefault(key, line.strip())
-        return {"overview": overview, "results": "\n".join(snippets.values())[:24000]}
+    def result(self):
+        return {key: "".join(chunks).strip()[:24000] for key, chunks in self.parts.items()}
 
 
 def fetch_google(query):
@@ -411,15 +462,13 @@ def fetch_google(query):
         raise ValueError("검색어가 비어 있거나 검색 주소가 너무 깁니다. 원문을 자르지 않고 중단했습니다.")
     from urllib.request import ProxyHandler
     try:
-        request = Request(url, headers={"Accept": "text/html", "Accept-Language": "ko-KR,ko;q=0.9"})
-        with build_opener(ProxyHandler({}), NoRedirect).open(request, timeout=12) as response:
+        with build_opener(ProxyHandler({}), NoRedirect).open(Request(url, headers={"Accept": "text/html"}), timeout=12) as response:
             raw = response.read(2_000_001)
             encoding = response.headers.get_content_charset() or "utf-8"
             status = getattr(response, "status", 200)
             last_fetch["status"] = status
+            last_fetch["bytes"] = None
     except HTTPError as exc:
-        last_fetch["status"] = exc.code
-        exc.close()
         if exc.code in {403, 429}:
             _BLOCKED = "Google이 요청을 거절했거나 한도를 알렸습니다. 다시 요청하지 않습니다."
             raise ValueError(_BLOCKED) from None
@@ -435,28 +484,22 @@ def fetch_google(query):
     last_fetch["charset"] = encoding
     if len(raw) > 2_000_000:
         raise ValueError("Google 검색 응답 크기가 제한을 초과했습니다.")
-    try:
-        html = raw.decode(encoding)
-    except (LookupError, UnicodeError) as exc:
-        raise ValueError("Google 응답의 문자 인코딩을 읽지 못했습니다.") from exc
-    lowered = html.lower()
-    if (status in {403, 429} or "unusual traffic" in lowered or "비정상적인 트래픽" in html
-            or "captcha" in lowered or "/sorry/index" in lowered):
+    html = raw.decode(encoding, errors="replace")
+    lowered = html[:8000].lower()
+    if status in {403, 429} or "captcha" in lowered or "unusual traffic" in lowered:
         _BLOCKED = "Google이 자동 요청 확인이나 접근 제한을 보여 검색을 멈췄습니다."
         raise ValueError(_BLOCKED)
-    if re.search(r"""<form\b[^>]*action=["'](?:https:)?//consent\.google""", lowered) or "계속하기 전에 동의" in html:
+    if "enablejs" in lowered or "/httpservice/retry/enablejs" in lowered:
+        raise ValueError("Google이 스크립트 실행을 요구해 답변을 읽지 못했습니다.")
+    if "consent.google" in lowered or "계속하기 전에" in html:
         raise ValueError("Google 동의 화면이 나와 답변을 읽지 못했습니다.")
     if not html.strip():
         raise ValueError("Google 응답 본문이 비어 있습니다.")
     parser = GoogleResultParser()
     parser.feed(html)
     parser.close()
-    result = parser.result(query)
+    result = parser.result()
     if not any(result.values()):
-        if "enablejs" in lowered:
-            raise ValueError("Google이 스크립트 실행을 요구했습니다. 직접 받은 HTML에는 읽을 수 있는 AI 개요나 일반 검색 설명이 없습니다.")
-        if "consent.google" in lowered or "계속하기 전에" in html:
-            raise ValueError("Google 동의 화면이 나와 답변을 읽지 못했습니다.")
         raise ValueError("응답 HTML에 읽을 수 있는 검색 결과가 없습니다. AI 개요가 동적으로 로드될 수 있습니다.")
     return result
 
@@ -471,4 +514,4 @@ if __name__ == "__main__":
     try:
         print(json.dumps(fetch_google(json.load(sys.stdin))))
     except (ValueError, LookupError) as exc:
-        print(json.dumps({"error": str(exc), "blocked": bool(_BLOCKED)}))
+        print(json.dumps({"error": str(exc)}))
