@@ -114,48 +114,41 @@ class BrowserSearchTests(unittest.TestCase):
         from unittest.mock import patch
         from engine import google_ai_browser as browser
 
+        common = Mock()
+        common.__enter__ = Mock(return_value=common)
+        common.__exit__ = Mock(return_value=False)
+        common.driver.window_handles = ["tab"]
         with (
             patch.dict(os.environ, {"DISPLAY": ":1"}),
-            patch("selenium.webdriver.Chrome") as chrome,
+            patch("das_common.das_common", return_value=common) as opened,
             patch.object(browser, "ask", side_effect=ValueError("AI 모드 미지원")),
             patch.object(browser, "progress") as stage,
             patch.object(browser.time, "sleep") as sleep,
         ):
-            driver = chrome.return_value.__enter__.return_value
-            driver.window_handles = ["tab"]
-            sleep.side_effect = lambda _: setattr(driver, "window_handles", [])
+            sleep.side_effect = lambda _: setattr(common.driver, "window_handles", [])
             with self.assertRaisesRegex(ValueError, "AI 모드 미지원"):
                 browser.search("예시")
-            options = chrome.call_args.kwargs["options"]
-            self.assertFalse(any("--headless" in arg for arg in options.arguments))
-            self.assertIn("enable-automation", options.experimental_options["excludeSwitches"])
+            self.assertFalse(opened.call_args.kwargs["headless"])
+            self.assertTrue(opened.call_args.kwargs["site_compat_chrome"])
             stage.assert_called_with("inspect")
             sleep.assert_called_once()
+            common.__exit__.assert_called()
 
     def test_windows_always_opens_visible_chrome(self):
         from unittest.mock import Mock, patch
         from engine import google_ai_browser as browser
 
-        process = Mock()
-        process.poll.return_value = None
+        common = Mock()
+        common.__enter__ = Mock(return_value=common)
+        common.__exit__ = Mock(return_value=False)
         with (
             patch.object(browser.sys, "platform", "win32"),
-            patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": "", "LOCALAPPDATA": "/tmp"}),
-            patch.object(browser, "chrome_executable", return_value=r"C:\Chrome\chrome.exe"),
-            patch.object(browser, "open_debug_port", return_value=9333),
-            patch.object(browser, "wait_debug_port"),
-            patch("subprocess.Popen", return_value=process) as launch,
-            patch("selenium.webdriver.Chrome") as chrome,
+            patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}),
+            patch("das_common.das_common", return_value=common) as opened,
             patch.object(browser, "ask", return_value="답변"),
         ):
             self.assertEqual(browser.search("예시")["overview"], "답변")
-            command = launch.call_args.args[0]
-            self.assertEqual(command[0], r"C:\Chrome\chrome.exe")
-            self.assertFalse(any("--headless" in arg for arg in command))
-            self.assertFalse(any("enable-automation" in arg for arg in command))
-            self.assertIn("--remote-debugging-address=127.0.0.1", command)
-            options = chrome.call_args.kwargs["options"]
-            self.assertEqual(
-                options.experimental_options["debuggerAddress"], "127.0.0.1:9333"
-            )
-            process.terminate.assert_called()
+            self.assertEqual(opened.call_args.args[0], "https://www.google.com/?hl=ko")
+            self.assertFalse(opened.call_args.kwargs["headless"])
+            self.assertTrue(opened.call_args.kwargs["site_compat_chrome"])
+            common.__exit__.assert_called()
