@@ -1,4 +1,56 @@
 "use strict";
+(()=>{
+// Keep one live form in memory. Moving it preserves file inputs, listeners and drafts.
+const launch = document.getElementById("fetcherOpen");
+const form = document.getElementById("fetcherDialog");
+const marker = document.createComment("PyNote fetcher");
+form.before(marker);
+let popup = null;
+const $ = id => form.ownerDocument.getElementById(id) || document.getElementById(id);
+
+function restoreForm(child){
+  if(child !== popup) return;
+  form.close();
+  marker.after(form);
+  popup = null;
+}
+function closeFetcher(){
+  const child = popup;
+  if(!child){ form.close(); return; }
+  restoreForm(child);
+  child.close();
+}
+function openFetcher(){
+  if(popup && !popup.closed){ popup.focus(); return; }
+  if(popup) restoreForm(popup);
+  const width = Math.min(1280, screen.availWidth - 32);
+  const height = Math.min(900, screen.availHeight - 96);
+  const child = window.open("", "_blank", "popup=yes,resizable=yes,scrollbars=yes,width="+width+",height="+height);
+  if(child){
+    popup = child;
+    const doc = child.document;
+    doc.documentElement.lang = "ko";
+    doc.title = "PyNote · 입수 코드 작성";
+    const css = doc.createElement("link");
+    css.rel = "stylesheet";
+    css.href = document.querySelector('link[rel="stylesheet"]').href;
+    doc.head.append(css);
+    doc.body.className = "fetcherWindow";
+    doc.body.append(form);
+    child.addEventListener("pagehide",()=>restoreForm(child),{once:true});
+    form.show();
+    child.focus();
+  }else{
+    form.showModal();
+    fetcherStatus("새 창이 차단되었습니다. 오른쪽 아래 모서리를 끌어 크기를 조절하세요.");
+  }
+  fetcherShow(fetcherStep);
+  if(fetcherStep === 1) $("fetcherUrl").focus();
+}
+launch.onclick = openFetcher;
+$("fetcherClose").onclick = closeFetcher;
+window.addEventListener("pagehide",()=>{ if(popup) closeFetcher(); });
+
 const fetcherKinds = {selenium:"셀리늄 · das_common", api:"API 요청", html:"HTML 표", json:"JSON", xml:"XML", csv:"CSV 파일", xlsx:"Excel 파일", file:"파일 받기"};
 let fetcherPlan = null;
 let fetcherStep = 1;
@@ -153,12 +205,6 @@ async function fetcherGenerate(){
   fetcherStatus(made.csv_name + "로 저장하는 코드를 만들었습니다.");
 }
 
-$("fetcherOpen").onclick = () => {
-  $("fetcherDialog").showModal();
-  fetcherShow(fetcherStep);
-  if(fetcherStep === 1) $("fetcherUrl").focus();
-};
-$("fetcherClose").onclick = () => $("fetcherDialog").close();
 $("fetcherSteps").onclick = event => {
   const step = Number(event.target?.dataset?.step);
   if(step) fetcherShow(step);
@@ -255,7 +301,8 @@ $("fetcherNext").onclick = async () => {
 };
 $("fetcherCopy").onclick = async () => {
   if(!fetcherCode) return;
-  await navigator.clipboard.writeText(fetcherCode);
+  try{ await form.ownerDocument.defaultView.navigator.clipboard.writeText(fetcherCode); }
+  catch{ fetcherStatus("클립보드 권한을 확인하거나 Python 다운로드를 사용하세요."); return; }
   fetcherStatus("코드를 복사했습니다.");
 };
 $("fetcherDownload").onclick = () => {
@@ -265,7 +312,10 @@ $("fetcherValidDownload").onclick = () => {
   if(fetcherValidCode) downloadFile("검수_입수.py", fetcherValidCode, "text/plain;charset=utf-8");
 };
 $("fetcherUse").onclick = () => {
-  if(fetcherCode) placeInEditor(fetcherCode, true);
+  if(!fetcherCode) return;
+  if(popup) window.focus();
+  else form.close();
+  placeInEditor(fetcherCode, true);
 };
 
 let fetcherScreen = null;
@@ -805,3 +855,5 @@ $("fetcherPause").onclick = () => {
   $("fetcherPause").setAttribute("aria-pressed", "true");
   fetcherStatus("정지. 이제 누르는 이동은 코드에 넣지 않습니다.");
 };
+
+})();

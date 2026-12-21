@@ -70,7 +70,10 @@ class BrowserTests(unittest.TestCase):
         def find(selector):
             return browser.find_element("css selector", selector)
 
+        main = browser.current_window_handle
         find("#fetcherOpen").click()
+        wait.until(lambda _: len(browser.window_handles)==2)
+        browser.switch_to.window(next(h for h in browser.window_handles if h != main))
         self.assertFalse(find("#fetcherExtractBtn").is_enabled())
         find("#fetcherUrl").send_keys("https://agency.example/blocked")
         find("#fetcherGoBtn").click()
@@ -108,7 +111,8 @@ class BrowserTests(unittest.TestCase):
         wait.until(lambda _: find("#fetcherDownload").is_displayed())
         browser.execute_cdp_cmd("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": str(downloads)})
         find("#fetcherDownload").click()
-        path = downloads / "fetcher.py"
+        self.assertEqual(find("#fetcherCodeTitle").text, "입수.py")
+        path = downloads / "입수.py"
         wait.until(lambda _: path.exists())
         code = path.read_text(encoding="utf-8")
         self.assertEqual([node.name for node in ast.parse(code).body if isinstance(node, ast.FunctionDef)],
@@ -131,6 +135,16 @@ class BrowserTests(unittest.TestCase):
         find("#fetcherExtractBtn").click()
         wait.until(lambda _: "with das_common(" in find("#fetcherCode").text)
         self.assertNotIn("daily.csv", find("#fetcherCode").text)
+        code = find("#fetcherCode").text
+        browser.set_window_size(820, 650)
+        self.assertLessEqual(find("#fetcherDialog").size["width"], 820)
+        find("#fetcherClose").click()
+        wait.until(lambda _: len(browser.window_handles)==1)
+        browser.switch_to.window(main)
+        find("#fetcherOpen").click()
+        wait.until(lambda _: len(browser.window_handles)==2)
+        browser.switch_to.window(next(h for h in browser.window_handles if h != main))
+        self.assertEqual(code, find("#fetcherCode").text)
 
     def test_shared_reply_code(self):
         from selenium import webdriver
