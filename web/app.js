@@ -2236,7 +2236,7 @@ async function askGoogle(payload){
   review.disabled=!selected || !payload.merge_request;
   const reviewLabel=node("label");
   reviewLabel.append(review,document.createTextNode(" 선택 줄에 적용할 수정안 검토"));
-  const accept=node("button","Google 직접 검색","solid");
+  const accept=node("button","Google AI 모드로 질문","solid");
   const cancel=node("button","닫기");
   accept.disabled=true;
   const status=node("p",selected
@@ -3334,7 +3334,7 @@ $("composer").onsubmit=async e=>{
   const savedIndexed=payload.source_scope==="indexed"&&!!payload.source_revision&&payload.code===ctx.saved&&!consoleText;
   let data;
   answeringPath=payload.focus;questionBar();drawTabs();updateQuestionModes();
-  const waiting=useGoogle?beginChatWait("Google 검색 중…",false,"",false):beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
+  const waiting=useGoogle?beginChatWait("Google AI 모드 답변 대기 중…",false,"",false):beginChatWait(mode==="ai"?"AI 답변 생성 중…":"요청 처리 중…",true,payload.request_id||"");
   try{
     const outbound={...payload};
     if(payload.focus===ctx.path&&ctx.revision&&["file","selection"].includes(payload.source_scope))

@@ -1,4 +1,4 @@
-"""Local masking and review of answers pasted from Google Search."""
+"""Local masking and review of Google AI Mode answers."""
 import io
 import json
 import keyword
@@ -13,7 +13,7 @@ from threading import Lock
 from engine.file_merge import finalize_changes
 
 
-TOKEN = re.compile(r"\bpn_[0-9a-f]{24}_[a-z]+_[0-9]+\b")
+TOKEN = re.compile(r"(?<![A-Za-z0-9_])ZX[A-Z]{4}(?![A-Za-z0-9_])")
 PUBLIC = {
     "requests", "pandas", "numpy", "BeautifulSoup", "selenium", "webdriver",
     "read_csv", "read_excel", "to_csv", "json", "csv", "Path", "datetime",
@@ -36,11 +36,17 @@ class CodeMasker:
         self.tokens = {}
         self.originals = {}
         self.terms = {}
+        self.kinds = {}
+        self.reserved = set()
 
     def token(self, kind, original):
         key = kind, original
         if key not in self.tokens:
-            token = f"pn_{self.session}_{kind}_{len(self.tokens) + 1}"
+            while True:
+                token = "ZX" + "".join(secrets.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ") for _ in range(4))
+                if token not in self.originals and token not in self.reserved and token != original:
+                    break
+            self.kinds[token] = kind
             self.tokens[key] = token
             self.originals[token] = original
         return self.tokens[key]
@@ -139,7 +145,36 @@ class CodeMasker:
         return SECRET.sub(hide, question)
 
     def question(self, question):
-        question = self.hide_secrets(question)
+        # Retain public HTTP diagnostics while anonymizing private JSON fields.
+        public = {"statusCode", "status", "message", "error", "code", "detail"}
+        from http import HTTPStatus
+        phrases = {item.phrase.lower() for item in HTTPStatus}
+
+        def field(match):
+            raw = match[0]
+            if raw.startswith('"'):
+                value = json.loads(raw)
+                if value in public or value.lower() in phrases:
+                    return raw
+            return json.dumps(self.token("val", raw))
+
+        def protect(part):
+            if not part[0].startswith("{"):
+                return self.hide_secrets(part[0])
+            try:
+                json.loads(part[0])
+            except ValueError:
+                return self.hide_secrets(part[0])
+            return re.sub(r'"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?',
+                          lambda m: m[0] if re.fullmatch("[45][0-9]{2}", m[0]) else field(m), part[0])
+
+        question = re.sub(r'\{[^{}]*\}|[^{}]+|[{}]', protect, question)
+        def short_name(match):
+            name = match[0]
+            if name in {"HTTP","HTTPS","JSON","HTML","POST","UTF","SQL","API","CSV","XML","GET","URL","DATA","ERROR"} or name in self.originals:
+                return name
+            return self.terms.get(name) or self.token("name", name)
+        question = re.sub(r"(?<![A-Za-z0-9_])[A-Z][A-Z_0-9]{3,}(?![A-Za-z0-9_])", short_name, question)
         terms = {k: v for (kind, k), v in self.tokens.items() if kind in {"name", "key"}}
         terms.update(self.terms)
         if not terms:
@@ -156,13 +191,13 @@ class CodeMasker:
                 raise ValueError("현재 질문에 없는 마스킹 토큰이 있습니다.")
             original = self.originals[token]
             if match[0] != token:
-                if "_str_" in token or "_val_" in token:
+                if self.kinds[token] in ("str", "val"):
                     return original
-                if "_key_" in token:
+                if self.kinds[token] == "key":
                     return json.dumps(original, ensure_ascii=False)
                 return match[0][0] + original + match[0][-1]
             return original
-        return re.sub(r"""(['"])(pn_[0-9a-f]{24}_[a-z]+_[0-9]+)\1|""" + TOKEN.pattern,
+        return re.sub(r"""(['"])(ZX[A-Z]{4})\1|""" + TOKEN.pattern,
                       replace, answer)
 
 
@@ -210,6 +245,7 @@ def handle(action, body):
             else:
                 masker = CodeMasker()
             try:
+                masker.reserved.update(TOKEN.findall(question + " " + code))
                 masked = masker.mask(code)
             except (SyntaxError, tokenize.TokenError, ValueError) as exc:
                 raise ValueError("완전한 Python 문장이 포함되도록 줄을 선택하세요.") from exc
@@ -241,14 +277,17 @@ def handle(action, body):
         if body.get("query") != query:
             raise ValueError("검색 미리보기가 변경됐습니다. 다시 확인하세요.")
         originals = masker.originals.copy()
+        kinds = masker.kinds.copy()
     import subprocess
     import sys
     from pathlib import Path
     try:
-        process = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine.google_search"],
+        process = subprocess.run([sys.executable, "-X", "utf8", "-m", "engine.google_ai_browser"],
                                  cwd=Path(__file__).resolve().parents[1], input=json.dumps(query),
-                                 encoding="utf-8", capture_output=True, timeout=20, check=True)
+                                 encoding="utf-8", capture_output=True, timeout=110, check=True)
         found = json.loads(process.stdout)
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError("Google AI 모드 대기 시간 초과 · Chrome 및 네트워크 상태를 확인하세요.") from exc
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise ValueError("Google 검색 프로세스가 실패했습니다.") from exc
     if found.get("error"):
@@ -258,6 +297,7 @@ def handle(action, body):
         raise ValueError(message)
     snapshot = CodeMasker()
     snapshot.originals = originals
+    snapshot.kinds = kinds
     try:
         overview = snapshot.restore(found.get("overview") or "")
         results = snapshot.restore(found.get("results") or "")
@@ -266,12 +306,12 @@ def handle(action, body):
     if _leftover(overview) or _leftover(results):
         raise ValueError("복원하지 못한 마스킹 토큰이 있어 답변을 표시하지 않았습니다.")
     if overview:
-        answer = "Google AI 개요\n\n" + overview
+        answer = ("Google AI 모드" if found.get("provider") else "Google AI 개요") + "\n\n" + overview
     elif results:
         answer = "Google 일반 검색 결과\n\n" + results
     else:
         raise ValueError("유효한 답변을 확인하지 못했습니다.")
-    result = {"text": answer, "model": "Google 검색", "answer_mode": "ai" if overview else "search"}
+    result = {"text": answer, "model": found.get("provider", "Google 검색"), "answer_mode": "ai" if overview else "search"}
     if not body.get("merge") or not overview:
         if body.get("merge") and not overview:
             result["text"] += _hold(body.get("path"), body.get("prefix"), body.get("old"),
