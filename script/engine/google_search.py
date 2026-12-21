@@ -238,12 +238,12 @@ _STAGES = {
     "chrome": "Chrome 시작 중 · 질문 전송 전",
     "inspect": "검색 중단 · Chrome 화면 확인 중 (최대 30초, 창을 닫으면 종료)",
     "opening": "Google 접속 중 · 질문 전송 전",
-    "tab": "AI 모드 탭 찾는 중 · 질문 전송 전",
+    "tab": "검색창 입력 완료 · AI 모드 버튼 확인 중",
     "direct": "AI 모드 페이지 여는 중 · 질문 전송 전",
     "flow": "Google 검색 요청 경로 및 응답 확인 중",
-    "input": "AI 입력창 확인 중 · 질문 전송 전",
-    "submit": "질문 제출 시도 중",
-    "waiting": "입력창에서 Enter 전송 · 답변 확인 중",
+    "input": "Google 검색창에 마스킹한 질문 입력 중",
+    "submit": "AI 모드 클릭 중",
+    "waiting": "AI 모드 클릭 완료 · 답변 확인 중",
     "received": "답변 수신 · Chrome 종료 및 이름 복원 준비",
 }
 

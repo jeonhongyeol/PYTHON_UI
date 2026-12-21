@@ -108,7 +108,6 @@ def flow_answer(driver, query):
 
 
 def ask(driver, query, timeout=45):
-    from selenium.webdriver.common.keys import Keys
     from selenium.webdriver.support.ui import WebDriverWait
 
     def visible(css):
@@ -125,64 +124,39 @@ def ask(driver, query, timeout=45):
     wait = WebDriverWait(driver, 8)
     progress("opening")
     driver.get("https://www.google.com/?hl=ko")
-    from selenium.common.exceptions import TimeoutException
-
-    answer = flow_answer(driver, query)
-    if answer:
-        return answer
-
-    try:
-        progress("tab")
-        tab = WebDriverWait(driver, 3).until(
-            lambda d: (
-                visible('a[href*="udm=50"],a[href*="/ai_mode"]')
-                or next(
-                    (
-                        e
-                        for e in d.find_elements(
-                            "css selector", "a,button,[role=button],[role=tab]"
-                        )
-                        if e.is_displayed()
-                        and (e.text.strip() or e.get_attribute("aria-label"))
-                        in ("AI 모드", "AI Mode")
-                    ),
-                    None,
-                )
-            ),
-            "AI 모드 탭",
-        )
-        tab.click()
-    except TimeoutException:
-        check_page(driver)
-        progress("direct")
-        driver.get("https://www.google.com/search?udm=50&hl=ko")
-    wait.until(
-        lambda d: "udm=50" in d.current_url or "/ai_mode" in d.current_url, "AI 모드 탭"
-    )
-    answer = flow_answer(driver, query)
-    if answer:
-        return answer
     progress("input")
     box = wait.until(
-        lambda d: visible(
-            "textarea,[contenteditable=true][role=textbox],input[name=q]"
-        ),
-        "AI 질문 입력창",
+        lambda d: visible('textarea[name="q"],input[name="q"]'), "Google 검색창"
     )
-    check_page(driver)
-    if "udm=50" not in driver.current_url and "/ai_mode" not in driver.current_url:
-        raise ValueError("AI 모드 전환을 확인하지 못해 질문을 전송하지 않았습니다.")
     box.click()
-    # Insert multiline code in one operation. Enter is reserved for submission.
-    driver.execute_cdp_cmd("Input.insertText", {"text": query})
-    entered = driver.execute_script(
-        "return arguments[0].value ?? arguments[0].innerText", box
-    )
-    if entered.replace("\r\n", "\n").strip() != query.replace("\r\n", "\n").strip():
-        raise ValueError("입력창의 내용이 마스킹본과 달라 검색을 중단했습니다.")
     check_page(driver)
+    driver.execute_cdp_cmd("Input.insertText", {"text": query})
+    progress("tab")
+
+    def ai_button(d):
+        check_page(d)
+        for element in d.find_elements(
+            "css selector", "a,button,[role=button],[role=tab]"
+        ):
+            if not element.is_displayed() or not element.is_enabled():
+                continue
+            if any(
+                (label or "").strip() in ("AI 모드", "AI Mode")
+                for label in (
+                    element.text,
+                    element.get_attribute("aria-label"),
+                    element.get_attribute("title"),
+                )
+            ):
+                return element
+        return None
+
+    button = wait.until(ai_button, "AI 모드 탭")
+    check_page(driver)
+    if box.get_property("value").replace("\r\n", "\n") != query.replace("\r\n", "\n"):
+        raise ValueError("검색창과 마스킹본이 달라 AI 모드를 클릭하지 않았습니다.")
     progress("submit")
-    box.send_keys(Keys.ENTER)
+    button.click()
     progress("waiting")
     last, changed = "", time.monotonic()
 
@@ -259,7 +233,7 @@ def search(query):
     except TimeoutException as exc:
         stage = (
             exc.msg
-            if exc.msg in ("AI 모드 탭", "AI 질문 입력창", "AI 답변 본문")
+            if exc.msg in ("AI 모드 탭", "Google 검색창", "AI 답변 본문")
             else "Google 연결"
         )
         raise ValueError(

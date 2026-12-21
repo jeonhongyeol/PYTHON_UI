@@ -22,6 +22,15 @@ class BrowserSearchTests(unittest.TestCase):
         self.assertEqual(masker.question(q), text)
         self.assertNotEqual(CodeMasker().question(q), text)
 
+    def test_challenge_stops_before_input(self):
+        d = Mock(current_url="https://www.google.com/sorry/")
+        d.execute_script.return_value = "비정상적인 트래픽"
+        with self.assertRaisesRegex(ValueError, "자동 요청"):
+            ask(d, "예시")
+        d.execute_cdp_cmd.assert_not_called()
+        d.find_elements.assert_not_called()
+        d.get.assert_called_once()
+
     def test_unavailable(self):
         d = Mock(current_url="https://www.google.com/search?udm=50")
         d.execute_script.return_value = (
@@ -43,8 +52,8 @@ class BrowserSearchTests(unittest.TestCase):
                     driver.get("about:blank")
                     driver.execute_script(
                         "document.body.innerHTML=arguments[0]",
-                        """<button onclick="document.body.dataset.mode='udm=50';document.querySelector('textarea').hidden=false">AI 모드</button>
-                    <textarea hidden onkeydown="if(event.key==='Enter'){event.preventDefault();document.querySelector('code').textContent=this.value}"></textarea>
+                        """<textarea name="q" onkeydown="if(event.key==='Enter')this.value='unexpected'"></textarea>
+                    <button onclick="document.querySelector('code').textContent=document.querySelector('textarea').value;this.disabled=true">AI 모드</button>
                     <div data-answer-container>답변<pre><code></code></pre></div>""",
                     )
 
