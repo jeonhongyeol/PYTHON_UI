@@ -11,6 +11,7 @@ const $ = id => form.ownerDocument.getElementById(id) || document.getElementById
 function restoreForm(child){
   if(child !== popup) return;
   form.close();
+  setExpanded(false);
   marker.after(form);
   popup = null;
 }
@@ -41,12 +42,56 @@ function openFetcher(){
     form.show();
     child.focus();
   }else{
+    setExpanded(false);
     form.showModal();
     fetcherStatus("새 창이 차단되었습니다. 오른쪽 아래 모서리를 끌어 크기를 조절하세요.");
   }
   fetcherShow(fetcherStep);
   if(fetcherStep === 1) $("fetcherUrl").focus();
 }
+let savedBounds=null;
+function setExpanded(active){
+  if(!active) savedBounds=null;
+  form.classList.toggle("expanded",active);
+  const button=$("fetcherExpand");
+  button.textContent=active?"원래 크기":"전체 화면";
+  button.setAttribute("aria-pressed",String(active));
+}
+$("fetcherExpand").onclick=()=>{
+  if(!popup){ setExpanded(!form.classList.contains("expanded")); return; }
+  const child=popup;
+  const screen=child.screen;
+  if(savedBounds){
+    child.resizeTo(savedBounds.width,savedBounds.height);
+    child.moveTo(savedBounds.x,savedBounds.y);
+    setExpanded(false);
+    return;
+  }
+  savedBounds={width:child.outerWidth,height:child.outerHeight,x:child.screenX,y:child.screenY};
+  child.moveTo(screen.availLeft||0,screen.availTop||0);
+  child.resizeTo(screen.availWidth,screen.availHeight);
+  setExpanded(true);
+  child.setTimeout(()=>{
+    if(child===popup && savedBounds && (child.outerWidth<screen.availWidth-32 || child.outerHeight<screen.availHeight-32)){
+      setExpanded(false);
+      fetcherStatus("창 크기 변경이 제한됩니다. 브라우저의 F11 키를 사용하세요.");
+    }
+  },500);
+};
+const grip=$("fetcherGrip");
+grip.onpointerdown=event=>{
+  if(!popup || event.button!==0 || form.ownerDocument.fullscreenElement) return;
+  const child=popup;
+  const {screenX,screenY,pointerId}=event;
+  const {outerWidth,outerHeight}=child;
+  grip.setPointerCapture(pointerId);
+  grip.onpointermove=move=>{
+    if(move.pointerId!==pointerId || child!==popup) return;
+    child.resizeTo(Math.max(420,outerWidth+move.screenX-screenX),
+                   Math.max(360,outerHeight+move.screenY-screenY));
+  };
+};
+grip.onlostpointercapture=()=>{ grip.onpointermove=null; };
 launch.onclick = openFetcher;
 $("fetcherClose").onclick = closeFetcher;
 window.addEventListener("pagehide",()=>{ if(popup) closeFetcher(); });
