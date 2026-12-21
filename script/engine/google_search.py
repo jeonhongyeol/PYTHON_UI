@@ -249,7 +249,9 @@ def handle(action, body):
                 masked = masker.mask(code)
             except (SyntaxError, tokenize.TokenError, ValueError) as exc:
                 raise ValueError("완전한 Python 문장이 포함되도록 줄을 선택하세요.") from exc
-            query = "\n\n".join(part for part in (masker.question(question), masked) if part)
+            from engine.request_date import CALENDAR, calendar_hint
+            calendar = calendar_hint(question).strip() if CALENDAR.search(question) else ""
+            query = "\n\n".join(part for part in (calendar, masker.question(question), masked) if part)
             from urllib.parse import urlencode
             if len("https://www.google.com/search?" + urlencode({"q": query, "hl": "ko"})) > 8000:
                 raise ValueError("검색 주소가 너무 깁니다. 원문을 자르지 않고 중단했습니다.")
