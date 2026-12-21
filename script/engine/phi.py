@@ -358,6 +358,22 @@ class Phi:
                     child.kill()
                     child.wait()
 
+    def _input_batches(self, mem, size):
+        if self.linux_low_ram or self.current == "gemma4-12b":
+            return 64, 32
+        if self.current == QWEN35_ID or low_memory_mode(self.settings):
+            return 128, 64
+        if self.settings["limit"] == 0:
+            return 256, 128
+        if self.current in (QWEN4B_ID, QWEN6_ID) and self.current not in self.cpu_backoff:
+            # Reserve room for model, context and extra prompt processing buffers.
+            needed = model_budget(size, self.context) + GIB // 2
+            if ((mem.get("available") or 0) >= reserve(mem, self.settings) + needed
+                    and (mem.get("rss") or 0) + needed <= self.settings["limit"] * GIB
+                    and (mem.get("commit_available") is None or mem["commit_available"] >= needed + EMERGENCY_BYTES)):
+                return 256, 128
+        return 64, 32
+
     def _thread_cap(self):
         if time.monotonic() >= self.cpu_backoff_until.get(self.current, float("inf")):
             self.cpu_backoff_until.pop(self.current, None)
@@ -503,6 +519,7 @@ class Phi:
             self.effective_threads = self.thread_budget.choose(
                 self.current, self.context, self.settings, thread_cap, mem, reserve(mem,self.settings),
                 getattr(_cpu_sample, "value", None), cpu_priority=self.linux_low_ram)
+            batch, ubatch = self._input_batches(mem, row["bytes"])
             args = [
                 str(binary),
                 "-m",
@@ -519,10 +536,8 @@ class Phi:
                 str(self.effective_threads),
                 "--threads-batch",
                 str(self.effective_threads),
-                "--batch-size",
-                "64" if self.linux_low_ram or self.current == "gemma4-12b" else "128" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "256" if self.settings["limit"] == 0 else "64",
-                "--ubatch-size",
-                "32" if self.linux_low_ram or self.current == "gemma4-12b" else "64" if self.current == QWEN35_ID or low_memory_mode(self.settings) else "128" if self.settings["limit"] == 0 else "32",
+                "--batch-size", str(batch),
+                "--ubatch-size", str(ubatch),
                 "--poll",
                 "0",
                 "--poll-batch",

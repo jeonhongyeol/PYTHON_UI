@@ -25,6 +25,22 @@ from engine.runtime.manager import ModelManager
 from engine.team import Team
 
 
+def chat_history(primary, style, question, history, source):
+    """Trim only optional old turns, never the current question or selected source."""
+    import re
+    from engine.long_input import cost
+
+    recent = list(history[-2:] if style == "fast" else history[-4:])
+    if primary not in (QWEN4B_ID, QWEN6_ID) or style != "fast":
+        return recent
+    if re.search(r"이전|아까|앞서|방금|위\s*(답변|코드)|이어서|다시|그대로|추가로|그걸|그렇게|더\s|계속|그\s*부분", question):
+        return recent
+    budget = 1200 if source else 2400
+    while recent and cost(recent) > budget:
+        recent.pop(0)
+    return recent
+
+
 def related_status(items, included):
     names = list(dict.fromkeys(item["path"] for item in items if item.get("path")))
     if not names:
@@ -264,7 +280,7 @@ class Studio:
         if sample and cost({**enriched, "sample": sample}) <= optional_budget:
             enriched["sample"] = sample
         recent = []
-        for item in reversed(history[-2:] if style == "fast" else history[-4:]):
+        for item in reversed(chat_history(primary, style, question, history, source)):
             candidate = [item, *recent]
             if cost({**enriched, "conversation": candidate}) > optional_budget:
                 break
@@ -491,8 +507,8 @@ class Studio:
             team.trace.append(f"표본 공백 최적화 · {saved_chars}자 감소 · 원본 유지")
         optional = dict(wire)
         if history:
-            recent = list(history[-2:])
-            if cost({**optional, "conversation": recent}) <= self.phi.context:
+            recent = chat_history(primary, style, question, history[-2:], source)
+            if recent and cost({**optional, "conversation": recent}) <= self.phi.context:
                 optional["conversation"] = recent
         from engine.lossless_input import analyze_inputs
         try:

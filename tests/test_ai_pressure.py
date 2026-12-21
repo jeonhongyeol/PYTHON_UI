@@ -97,3 +97,34 @@ class PressureTests(unittest.TestCase):
             self.assertEqual(engine._thread_cap(), 1)
             clock.return_value = 310
             self.assertEqual(engine._thread_cap(), 2)
+
+    def test_prompt_batch_headroom(self):
+        engine = Phi(".")
+        engine.current = QWEN6_ID
+        engine.context = 8192
+        engine.settings.update(limit=6, reserve=2)
+        engine.linux_low_ram = False
+        mem = dict(total=16 * GIB, available=10 * GIB, rss=GIB // 8)
+        size = 3306261600
+        self.assertEqual(engine._input_batches(mem, size), (256, 128))
+        for low in [dict(available=5 * GIB), dict(commit_available=GIB), dict(rss=GIB)]:
+            self.assertEqual(engine._input_batches(mem | low, size), (64, 32))
+        engine.cpu_backoff[QWEN6_ID] = 1
+        self.assertEqual(engine._input_batches(mem, size), (64, 32))
+
+    def test_fast_history(self):
+        from engine.studio import chat_history
+
+        turns = ["이전 자료" * 900, "짧은 답변"]
+        self.assertEqual(
+            chat_history(QWEN6_ID, "fast", "함수 설명", turns, "def process():"),
+            turns[-1:],
+        )
+        self.assertEqual(
+            chat_history(QWEN6_ID, "fast", "이어서 설명", turns, "def process():"),
+            turns,
+        )
+        self.assertEqual(
+            chat_history(QWEN6_ID, "detail", "함수 설명", turns, "def process():"),
+            turns,
+        )
