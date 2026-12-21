@@ -73,7 +73,7 @@ class Studio:
                 "performance-qwen3-4b-2507-q6.json" if active == QWEN6_ID else "performance-qwen3-4b-2507.json"
             )
             self.performance_defaults = {
-                **DEFAULTS, "context": 8192, "threads": 4, "limit": 6, "stop": 95,
+                **DEFAULTS, "context": 8192, "threads": 2, "start": 50, "limit": 6, "stop": 95,
             }
         elif active == QWEN_ID and not self.phi.ollama:
             self.performance_defaults = {**DEFAULTS, "threads": 4, "limit": 6, "stop": 95}

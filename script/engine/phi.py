@@ -215,6 +215,7 @@ class Phi:
         self.effective_threads = 1
         self.thread_budget = ThreadBudget()
         self.cpu_backoff = {}
+        self.cpu_backoff_until = {}
         self.kv = None
         self.cache_override = None
         self.startup = None
@@ -357,7 +358,44 @@ class Phi:
                     child.kill()
                     child.wait()
 
+    def _thread_cap(self):
+        if time.monotonic() >= self.cpu_backoff_until.get(self.current, float("inf")):
+            self.cpu_backoff_until.pop(self.current, None)
+            self.cpu_backoff.pop(self.current, None)
+        return min(self.threads, self.cpu_backoff.get(self.current, self.threads))
+
+    def _worker_monitor(self, child):
+        if self.current not in (QWEN4B_ID, QWEN6_ID) or type(child.pid) is not int or child.pid <= 0:
+            return None
+        try:
+            import psutil
+        except ImportError:
+            return None
+        try:
+            worker = psutil.Process(child.pid)
+            worker.cpu_percent()
+            count = psutil.cpu_count() or 1
+        except (psutil.Error, OSError):
+            return None
+        # Bound helper threads too, without widening inherited CPU permissions.
+        if os.name == "nt":
+            try:
+                allowed = worker.cpu_affinity()
+                if len(allowed) > self.effective_threads:
+                    worker.cpu_affinity((allowed[::2] + allowed[1::2])[:self.effective_threads])
+            except (psutil.Error, OSError, ValueError, AttributeError):
+                pass
+
+        def sample():
+            try:
+                return worker.cpu_percent() / count
+            except (psutil.Error, OSError):
+                return None
+
+        return sample
+
     def watch(self, child):
+        monitor = self._worker_monitor(child)
         busy_samples = 0
         if self.current in (QWEN_ID, QWEN4B_ID, QWEN6_ID, QWEN35_ID):
             # psutil needs a baseline on the watcher thread before the first interval.
@@ -368,6 +406,7 @@ class Phi:
                 if child is not self.child:
                     return
                 mem = snapshot()
+                worker_cpu = monitor() if monitor else None
                 self.peak = max(self.peak, mem["rss"] or 0)
                 busy_samples = (
                     busy_samples + 1
@@ -383,6 +422,11 @@ class Phi:
                 self.pressure_stop = bool(self.stop_reason)
                 if self.pressure_stop and "CPU" in self.stop_reason:
                     self.cpu_backoff[self.current] = max(1, min(2, self.effective_threads // 2))
+                    if self.current in (QWEN4B_ID, QWEN6_ID):
+                        self.cpu_backoff_until[self.current] = time.monotonic() + 300
+                        if worker_cpu is not None:
+                            self.stop_reason += f" · AI 실행기 약 {worker_cpu:.1f}%"
+                        self.stop_reason += f" · {self.effective_threads}스레드 · 5분 내 재시작 시 최대 {self.cpu_backoff[self.current]}스레드"
                 # Release an idle worker early when another app needs memory.
                 idle = not self.active and not self.workflow_active
                 low_headroom = (mem.get("available") or 0) < max(2 * GIB, reserve(mem, self.settings) + GIB)
@@ -453,7 +497,7 @@ class Phi:
             self.used = time.monotonic()
             self.pressure_stop = False
             self.stop_reason = ""
-            thread_cap = min(self.threads, self.cpu_backoff.get(self.current, self.threads))
+            thread_cap = self._thread_cap()
             if self.linux_low_ram and model.stat().st_size < 2 * GIB:
                 thread_cap = min(thread_cap, 2)
             self.effective_threads = self.thread_budget.choose(
@@ -537,7 +581,8 @@ class Phi:
                     with self.lock:
                         if self.pressure_stop:
                             break
-                        self.cpu_backoff.pop(self.current, None)
+                        if self.current not in self.cpu_backoff_until:
+                            self.cpu_backoff.pop(self.current, None)
                     startup.ready = True
                     return
             except OSError:

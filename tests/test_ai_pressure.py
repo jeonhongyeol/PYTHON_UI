@@ -57,3 +57,43 @@ class PressureTests(unittest.TestCase):
                     self.assertEqual(engine.run("system", "hello", QWEN6_ID), "답변")
                     self.assertFalse(engine.pressure_stop)
                     self.assertFalse(engine.cancel.is_set())
+
+    def test_windows_worker_share_and_affinity(self):
+        engine = Phi(".")
+        engine.current = QWEN6_ID
+        engine.effective_threads = 2
+        with (
+            patch("psutil.Process") as process,
+            patch("psutil.cpu_count", return_value=12),
+            patch("engine.phi.os.name", "nt"),
+        ):
+            worker = process.return_value
+            worker.cpu_affinity.return_value = [2, 3, 6, 7]
+            worker.cpu_percent.side_effect = [0, 180]
+            sample = engine._worker_monitor(Mock(pid=123))
+            worker.cpu_affinity.assert_called_with([2, 6])
+            self.assertEqual(sample(), 15)
+
+    def test_emergency_at_95_and_cooldown(self):
+        engine = Phi(".")
+        engine.current = QWEN6_ID
+        engine.threads = engine.effective_threads = 2
+        child = engine.child = Mock()
+        child.poll.side_effect = [None, 1]
+        with (
+            patch.object(engine, "_worker_monitor", return_value=lambda: 12.5),
+            patch("engine.phi._cpu"),
+            patch("engine.phi.time.sleep"),
+            patch("engine.phi.time.monotonic", return_value=10) as clock,
+            patch(
+                "engine.phi.snapshot",
+                return_value={"cpu": 95, "available": 9 * GIB, "rss": GIB},
+            ),
+        ):
+            engine.watch(child)
+            child.kill.assert_called_once()
+            self.assertIn("AI 실행기 약 12.5%", engine.stop_reason)
+            clock.return_value = 309
+            self.assertEqual(engine._thread_cap(), 1)
+            clock.return_value = 310
+            self.assertEqual(engine._thread_cap(), 2)
