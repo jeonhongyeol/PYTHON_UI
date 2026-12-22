@@ -204,7 +204,7 @@
           <section data-step="1">
             <h3>화면에서 골라 코드 만들기</h3>
             <label>생성할 코드<select id="fetcherGenerateMode" class="acquireOnly" aria-label="생성할 코드"><option value="acquire">입수 코드 · 파일 1개</option><option value="both">입수 + 검증 코드 · 파일 2개</option><option value="valid">검증 코드 · 파일 1개</option></select></label>
-            <p>기관 화면 주소를 열고 메뉴, 기간, 옵션, 결과 표를 클릭하면 <code>process()</code> 하나에 조회와 저장이 들어갑니다. 특정 사이트 전용 코드는 만들지 않고, 연 화면의 요청과 선택값만 사용합니다. 화면에 보이는 옵션 이름은 코드 위 주석 메타로 들어갑니다. 저장은 파일 하나, 연도별, 항목별 중에서 고릅니다.</p>
+            <p>① 주소를 넣고 이동하세요. 필요한 경우 관련 메뉴를 여세요. 엑셀은 원하는 보고서만 고르면 됩니다.</p>
             <div class="fetcherGo">
               <button type="button" id="fetcherAcquire" aria-pressed="true">신규·검증 입수</button>
               <button type="button" id="fetcherValidMode">클릭 동작 녹화</button>
@@ -219,6 +219,7 @@
             </div>
             <label><input id="fetcherChrome" type="checkbox" checked> Windows에서 Chrome 게스트 창으로 함께 열기</label>
             <div id="fetcherUrlStatus" role="status" aria-live="polite" style="overflow-wrap:anywhere;padding:6px 0">공개 주소 입력 후 이동 또는 Enter를 누르세요. 로컬 AI는 오프라인으로 유지됩니다.</div>
+            <fieldset id="fetcherQuickExcel" class="acquireOnly" hidden style="border:1px solid #69b9a8;border-radius:8px;padding:12px;min-width:0;margin:6px 0"></fieldset>
             <details id="fetcherFallback" class="acquireOnly">
               <summary>접속이 안 될 때 · 원본 파일 분석</summary>
               <p id="fetcherFailure" role="alert"></p>

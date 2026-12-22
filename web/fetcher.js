@@ -372,6 +372,80 @@ function fetcherFlip(button, onText, offText){
   button.textContent = next ? onText : offText;
 }
 
+function renderQuickExcel(view){
+  const panel = $("fetcherQuickExcel");
+  panel.replaceChildren();
+  panel.hidden = true;
+  if(!view) return;
+  const files = (view.downloads || []).map((file,index)=>({...file,index})).filter(file=>file.workbook);
+  const buttons = (view.excel_buttons || []).map((button,index)=>({...button,index}));
+  if(!files.length && !buttons.length) return;
+  panel.hidden = false;
+  panel.append(node("strong","② 받을 엑셀을 선택하세요"));
+  for(const [mode, items] of [["workbook",files],["excel_click",buttons]]){
+    if(!items.length) continue;
+    const group = node("div","");
+    group.style.marginTop = "8px";
+    group.append(node("div", mode === "workbook" ? "원본 파일 · 모든 시트 저장" :
+      "화면 버튼 · 처음 열린 조건으로 저장 (실행 시 das_common.py 필요)"));
+    const list = node("div","");
+    list.style.cssText = "max-height:190px;overflow:auto;margin:6px 0";
+    const checks = items.map(({index,label},i)=>{
+      const row = node("label","");
+      row.style.cssText = "display:flex;align-items:center;gap:8px;cursor:pointer;padding:5px";
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.value = index;
+      check.style.cssText = "width:16px;height:16px;flex:none";
+      check.checked = items.length === 1;
+      row.append(check, (i+1)+". "+(label || "엑셀 파일"));
+      list.append(row);
+      return check;
+    });
+    const all = node("button","");
+    const make = node("button","");
+    make.type = all.type = "button";
+    make.className = "solid";
+    make.dataset.quickExcel = mode;
+    const selected = ()=>checks.filter(check=>check.checked).map(check=>Number(check.value));
+    function refresh(){
+      const n = selected().length;
+      all.textContent = n === checks.length ? "전체 해제" : "전체 선택";
+      make.disabled = !n;
+      make.textContent = n ? "③ 선택한 "+n+"개 입수.py 만들기" : "받을 항목을 선택하세요";
+    }
+    all.onclick = ()=>{
+      const pick = selected().length !== checks.length;
+      checks.forEach(check=>check.checked=pick);
+      refresh();
+    };
+    list.onchange = refresh;
+    const status = node("div","");
+    status.setAttribute("role","status");
+    make.onclick = async ()=>{
+      if($("fetcherGoBtn").disabled || view !== fetcherScreen) return;
+      const indices = selected();
+      if(!indices.length) return;
+      panel.disabled = true;
+      status.textContent = "입수 코드를 만들고 있습니다…";
+      try{
+        await fetcherExtract({mode,indices});
+        status.textContent = "";
+        fetcherStatus("④ Python 다운로드로 입수.py를 저장하고 PyCharm에서 실행하세요. 엑셀은 실행할 때 저장됩니다.");
+      }catch(error){
+        status.textContent = error.message;
+      }finally{
+        panel.disabled = false;
+      }
+    };
+    refresh();
+    group.append(list);
+    if(items.length>1) group.append(all);
+    group.append(make,status);
+    panel.append(group);
+  }
+}
+
 function fetcherRenderScreen(){
   $("fetcherOutputCsv").disabled = false;
   $("fetcherProductJoin").disabled = $("fetcherOutputCsv").getAttribute("aria-pressed") !== "true";
@@ -380,6 +454,7 @@ function fetcherRenderScreen(){
   const units = $("fetcherUnits");
   root.replaceChildren();
   units.replaceChildren();
+  renderQuickExcel(view);
   if(!view) return;
   if(view.job && view.job !== "sample") $("fetcherJob").value = view.job;
   const period = view.period || {};
@@ -724,6 +799,7 @@ async function fetcherLoad(body, preserveForm=false){
   update();
   const timer=setInterval(update,1000);
   const previous=fetcherScreen;
+  $("fetcherQuickExcel").hidden = true;
   $("fetcherExtractBtn").disabled = true;
   $("fetcherQueryBtn").disabled = true;
   $("fetcherDiscover").disabled = $("fetcherInspect").disabled = true;
@@ -767,7 +843,9 @@ async function fetcherLoad(body, preserveForm=false){
     }
     info.textContent=[menuName,result.preview_status,"조회 완료 · 아래 메뉴와 표를 확인하세요."].filter(Boolean).join(" · ");
     info.style.color="#047857";
-    $("fetcherScreen").scrollIntoView({block:"start"});
+    const quick = $("fetcherQuickExcel");
+    if(!quick.hidden) info.textContent = [menuName,"엑셀을 찾았습니다. 아래에서 선택하면 입수 방식은 자동으로 정해집니다."].filter(Boolean).join(" · ");
+    (quick.hidden ? $("fetcherScreen") : quick).scrollIntoView({block:"start"});
     fetcherStatus(samePage ? menuName+" · 이전 화면과 동일합니다. 조회 API 분석을 확인하세요." : menuName ? menuName+" · 조회 완료" : (result.notes || [])[0] || "화면을 불러왔습니다.");
   }catch(error){
     if(serial === fetcherLoadSerial){
@@ -820,7 +898,7 @@ $("fetcherLocalSource").onclick = () => {
   $("fetcherFile").click();
 };
 
-async function fetcherExtract(){
+async function fetcherExtract(quick = null){
   fetcherAlternative = "";
   if(!fetcherScreen) throw new Error("먼저 이동으로 화면을 여세요.");
   const units = [...$("fetcherUnits").querySelectorAll("input:checked")].map(input => input.value);
@@ -836,14 +914,16 @@ async function fetcherExtract(){
   }
   if ($("fetcherAllItems").getAttribute("aria-pressed") === "true") products = null;
   const picked = $("fetcherScreen").querySelector("[data-table][aria-pressed=true]");
-  const workbooks = $("fetcherSourceMode")?.value === "workbook" && $("fetcherDownloadChoice")
+  const sourceMode = quick?.mode || $("fetcherSourceMode")?.value || "auto";
+  const workbooks = quick?.mode === "workbook" ? quick.indices
+    : sourceMode === "workbook" && $("fetcherDownloadChoice")
     ? [...$("fetcherScreen").querySelectorAll("[data-workbook]:checked")].map(el => Number(el.dataset.workbook))
     : undefined;
   if(workbooks && !workbooks.length) throw new Error("저장할 엑셀 파일을 선택하세요.");
   const downloadIndex = workbooks?.[0] ?? Number($("fetcherDownloadChoice")?.value || 0);
   const download = fetcherScreen.downloads?.[downloadIndex];
   const route = [...(fetcherScreen.route || [])];
-  if(download && $("fetcherSourceMode")?.value !== "selenium" && !route.some(step => step.kind === "file" || step.kind === "popup")){
+  if(download && !["selenium","excel_click"].includes(sourceMode) && !route.some(step => step.kind === "file" || step.kind === "popup")){
     route.push({kind: download.popup_label ? "popup" : "file", label: download.popup_label || download.label || "파일", url: download.url || ""});
   }
   fetcherStatus("클릭한 조건으로 코드를 만드는 중…");
@@ -856,13 +936,13 @@ async function fetcherExtract(){
     products,
     fields:values,
     download:downloadIndex, workbooks,
-    excel_clicks:[...$("fetcherScreen").querySelectorAll("[data-excel-click]:checked")].map(el => Number(el.dataset.excelClick)),
-    source_mode:$("fetcherSourceMode")?.value || "auto",
+    excel_clicks:quick?.mode === "excel_click" ? quick.indices : [...$("fetcherScreen").querySelectorAll("[data-excel-click]:checked")].map(el => Number(el.dataset.excelClick)),
+    source_mode:sourceMode,
     product_mode:$("fetcherProductJoin").getAttribute("aria-pressed") === "true" ? "join" : "each",
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
     save_mode:$("fetcherSaveYear").getAttribute("aria-pressed") === "true" ? "year" : $("fetcherSaveItem").getAttribute("aria-pressed") === "true" ? "item" : "one",
     output:$("fetcherOutputCsv").getAttribute("aria-pressed") === "true" ? "csv" : "json",
-    generate_mode:$("fetcherGenerateMode").value,
+    generate_mode:quick ? "acquire" : $("fetcherGenerateMode").value,
     selector:picked ? picked.dataset.selector : ""
   });
   fetcherFromScreen = true;
