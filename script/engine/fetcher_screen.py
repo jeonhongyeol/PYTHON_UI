@@ -54,12 +54,16 @@ def screen(body):
             if len(html) > MAX_HTML:
                 raise ValueError("화면이 너무 깁니다.")
             return _attach_route(_view(html, url), body)
+        if body.get("quick_menu") is True:
+            return _attach_route(_quick_menu(url), body)
         return _attach_route(_read_view(url, "GET", None), body)
     if phase == "query":
         url = _page_url(body.get("url"))
         method = str(body.get("method") or "GET").upper()
         if method not in {"GET", "POST"}:
             raise ValueError("조회 방식을 확인하세요.")
+        if method == "GET" and body.get("quick_menu") is True:
+            return _attach_route(_quick_menu(_get_target(url, _fields(body.get("fields")))), body)
         return _attach_route(_read_view(url, method, _fields(body.get("fields"))), body)
     if phase == "screen":
         return _generate(body)
@@ -90,6 +94,32 @@ def _page_url(url):
     if len(text) > 2000 or re.search(r"[\s\\]", text):
         raise ValueError("화면 주소를 확인하세요.")
     return _plain_url(parts)
+
+
+def _quick_menu(url):
+    """Return the first response without speculative requests or a browser retry."""
+    import urllib.error
+
+    try:
+        html, final, media, attachment = _fetch_once(url, "GET", None, timeout=5)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise ValueError(f"메뉴 조회 실패 (HTTP {exc.code})") from exc
+    except OSError as exc:
+        raise ValueError("메뉴 서버 연결이 지연되거나 실패했습니다.") from exc
+    if _firewall_block(html) or _challenge_shell(html):
+        raise ValueError("공개 화면 대신 접근 제한 안내가 표시됐습니다.")
+    if attachment or media in _FILE_MEDIA or _api_media(media) or _xml_media(media):
+        view = _view("", final)
+        request = {**_response_request(final, "GET", None), "media": media}
+        if _json_media(media):
+            _set_api(view, request)
+        else:
+            if _file_tail(final).lower().endswith(".xlsx"):
+                request["workbook"] = True
+            view["downloads"] = [{"label": "응답 파일", **request}]
+        return view
+    return _view(html, final)
 
 
 def _read_view(url, method, fields, focus=()):
@@ -763,7 +793,7 @@ def _fetch(url, method, fields, referer=None):
             raise ValueError(f"화면을 불러오지 못했습니다{status}. {detail}{retry}") from exc
 
 
-def _fetch_once(url, method, fields, agent="PyNote/1.0", referer=None):
+def _fetch_once(url, method, fields, agent="PyNote/1.0", referer=None, *, timeout=20):
     import urllib.error
     import urllib.request
 
@@ -788,7 +818,7 @@ def _fetch_once(url, method, fields, agent="PyNote/1.0", referer=None):
         target, data=data, method=method, headers=headers)
     opener = urllib.request.build_opener(Guard, urllib.request.HTTPCookieProcessor(_cookie_jar()))
     try:
-        with opener.open(request, timeout=20) as response:
+        with opener.open(request, timeout=timeout) as response:
             final = _page_url(response.geturl())
             charset = response.headers.get_content_charset() or "utf-8"
             content_type = _download_media(final, response.headers.get_content_type())

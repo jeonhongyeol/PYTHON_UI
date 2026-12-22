@@ -555,11 +555,15 @@ class Workspace:
                     raise ValueError("공개 화면 조회가 꺼져 있습니다. PYNOTE_FETCHER_ONLINE=0 설정을 해제하고 다시 시작하세요.")
                 import subprocess
                 import sys
+                timeout = 120 if body.get("phase") in {"discover", "inspect_query"} else 100
+                if (body.get("quick_menu") is True and body["phase"] in {"open", "query"}
+                        and str(body.get("method") or "GET").upper() == "GET"):
+                    timeout = 8
                 try:
                     process = subprocess.run(
                         [sys.executable, "-X", "utf8", "-m", "engine.fetcher_online"],
                         cwd=HOME / "script", input=json.dumps(body), encoding="utf-8",
-                        capture_output=True, timeout=120 if body.get("phase") in {"discover", "inspect_query"} else 100, check=True,
+                        capture_output=True, timeout=timeout, check=True,
                     )
                     result = json.loads(process.stdout)
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:

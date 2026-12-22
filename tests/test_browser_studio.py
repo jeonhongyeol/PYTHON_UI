@@ -49,6 +49,7 @@ class BrowserTests(unittest.TestCase):
             if action == "nocode-fetcher" and body.get("phase") == "open":
                 self.assertTrue(body.get("show_chrome"))
                 if body["url"].endswith("/spending?group=1"):
+                    self.assertTrue(body["quick_menu"])
                     return screen({**body, "html":'<h3>12대 분야 연도별</h3><a href="/annual.xlsx">엑셀 다운로드</a>'
                                    '<h3>분야별 세출예산</h3><a href="/budget.xlsx">엑셀 다운로드</a>'
                                    "<table><tr><th>분야</th><th>지출</th></tr><tr><td>교육</td><td>125</td></tr></table>"})
@@ -146,6 +147,7 @@ class BrowserTests(unittest.TestCase):
         wait.until(lambda _: "분야별 지출" in find("#fetcherMenuResult").text)
         self.assertIn("표 1개", find("#fetcherMenuResult").text)
         self.assertIn("125", find("#fetcherScreen").text)
+        self.assertIn("상세 조회", find("#fetcherDeepMenu").text)
         wait.until(lambda _: "금액" in find("#fetcherQuickData").text)
         Select(find("#fetcherQuickData select")).select_by_value("2025")
         self.assertFalse(browser.find_elements("css selector", "#fetcherQuickMake"))

@@ -570,8 +570,8 @@ function fetcherRenderScreen(){
         button.textContent=menu.label+" · 여는 중…";
         try{
           await fetcherLoad(link
-            ? {phase:"open",url:menu.action,route,show_chrome:$("fetcherChrome").checked}
-            : {phase:"query",url:menu.action,method:menu.method,fields:menu.fields,route});
+            ? {phase:"open",url:menu.action,route,quick_menu:true,show_chrome:$("fetcherChrome").checked}
+            : {phase:"query",url:menu.action,method:menu.method,fields:menu.fields,route,quick_menu:(menu.method||"GET").toUpperCase()==="GET"});
         }catch(error){
           fetcherStatus(menu.label+" · "+error.message);
         }finally{
@@ -919,13 +919,26 @@ async function fetcherLoad(body, preserveForm=false){
   const last=body.route?.at(-1);
   const menuName=last?.kind==="menu"?last.label:"";
   const start=Date.now();
+  const activeMenu = menuName && [...$("fetcherScreen").querySelectorAll(".fetcherMenus button")]
+    .find(button=>button.disabled && button.textContent===menuName+" · 여는 중…");
   const update=()=>{
     if(serial!==fetcherLoadSerial)return;
+    if(activeMenu) activeMenu.textContent=menuName+" · "+Math.floor((Date.now()-start)/1000)+"초 경과";
     info.textContent=(menuName?menuName+" · ":"")+"공개 화면 조회 중 · "+Math.floor((Date.now()-start)/1000)+"초 경과";
   };
   info.style.color="#1d4ed8";
   go.disabled=true;
   go.textContent="조회 중…";
+  $("fetcherDeepMenu")?.remove();
+  function offerDetailedMenu(){
+    if(!body.quick_menu) return;
+    const retry = node("button","상세 조회 · "+menuName+" (최대 100초)");
+    retry.type="button";
+    retry.id="fetcherDeepMenu";
+    retry.onclick=()=>fetcherLoad({...body,quick_menu:false,show_chrome:false})
+      .catch(error=>fetcherStatus(error.message));
+    info.after(retry);
+  }
   update();
   const timer=setInterval(update,1000);
   const previous=fetcherScreen;
@@ -976,7 +989,8 @@ async function fetcherLoad(body, preserveForm=false){
     info.style.color="#047857";
     const quick = $("fetcherQuickExcel");
     if(!quick.hidden) info.textContent = [menuName,"엑셀을 찾았습니다. 아래에서 선택하면 입수 방식은 자동으로 정해집니다."].filter(Boolean).join(" · ");
-    fetcherAutoData(result,body.phase,serial);
+    offerDetailedMenu();
+    fetcherAutoData(result,body.quick_menu ? "open" : body.phase,serial);
     $("fetcherQuickData").scrollIntoView({block:"nearest"});
     fetcherStatus(samePage ? menuName+" · 이전 화면과 동일합니다. 조회 API 분석을 확인하세요." : menuName ? menuName+" · 조회 완료" : (result.notes || [])[0] || "화면을 불러왔습니다.");
   }catch(error){
@@ -986,7 +1000,10 @@ async function fetcherLoad(body, preserveForm=false){
         ?"공개 URL 조회 OFF · Anaconda Prompt에서 set PYNOTE_FETCHER_ONLINE=1 입력 후 PyNote를 다시 시작하세요."
         :(menuName?menuName+" · ":"")+"조회 실패 · "+error.message;
       $("fetcherFailure").textContent = error.message;
-      $("fetcherFallback").open = true;
+      if(body.quick_menu){
+        info.textContent+=" 이전 화면을 유지합니다. 다른 메뉴를 선택하거나 상세 조회를 누르세요.";
+        offerDetailedMenu();
+      }else $("fetcherFallback").open = true;
       info.scrollIntoView({block:"nearest"});
       throw error;
     }
