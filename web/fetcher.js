@@ -687,7 +687,7 @@ async function fetcherLoad(body, preserveForm=false){
     if(Array.isArray(body.route)) result.route = body.route;
     fetcherScreen = result;
     fetcherRenderScreen();
-    info.textContent="조회 완료 · 아래 메뉴와 표를 확인하세요.";
+    info.textContent=[result.preview_status,"조회 완료 · 아래 메뉴와 표를 확인하세요."].filter(Boolean).join(" · ");
     info.style.color="#047857";
     $("fetcherScreen").scrollIntoView({block:"start"});
     fetcherStatus((result.notes || [])[0] || "화면을 불러왔습니다.");
@@ -695,7 +695,7 @@ async function fetcherLoad(body, preserveForm=false){
     if(serial === fetcherLoadSerial){
       info.style.color="#b91c1c";
       info.textContent=error.message.includes("PYNOTE_FETCHER_ONLINE")
-        ?"공개 URL 조회가 꺼져 있습니다. PyNote를 종료한 뒤 Anaconda Prompt에서 python autostart.py fetcher 로 다시 시작하세요."
+        ?"공개 URL 조회 OFF · Anaconda Prompt에서 set PYNOTE_FETCHER_ONLINE=1 입력 후 PyNote를 다시 시작하세요."
         :"조회 실패 · "+error.message;
       $("fetcherFailure").textContent = error.message;
       $("fetcherFallback").open = true;
@@ -827,7 +827,7 @@ $("fetcherGoBtn").onclick = () => {
   input.value=url;
   fetcherScreen = null;
   fetcherRenderScreen();
-  fetcherLoad({phase:"open", url, route:[{kind:"open", label:"시작 화면", url}]}).catch(error => fetcherStatus(error.message));
+  fetcherLoad({phase:"open", url, show_chrome:$("fetcherChrome").checked, route:[{kind:"open", label:"시작 화면", url}]}).catch(error => fetcherStatus(error.message));
 };
 $("fetcherUrl").addEventListener("keydown", event => {
   if(event.key === "Enter"){

@@ -213,11 +213,12 @@
             </div>
             <div class="fetcherGo">
               <input id="fetcherUrl" spellcheck="false" placeholder="https://example.com/page" aria-label="화면 주소">
-              <button type="button" id="fetcherGoBtn" title="서버에서 공개 화면 조회를 허용한 경우에만 사용합니다.">이동</button>
+              <button type="button" id="fetcherGoBtn" title="공개 URL 화면을 조회합니다.">이동</button>
               <button type="button" id="fetcherQueryBtn" disabled>조회</button>
               <button type="button" id="fetcherExtractBtn" class="solid acquireOnly" disabled>Python 코드 만들기</button>
             </div>
-            <div id="fetcherUrlStatus" role="status" aria-live="polite" style="overflow-wrap:anywhere;padding:6px 0">공개 URL 조회가 꺼져 있으면 python autostart.py fetcher 로 시작하세요.</div>
+            <label><input id="fetcherChrome" type="checkbox" checked> Windows에서 Chrome 게스트 창으로 함께 열기</label>
+            <div id="fetcherUrlStatus" role="status" aria-live="polite" style="overflow-wrap:anywhere;padding:6px 0">공개 주소 입력 후 이동 또는 Enter를 누르세요. 로컬 AI는 오프라인으로 유지됩니다.</div>
             <details id="fetcherFallback" class="acquireOnly">
               <summary>접속이 안 될 때 · 원본 파일 분석</summary>
               <p id="fetcherFailure" role="alert"></p>

@@ -47,6 +47,7 @@ class BrowserTests(unittest.TestCase):
 
         def fixture(workspace, action, body):
             if action == "nocode-fetcher" and body.get("phase") == "open":
+                self.assertTrue(body.get("show_chrome"))
                 if body["url"].endswith("/offline"):
                     with patch.dict(os.environ, {"PYNOTE_FETCHER_ONLINE":"0"}):
                         return original(workspace, action, body)
@@ -95,7 +96,7 @@ class BrowserTests(unittest.TestCase):
         find("#fetcherGoBtn").click()
         self.assertIn("공개 웹 주소",find("#fetcherUrlStatus").text)
         find("#fetcherUrl").send_keys("agency.example/offline", Keys.ENTER)
-        wait.until(lambda _: "autostart.py fetcher" in find("#fetcherUrlStatus").text)
+        wait.until(lambda _: "공개 URL 조회 OFF" in find("#fetcherUrlStatus").text)
         self.assertEqual(find("#fetcherUrl").get_attribute("value"),"https://agency.example/offline")
         find("#fetcherUrl").clear()
         find("#fetcherUrl").send_keys("https://agency.example/blocked")

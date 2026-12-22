@@ -551,8 +551,8 @@ class Workspace:
             if body.get("phase") in {"open", "query", "discover", "inspect_query"} and not (
                 body.get("phase") == "open" and str(body.get("html") or "").strip()
             ):
-                if os.environ.get("PYNOTE_FETCHER_ONLINE") != "1":
-                    raise ValueError("공개 화면 조회가 꺼져 있습니다. F12 표본을 붙여 넣거나 PYNOTE_FETCHER_ONLINE=1로 실행하세요.")
+                if os.environ.get("PYNOTE_FETCHER_ONLINE", "1") != "1":
+                    raise ValueError("공개 화면 조회가 꺼져 있습니다. PYNOTE_FETCHER_ONLINE=0 설정을 해제하고 다시 시작하세요.")
                 import subprocess
                 import sys
                 try:
@@ -1359,7 +1359,8 @@ def main():
         server.web_root = layout.web
         if not args.no_auto_learn:
             workspace.start_auto_learning()
-        print("PyNote 오프라인 작업 · Python 외부 소켓/DNS 차단 · 모델은 로컬 파일만 사용", flush=True)
+        online = os.environ.get("PYNOTE_FETCHER_ONLINE", "1") == "1"
+        print("PyNote 로컬 AI 오프라인 · 입수 공개 URL 조회 " + ("ON" if online else "OFF"), flush=True)
         if args.browser:
             import webbrowser
             webbrowser.open(f"http://127.0.0.1:{args.port}")
