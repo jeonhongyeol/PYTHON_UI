@@ -46,7 +46,7 @@ class ObservationCollectTests(unittest.TestCase):
         self.assertEqual(len(urls), 3)
 
     def test_single_item_object_becomes_one_row(self):
-        rows, total = self.mod.items_of(payload([{"crno": "1301110006246", "corpNm": "삼성전자(주)"}]))
+        rows, total = self.mod.get_rows(payload([{"crno": "1301110006246", "corpNm": "삼성전자(주)"}]))
         self.assertEqual(total, 1)
         self.assertEqual(rows[0]["corpNm"], "삼성전자(주)")
 
@@ -64,12 +64,13 @@ class ObservationCollectTests(unittest.TestCase):
         responses[1].json.return_value = second
         target = {
             "name": "affiliate",
+            "title": "계열회사조회",
             "url": self.config["targets"][1]["url"],
             "params": {"basDt": "20241231", "crno": "1", "afilCmpyNm": ""},
         }
         with patch.object(self.mod.requests, "get", side_effect=responses) as get:
-            rows = self.mod.collect_target(
-                target, {"numOfRows": 1, "resultType": "json"}, "DUMMY", 5, 1
+            rows = self.mod.collect_one_api(
+                target, {"numOfRows": 1, "resultType": "json"}, "DUMMY", 5
             )
         self.assertEqual([row["afilCmpyNm"] for row in rows], ["A", "B"])
         self.assertEqual(get.call_count, 2)
@@ -79,7 +80,7 @@ class ObservationCollectTests(unittest.TestCase):
 
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         path = folder / "affiliate.csv"
-        self.mod.write_csv(path, rows, "utf-8-sig")
+        self.mod.save_csv(path, rows)
         with path.open(encoding="utf-8-sig", newline="") as stream:
             saved = list(csv.DictReader(stream))
         self.assertEqual(saved[1]["afilCmpyNm"], "B")
@@ -87,15 +88,13 @@ class ObservationCollectTests(unittest.TestCase):
     def test_main_writes_three_csv_files(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = dict(self.config)
-        config["output_dir"] = str(folder)
-        config["retry"] = 1
         samples = {
             "getCorpOutline_V2": [{"crno": "1", "corpNm": "예시기업"}],
             "getAffiliate_V2": [{"basDt": "20241231", "crno": "1", "afilCmpyNm": "계열"}],
             "getConsSubsComp_V2": [{"basDt": "20241231", "crno": "1", "sbrdEnpNm": "종속"}],
         }
 
-        def fake_get(url, params, timeout, allow_redirects):
+        def fake_get(url, params, timeout):
             name = url.rsplit("/", 1)[-1]
             response = Mock(status_code=200)
             response.json.return_value = payload(samples[name])
@@ -103,8 +102,8 @@ class ObservationCollectTests(unittest.TestCase):
             return response
 
         with patch.object(self.mod, "load_config", return_value=config), patch.object(
-            self.mod.requests, "get", side_effect=fake_get
-        ):
+            self.mod, "OUTPUT_DIR", folder
+        ), patch.object(self.mod.requests, "get", side_effect=fake_get):
             self.assertEqual(self.mod.main(), 0)
         self.assertEqual(
             sorted(path.name for path in folder.glob("*.csv")),
