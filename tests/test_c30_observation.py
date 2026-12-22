@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "금융위원회" / "script" / "C30_observation.py"
-CONFIG = ROOT / "금융위원회" / "url" / "config.json"
+SCRIPT = ROOT / "temp" / "script" / "C30_observation.py"
+CONFIG = ROOT / "temp" / "url" / "config.json"
 
 
 def load_collector():
