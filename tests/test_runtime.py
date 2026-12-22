@@ -51,3 +51,6 @@ class RuntimeTests(unittest.TestCase):
         report = app.handle("diagnose", {})
         self.assertIn("checks", report)
         self.assertIn("text", report)
+        self.assertIn("ok", report)
+        self.assertEqual(app.handle("diagnose", {"log": ""}), {"matched": False})
+        self.assertTrue(app.handle("diagnose", {"log": "ValueError: invalid data"})["matched"])

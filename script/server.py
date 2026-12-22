@@ -534,6 +534,9 @@ class Workspace:
         if action == "nocode-json":
             from engine.nocode_json import build as build_json
             return build_json(body.get("html") or body.get("text") or "", body.get("selector", ""), body.get("columns"), body.get("join") or "", body.get("on") or "")
+        # The system check sends no log. An explicitly empty log still belongs to log analysis.
+        if action == "diagnose" and "log" not in body and not body.get("explicit"):
+            return self.diagnose()
         if action in {"diagnose", "diagnosis-confirm"}:
             from engine.diagnostics import diagnose, history, RULES, DATABASE
             db = self.journal.path.with_name(self.journal.path.stem + "-diagnosis.sqlite3")
@@ -608,8 +611,6 @@ class Workspace:
                 return {"items": [{k:v for k,v in item.items() if k not in ("definition","example")} for item in items]}
             other = catalogue(self.catalogue.db, "VALID" if role == "PY" else "PY")
             return {"items": items, "module": library(items + other) if items or other else ""}
-        if action == "diagnose":
-            return self.diagnose()
         if action == "browse":
             return self.browse(str(body.get("path") or ""), body.get("offset", 0))
         if action == "open-folder":
