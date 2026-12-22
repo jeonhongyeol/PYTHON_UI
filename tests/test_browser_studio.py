@@ -26,7 +26,7 @@ class BrowserTests(unittest.TestCase):
 
         page = """
         <title>Prices</title>
-        <main><a href="/rates">금리 추이</a><a href="/guide">기관 안내</a></main>
+        <main><a href="/spending?group=1">분야별 지출</a><a href="/rates">금리 추이</a><a href="/guide">기관 안내</a></main>
         <form action="/prices">
           <label>Bank<select name="bank"><option value="01">Bank 1</option>
           <option value="02">Bank 2</option></select></label>
@@ -48,6 +48,8 @@ class BrowserTests(unittest.TestCase):
         def fixture(workspace, action, body):
             if action == "nocode-fetcher" and body.get("phase") == "open":
                 self.assertTrue(body.get("show_chrome"))
+                if body["url"].endswith("/spending?group=1"):
+                    return screen({**body, "html":"<table><tr><th>분야</th><th>지출</th></tr><tr><td>교육</td><td>125</td></tr></table>"})
                 if body["url"].endswith("/offline"):
                     with patch.dict(os.environ, {"PYNOTE_FETCHER_ONLINE":"0"}):
                         return original(workspace, action, body)
@@ -124,6 +126,22 @@ class BrowserTests(unittest.TestCase):
         visible = [button.text for button in browser.find_elements("css selector", ".fetcherMenus button")
                    if button.is_displayed()]
         self.assertEqual(visible, ["금리 추이"])
+        search = find('#fetcherScreen input[type="search"]')
+        search.clear()
+        search.send_keys("분야별지출")
+        find(".fetcherMenus button:not([hidden])").click()
+        wait.until(lambda _: "분야별 지출" in find("#fetcherMenuResult").text)
+        self.assertIn("표 1개", find("#fetcherMenuResult").text)
+        self.assertIn("125", find("#fetcherScreen").text)
+        find("#fetcherExtractBtn").click()
+        wait.until(lambda _: find("#fetcherDownload").is_displayed())
+        self.assertIn("/spending",find("#fetcherCode").text)
+        self.assertNotIn("daily.csv",find("#fetcherCode").text)
+        find('#fetcherSteps button[data-step="1"]').click()
+        self.assertEqual(find("#fetcherUrl").get_attribute("value"),"https://agency.example/spending?group=1")
+        find("#fetcherUrl").clear()
+        find("#fetcherUrl").send_keys("https://agency.example/prices", Keys.ENTER)
+        wait.until(lambda _: find('[data-name="bank"]').is_displayed())
         Select(find('[data-name="bank"]')).select_by_value("02")
         find("#fetcherQueryBtn").click()
         wait.until(lambda b: b.find_elements("css selector", '[data-name="series"] option[value="C"]'))

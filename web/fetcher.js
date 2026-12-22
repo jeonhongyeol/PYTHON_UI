@@ -396,6 +396,19 @@ function fetcherRenderScreen(){
       units.append(label);
     }
   }
+  const routeLabels = (view.route || []).filter(step=>step.kind==="menu").map(step=>step.label);
+  if(routeLabels.length){
+    const summary = node("div");
+    summary.setAttribute("role","status");
+    summary.id="fetcherMenuResult";
+    summary.append(node("strong","선택한 메뉴 · "+routeLabels.join(" → ")));
+    const counts=[view.api?"API 감지":"",view.request?"조회 조건 있음":"",
+      view.tables?.length?"표 "+view.tables.length+"개":"",
+      view.downloads?.length?"파일 "+view.downloads.length+"개":""].filter(Boolean);
+    summary.append(node("p", counts.join(" · ") || "데이터를 찾지 못했습니다. 하위 메뉴 또는 조회 API 분석을 확인하세요."));
+    if(view.url)summary.append(node("p",view.url));
+    root.append(summary);
+  }
   if(view.title) root.append(node("h4", view.title));
   if(view.trail?.length) root.append(node("p", "탐색 경로 · " + view.trail.join(" → ")));
   if(view.candidates?.length){
@@ -458,10 +471,23 @@ function fetcherRenderScreen(){
       const button = node("button", menu.label);
       button.type = "button";
       fetcherArm(button, menu);
-      button.onclick = () => {
+      button.onclick = async () => {
         if($("fetcherDialog").dataset.mode === "valid" && validRecording) return;
+        if($("fetcherGoBtn").disabled) return;
         const route = fetcherRouteSteps(menu.label, menu.action);
-        fetcherLoad({phase:"query", url:menu.action, method:menu.method, fields:menu.fields, route}).catch(error => fetcherStatus(error.message));
+        const link=(menu.method||"GET").toUpperCase()==="GET" && !Object.keys(menu.fields||{}).length;
+        button.disabled=true;
+        button.textContent=menu.label+" · 여는 중…";
+        try{
+          await fetcherLoad(link
+            ? {phase:"open",url:menu.action,route,show_chrome:$("fetcherChrome").checked}
+            : {phase:"query",url:menu.action,method:menu.method,fields:menu.fields,route});
+        }catch(error){
+          fetcherStatus(menu.label+" · "+error.message);
+        }finally{
+          button.disabled=false;
+          button.textContent=menu.label;
+        }
       };
       box.append(button);
     }
@@ -474,8 +500,8 @@ function fetcherRenderScreen(){
       search.placeholder = "메뉴 검색";
       search.setAttribute("aria-label", "메뉴 검색");
       search.oninput = () => {
-        const term = search.value.trim().toLowerCase();
-        for(const button of box.children) button.hidden = !button.textContent.toLowerCase().includes(term);
+        const term = search.value.replace(/\s/g,"").toLowerCase();
+        for(const button of box.children) button.hidden = !button.textContent.replace(/\s/g,"").toLowerCase().includes(term);
       };
       details.append(search, box);
       root.append(details);
@@ -652,10 +678,12 @@ async function fetcherLoad(body, preserveForm=false){
   $("fetcherFallback").open = false;
   const info=$("fetcherUrlStatus");
   const go=$("fetcherGoBtn");
+  const last=body.route?.at(-1);
+  const menuName=last?.kind==="menu"?last.label:"";
   const start=Date.now();
   const update=()=>{
     if(serial!==fetcherLoadSerial)return;
-    info.textContent="공개 화면 조회 중 · "+Math.floor((Date.now()-start)/1000)+"초 경과";
+    info.textContent=(menuName?menuName+" · ":"")+"공개 화면 조회 중 · "+Math.floor((Date.now()-start)/1000)+"초 경과";
   };
   info.style.color="#1d4ed8";
   go.disabled=true;
@@ -687,16 +715,33 @@ async function fetcherLoad(body, preserveForm=false){
     if(Array.isArray(body.route)) result.route = body.route;
     fetcherScreen = result;
     fetcherRenderScreen();
-    info.textContent=[result.preview_status,"조회 완료 · 아래 메뉴와 표를 확인하세요."].filter(Boolean).join(" · ");
+    if(menuName && body.phase==="open") $("fetcherUrl").value=result.url||body.url;
+    const samePage=menuName && previous && previous.url===result.url &&
+      ["title","tables","downloads","request","api","menus"].every(key=>JSON.stringify(previous[key])===JSON.stringify(result[key]));
+    if(menuName && (samePage || !(result.api || result.tables?.length || result.downloads?.length || result.request))){
+      const summary=$("fetcherMenuResult");
+      if(summary){
+        if(samePage)summary.append(node("p","이전 화면과 같은 결과입니다. 선택한 메뉴의 자료인지 확인하세요."));
+        const inspect=node("button","이 메뉴의 조회 API 분석");
+        inspect.type="button";
+        inspect.onclick=()=>{
+          if($("fetcherGoBtn").disabled)return;
+          fetcherLoad({phase:"inspect_query",url:previous.url,topic:menuName,prior:previous.route||[],fields:{}})
+            .catch(error=>fetcherStatus(error.message));
+        };
+        summary.append(inspect);
+      }
+    }
+    info.textContent=[menuName,result.preview_status,"조회 완료 · 아래 메뉴와 표를 확인하세요."].filter(Boolean).join(" · ");
     info.style.color="#047857";
     $("fetcherScreen").scrollIntoView({block:"start"});
-    fetcherStatus((result.notes || [])[0] || "화면을 불러왔습니다.");
+    fetcherStatus(samePage ? menuName+" · 이전 화면과 동일합니다. 조회 API 분석을 확인하세요." : menuName ? menuName+" · 조회 완료" : (result.notes || [])[0] || "화면을 불러왔습니다.");
   }catch(error){
     if(serial === fetcherLoadSerial){
       info.style.color="#b91c1c";
       info.textContent=error.message.includes("PYNOTE_FETCHER_ONLINE")
         ?"공개 URL 조회 OFF · Anaconda Prompt에서 set PYNOTE_FETCHER_ONLINE=1 입력 후 PyNote를 다시 시작하세요."
-        :"조회 실패 · "+error.message;
+        :(menuName?menuName+" · ":"")+"조회 실패 · "+error.message;
       $("fetcherFailure").textContent = error.message;
       $("fetcherFallback").open = true;
       info.scrollIntoView({block:"nearest"});
@@ -708,7 +753,7 @@ async function fetcherLoad(body, preserveForm=false){
       go.disabled=false;
       go.textContent="이동";
       $("fetcherDiscover").disabled = $("fetcherInspect").disabled = false;
-      $("fetcherExtractBtn").disabled = !fetcherScreen;
+      $("fetcherExtractBtn").disabled = !fetcherScreen || !!(menuName && fetcherScreen===previous);
       $("fetcherQueryBtn").disabled = !fetcherScreen?.request;
     }
   }
