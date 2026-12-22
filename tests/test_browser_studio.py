@@ -49,7 +49,9 @@ class BrowserTests(unittest.TestCase):
             if action == "nocode-fetcher" and body.get("phase") == "open":
                 self.assertTrue(body.get("show_chrome"))
                 if body["url"].endswith("/spending?group=1"):
-                    return screen({**body, "html":"<table><tr><th>분야</th><th>지출</th></tr><tr><td>교육</td><td>125</td></tr></table>"})
+                    return screen({**body, "html":'<h3>12대 분야 연도별</h3><a href="/annual.xlsx">엑셀 다운로드</a>'
+                                   '<h3>분야별 세출예산</h3><a href="/budget.xlsx">엑셀 다운로드</a>'
+                                   "<table><tr><th>분야</th><th>지출</th></tr><tr><td>교육</td><td>125</td></tr></table>"})
                 if body["url"].endswith("/offline"):
                     with patch.dict(os.environ, {"PYNOTE_FETCHER_ONLINE":"0"}):
                         return original(workspace, action, body)
@@ -133,9 +135,13 @@ class BrowserTests(unittest.TestCase):
         wait.until(lambda _: "분야별 지출" in find("#fetcherMenuResult").text)
         self.assertIn("표 1개", find("#fetcherMenuResult").text)
         self.assertIn("125", find("#fetcherScreen").text)
+        Select(find("#fetcherSourceMode")).select_by_value("workbook")
+        find('[data-workbook="1"]').click()
         find("#fetcherExtractBtn").click()
         wait.until(lambda _: find("#fetcherDownload").is_displayed())
         self.assertIn("/spending",find("#fetcherCode").text)
+        self.assertIn("/annual.xlsx", find("#fetcherCode").text)
+        self.assertIn("/budget.xlsx", find("#fetcherCode").text)
         self.assertNotIn("daily.csv",find("#fetcherCode").text)
         find('#fetcherSteps button[data-step="1"]').click()
         self.assertEqual(find("#fetcherUrl").get_attribute("value"),"https://agency.example/spending?group=1")

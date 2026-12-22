@@ -373,6 +373,85 @@ class FetcherScreenTests(unittest.TestCase):
         self.assertEqual(row["value"], "A")
         self.assertEqual(row["key"], "oil")
 
+    def test_excel_click_reports_by_id_and_position(self):
+        import io
+        import sys
+        import zipfile
+        from contextlib import chdir
+        from unittest.mock import MagicMock
+
+        html = """
+        <h3>12대 분야 연도별</h3><button id="annual">엑셀 다운로드</button>
+        <h3>분야별 세출예산</h3><button>엑셀 다운로드</button>
+        <button>엑셀 업로드</button>"""
+        view = screen({"phase": "open", "url": "https://agency.example/reports", "html": html})
+        self.assertEqual(len(view["excel_buttons"]), 2)
+        body = {"phase": "screen", "screen": view, "source_mode": "excel_click",
+                "excel_clicks": [0, 1], "job": "budget", "save_path": "out"}
+        made = screen(body)
+        self.assertEqual(made["calls"], 2)
+        module = MagicMock()
+        common = module.das_common.return_value.__enter__.return_value
+        first, second = MagicMock(), MagicMock()
+        for element in (first, second):
+            element.get_attribute.return_value = "엑셀 다운로드"
+        common.driver.find_elements.side_effect = [[first], [first, second]]
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as book:
+            book.writestr("[Content_Types].xml", "<Types/>")
+            book.writestr("xl/workbook.xml", "<workbook/>")
+
+        def save(folder, **kwargs):
+            (Path(folder) / "same.xlsx").write_bytes(data.getvalue())
+            return True
+
+        common.wait_for_download_completion.side_effect = save
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.dict(sys.modules, {"das_common": module}):
+            exec(made["code"], {"__name__": "__main__"})
+            files = sorted(Path("out").glob("*.xlsx"))
+            self.assertEqual([f.read_bytes() for f in files], [data.getvalue()] * 2)
+            first.click.assert_called_once()
+            second.click.assert_called_once()
+            self.assertEqual(common.driver.find_elements.call_args_list[0].args, ("id", "annual"))
+
+    def test_report_buttons_keep_each_selected_excel_query(self):
+        import io
+        import zipfile
+        from contextlib import chdir
+        import requests
+
+        html = """
+        <h3>12대 분야 연도별</h3><button onclick="download('/get?file=a.xlsx')">엑셀 다운로드</button>
+        <h3>분야별 세출예산</h3><button onclick="download('/get?file=b.xlsx')">엑셀 다운로드</button>
+        <a href="/other.xlsx">다른 자료</a>"""
+        view = screen({"phase": "open", "url": "https://agency.example/reports", "html": html})
+        indices = [i for i, f in enumerate(view["downloads"]) if f["url"].endswith("/get")]
+        self.assertEqual(len(indices), 2)
+        body = {"phase": "screen", "screen": view, "source_mode": "workbook",
+                "workbooks": indices + indices, "job": "budget", "save_path": "out"}
+        made = screen(body)
+        self.assertEqual(made["calls"], 2)
+        responses = []
+        for name in ("a", "b"):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, "w") as book:
+                book.writestr("[Content_Types].xml", "<Types/>")
+                book.writestr("xl/workbook.xml", f"<workbook>{name}</workbook>")
+            response = requests.Response()
+            response.status_code = 200
+            response._content = data.getvalue()
+            response._content_consumed = True
+            responses.append(response)
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch("requests.request", side_effect=responses) as req:
+            exec(made["code"], {"__name__": "__main__"})
+            self.assertEqual([call.kwargs["params"]["file"] for call in req.call_args_list], ["a.xlsx", "b.xlsx"])
+            files = sorted(Path("out").glob("*.xlsx"))
+            self.assertEqual([f.read_bytes() for f in files], [r.content for r in responses])
+            self.assertIn("12대_분야_연도별", files[0].name)
+            self.assertIn("분야별_세출예산", files[1].name)
+        with self.assertRaises(ValueError):
+            screen({**body, "workbooks": []})
+
     def test_attachment_menu_lists_distinct_files_and_keeps_valid_workbook(self):
         import io
         import zipfile

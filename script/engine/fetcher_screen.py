@@ -2058,6 +2058,7 @@ def _view(html, url, focus=()):
         "codelist": codelist,
         "job": _job(title),
         "clicks": _page_clicks(soup),
+        "excel_buttons": _excel_buttons(soup),
         "notes": notes,
     }
 
@@ -4188,6 +4189,13 @@ def _choice_downloads(soup, url):
     return found
 
 
+def _report_label(element, label):
+    heading = element.find_previous(["h1", "h2", "h3", "h4", "h5", "h6", "caption"])
+    if heading and re.fullmatch(r"(?:엑셀|excel|xlsx)?\s*(?:다운로드|내려받기|받기|download)?", label, re.I):
+        return " ".join((heading.get_text(" ", strip=True) + " " + label).split())
+    return label
+
+
 def _downloads(soup, url):
     found = []
     seen = set()
@@ -4256,6 +4264,8 @@ def _downloads(soup, url):
             request = _response_request(_page_url(absolute), "GET", None)
         except ValueError:
             continue
+        if workbook:
+            label = _report_label(link, label)
         short_kind = label.strip().lower()
         if re.fullmatch(
                 r"다운로드|파일받기|download|excel|xlsx?|csv|엑셀|(?:excel|xlsx?|csv)\s+report|"
@@ -4302,11 +4312,12 @@ def _downloads(soup, url):
         if name and name not in item["label"]:
             room = max(0, 85 - len(name) - 1)
             item["label"] = f"{item['label'][:room].rstrip()} {name}".strip()
-    seen_urls = {item["url"] for item in found}
+    def identity(item):
+        return item["url"], item.get("params")
+
     for item in _onclick_downloads(soup, url):
-        if item["url"] in seen_urls:
+        if any(identity(item) == identity(other) for other in found):
             continue
-        seen_urls.add(item["url"])
         found.append(item)
     # 확장자가 명확한 첨부를 다운로드 안내 페이지보다 먼저 제시한다.
     return sorted(found, key=lambda x: not re.search(r"\.(?:xlsx?|ods|csv|tsv|xml|zip)$", _file_tail(x["url"], x.get("params")), re.I))
@@ -4396,11 +4407,13 @@ def _onclick_downloads(soup, url):
     seen = set()
     for element in soup.find_all(["button", "a", "input"]):
         handler = element.get("onclick") or ""
+        if not handler and str(element.get("href", "")).lower().startswith("javascript:"):
+            handler = element["href"]
         match = re.search(r"""download\w*\(\s*['"]([^'"]+)['"]""", handler, re.I)
         if not match:
             continue
         label = " ".join((element.get_text(" ", strip=True) or element.get("value") or "").split())
-        if not re.search(r"download|받기|내려받|excel|csv|zip|xml", label, re.I):
+        if not re.search(r"download|다운로드|받기|내려받|엑셀|excel|csv|zip|xml", label, re.I):
             continue
         target = match.group(1).replace("&amp;", "&").strip()
         # fncDownload('Csv')처럼 형식 이름만 넘기면 파일 주소가 아닙니다.
@@ -4413,7 +4426,11 @@ def _onclick_downloads(soup, url):
         if absolute in seen or not _same_site(absolute, url):
             continue
         seen.add(absolute)
-        found.append({"label": label[:85] or "파일", **_response_request(absolute, "GET", None)})
+        item = _response_request(absolute, "GET", None)
+        if _file_tail(absolute).lower().endswith(".xlsx"):
+            item["workbook"] = True
+            label = _report_label(element, label)
+        found.append({"label": label[:85] or "파일", **item})
     return found
 
 
@@ -5213,13 +5230,134 @@ def _apply_flags(jobs, options, chosen, product_mode):
     return jobs
 
 
-def _workbook_code(job, folder, url, page, params, label, comments=None):
-    filename = f"{job}.xlsx"
-    jobs = [{"freq": "", "item": "", "params": params}]
-    title = " ".join(str(label).split())[:100]
-    if contains_secret(title):
-        title = "통계 자료"
-    route = "\n".join(comments or [])
+def _excel_buttons(soup):
+    buttons = []
+    for tag in soup.select("button, a, input[type=button], input[type=submit], [role=button]"):
+        if tag.name == "a" and str(tag.get("href", "")).lower().split("?")[0].endswith(".xlsx"):
+            continue
+        label = tag.get_text(" ", strip=True) or tag.get("value") or tag.get("aria-label") or tag.get("title") or ""
+        label = " ".join(label.split())
+        if not re.search(r"엑셀|excel|xlsx?", label, re.I) or re.search(r"upload|업로드|등록", label, re.I):
+            continue
+        title = _report_label(tag, label)
+        key = tag.get("id") or ""
+        if len(label) > 100 or contains_secret(title) or contains_secret(key):
+            continue
+        buttons.append({"id": key, "text": label, "label": title[:85]})
+    for i, button in enumerate(buttons):
+        matches = [j for j, other in enumerate(buttons) if other["text"] == button["text"]]
+        button.update(index=matches.index(i), count=len(matches))
+    return buttons[:MAX_OPTIONS]
+
+
+def _browser_excel_code(job, folder, found, selected):
+    page = _page_url(found.get("url"))
+    buttons = found.get("excel_buttons") or []
+    if (not isinstance(selected, list) or not 1 <= len(selected) <= MAX_OPTIONS
+            or any(type(i) is not int or not 0 <= i < len(buttons) for i in selected)):
+        raise ValueError("클릭할 엑셀 버튼을 선택하세요.")
+    jobs = []
+    for i in dict.fromkeys(selected):
+        button = buttons[i]
+        label, key, text = (str(button.get(k, "")) for k in ("label", "id", "text"))
+        index, count = button.get("index"), button.get("count")
+        if (not re.search(r"엑셀|excel|xlsx?", text, re.I)
+                or any(contains_secret(v) for v in (label, key, text))
+                or type(index) is not int or type(count) is not int or not 0 <= index < count):
+            raise ValueError("엑셀 버튼을 다시 확인하세요.")
+        name = re.sub(r"[^가-힣a-zA-Z0-9_-]+", "_", label).strip("_")[:40]
+        jobs.append({"freq": "", "item": label, "params": {"id": key, "text": text, "index": index, "count": count},
+                     "name": f"{job}_{i + 1:02}_{name}"})
+    entries = ",\n        ".join(map(repr, jobs))
+    source = f'''# 화면을 처음 열었을 때의 조건으로 선택한 엑셀 버튼을 누릅니다.
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import time
+from zipfile import ZipFile
+
+from das_common import das_common
+
+URL = {page!r}
+OUT = Path({folder!r})
+
+
+def process():
+    JOBS = [
+        {entries}
+    ]
+    OUT.mkdir(parents=True, exist_ok=True)
+    saved = []
+    with TemporaryDirectory(dir=OUT.resolve()) as folder:
+        with das_common(URL, folder, headless=True) as common:
+            common.wait_for_page_load()
+            for job in JOBS:
+                params = job["params"]
+                # 같은 이름의 버튼이 여러 개면 화면 순서와 개수를 확인합니다.
+                if params["id"]:
+                    elements = common.driver.find_elements("id", params["id"])
+                else:
+                    elements = common.driver.find_elements("css selector", "button, a, input[type=button], input[type=submit], [role=button]")
+                matches = []
+                for element in elements:
+                    label = (element.get_attribute("textContent") or "").strip() or element.get_attribute("value") or element.get_attribute("aria-label") or element.get_attribute("title") or ""
+                    if " ".join(label.split()) == params["text"]:
+                        matches.append(element)
+                if len(matches) != (1 if params["id"] else params["count"]):
+                    raise ValueError(job["item"] + " 버튼 구성이 변경되었습니다.")
+                button = matches[0 if params["id"] else params["index"]]
+                print(job["item"], "클릭")
+                started = time()
+                button.click()
+                if not common.wait_for_download_completion(folder, timeout=90, since_ts=started - 2, start_wait=30):
+                    raise TimeoutError(job["item"])
+                files = list(Path(folder).iterdir())
+                if len(files) != 1 or files[0].suffix.lower() not in (".xls", ".xlsx"):
+                    raise ValueError("엑셀 파일 한 개가 필요합니다.")
+                path = files[0]
+                if path.suffix.lower() == ".xlsx":
+                    with ZipFile(path) as book:
+                        if "xl/workbook.xml" not in book.namelist() or "[Content_Types].xml" not in book.namelist():
+                            raise ValueError("통합문서가 아닙니다.")
+                        if sum(entry.file_size for entry in book.infolist()) > 1024 ** 3 or book.testzip():
+                            raise ValueError("엑셀 파일 크기 또는 손상 여부를 확인하세요.")
+                else:
+                    with path.open("rb") as handle:
+                        if handle.read(8) != bytes.fromhex("D0CF11E0A1B11AE1"):
+                            raise ValueError("XLS 형식을 확인하세요.")
+                output = OUT / (job["name"] + path.suffix.lower())
+                path.replace(output)
+                saved.append(output)
+                print(output)
+    return saved
+
+
+if __name__ == "__main__":
+    process()
+'''
+    ast.parse(source)
+    return {"code": source, "filename": "fetcher.py", "csv_name": ", ".join(j["name"] for j in jobs),
+            "calls": len(jobs), "lint": "통과", "secrets": 0, "output": "xlsx", "kind": "selenium",
+            "job": job, "notes": ["처음 열린 화면의 조건으로 저장합니다. das_common.py가 필요합니다."]}
+
+
+def _workbook_code(job, folder, files, found):
+    page = _page_url(found.get("url") or files[0].get("url"))
+    jobs = []
+    for index, file in enumerate(files, 1):
+        url = _page_url(file.get("url"))
+        params = _fields(file.get("params"))
+        if (not _same_site(url, page) or file.get("method") != "GET"
+                or not _file_tail(url, params).lower().endswith(".xlsx")):
+            raise ValueError("같은 사이트의 XLSX 첨부파일을 선택하세요.")
+        title = " ".join(str(file.get("label") or "통계 자료").split())[:80]
+        if contains_secret(title):
+            title = "통계 자료"
+        suffix = re.sub(r"[^가-힣a-zA-Z0-9_-]+", "_", title).strip("_")[:40]
+        filename = f"{job}.xlsx" if len(files) == 1 else f"{job}_{index:02}_{suffix}.xlsx"
+        jobs.append({"freq": "", "item": title, "params": params, "url": url, "filename": filename})
+    route = "\n".join(_route_comments(found, files[0]))
+    entries = ",\n        ".join(map(repr, jobs))
+    title = f"{len(jobs)}개" if len(jobs) > 1 else jobs[0]["item"]
     source = f"""# 첨부파일 원본 저장 · {title}
 {route}
 from pathlib import Path
@@ -5228,38 +5366,43 @@ from zipfile import ZipFile
 
 import requests
 
-URL = {url!r}
-{_header_lines(page, url)[0]}
-OUTPUT = Path({(folder.rstrip('/') + '/' + filename)!r})
+{_header_lines(page, jobs[0]["url"])[0]}
+OUT = Path({folder!r})
 
 
 def process():
-    JOBS = {jobs!r}
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    with requests.request("GET", URL, params=JOBS[0]["params"], headers=HEADERS,
-                          timeout=60, stream=True, allow_redirects=False) as response:
-        response.raise_for_status()
-        if response.status_code != 200:
-            raise ValueError("원본 파일 주소와 응답 상태를 확인하세요.")
-        # 다운로드와 통합문서 검증이 끝날 때까지 기존 파일을 유지합니다.
-        with NamedTemporaryFile(dir=OUTPUT.parent, delete=False) as handle:
-            temp = Path(handle.name)
-        try:
-            with temp.open("wb") as handle:
-                for chunk in response.iter_content(1024 * 1024):
-                    handle.write(chunk)
-            with ZipFile(temp) as book:
-                if not {{"[Content_Types].xml", "xl/workbook.xml"}}.issubset(book.namelist()):
-                    raise ValueError("엑셀 통합문서가 아닙니다.")
-                if sum(entry.file_size for entry in book.infolist()) > 1024 ** 3:
-                    raise ValueError("통합문서의 압축 해제 크기가 1GB를 넘습니다.")
-                if book.testzip() is not None:
-                    raise ValueError("손상된 엑셀 파일입니다.")
-            temp.replace(OUTPUT)
-        finally:
-            temp.unlink(missing_ok=True)
-    print(OUTPUT)
-    return [OUTPUT]
+    JOBS = [
+        {entries}
+    ]
+    OUT.mkdir(parents=True, exist_ok=True)
+    saved = []
+    for job in JOBS:
+        output = OUT / job["filename"]
+        with requests.request("GET", job["url"], params=job["params"], headers=HEADERS,
+                              timeout=60, stream=True, allow_redirects=False) as response:
+            response.raise_for_status()
+            if response.status_code != 200:
+                raise ValueError("원본 파일 주소와 응답 상태를 확인하세요.")
+            # 다운로드와 통합문서 검증이 끝날 때까지 기존 파일을 유지합니다.
+            with NamedTemporaryFile(dir=output.parent, delete=False) as handle:
+                temp = Path(handle.name)
+            try:
+                with temp.open("wb") as handle:
+                    for chunk in response.iter_content(1024 * 1024):
+                        handle.write(chunk)
+                with ZipFile(temp) as book:
+                    if not {{"[Content_Types].xml", "xl/workbook.xml"}}.issubset(book.namelist()):
+                        raise ValueError("엑셀 통합문서가 아닙니다.")
+                    if sum(entry.file_size for entry in book.infolist()) > 1024 ** 3:
+                        raise ValueError("통합문서의 압축 해제 크기가 1GB를 넘습니다.")
+                    if book.testzip() is not None:
+                        raise ValueError("손상된 엑셀 파일입니다.")
+                temp.replace(output)
+            finally:
+                temp.unlink(missing_ok=True)
+        print(output)
+        saved.append(output)
+    return saved
 
 
 if __name__ == "__main__":
@@ -5268,9 +5411,9 @@ if __name__ == "__main__":
     ast.parse(source)
     if "***MASKED***" in source:
         raise ValueError("인증값을 확인하세요.")
-    return {"code": source, "filename": "fetcher.py", "csv_name": filename, "calls": 1,
-            "lint": "통과", "secrets": 0, "output": "xlsx", "kind": "file", "job": job,
-            "notes": ["선택한 첨부파일 하나를 모든 시트와 함께 원본으로 저장합니다."]}
+    return {"code": source, "filename": "fetcher.py", "csv_name": ", ".join(row["filename"] for row in jobs),
+            "calls": len(jobs), "lint": "통과", "secrets": 0, "output": "xlsx", "kind": "file", "job": job,
+            "notes": ["선택한 엑셀 파일을 각각 모든 시트와 함께 원본으로 저장합니다."]}
 
 
 def _generate(body):
@@ -5294,16 +5437,19 @@ def _generate(body):
     if (source_mode == "auto" and found.get("via") == "selenium" and found.get("tables")
             and (found.get("submitted") or {}).get("method", "GET") == "GET"):
         source_mode = "selenium"
+    if source_mode == "excel_click":
+        if make_valid:
+            raise ValueError("엑셀 버튼은 입수 코드만 지원합니다.")
+        return _browser_excel_code(job, save_path, found, body.get("excel_clicks"))
     if source_mode == "workbook":
         if make_valid:
             raise ValueError("검수 코드에는 화면의 수치 결과 표가 필요합니다. 조회 화면을 먼저 여세요.")
-        file = downloads[download_index] or {}
-        url = _page_url(file.get("url"))
-        page = _page_url(found.get("url") or url)
-        if (not _same_site(url, page) or file.get("method") != "GET"
-                or not urlsplit(url).path.lower().endswith(".xlsx")):
-            raise ValueError("같은 사이트의 XLSX 첨부파일을 선택하세요.")
-        return _workbook_code(job, save_path, url, page, _fields(file.get("params")), file.get("label"), _route_comments(found, file))
+        indices = body.get("workbooks", [download_index])
+        if (not isinstance(indices, list) or not 1 <= len(indices) <= MAX_OPTIONS
+                or any(type(i) is not int or not 0 <= i < len(downloads)
+                       or not isinstance(downloads[i], dict) for i in indices)):
+            raise ValueError("저장할 엑셀 파일을 선택하세요.")
+        return _workbook_code(job, save_path, [downloads[i] for i in dict.fromkeys(indices)], found)
     prefer_table = source_mode == "html"
     request = found.get("request") or {}
     page_url = str(found.get("url") or "")

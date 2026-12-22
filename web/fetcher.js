@@ -429,13 +429,28 @@ function fetcherRenderScreen(){
   }
   if(view.capture) root.append(node("p", "조회 당시 조건 한 건으로 생성됩니다. 조건을 바꾸면 조회 API 분석을 다시 누르세요."));
   const hasWorkbook = view.downloads?.some(file => file.workbook);
-  if(view.tables?.length || hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
+  if(view.excel_buttons?.length || view.tables?.length || hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
     const label = node("label", "입수 방식 ");
     const select = document.createElement("select");
     select.id = "fetcherSourceMode";
     select.append(new Option("자동 · API → 파일 → 표", "auto"));
     if(view.downloads?.length) select.append(new Option("파일 다운로드 사용", "file"));
-    if(hasWorkbook) select.append(new Option("선택한 XLSX 원본 1개 저장 (모든 시트, CSV 변환 안 함)", "workbook"));
+    if(hasWorkbook) select.append(new Option("엑셀 원본 저장 · 여러 파일 선택 가능 (모든 시트, CSV 변환 안 함)", "workbook"));
+    if(view.excel_buttons?.length){
+      select.append(new Option("셀리늄 · 엑셀 버튼 클릭 (화면 기본 조건)", "excel_click"));
+      const panel = node("div", "처음 열린 화면의 조건으로 받습니다. 저장할 버튼을 선택하세요.");
+      panel.hidden = true;
+      view.excel_buttons.forEach((button, index) => {
+        const row = node("label", "");
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.dataset.excelClick = index;
+        row.append(check, (index + 1) + ". " + button.label);
+        panel.append(row);
+      });
+      select.addEventListener("change", () => { panel.hidden = select.value !== "excel_click"; });
+      root.append(panel);
+    }
     if(view.tables?.length) select.append(new Option("화면 표 사용", "html"));
     if(view.tables?.length) select.append(new Option("셀리늄 · das_common 표 전체 입수 (GET · CSV)", "selenium"));
     select.addEventListener("change", () => {
@@ -516,8 +531,26 @@ function fetcherRenderScreen(){
     });
     if(hasWorkbook){
       const source = $("fetcherSourceMode");
+      const books = node("div", "저장할 엑셀 파일을 선택하세요.");
+      books.hidden = true;
+      view.downloads.forEach((file, index) => {
+        if(!file.workbook) return;
+        const row = node("label", "");
+        const check = document.createElement("input");
+        check.type = "checkbox";
+        check.dataset.workbook = index;
+        row.append(check, choices.options[index].text);
+        books.append(row);
+      });
+      root.append(books);
       source.onchange = () => {
         const original = source.value === "workbook";
+        books.hidden = !original;
+        label.hidden = original;
+        if(original && !books.querySelector(":checked")){
+          const first = books.querySelector('[data-workbook="' + choices.value + '"]') || books.querySelector("input");
+          first.checked = true;
+        }
         for(const option of choices.options){
           option.disabled = original && !view.downloads[Number(option.value)].workbook;
         }
@@ -803,7 +836,12 @@ async function fetcherExtract(){
   }
   if ($("fetcherAllItems").getAttribute("aria-pressed") === "true") products = null;
   const picked = $("fetcherScreen").querySelector("[data-table][aria-pressed=true]");
-  const download = fetcherScreen.downloads?.[Number($("fetcherDownloadChoice")?.value || 0)];
+  const workbooks = $("fetcherSourceMode")?.value === "workbook" && $("fetcherDownloadChoice")
+    ? [...$("fetcherScreen").querySelectorAll("[data-workbook]:checked")].map(el => Number(el.dataset.workbook))
+    : undefined;
+  if(workbooks && !workbooks.length) throw new Error("저장할 엑셀 파일을 선택하세요.");
+  const downloadIndex = workbooks?.[0] ?? Number($("fetcherDownloadChoice")?.value || 0);
+  const download = fetcherScreen.downloads?.[downloadIndex];
   const route = [...(fetcherScreen.route || [])];
   if(download && $("fetcherSourceMode")?.value !== "selenium" && !route.some(step => step.kind === "file" || step.kind === "popup")){
     route.push({kind: download.popup_label ? "popup" : "file", label: download.popup_label || download.label || "파일", url: download.url || ""});
@@ -817,7 +855,8 @@ async function fetcherExtract(){
     units,
     products,
     fields:values,
-    download:Number($("fetcherDownloadChoice")?.value || 0),
+    download:downloadIndex, workbooks,
+    excel_clicks:[...$("fetcherScreen").querySelectorAll("[data-excel-click]:checked")].map(el => Number(el.dataset.excelClick)),
     source_mode:$("fetcherSourceMode")?.value || "auto",
     product_mode:$("fetcherProductJoin").getAttribute("aria-pressed") === "true" ? "join" : "each",
     period_mode:$("fetcherPeriodAll").getAttribute("aria-pressed") === "true" ? "all" : "current",
