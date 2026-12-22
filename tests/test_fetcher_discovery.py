@@ -134,3 +134,34 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(result["api"]["json"], {"month": "05"})
         self.assertEqual(result["trail"], ["금리"])
         self.assertEqual(len(result["candidates"]), 2)
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_fiscal_year_and_report_selection_reach_post(self):
+        html = """<select id="year"><option>2026</option><option>2025</option></select>
+        <label><input name="scope" type="radio" value="16" checked>16대 분야 연도별</label>
+        <label><input name="scope" type="radio" value="12">12대 분야 연도별</label>
+        <button onclick="searchReport()">검색</button>
+        <script>function searchReport(){
+          fetch('/stats/search',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({conditions:{fiscalYear:document.querySelector('select').value,
+            scope:document.querySelector('input:checked').value}})});
+        }</script>"""
+        sent = []
+
+        def read(url, method, data, headers):
+            if url == ROOT:
+                return "text/html;charset=utf-8", html.encode()
+            sent.append(data)
+            return "application/json", b'[{"amount":100}]'
+
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            result = screen({"phase":"inspect_query", "url":ROOT, "report_choices":{
+                "year:year":"0:2025", "radio:scope":"2:12"}})
+        self.assertTrue(result["query_clicked"])
+        self.assertEqual(result["api"]["year_fields"], {"2025":["json.conditions.fiscalYear"]})
+        self.assertEqual(result["api"]["json"]["conditions"], {"fiscalYear":"2025","scope":"12"})
+        self.assertIn(b'"scope":"12"', sent[-1])
+        self.assertIn("12대 분야", result["report_controls"][1]["options"][1]["label"])
+        made = screen({"phase":"screen","screen":result,"job":"budget"})
+        self.assertIn("'fiscalYear': '2025'", made["code"])
+        self.assertIn("'scope': '12'", made["code"])

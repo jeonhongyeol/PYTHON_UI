@@ -188,6 +188,76 @@ def _read_public(url, method, data, headers):
             return response.headers.get("Content-Type", "application/octet-stream"), bytes(blob)
 
 
+def _report_controls(page, selections):
+    """Use browser-visible labels, including controls outside a named form."""
+    if not isinstance(selections, dict):
+        raise ValueError("조회 조건을 다시 선택하세요.")
+    groups = {}
+    controls = page.locator("select:not([multiple]), input[type=radio]")
+    records = controls.evaluate_all("""els => els.slice(0,120).map((e,i) => {
+        const label = e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.title ||
+            (e.nextSibling?.textContent || '').trim().slice(0,60);
+        return {i, key:e.name || e.id, label, radio:e.type==='radio', name:e.name,
+            checked:e.checked, value:e.value, disabled:e.disabled,
+            options:Array.from(e.options || []).slice(0,250).filter(o=>!o.disabled)
+                .map(o=>[o.value,o.text.trim()])};
+    })""")
+    for rec in records:
+        if rec["disabled"]:
+            continue
+        if rec["radio"]:
+            key = "radio:" + (rec["name"] or "options")
+            choices = [[rec["value"], rec["label"]]]
+        else:
+            key = "year:" + (rec["key"] or str(rec["i"]))
+            choices = [(v, t) for v, t in rec["options"] if re.fullmatch(r"(?:19|20)\d{2}\s*년?(?:도)?", t)]
+            if not choices:
+                continue
+        for value, label in choices:
+            if (not label or not value or len(value) > 100 or len(label) > 100
+                    or any(fs.contains_secret(x) or UNSAFE.search(x) for x in (key, label, value))):
+                continue
+            item = groups.setdefault(key, {"key": key, "label": "조회 구분" if rec["radio"] else "회계연도",
+                                           "options": [], "selected": ""})
+            token = f'{rec["i"]}:{value}'
+            item["options"].append({"token": token, "label": label, "value": value})
+            if rec["checked"] if rec["radio"] else value == rec["value"]:
+                item["selected"] = token
+    for key, token in selections.items():
+        item = groups.get(key)
+        option = next((o for o in item["options"] if o["token"] == token), None) if item else None
+        if not option:
+            raise ValueError("사이트의 조회 조건이 바뀌었습니다. 다시 이동하세요.")
+        control = controls.nth(int(token.split(":")[0]))
+        if key.startswith("radio:"):
+            if not control.is_checked():
+                if control.is_visible():
+                    control.check()
+                else:
+                    control.evaluate("e => e.labels[0].click()")
+            if not control.is_checked():
+                raise ValueError("조회 구분 선택에 실패했습니다.")
+        else:
+            control.select_option(option["value"])
+        item["selected"] = token
+    return list(groups.values())
+
+
+def _year_matches(candidate, year):
+    def walk(value, path):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                yield from walk(child, f"{path}.{key}")
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                yield from walk(child, f"{path}[{index}]")
+        elif str(value) == year:
+            yield path
+
+    return [path for key in ("params", "json") for path in walk(candidate.get(key), key)] + [
+        "url." + k for k, v in parse_qsl(urlsplit(candidate["url"]).query) if v == year]
+
+
 def _observe(browser, url, body):
     # The browser has no network. Python re-fetches only permitted resources
     # through the online worker's socket audit hook, never copying credentials.
@@ -311,6 +381,10 @@ def _observe(browser, url, body):
             picked = control.input_value() in (value if isinstance(value, list) else [value])
             if picked or kind == "checkbox":
                 control.set_checked(picked)
+    selections = body.get("report_choices", {})
+    controls = _report_controls(page, selections)
+    years = [o["label"][:4] for group in controls if group["key"].startswith("year:")
+             for o in group["options"] if o["token"] == group["selected"]]
     # Prefer the statistics form over the site-wide search button.
     buttons = page.get_by_role("button", name=QUERY).or_(page.get_by_role("link", name=QUERY))
     clicked = False
@@ -325,6 +399,7 @@ def _observe(browser, url, body):
     )
     for button in targets:
         if button.is_visible() and button.is_enabled():
+            captured.clear()
             state["query"] = True
             button.click()
             clicked = True
@@ -339,6 +414,8 @@ def _observe(browser, url, body):
     if len(html) > fs.MAX_HTML:
         raise ValueError("분석할 화면이 너무 큽니다.")
     view = fs._view(html, fs._page_url(page.url))
+    view["report_controls"] = controls
+    view["query_clicked"] = clicked
     view["trail"] = trail
     view["route"] = fs._clean_route(body.get("prior")) or [{"kind": "open", "label": "시작 화면", "url": url}]
     view["route"].extend({"kind": "menu", "label": name} for name in trail)
@@ -355,6 +432,11 @@ def _observe(browser, url, body):
         for _, _, candidate in sorted(matching, key=lambda entry: entry[1], reverse=True):
             if candidate not in options:
                 options.append(candidate)
+        if years:
+            for candidate in options:
+                candidate["year_fields"] = {year: paths for year in years
+                                             if (paths := _year_matches(candidate, year))}
+            options.sort(key=lambda candidate: not candidate["year_fields"])
         view["candidates"] = options[:10]
         api = options[0]
         fs._set_api(view, api)

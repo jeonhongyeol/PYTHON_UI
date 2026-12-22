@@ -781,7 +781,7 @@ function fetcherResetResult(){
 }
 
 // Keep the opened screen usable while the isolated worker checks dynamic requests.
-async function fetcherAutoData(view, phase, serial){
+async function fetcherAutoData(view, phase, serial, observedView = null){
   const box = $("fetcherQuickData");
   const current = ()=>serial === fetcherLoadSerial && view === fetcherScreen;
   box.replaceChildren();
@@ -792,27 +792,74 @@ async function fetcherAutoData(view, phase, serial){
   const fallback = view.downloads?.length || view.excel_buttons?.length ? "아래 파일을 선택하세요."
     : view.tables?.length ? "아래 표를 선택해 Python 코드를 만들 수 있습니다."
     : "관련 메뉴를 열거나 자료 자동 탐색을 사용하세요.";
-  let data = view;
-  if(!data.api && phase === "open" && $("fetcherAutoApi").checked){
-    if(!view.request && !view.tables?.length && !view.downloads?.length && !view.excel_buttons?.length &&
-        (view.menus?.length || view.more_menus?.length)){
-      status.textContent = "관련 메뉴에서 받을 자료를 선택하세요. 선택한 화면을 자동 분석합니다.";
-      return;
-    }
+  let data = observedView || view;
+  if(phase === "open" && $("fetcherAutoApi").checked){
     status.textContent = "조회 자료를 찾는 중입니다. 기다리지 않고 아래 항목을 고를 수도 있습니다.";
     try{
       const observed = await api("nocode-fetcher", {phase:"inspect_query",url:view.url,
         prior:view.route || [],topic:"",fields:{}});
       if(!current()) return;
-      if(observed.capture && observed.api) data = observed;
+      if(observed.capture || observed.report_controls?.length) data = observed;
     }catch(error){
-      if(current()) status.textContent = "자동 조회를 마치지 못했습니다. "+fallback+" "+error.message;
-      return;
+      if(!current()) return;
+      if(!view.api){
+        status.textContent = "자동 조회를 마치지 못했습니다. "+fallback+" "+error.message;
+        return;
+      }
     }
   }
   if(!current()) return;
-  if(!data.api){
-    status.textContent = fallback;
+  const controls = data.report_controls || [];
+  let stale = false;
+  if(controls.length){
+    const form = node("div","");
+    const choices = new Map();
+    const search = node("button","선택 조건으로 검색");
+    search.type = "button";
+    search.className = "solid";
+    search.id = "fetcherReportSearch";
+    for(const group of controls){
+      const row = node("label",group.label+" ");
+      const select = document.createElement("select");
+      select.setAttribute("aria-label",group.label);
+      if(!group.selected) select.append(new Option("선택하세요",""));
+      for(const opt of group.options) select.append(new Option(opt.label,opt.token));
+      select.value = group.selected;
+      select.onchange = ()=>{
+        stale = true;
+        status.textContent = "조건이 바뀌었습니다. 선택 조건으로 검색을 누르세요.";
+        box.querySelector("#fetcherQuickMake")?.remove();
+        box.querySelector("#fetcherApiInfo")?.remove();
+      };
+      choices.set(group.key,select);
+      row.append(select);
+      form.append(row);
+    }
+    search.onclick = async ()=>{
+      if(!current()) return;
+      const report_choices = Object.fromEntries([...choices].filter(([,el])=>el.value).map(([key,el])=>[key,el.value]));
+      search.disabled = true;
+      for(const el of choices.values()) el.disabled = true;
+      stale = true;
+      box.querySelector("#fetcherQuickMake")?.remove();
+      box.querySelector("#fetcherApiInfo")?.remove();
+      status.textContent = "선택한 조건으로 검색하고 요청 주소를 확인하고 있습니다…";
+      try{
+        const result = await api("nocode-fetcher",{phase:"inspect_query",url:view.url,
+          prior:view.route || [],topic:"",fields:{},report_choices});
+        if(current()) await fetcherAutoData(view,"selected",serial,result);
+      }catch(error){
+        if(current()) status.textContent = error.message;
+      }finally{
+        search.disabled = false;
+        for(const el of choices.values()) el.disabled = false;
+      }
+    };
+    form.append(search);
+    box.append(form);
+  }
+  if(!data.api || (phase === "selected" && !data.query_clicked)){
+    status.textContent = phase === "selected" ? "해당 조건의 검색 요청에서 수치 응답을 확인하지 못했습니다. "+fallback : fallback;
     return;
   }
   const candidates = data.candidates?.length ? data.candidates : [data.api];
@@ -831,7 +878,7 @@ async function fetcherAutoData(view, phase, serial){
   make.className = "solid";
   make.id = "fetcherQuickMake";
   make.onclick = async ()=>{
-    if(!current() || $("fetcherGoBtn").disabled) return;
+    if(stale || !current() || $("fetcherGoBtn").disabled) return;
     make.disabled = true;
     try{
       const screen = {...data,api:candidates[Number(pick.value)],via:"api"};
@@ -842,7 +889,23 @@ async function fetcherAutoData(view, phase, serial){
       make.disabled = false;
     }
   };
-  box.append(make);
+  const info = node("div","");
+  info.id = "fetcherApiInfo";
+  function describe(){
+    const candidate = candidates[Number(pick.value)];
+    const matches = Object.entries(candidate.year_fields || {});
+    const year = matches.map(([value,keys])=>keys.join(", ")+" = "+value).join(" · ");
+    info.replaceChildren(node("p",(candidate.method || "GET")+" "+candidate.url));
+    if(controls.some(g=>g.key.startsWith("year:"))){
+      info.append(node("p",year ? "연도와 일치하는 요청 값 · "+year : "요청에서 회계연도 값을 확인하지 못했습니다."));
+    }
+    const details = node("details","");
+    details.append(node("summary","전송한 조회 조건 보기"),node("pre",JSON.stringify(candidate.json || candidate.params || {},null,2)));
+    info.append(details);
+  }
+  pick.onchange = describe;
+  describe();
+  box.append(info,make);
 }
 
 let fetcherLoadSerial=0;

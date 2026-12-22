@@ -62,8 +62,12 @@ class BrowserTests(unittest.TestCase):
                 if "/spending" not in body["url"]:
                     raise ValueError("조회 자료 없음")
                 result = screen({"phase": "open", "url": body["url"], "html": "<h2>지출</h2>"})
-                result.update(capture=True, api={"url": "https://agency.example/amounts",
-                              "method": "GET", "params": {"year": "2025"}, "columns": ["분야", "금액"]})
+                year = body.get("report_choices", {}).get("year:yr", "2026")
+                result.update(capture=True, query_clicked=True, report_controls=[
+                    {"label":"회계연도", "key":"year:yr", "selected":year,
+                     "options":[{"label":y,"token":y} for y in ["2026","2025"]]}],
+                    api={"url": "https://agency.example/amounts", "year_fields":{year:["params.year"]},
+                              "method": "GET", "params": {"year": year}, "columns": ["분야", "금액"]})
                 return result
             if action == "nocode-fetcher" and body.get("phase") == "query":
                 updated = page.replace('value="02"', 'value="02" selected')
@@ -143,6 +147,10 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("표 1개", find("#fetcherMenuResult").text)
         self.assertIn("125", find("#fetcherScreen").text)
         wait.until(lambda _: "금액" in find("#fetcherQuickData").text)
+        Select(find("#fetcherQuickData select")).select_by_value("2025")
+        self.assertFalse(browser.find_elements("css selector", "#fetcherQuickMake"))
+        find("#fetcherReportSearch").click()
+        wait.until(lambda _: "params.year = 2025" in find("#fetcherQuickData").text)
         find("#fetcherQuickMake").click()
         wait.until(lambda _: "/amounts" in find("#fetcherCode").text)
         self.assertIn("2025", find("#fetcherCode").text)
