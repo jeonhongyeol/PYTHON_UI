@@ -215,7 +215,7 @@ def _report_controls(page, selections):
               || e.closest("tr")?.querySelector("th")?.textContent.trim();
         return {i, key:e.name || e.id, label:title || (e.nextSibling?.textContent || '').trim().slice(0,60),
             group, radio:e.type==='radio', check:e.type==='checkbox', multiple:e.multiple, name:e.name,
-            checked:e.checked, value:e.value, disabled:e.disabled || !!e.closest('header,nav,footer,[role=search],[hidden]'),
+            checked:e.checked, value:e.value, disabled:e.disabled || !!e.closest('header,nav,footer,[hidden]'),
             options:Array.from(e.options || []).slice(0,250).filter(o=>!o.disabled)
                 .map(o=>[o.value,o.text.trim(),o.selected])};
     })""")
@@ -250,6 +250,15 @@ def _report_controls(page, selections):
                     item["selected"].append(token)
                 else:
                     item["selected"] = token
+    for key, group in list(groups.items()):
+        if not key.startswith("radio:"):
+            continue
+        group["radio"] = True
+        if all(re.fullmatch(r"(?:19|20)\d{2}\s*년?(?:도)?", opt["label"]) for opt in group["options"]):
+            group["key"] = "year:" + key
+            if group["label"] == "조회 구분":
+                group["label"] = "연도"
+    groups = {g["key"]: g for g in groups.values()}
     if len(selections) > 40:
         raise ValueError("조회 조건을 40개 이하로 선택하세요.")
     for position, (key, selection) in enumerate(selections.items()):
@@ -262,7 +271,7 @@ def _report_controls(page, selections):
         options = {o["token"]: o for o in item["options"]}
         if any(not isinstance(t, str) or t not in options for t in tokens):
             raise ValueError("조회 조건을 다시 선택하세요.")
-        if key.startswith(("radio:", "check:")):
+        if item.get("radio") or key.startswith("check:"):
             for token in (options if key.startswith("check:") else tokens):
                 control = controls.nth(int(token.split(":")[0]))
                 wanted = token in tokens
@@ -486,7 +495,10 @@ def _observe(browser, url, body):
             for candidate in options:
                 candidate["year_fields"] = {year: paths for year in years
                                              if (paths := _year_matches(candidate, year))}
-            options.sort(key=lambda candidate: not candidate["year_fields"])
+        options.sort(key=lambda candidate: (
+            bool(years) and not candidate.get("year_fields"),
+            not fs._json_media(candidate.get("media", "")),
+        ))
         view["candidates"] = options[:10]
         api = options[0]
         fs._set_api(view, api)

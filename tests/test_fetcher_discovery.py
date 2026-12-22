@@ -136,6 +136,34 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(len(result["candidates"]), 2)
 
     @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_radio_year_post_and_json_priority(self):
+        html = """<form role="search"><fieldset><legend>회계연도</legend>
+        <label><input type="radio" name="yr" value="2026" checked>2026년</label>
+        <label><input type="radio" name="yr" value="2025">2025년</label></fieldset>
+        <button type="button" onclick="report()">검색</button></form>
+        <script>function report(){
+          for(const path of ['/stats/table','/stats/data']){
+            fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({year:document.querySelector('input:checked').value})});
+          }
+        }</script>"""
+
+        def read(url, method, data, headers):
+            if url == ROOT:
+                return "text/html;charset=utf-8", html.encode()
+            if url.endswith("table"):
+                return "text/html", b"<table><tr><th>amount</th></tr><tr><td>123</td></tr></table>"
+            return "application/json", b'[{"amount":100}]'
+
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            result = screen({"phase":"inspect_query", "url":ROOT, "report_choices":{
+                "year:radio:yr":"1:2025"}})
+        self.assertTrue(result["report_controls"][0]["radio"])
+        self.assertEqual(result["api"]["media"], "application/json")
+        self.assertEqual(result["api"]["year_fields"], {"2025":["json.year"]})
+        self.assertEqual(len(result["candidates"]), 2)
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
     def test_fiscal_year_and_report_selection_reach_post(self):
         html = """<select id="year"><option>2026</option><option>2025</option></select>
         <label><input name="scope" type="radio" value="16" checked>16대 분야 연도별</label>

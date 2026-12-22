@@ -112,7 +112,7 @@ function updateSettings(){
   const quick = $("fetcherQuickData");
   const apiReady = !quick.hidden && $("fetcherQuickMake");
   const source = $("fetcherSourceMode")?.value || "auto";
-  const canExcel = ready && !$("fetcherQuickExcel").hidden;
+  const canExcel = ready && source==="auto" && !$("fetcherQuickExcel").hidden;
   const canJson = ready && source==="auto" && (apiReady ? quick.dataset.json==="true" :
     (view.api && /json/i.test(view.api.media || "application/json")));
   if((preferredFormat==="xlsx" && !canExcel) || (preferredFormat==="json" && !canJson)) preferredFormat="csv";
@@ -121,6 +121,7 @@ function updateSettings(){
     btn.disabled = !ready || (fmt==="xlsx" && !canExcel) || (fmt==="json" && !canJson);
     btn.setAttribute("aria-pressed", String(preferredFormat===fmt));
   }
+  if(apiReady) $("fetcherQuickMake").hidden=source!=="auto" || preferredFormat==="xlsx";
   const csv = $("fetcherOutputCsv");
   if(!csv.disabled && (csv.getAttribute("aria-pressed")==="false") !== (preferredFormat==="json")) csv.click();
   $("fetcherSplit").disabled = preferredFormat!=="csv";
@@ -561,6 +562,7 @@ function fetcherRenderScreen(){
   const units = $("fetcherUnits");
   root.replaceChildren();
   units.replaceChildren();
+  $("fetcherSourcePanel").replaceChildren();
   renderQuickExcel(view);
   if(!view) return;
   if(view.job && view.job !== "sample") $("fetcherJob").value = view.job;
@@ -611,11 +613,11 @@ function fetcherRenderScreen(){
   }
   if(view.capture) root.append(node("p", "조회 당시 조건 한 건으로 생성됩니다. 조건을 바꾸면 조회 API 분석을 다시 누르세요."));
   const hasWorkbook = view.downloads?.some(file => file.workbook);
-  if(view.excel_buttons?.length || view.tables?.length || hasWorkbook || Number(Boolean(view.api)) + Number(Boolean(view.downloads?.length)) + Number(Boolean(view.tables?.length)) > 1){
+  if(view.excel_buttons?.length || view.tables?.length || view.downloads?.length || view.api || view.request){
     const label = node("label", "입수 방식 ");
     const select = document.createElement("select");
     select.id = "fetcherSourceMode";
-    select.append(new Option("자동 · API → 파일 → 표", "auto"));
+    select.append(new Option("자동 · API 우선 → 파일 → 표", "auto"));
     if(view.downloads?.length) select.append(new Option("파일 다운로드 사용", "file"));
     if(hasWorkbook) select.append(new Option("엑셀 원본 저장 · 여러 파일 선택 가능 (모든 시트, CSV 변환 안 함)", "workbook"));
     if(view.excel_buttons?.length){
@@ -633,9 +635,11 @@ function fetcherRenderScreen(){
       select.addEventListener("change", () => { panel.hidden = select.value !== "excel_click"; });
       root.append(panel);
     }
-    if(view.tables?.length) select.append(new Option("화면 표 사용", "html"));
+    if(view.tables?.length) select.append(new Option("HTML 표 → CSV", "html"));
     if(view.tables?.length) select.append(new Option("셀리늄 · das_common 표 전체 입수 (GET · CSV)", "selenium"));
-    select.addEventListener("change", () => {
+    select.addEventListener("change", event => {
+      if(event.isTrusted) select.dataset.changed="1";
+      preferredFormat=select.value==="auto" && $("fetcherQuickMake") && $("fetcherQuickData").dataset.json==="true"?"json":"csv";
       const useBrowser = select.value === "selenium";
       if(useBrowser){
         for(const id of ["fetcherOutputCsv", "fetcherProductJoin"]){
@@ -648,7 +652,7 @@ function fetcherRenderScreen(){
       $("fetcherOutputCsv").disabled = useBrowser;
     });
     label.append(select);
-    root.append(label);
+    $("fetcherSourcePanel").append(label);
     if(view.via === "selenium" && !view.api && view.tables?.length){
       select.value = "selenium";
       select.dispatchEvent(new Event("change"));
@@ -842,7 +846,7 @@ function fetcherRenderScreen(){
       const source = $("fetcherSourceMode");
       if(source && source.value !== "selenium"){
         source.value = "html";
-        source.onchange?.();
+        source.dispatchEvent(new Event("change",{bubbles:true}));
       }
     };
     root.append(button);
@@ -892,6 +896,7 @@ function fetcherResetResult(){
 }
 
 // Keep the opened screen usable while the isolated worker checks dynamic requests.
+const initialSources = new WeakMap();
 async function fetcherAutoData(view, phase, serial, observedView = null){
   const box = $("fetcherQuickData");
   const current = ()=>serial === fetcherLoadSerial && view === fetcherScreen;
@@ -903,9 +908,10 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
   const title = node("strong",view.title || "현재 화면");
   const status = node("p","");
   box.append(title,status);
-  const fallback = view.downloads?.length || view.excel_buttons?.length ? "아래 파일을 선택하세요."
+  const fallbackText = ()=>view.downloads?.length || view.excel_buttons?.length ? "아래 파일을 선택하세요."
     : view.tables?.length ? "아래 표를 선택해 Python 코드를 만들 수 있습니다."
     : "관련 메뉴를 열거나 자료 자동 탐색을 사용하세요.";
+  let fallback=fallbackText();
   let data = observedView || view;
   if(phase === "open" && !view.capture && $("fetcherAutoApi").checked){
     status.textContent = "조회 자료를 찾는 중입니다. 기다리지 않고 아래 항목을 고를 수도 있습니다.";
@@ -914,6 +920,7 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
         prior:view.route || [],topic:"",fields:{}});
       if(!current() || box.dataset.formChanged==="true") return;
       if(observed.capture || observed.report_controls?.length || (!view.api && observed.post_notice)) data = observed;
+      if(observed !== data && !view.api && (observed.tables?.length || observed.downloads?.length || observed.excel_buttons?.length)) data=observed;
     }catch(error){
       if(!current()) return;
       if(!view.api){
@@ -923,6 +930,30 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     }
   }
   if(!current()) return;
+  // The page can expose tables and download links only after the query.
+  if(data!==view){
+    if(!initialSources.has(view)){
+      initialSources.set(view,{tables:view.tables,downloads:view.downloads,excel_buttons:view.excel_buttons});
+    }
+    const initial=initialSources.get(view);
+    let refresh=false;
+    for(const key of ["tables","downloads","excel_buttons"]){
+      let next=data[key]?.length ? data[key] : initial[key];
+      if(key==="downloads" && data.downloads?.length){
+        const files=new Map();
+        for(const file of [...(initial.downloads || []),...data.downloads]){
+          const id=JSON.stringify([file.url,file.method || "GET",file.body || "",file.params || {}]);
+          files.set(id,{...files.get(id),...file});
+        }
+        next=[...files.values()];
+      }
+      if(JSON.stringify(next)!==JSON.stringify(view[key])){
+        view[key]=next;
+        refresh=true;
+      }
+    }
+    if(refresh){ fetcherRenderScreen(); fallback=fallbackText(); }
+  }
   const controls = data.report_controls || [];
   let stale = false;
   if(controls.length){
@@ -941,13 +972,18 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
       select.multiple=Boolean(group.multiple);
       if(!group.selected && !select.multiple) select.append(new Option("선택하세요",""));
       for(const opt of group.options) select.append(new Option(opt.label,opt.token));
-      if(select.multiple){
-        for(const opt of select.options) opt.selected=group.selected.includes(opt.value);
+      const radio = group.radio || group.key.startsWith("radio:");
+      if(select.multiple || radio){
+        if(radio) select.value=group.selected;
+        else for(const opt of select.options) opt.selected=group.selected.includes(opt.value);
         const checks=node("div","","reportOptions");
         for(const option of select.options){
           const label=node("label","");
           const input=document.createElement("input");
-          input.type="checkbox";
+          if(!option.value) continue;
+          input.type=radio?"radio":"checkbox";
+          if(radio) input.name="report-"+group.key;
+          input.value=option.value;
           input.checked=option.selected;
           input.onchange=()=>{
             option.selected=input.checked;
@@ -958,7 +994,7 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
         }
         select.hidden=true;
         const block=node("div","");
-        block.append(node("strong",group.label+" · 복수 선택"),checks);
+        block.append(node("strong",group.label+(radio?"":" · 복수 선택")),checks);
         form.append(block);
         row.hidden=true;
       }else select.value = group.selected;
@@ -1014,7 +1050,8 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
   pick.setAttribute("aria-label","받을 자료");
   candidates.forEach((candidate,i)=>{
     const label = candidate.columns?.join(" · ") || candidate.url.split("?")[0].split("/").pop();
-    pick.append(new Option((i+1)+". "+label,i));
+    const kind = /json/i.test(candidate.media || "") ? "JSON" : /html/i.test(candidate.media || "") ? "HTML 표" : candidate.media || "API";
+    pick.append(new Option((i+1)+". "+kind+" · "+label,i));
   });
   if(candidates.length>1) box.append(pick);
   else if(!candidates[0].preview?.length && candidates[0].columns?.length) box.append(node("p",candidates[0].columns.join(" · ")));
@@ -1085,9 +1122,22 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     details.append(node("summary","요청 주소와 전송 조건 보기"),node("p",(candidate.method || "GET")+" "+candidate.url),node("pre",JSON.stringify(candidate.json || candidate.params || {},null,2)));
     info.append(details);
   }
-  pick.onchange = describe;
+  const recommend = ()=>{
+    const source=$("fetcherSourceMode");
+    const json=box.dataset.json==="true";
+    if(source && source.value==="selenium" && view.via==="selenium" && !view.api && data.capture && !source.dataset.changed){
+      source.value="auto";
+      source.dispatchEvent(new Event("change"));
+    }
+    if(source) source.options[0].text=json?"자동 · JSON API 우선":"자동 · API 우선 → 파일 → 표";
+    if(!source || source.value==="auto"){
+      preferredFormat=json && data.capture && candidates[Number(pick.value)].media ? "json":"csv";
+    }
+  };
+  pick.onchange = ()=>{describe(); recommend(); updateSettings();};
   describe();
   box.append(info,make);
+  recommend();
 }
 
 let fetcherLoadSerial=0;
@@ -1260,7 +1310,7 @@ async function fetcherExtract(quick = null){
   const download = fetcherScreen.downloads?.[downloadIndex];
   const target = quick?.screen || fetcherScreen;
   const route = [...(target.route || [])];
-  if(download && !(target.api && sourceMode === "auto") && !["selenium","excel_click"].includes(sourceMode) && !route.some(step => step.kind === "file" || step.kind === "popup")){
+  if(download && !(target.api && sourceMode === "auto") && !["selenium","excel_click","html"].includes(sourceMode) && !route.some(step => step.kind === "file" || step.kind === "popup")){
     route.push({kind: download.popup_label ? "popup" : "file", label: download.popup_label || download.label || "파일", url: download.url || ""});
   }
   fetcherStatus("클릭한 조건으로 코드를 만드는 중…");

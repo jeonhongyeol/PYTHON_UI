@@ -64,11 +64,13 @@ class BrowserTests(unittest.TestCase):
                     raise ValueError("조회 자료 없음")
                 result = screen({"phase": "open", "url": body["url"], "html": "<h2>지출</h2>"})
                 year = body.get("report_choices", {}).get("year:yr", "2026")
-                result.update(capture=True, query_clicked=True, report_controls=[
+                result.update(capture=True, query_clicked=True, downloads=[{"workbook":True, "label":"지출 엑셀", "url":"https://agency.example/budget.xlsx"}], report_controls=[
                     {"label":"회계연도", "key":"year:yr", "selected":year,
-                     "options":[{"label":y,"token":y} for y in ["2026","2025"]]}],
+                     "options":[{"label":y,"token":y} for y in ["2026","2025"]]},
+                    {"label":"구분", "key":"radio:scope", "selected":body.get("report_choices", {}).get("radio:scope","16"),
+                     "options":[{"label":y+"대 분야","token":y} for y in ["16","12"]]}],
                     api={"url": "https://agency.example/amounts", "year_fields":{year:["params.year"]},
-                              "method": "POST", "params": {"year": year}, "columns": ["분야", "금액"], "preview":[["교육", "125"],["산업", "80"]]})
+                              "method": "POST", "media":"application/json", "params": {"year": year}, "columns": ["분야", "금액"], "preview":[["교육", "125"],["산업", "80"]]})
                 return result
             if action == "nocode-fetcher" and body.get("phase") == "query":
                 updated = page.replace('value="02"', 'value="02" selected')
@@ -149,11 +151,18 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("125", find("#fetcherScreen").text)
         self.assertIn("상세 조회", find("#fetcherDeepMenu").text)
         wait.until(lambda _: "금액" in find("#fetcherQuickData").text)
+        find('#fetcherQuickData input[type=radio][value="12"]').click()
         Select(find("#fetcherQuickData select")).select_by_value("2025")
         self.assertFalse(browser.find_elements("css selector", "#fetcherQuickMake"))
         find("#fetcherReportSearch").click()
         wait.until(lambda _: "params.year = 2025" in find("#fetcherQuickData").text)
         self.assertEqual(find("#fetcherFiscalField").get_attribute("value"), "params.year")
+        self.assertTrue(find('#fetcherQuickData input[value="12"]').is_selected())
+        self.assertIn("지출 엑셀", find("#fetcherQuickExcel").text)
+        self.assertEqual(find('#fetcherFormats [data-format="json"]').get_attribute("aria-pressed"), "true")
+        Select(find("#fetcherSourceMode")).select_by_value("html")
+        self.assertFalse(find("#fetcherQuickMake").is_displayed())
+        Select(find("#fetcherSourceMode")).select_by_value("auto")
         self.assertIn("산업", find(".reportPreview").text)
         self.assertIn("2건", find("#fetcherEstimate").text)
         find('#fetcherFormats [data-format="json"]').click()
