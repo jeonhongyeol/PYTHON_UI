@@ -88,6 +88,41 @@ except ImportError:
     UC_AVAILABLE = False
     uc = None
 
+
+def installed_chrome_major():
+    """UC Mode가 실행할 Chrome의 메이저 버전. 확인하지 못하면 None."""
+    path = uc.find_chrome_executable() if UC_AVAILABLE else None
+    if not path:
+        return None
+    if os.name != "nt":
+        try:
+            text = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        found = re.search(r"(\d+)\.\d+\.\d+", text)
+        return int(found.group(1)) if found else None
+    # Windows의 chrome.exe는 --version을 출력하지 않고 창을 열므로 레지스트리와 버전 폴더에서 읽는다.
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Google\Chrome\BLBeacon") as key:
+            return int(str(winreg.QueryValueEx(key, "version")[0]).split(".")[0])
+    except (ImportError, OSError, ValueError):
+        pass
+    majors = {
+        int(item.name.split(".")[0])
+        for item in Path(path).parent.iterdir()
+        if item.is_dir() and re.fullmatch(r"\d+(\.\d+){3}", item.name)
+    }
+    # 업데이트 대기 중이면 버전 폴더가 둘 이상이라 어느 쪽이 실행될지 정할 수 없다.
+    return majors.pop() if len(majors) == 1 else None
+
+
+def reported_chrome_major(error):
+    """드라이버 버전 불일치 오류에 적힌 실제 Chrome의 메이저 버전. 다른 오류면 None."""
+    found = re.search(r"current browser version is (\d+)", str(error), re.I)
+    return int(found.group(1)) if found else None
+
+
 SELENIUM_VER = webdriver.__version__
 
 screenshot_path = '../screenshot'
@@ -155,7 +190,7 @@ class das_common:
         :param uc_mode: True면 undetected-chromedriver(UC Mode) 사용. 봇 탐지 우회에 유리합니다.
                         undetected_chromedriver가 설치되어 있지 않으면 일반 Selenium으로 폴백합니다.
         :param uc_version_main: UC Mode에서 Chrome 메이저 버전을 명시할 때 사용 (예: 131).
-                                None이면 자동 감지합니다.
+                                None이면 PC에 설치된 Chrome 버전을 찾아 맞춥니다.
         """
         self.screenshot_path = '../screenshot'
         self.down_path = down_path
@@ -299,6 +334,8 @@ class das_common:
                         "headless": headless,
                         "use_subprocess": True,
                     }
+                    if self._uc_version_main is None:
+                        self._uc_version_main = installed_chrome_major()
                     if self._uc_version_main is not None:
                         uc_kwargs["version_main"] = int(self._uc_version_main)
 
@@ -452,6 +489,10 @@ class das_common:
             except SessionNotCreatedException as e:
                 last_exception = e
                 logging.warning(f"Chrome 세션 생성 실패(시도 {attempt + 1}/2): {e}")
+                major = reported_chrome_major(e) if self._uc_mode else None
+                if major and attempt == 0:
+                    logging.warning(f"[das_common] 설치된 Chrome {major} 버전에 맞는 드라이버로 다시 시도합니다.")
+                    self._uc_version_main = major
                 try:
                     if 'driver' in locals() and driver is not None:
                         driver.quit()
