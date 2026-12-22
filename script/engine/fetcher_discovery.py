@@ -96,9 +96,10 @@ def discover(body):
 
 def _numeric_records(value):
     if isinstance(value, dict):
-        return max((_numeric_records(x) for x in value.values() if isinstance(x, (dict, list))), default=0)
+        return max((_numeric_records(x) for x in value.values() if isinstance(x, (dict, list))), default=(0, []), key=lambda item: item[0])
     if not isinstance(value, list):
-        return 0
+        return 0, []
+    columns = []
     score = 0
     for row in value[:100]:
         if not isinstance(row, dict):
@@ -108,8 +109,10 @@ def _numeric_records(value):
             and re.fullmatch(r"[+-]?[0-9,]+(?:\.\d+)?%?", str(x).strip())
             for key, x in row.items()
         ):
+            if not score:
+                columns = [k for k in row if len(k) <= 40 and not fs.contains_secret(k)][:6]
             score += 1
-    return score
+    return score, columns
 
 
 def _candidate(url, method, payload, media, data):
@@ -118,7 +121,7 @@ def _candidate(url, method, payload, media, data):
     ):
         return None
     if fs._json_media(media):
-        score = _numeric_records(json.loads(data))
+        score, columns = _numeric_records(json.loads(data))
     elif fs._csv_media(media):
         score = int(bool(fs._plain_table(data[:8192]) and re.search(rb"\d", data)))
     else:
@@ -133,6 +136,8 @@ def _candidate(url, method, payload, media, data):
     else:
         api = fs._response_request(url, method, fs._fields(dict(parse_qsl(payload, keep_blank_values=True))))
     api["media"] = media
+    if fs._json_media(media):
+        api["columns"] = columns
     return score, api
 
 

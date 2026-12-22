@@ -55,6 +55,7 @@ class DiscoveryTests(unittest.TestCase):
         _, api = _candidate(
             ROOT + "search", "POST", {"month": "05"}, "application/json", b'{"rows":[{"value":"3.14"}]}'
         )
+        self.assertEqual(api["columns"], ["value"])
         for output in ("csv", "json"):
             view = screen({"phase": "open", "url": ROOT, "html": RATES})
             view.update(api=api, capture=True)

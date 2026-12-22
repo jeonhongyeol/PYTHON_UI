@@ -699,11 +699,13 @@ function fetcherRenderScreen(){
       const product = view.products;
       if(name && (name === product?.field || (product?.flags && product.options.some(option => option.code === name)))){
         const all = $("fetcherAllItems");
+        all.closest("details").open = true;
         all.setAttribute("aria-pressed", "false");
         all.textContent = "선택 항목만";
       }
       if(name && (target.type === "date" || Object.values(view.period?.roles || {}).includes(name))){
         const period = $("fetcherPeriodAll");
+        period.closest("details").open = true;
         period.setAttribute("aria-pressed", "false");
         period.textContent = "현재 기간만";
       }
@@ -778,6 +780,71 @@ function fetcherResetResult(){
   fetcherPaint();
 }
 
+// Keep the opened screen usable while the isolated worker checks dynamic requests.
+async function fetcherAutoData(view, phase, serial){
+  const box = $("fetcherQuickData");
+  const current = ()=>serial === fetcherLoadSerial && view === fetcherScreen;
+  box.replaceChildren();
+  box.hidden = false;
+  const title = node("strong",view.title || "현재 화면");
+  const status = node("p","");
+  box.append(title,status);
+  const fallback = view.downloads?.length || view.excel_buttons?.length ? "아래 파일을 선택하세요."
+    : view.tables?.length ? "아래 표를 선택해 Python 코드를 만들 수 있습니다."
+    : "관련 메뉴를 열거나 자료 자동 탐색을 사용하세요.";
+  let data = view;
+  if(!data.api && phase === "open" && $("fetcherAutoApi").checked){
+    if(!view.request && !view.tables?.length && !view.downloads?.length && !view.excel_buttons?.length &&
+        (view.menus?.length || view.more_menus?.length)){
+      status.textContent = "관련 메뉴에서 받을 자료를 선택하세요. 선택한 화면을 자동 분석합니다.";
+      return;
+    }
+    status.textContent = "조회 자료를 찾는 중입니다. 기다리지 않고 아래 항목을 고를 수도 있습니다.";
+    try{
+      const observed = await api("nocode-fetcher", {phase:"inspect_query",url:view.url,
+        prior:view.route || [],topic:"",fields:{}});
+      if(!current()) return;
+      if(observed.capture && observed.api) data = observed;
+    }catch(error){
+      if(current()) status.textContent = "자동 조회를 마치지 못했습니다. "+fallback+" "+error.message;
+      return;
+    }
+  }
+  if(!current()) return;
+  if(!data.api){
+    status.textContent = fallback;
+    return;
+  }
+  const candidates = data.candidates?.length ? data.candidates : [data.api];
+  status.textContent = data.capture ? "수치 데이터를 찾았습니다. 조회 당시 조건 1건만 저장합니다."
+    : "데이터 주소를 찾았습니다. 실제 응답과 수집 기간은 실행 후 확인하세요.";
+  const pick = document.createElement("select");
+  pick.setAttribute("aria-label","받을 자료");
+  candidates.forEach((candidate,i)=>{
+    const label = candidate.columns?.join(" · ") || candidate.url.split("?")[0].split("/").pop();
+    pick.append(new Option((i+1)+". "+label,i));
+  });
+  if(candidates.length>1) box.append(pick);
+  else if(candidates[0].columns?.length) box.append(node("p",candidates[0].columns.join(" · ")));
+  const make = node("button","입수.py 만들기");
+  make.type = "button";
+  make.className = "solid";
+  make.id = "fetcherQuickMake";
+  make.onclick = async ()=>{
+    if(!current() || $("fetcherGoBtn").disabled) return;
+    make.disabled = true;
+    try{
+      const screen = {...data,api:candidates[Number(pick.value)],via:"api"};
+      await fetcherExtract({mode:"auto",screen,serial});
+    }catch(error){
+      if(current()) status.textContent = error.message+" "+fallback;
+    }finally{
+      make.disabled = false;
+    }
+  };
+  box.append(make);
+}
+
 let fetcherLoadSerial=0;
 async function fetcherLoad(body, preserveForm=false){
   const serial=++fetcherLoadSerial;
@@ -800,6 +867,7 @@ async function fetcherLoad(body, preserveForm=false){
   const timer=setInterval(update,1000);
   const previous=fetcherScreen;
   $("fetcherQuickExcel").hidden = true;
+  $("fetcherQuickData").hidden = true;
   $("fetcherExtractBtn").disabled = true;
   $("fetcherQueryBtn").disabled = true;
   $("fetcherDiscover").disabled = $("fetcherInspect").disabled = true;
@@ -845,7 +913,8 @@ async function fetcherLoad(body, preserveForm=false){
     info.style.color="#047857";
     const quick = $("fetcherQuickExcel");
     if(!quick.hidden) info.textContent = [menuName,"엑셀을 찾았습니다. 아래에서 선택하면 입수 방식은 자동으로 정해집니다."].filter(Boolean).join(" · ");
-    (quick.hidden ? $("fetcherScreen") : quick).scrollIntoView({block:"start"});
+    fetcherAutoData(result,body.phase,serial);
+    $("fetcherQuickData").scrollIntoView({block:"nearest"});
     fetcherStatus(samePage ? menuName+" · 이전 화면과 동일합니다. 조회 API 분석을 확인하세요." : menuName ? menuName+" · 조회 완료" : (result.notes || [])[0] || "화면을 불러왔습니다.");
   }catch(error){
     if(serial === fetcherLoadSerial){
@@ -922,14 +991,15 @@ async function fetcherExtract(quick = null){
   if(workbooks && !workbooks.length) throw new Error("저장할 엑셀 파일을 선택하세요.");
   const downloadIndex = workbooks?.[0] ?? Number($("fetcherDownloadChoice")?.value || 0);
   const download = fetcherScreen.downloads?.[downloadIndex];
-  const route = [...(fetcherScreen.route || [])];
-  if(download && !["selenium","excel_click"].includes(sourceMode) && !route.some(step => step.kind === "file" || step.kind === "popup")){
+  const target = quick?.screen || fetcherScreen;
+  const route = [...(target.route || [])];
+  if(download && !(target.api && sourceMode === "auto") && !["selenium","excel_click"].includes(sourceMode) && !route.some(step => step.kind === "file" || step.kind === "popup")){
     route.push({kind: download.popup_label ? "popup" : "file", label: download.popup_label || download.label || "파일", url: download.url || ""});
   }
   fetcherStatus("클릭한 조건으로 코드를 만드는 중…");
   const made = await api("nocode-fetcher", {
     phase:"screen",
-    screen:{...fetcherScreen, route},
+    screen:{...target, route},
     job:$("fetcherJob").value.trim(),
     save_path:$("fetcherOut").value.trim(),
     units,
@@ -945,6 +1015,7 @@ async function fetcherExtract(quick = null){
     generate_mode:quick ? "acquire" : $("fetcherGenerateMode").value,
     selector:picked ? picked.dataset.selector : ""
   });
+  if(quick?.serial != null && quick.serial !== fetcherLoadSerial) return;
   fetcherFromScreen = true;
   fetcherCode = made.code;
   fetcherCodeName = made.filename === "검수_입수.py" ? "검수_입수.py" : "입수.py";
@@ -957,7 +1028,7 @@ async function fetcherExtract(quick = null){
   fetcherPlan = {kind:made.kind, calls:made.calls, notes:made.notes || [], secrets:[], columns:[], rows:[], loops:[], tables:fetcherScreen.tables || []};
   fetcherPaint();
   fetcherShow(5);
-  fetcherStatus(made.csv_name + "로 저장하는 process()를 만들었습니다.");
+  fetcherStatus(made.csv_name + " 저장 코드 완성 · Python 다운로드 후 PyCharm에서 실행하세요.");
 }
 
 $("fetcherDiscover").onclick = () => {

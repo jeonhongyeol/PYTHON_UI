@@ -58,6 +58,13 @@ class BrowserTests(unittest.TestCase):
                 if body["url"].endswith("/blocked"):
                     raise ValueError("웹 방화벽 차단")
                 return screen({**body, "html": page})
+            if action == "nocode-fetcher" and body.get("phase") == "inspect_query":
+                if "/spending" not in body["url"]:
+                    raise ValueError("조회 자료 없음")
+                result = screen({"phase": "open", "url": body["url"], "html": "<h2>지출</h2>"})
+                result.update(capture=True, api={"url": "https://agency.example/amounts",
+                              "method": "GET", "params": {"year": "2025"}, "columns": ["분야", "금액"]})
+                return result
             if action == "nocode-fetcher" and body.get("phase") == "query":
                 updated = page.replace('value="02"', 'value="02" selected')
                 updated = updated.replace('value="B">Gas', 'value="C">Fixed loan')
@@ -135,12 +142,18 @@ class BrowserTests(unittest.TestCase):
         wait.until(lambda _: "분야별 지출" in find("#fetcherMenuResult").text)
         self.assertIn("표 1개", find("#fetcherMenuResult").text)
         self.assertIn("125", find("#fetcherScreen").text)
+        wait.until(lambda _: "금액" in find("#fetcherQuickData").text)
+        find("#fetcherQuickMake").click()
+        wait.until(lambda _: "/amounts" in find("#fetcherCode").text)
+        self.assertIn("2025", find("#fetcherCode").text)
+        self.assertNotIn("annual.xlsx", find("#fetcherCode").text)
+        find('#fetcherSteps button[data-step="1"]').click()
         quick = find('[data-quick-excel="workbook"]')
         self.assertFalse(quick.is_enabled())
         find("#fetcherQuickExcel button").click()
         self.assertIn("2개", quick.text)
         quick.click()
-        wait.until(lambda _: find("#fetcherDownload").is_displayed())
+        wait.until(lambda _: "/annual.xlsx" in find("#fetcherCode").text)
         self.assertIn("/spending",find("#fetcherCode").text)
         self.assertIn("/annual.xlsx", find("#fetcherCode").text)
         self.assertIn("/budget.xlsx", find("#fetcherCode").text)
