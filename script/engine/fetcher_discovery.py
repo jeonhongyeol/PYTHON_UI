@@ -96,10 +96,11 @@ def discover(body):
 
 def _numeric_records(value):
     if isinstance(value, dict):
-        return max((_numeric_records(x) for x in value.values() if isinstance(x, (dict, list))), default=(0, []), key=lambda item: item[0])
+        return max((_numeric_records(x) for x in value.values() if isinstance(x, (dict, list))), default=(0, [], []), key=lambda item: item[0])
     if not isinstance(value, list):
-        return 0, []
+        return 0, [], []
     columns = []
+    preview = []
     score = 0
     for row in value[:100]:
         if not isinstance(row, dict):
@@ -111,8 +112,11 @@ def _numeric_records(value):
         ):
             if not score:
                 columns = [k for k in row if len(k) <= 40 and not fs.contains_secret(k)][:6]
+            if len(preview) < 6:
+                preview.append([str(row[k])[:80] if isinstance(row.get(k), (int, float, str))
+                                and not fs.contains_secret(str(row[k])) else "" for k in columns])
             score += 1
-    return score, columns
+    return score, columns, preview
 
 
 def _candidate(url, method, payload, media, data):
@@ -123,7 +127,7 @@ def _candidate(url, method, payload, media, data):
     if media in {"text/plain", "text/html"} and data.lstrip()[:1] in (b"{", b"["):
         media = "application/json"
     if fs._json_media(media):
-        score, columns = _numeric_records(json.loads(data))
+        score, columns, preview = _numeric_records(json.loads(data))
     elif media == "text/html" and method == "POST" and b"<table" in data.lower():
         from bs4 import BeautifulSoup
         tables = fs._tables(BeautifulSoup(data, "html.parser"))
@@ -146,6 +150,7 @@ def _candidate(url, method, payload, media, data):
     api["media"] = media
     if fs._json_media(media):
         api["columns"] = columns
+        api["preview"] = preview
     return score, api
 
 
@@ -201,53 +206,81 @@ def _report_controls(page, selections):
     if not isinstance(selections, dict):
         raise ValueError("조회 조건을 다시 선택하세요.")
     groups = {}
-    controls = page.locator("select:not([multiple]), input[type=radio]")
-    records = controls.evaluate_all("""els => els.slice(0,120).map((e,i) => {
-        const label = e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.title ||
-            (e.nextSibling?.textContent || '').trim().slice(0,60);
-        return {i, key:e.name || e.id, label, radio:e.type==='radio', name:e.name,
-            checked:e.checked, value:e.value, disabled:e.disabled,
+    controls = page.locator("select, input[type=radio], input[type=checkbox]")
+    records = controls.evaluate_all("""els => els.slice(0,200).map((e,i) => {
+        const label = e.labels?.[0]?.cloneNode(true);
+        label?.querySelectorAll("select,input").forEach(c=>c.remove());
+        const title = label?.textContent.trim() || e.getAttribute('aria-label') || e.title;
+        const group = e.closest("fieldset")?.querySelector("legend")?.textContent.trim()
+              || e.closest("tr")?.querySelector("th")?.textContent.trim();
+        return {i, key:e.name || e.id, label:title || (e.nextSibling?.textContent || '').trim().slice(0,60),
+            group, radio:e.type==='radio', check:e.type==='checkbox', multiple:e.multiple, name:e.name,
+            checked:e.checked, value:e.value, disabled:e.disabled || !!e.closest('header,nav,footer,[role=search],[hidden]'),
             options:Array.from(e.options || []).slice(0,250).filter(o=>!o.disabled)
-                .map(o=>[o.value,o.text.trim()])};
+                .map(o=>[o.value,o.text.trim(),o.selected])};
     })""")
     for rec in records:
         if rec["disabled"]:
             continue
-        if rec["radio"]:
-            key = "radio:" + (rec["name"] or "options")
-            choices = [[rec["value"], rec["label"]]]
+        multi = rec["check"] or rec["multiple"]
+        if rec["radio"] or rec["check"]:
+            key = ("check:" if rec["check"] else "radio:") + (rec["name"] or "options")
+            choices = [(rec["value"], rec["label"], rec["checked"])]
+            title = rec.get("group") or ("항목" if multi else "조회 구분")
         else:
-            key = "year:" + (rec["key"] or str(rec["i"]))
-            choices = [(v, t) for v, t in rec["options"] if re.fullmatch(r"(?:19|20)\d{2}\s*년?(?:도)?", t)]
-            if not choices:
-                continue
-        for value, label in choices:
+            choices = rec["options"]
+            years = [o for o in choices if re.fullmatch(r"(?:19|20)\d{2}\s*년?(?:도)?", o[1])]
+            annual = bool(years) and not multi and len(years) >= len(choices) - 1
+            key = ("year:" if annual else "select:") + (rec["key"] or str(rec["i"]))
+            title = rec["label"] or rec.get("group") or ("회계연도" if annual else rec["key"] or "선택 항목")
+            if annual:
+                choices = years
+        if fs.contains_secret(title) or re.search(r"로그인|약관|동의|개인정보|consent|agree|language|사이트 이동", title, re.I):
+            continue
+        for value, label, selected in choices:
             if (not label or not value or len(value) > 100 or len(label) > 100
                     or any(fs.contains_secret(x) or UNSAFE.search(x) for x in (key, label, value))):
                 continue
-            item = groups.setdefault(key, {"key": key, "label": "조회 구분" if rec["radio"] else "회계연도",
-                                           "options": [], "selected": ""})
+            item = groups.setdefault(key, {"key": key, "label": title[:60], "multiple": multi,
+                                           "options": [], "selected": [] if multi else ""})
             token = f'{rec["i"]}:{value}'
             item["options"].append({"token": token, "label": label, "value": value})
-            if rec["checked"] if rec["radio"] else value == rec["value"]:
-                item["selected"] = token
-    for key, token in selections.items():
-        item = groups.get(key)
-        option = next((o for o in item["options"] if o["token"] == token), None) if item else None
-        if not option:
-            raise ValueError("사이트의 조회 조건이 바뀌었습니다. 다시 이동하세요.")
-        control = controls.nth(int(token.split(":")[0]))
-        if key.startswith("radio:"):
-            if not control.is_checked():
-                if control.is_visible():
-                    control.check()
+            if selected:
+                if multi:
+                    item["selected"].append(token)
                 else:
-                    control.evaluate("e => e.labels[0].click()")
-            if not control.is_checked():
-                raise ValueError("조회 구분 선택에 실패했습니다.")
+                    item["selected"] = token
+    if len(selections) > 40:
+        raise ValueError("조회 조건을 40개 이하로 선택하세요.")
+    for position, (key, selection) in enumerate(selections.items()):
+        if position:
+            groups = {g["key"]:g for g in _report_controls(page, {})}
+        item = groups.get(key)
+        if not item or item["multiple"] != isinstance(selection, list):
+            raise ValueError("사이트의 조회 조건이 바뀌었습니다. 다시 이동하세요.")
+        tokens = selection if item["multiple"] else [selection]
+        options = {o["token"]: o for o in item["options"]}
+        if any(not isinstance(t, str) or t not in options for t in tokens):
+            raise ValueError("조회 조건을 다시 선택하세요.")
+        if key.startswith(("radio:", "check:")):
+            for token in (options if key.startswith("check:") else tokens):
+                control = controls.nth(int(token.split(":")[0]))
+                wanted = token in tokens
+                if control.is_checked() != wanted:
+                    if control.is_visible():
+                        control.set_checked(wanted)
+                    else:
+                        control.evaluate("e => e.labels[0].click()")
+                if control.is_checked() != wanted:
+                    raise ValueError("조회 구분 선택에 실패했습니다.")
         else:
-            control.select_option(option["value"])
-        item["selected"] = token
+            control = controls.nth(int(next(iter(options)).split(":")[0]))
+            control.select_option([options[t]["value"] for t in tokens])
+        item["selected"] = selection
+        if position == len(selections)-1:
+            page.wait_for_timeout(300)
+    if selections:
+        return _report_controls(page, {})
     return list(groups.values())
 
 

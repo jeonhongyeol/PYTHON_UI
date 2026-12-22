@@ -213,3 +213,50 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(result["api"]["method"], "POST")
         made = screen({"phase":"screen", "screen":result, "fiscal_field":"params.fiscalYear"})
         self.assertEqual(made["fiscal_years"], ["2026","2024"])
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_item_dropdown_and_checkboxes_replayed_in_api(self):
+        html = """<label>지역<select id="region"><option value="01">서울</option>
+        <option value="02">부산</option></select></label>
+        <fieldset><legend>상품</legend>
+        <label><input type="checkbox" name="item" value="A" checked>예금</label>
+        <label><input type="checkbox" name="item" value="B">대출</label></fieldset>
+        <button onclick="loadRates()">검색</button>
+        <script>function loadRates(){
+          const items=Array.from(document.querySelectorAll('input:checked'), el=>el.value);
+          fetch('/stats/list',{method:'POST',headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({region:document.querySelector('select').value, items})});
+        }</script>"""
+        def read(url, method, data, headers):
+            if url == ROOT:
+                return "text/html;charset=utf-8", html.encode()
+            return "application/json", b'{"rows":[{"rate":3.25,"name":"loan"}]}'
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            result = screen({"phase":"inspect_query", "url":ROOT, "report_choices":{
+                "select:region":"0:02", "check:item":["2:B"]}})
+        self.assertEqual([g["label"] for g in result["report_controls"]], ["지역","상품"])
+        self.assertEqual(result["api"]["json"], {"region":"02","items":["B"]})
+        self.assertEqual(result["api"]["preview"], [["3.25","loan"]])
+        made = screen({"phase":"screen", "screen":result, "job":"loan"})
+        self.assertIn("'region': '02'", made["code"])
+        self.assertIn("'items': ['B']", made["code"])
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_linked_option_refreshes_after_parent_selection(self):
+        html = """<label>지역<select id="area" onchange="refresh()"><option value="a">서울</option>
+        <option value="b">부산</option></select></label>
+        <label>상품<select name="product"><option value="old">기존 상품</option></select></label>
+        <button onclick="fetch('/stats/list?product='+document.querySelector('[name=product]').value)">검색</button>
+        <script>function refresh(){
+            const child=document.querySelector('[name=product]');
+            child.replaceChildren(new Option('신규 상품','new'),new Option('우대 상품','plus'));
+        }</script>"""
+        def read(url, method, data, headers):
+            if url == ROOT:
+                return "text/html;charset=utf-8", html.encode()
+            return "application/json", b'[{"price":200}]'
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            result = screen({"phase":"inspect_query", "url":ROOT,
+                             "report_choices":{"select:area":"0:b","select:product":"1:plus"}})
+        self.assertEqual(result["report_controls"][1]["options"][1]["label"], "우대 상품")
+        self.assertEqual(result["api"]["params"]["product"], "plus")

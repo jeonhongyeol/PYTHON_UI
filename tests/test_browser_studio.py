@@ -68,7 +68,7 @@ class BrowserTests(unittest.TestCase):
                     {"label":"회계연도", "key":"year:yr", "selected":year,
                      "options":[{"label":y,"token":y} for y in ["2026","2025"]]}],
                     api={"url": "https://agency.example/amounts", "year_fields":{year:["params.year"]},
-                              "method": "POST", "params": {"year": year}, "columns": ["분야", "금액"]})
+                              "method": "POST", "params": {"year": year}, "columns": ["분야", "금액"], "preview":[["교육", "125"],["산업", "80"]]})
                 return result
             if action == "nocode-fetcher" and body.get("phase") == "query":
                 updated = page.replace('value="02"', 'value="02" selected')
@@ -154,7 +154,13 @@ class BrowserTests(unittest.TestCase):
         find("#fetcherReportSearch").click()
         wait.until(lambda _: "params.year = 2025" in find("#fetcherQuickData").text)
         self.assertEqual(find("#fetcherFiscalField").get_attribute("value"), "params.year")
-        find("#fetcherQuickMake").click()
+        self.assertIn("산업", find(".reportPreview").text)
+        self.assertIn("2건", find("#fetcherEstimate").text)
+        find('#fetcherFormats [data-format="json"]').click()
+        self.assertTrue(find("#fetcherSplit").get_property("disabled"))
+        find('#fetcherFormats [data-format="csv"]').click()
+        self.assertTrue(find("#fetcherQuickMake").is_enabled())
+        find("#fetcherExtractBtn").click()
         wait.until(lambda _: "/amounts" in find("#fetcherCode").text)
         self.assertIn("2025", find("#fetcherCode").text)
         self.assertIn("2026", find("#fetcherCode").text)

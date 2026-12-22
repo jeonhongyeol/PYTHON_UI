@@ -35,7 +35,10 @@ TABLE = """
 class FetcherPlanTests(unittest.TestCase):
     def test_wizard_steps_are_in_the_page(self):
         page = Path(__file__).resolve().parents[1].joinpath("web/index.html").read_text(encoding="utf-8")
-        for label in ("1. 요청 입력", "2. 방식", "3. 옵션·저장", "4. 미리보기", "5. 코드", "LOCAL ONLY", "파일 하나", "연도별 파일", "항목별 파일"):
+        from bs4 import BeautifulSoup
+        steps = BeautifulSoup(page, "html.parser").select("#fetcherSteps > button")
+        self.assertEqual([btn.get_text(strip=True) for btn in steps], ["① 사이트 연결", "② 자료 선택", "③ 코드 확인"])
+        for label in ("요청 방식", "반복 조건", "표본", "로컬 코드 생성", "파일 하나", "연도별 파일", "항목별 파일"):
             self.assertIn(label, page)
     def test_curl_and_select_become_one_merged_csv_loop(self):
         found = plan({"request": CURL, "sample": SELECT + '<script>ignored</script>'})

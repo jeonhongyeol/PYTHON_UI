@@ -105,12 +105,105 @@ let fetcherCodeName = "입수.py";
 let fetcherFile = null;
 let fetcherAlternative = "";
 
+let preferredFormat = "csv";
+function updateSettings(){
+  const view = fetcherScreen;
+  const ready = Boolean(view);
+  const quick = $("fetcherQuickData");
+  const apiReady = !quick.hidden && $("fetcherQuickMake");
+  const source = $("fetcherSourceMode")?.value || "auto";
+  const canExcel = ready && !$("fetcherQuickExcel").hidden;
+  const canJson = ready && source==="auto" && (apiReady ? quick.dataset.json==="true" :
+    (view.api && /json/i.test(view.api.media || "application/json")));
+  if((preferredFormat==="xlsx" && !canExcel) || (preferredFormat==="json" && !canJson)) preferredFormat="csv";
+  for(const btn of $("fetcherFormats").querySelectorAll("button")){
+    const fmt=btn.dataset.format;
+    btn.disabled = !ready || (fmt==="xlsx" && !canExcel) || (fmt==="json" && !canJson);
+    btn.setAttribute("aria-pressed", String(preferredFormat===fmt));
+  }
+  const csv = $("fetcherOutputCsv");
+  if(!csv.disabled && (csv.getAttribute("aria-pressed")==="false") !== (preferredFormat==="json")) csv.click();
+  $("fetcherSplit").disabled = preferredFormat!=="csv";
+  $("fetcherSplit").querySelector('[value="item"]').disabled = !view?.products?.options?.length || Boolean(apiReady);
+  if($("fetcherSplit").selectedOptions[0]?.disabled) fetcherSaveMode("one");
+  const active = fetcherStep===1 && ready;
+  $("fetcherPick").disabled=!ready;
+  $("fetcherSteps").querySelector('[data-step="5"]').disabled=!fetcherCode;
+  $("fetcherReview").hidden=!fetcherPlan;
+  $("fetcherSteps").querySelector('[data-step="1"]').setAttribute("aria-current",String(!ready && fetcherStep===1));
+  $("fetcherPick").setAttribute("aria-current",String(active));
+  $("fetcherHeading").textContent=ready?"받을 자료를 선택하세요":"어디에서 자료를 받을까요?";
+  $("fetcherSide").hidden=!ready && fetcherStep===1;
+  $("fetcherSettings").hidden=!active;
+  $("fetcherResultSummary").hidden=fetcherStep===1;
+  $("fetcherActualFormat").textContent=(fetcherPlan?.output || "csv").toUpperCase();
+  $("fetcherNext").hidden=fetcherStep===1;
+  $("fetcherPrev").hidden=fetcherStep===1;
+  const excel=preferredFormat==="xlsx";
+  const mode=$("fetcherGenerateMode").value;
+  const fiscal=$("fetcherFiscalField");
+  const captured=apiReady && source==="auto" && mode==="acquire" && !excel;
+  const checks=$("fetcherQuickExcel").querySelectorAll("input:checked").length;
+  const calls=excel?checks:captured && quick.dataset.captured==="true"?
+    (fiscal?.value ? Number(fiscal.dataset.count) : 1):null;
+  const estimate=$("fetcherEstimate");
+  estimate.replaceChildren();
+  const entries=[["조회 범위",excel?"선택한 원본":captured && fiscal?.value?"전체 회계연도":captured?"검색 조건":"화면 선택 조건"],
+    ["예상 호출",calls===null?"생성 시 계산":calls+"건"],
+    ["파일 형식",excel?"엑셀 원본":preferredFormat.toUpperCase()],
+    ["생성 코드",excel || mode==="acquire"?"입수.py":mode==="valid"?"검수_입수.py":"입수 + 검증"]];
+  for(const [key,value] of entries){
+    const row=node("div","");
+    row.append(node("span",key),node("strong",value));
+    estimate.append(row);
+  }
+  $("fetcherExtractBtn").textContent=quick.dataset.stale==="true" && !excel && source==="auto"?"변경한 조건으로 검색":excel?"선택한 엑셀 코드 만들기":mode==="acquire"?"입수.py 만들기 →":"코드 만들기 →";
+}
+$("fetcherPick").onclick=()=>{
+  fetcherShow(1);
+  $("fetcherQuickData").scrollIntoView({block:"nearest"});
+};
+$("fetcherFormats").onclick=e=>{
+  const fmt=e.target.dataset.format;
+  if(!fmt) return;
+  preferredFormat=fmt;
+  updateSettings();
+  if(fmt==="xlsx") $("fetcherQuickExcel").scrollIntoView({block:"center"});
+};
+$("fetcherSplit").onchange=()=>fetcherSaveMode($("fetcherSplit").value);
+form.addEventListener("change",updateSettings);
+function buildSelected(){
+  if(preferredFormat==="xlsx"){
+    const groups=[...$("fetcherQuickExcel").querySelectorAll("[data-quick-excel]")].filter(b=>!b.disabled);
+    if(groups.length!==1){
+      $("fetcherQuickExcel").scrollIntoView({block:"center"});
+      fetcherStatus("원본 파일 또는 화면 버튼 중 한 그룹에서 자료를 선택하세요.");
+      return;
+    }
+    groups[0].click();
+    return;
+  }
+  if(($("fetcherSourceMode")?.value || "auto")==="auto" && $("fetcherGenerateMode").value==="acquire" && !$("fetcherQuickData").hidden){
+    if($("fetcherQuickData").dataset.stale==="true"){
+      $("fetcherReportSearch")?.click();
+      return;
+    }
+    if($("fetcherQuickMake")){
+      $("fetcherQuickMake").click();
+      return;
+    }
+  }
+  fetcherExtract().catch(error=>fetcherStatus(error.message));
+}
+
 function fetcherShow(step){
   fetcherStep = step;
-  for(const section of $("fetcherMain").querySelectorAll("section")) section.hidden = Number(section.dataset.step) !== step;
+  for(const section of $("fetcherMain").querySelectorAll("section[data-step]")) section.hidden = Number(section.dataset.step) !== step;
   for(const button of $("fetcherSteps").querySelectorAll("button")) button.setAttribute("aria-current", Number(button.dataset.step) === step ? "true" : "false");
   $("fetcherPrev").disabled = step === 1;
   $("fetcherNext").textContent = step === 5 ? "코드 다시 만들기" : "다음";
+  updateSettings();
+  $("fetcherMain").closest(".fetcherFrame").scrollTop=0;
 }
 
 function fetcherStatus(text){
@@ -261,8 +354,9 @@ async function fetcherGenerate(){
 $("fetcherSteps").onclick = event => {
   const step = Number(event.target?.dataset?.step);
   if(step) fetcherShow(step);
+  if(step===1) $("fetcherUrl").focus();
 };
-$("fetcherPrev").onclick = () => fetcherShow(Math.max(1, fetcherStep - 1));
+$("fetcherPrev").onclick = () => fetcherShow(fetcherFromScreen && fetcherStep===5 ? 1 : Math.max(1, fetcherStep - 1));
 $("fetcherAnalyze").onclick = () => fetcherAnalyze().then(() => fetcherShow(2)).catch(error => fetcherStatus(error.message));
 $("fetcherTable").onchange = () => {
   if(!$("fetcherRequest").value.trim() && !$("fetcherSample").value.trim() && !fetcherFile) return;
@@ -338,6 +432,10 @@ $("fetcherNext").onclick = async () => {
       return;
     }
     if(fetcherStep === 1){
+      if(!$("fetcherRequest").value.trim() && !$("fetcherSample").value.trim() && !fetcherFile){
+        $("fetcherGoBtn").click();
+        return;
+      }
       await fetcherAnalyze();
       fetcherShow(2);
       return;
@@ -426,6 +524,7 @@ function renderQuickExcel(view){
       const pick = selected().length !== checks.length;
       checks.forEach(check=>check.checked=pick);
       refresh();
+      updateSettings();
     };
     list.onchange = refresh;
     const status = node("div","");
@@ -550,7 +649,7 @@ function fetcherRenderScreen(){
     });
     label.append(select);
     root.append(label);
-    if(view.via === "selenium" && view.tables?.length){
+    if(view.via === "selenium" && !view.api && view.tables?.length){
       select.value = "selenium";
       select.dispatchEvent(new Event("change"));
     }
@@ -703,6 +802,10 @@ function fetcherRenderScreen(){
       form.append(wrap);
     }
     form.addEventListener("change", ({target}) => {
+      // A captured API belongs to the previous form values.
+      const quick=$("fetcherQuickData");
+      quick.dataset.formChanged="true";
+      quick.hidden=true;
       const name = target.dataset.name;
       const product = view.products;
       if(name && (name === product?.field || (product?.flags && product.options.some(option => option.code === name)))){
@@ -793,6 +896,9 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
   const box = $("fetcherQuickData");
   const current = ()=>serial === fetcherLoadSerial && view === fetcherScreen;
   box.replaceChildren();
+  box.dataset.stale="false";
+  box.dataset.formChanged="false";
+  box.dataset.captured="false";
   box.hidden = false;
   const title = node("strong",view.title || "현재 화면");
   const status = node("p","");
@@ -801,12 +907,12 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     : view.tables?.length ? "아래 표를 선택해 Python 코드를 만들 수 있습니다."
     : "관련 메뉴를 열거나 자료 자동 탐색을 사용하세요.";
   let data = observedView || view;
-  if(phase === "open" && $("fetcherAutoApi").checked){
+  if(phase === "open" && !view.capture && $("fetcherAutoApi").checked){
     status.textContent = "조회 자료를 찾는 중입니다. 기다리지 않고 아래 항목을 고를 수도 있습니다.";
     try{
       const observed = await api("nocode-fetcher", {phase:"inspect_query",url:view.url,
         prior:view.route || [],topic:"",fields:{}});
-      if(!current()) return;
+      if(!current() || box.dataset.formChanged==="true") return;
       if(observed.capture || observed.report_controls?.length || (!view.api && observed.post_notice)) data = observed;
     }catch(error){
       if(!current()) return;
@@ -821,7 +927,9 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
   let stale = false;
   if(controls.length){
     const form = node("div","");
+    form.className="reportChoices";
     const choices = new Map();
+    const changed = new Set(Object.keys(data.selectedInputs || {}));
     const search = node("button","선택 조건으로 검색");
     search.type = "button";
     search.className = "solid";
@@ -830,11 +938,34 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
       const row = node("label",group.label+" ");
       const select = document.createElement("select");
       select.setAttribute("aria-label",group.label);
-      if(!group.selected) select.append(new Option("선택하세요",""));
+      select.multiple=Boolean(group.multiple);
+      if(!group.selected && !select.multiple) select.append(new Option("선택하세요",""));
       for(const opt of group.options) select.append(new Option(opt.label,opt.token));
-      select.value = group.selected;
+      if(select.multiple){
+        for(const opt of select.options) opt.selected=group.selected.includes(opt.value);
+        const checks=node("div","","reportOptions");
+        for(const option of select.options){
+          const label=node("label","");
+          const input=document.createElement("input");
+          input.type="checkbox";
+          input.checked=option.selected;
+          input.onchange=()=>{
+            option.selected=input.checked;
+            select.onchange();
+          };
+          label.append(input,option.text);
+          checks.append(label);
+        }
+        select.hidden=true;
+        const block=node("div","");
+        block.append(node("strong",group.label+" · 복수 선택"),checks);
+        form.append(block);
+        row.hidden=true;
+      }else select.value = group.selected;
       select.onchange = ()=>{
+        changed.add(group.key);
         stale = true;
+        box.dataset.stale="true";
         status.textContent = "조건이 바뀌었습니다. 선택 조건으로 검색을 누르세요.";
         box.querySelector("#fetcherQuickMake")?.remove();
         box.querySelector("#fetcherApiInfo")?.remove();
@@ -845,9 +976,11 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     }
     search.onclick = async ()=>{
       if(!current()) return;
-      const report_choices = Object.fromEntries([...choices].filter(([,el])=>el.value).map(([key,el])=>[key,el.value]));
+      const report_choices = Object.fromEntries([...choices].filter(([key,el])=>changed.has(key) && (el.multiple || el.value))
+        .map(([key,el])=>[key,el.multiple?[...el.selectedOptions].map(o=>o.value):el.value]));
       search.disabled = true;
-      for(const el of choices.values()) el.disabled = true;
+      box.dataset.stale="true";
+      for(const el of form.querySelectorAll("select,input")) el.disabled = true;
       stale = true;
       box.querySelector("#fetcherQuickMake")?.remove();
       box.querySelector("#fetcherApiInfo")?.remove();
@@ -855,18 +988,20 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
       try{
         const result = await api("nocode-fetcher",{phase:"inspect_query",url:view.url,
           prior:view.route || [],topic:"",fields:{},report_choices});
-        if(current()) await fetcherAutoData(view,"selected",serial,result);
+        result.selectedInputs=report_choices;
+        if(current()) {await fetcherAutoData(view,"selected",serial,result); updateSettings();}
       }catch(error){
         if(current()) status.textContent = error.message;
       }finally{
         search.disabled = false;
-        for(const el of choices.values()) el.disabled = false;
+        for(const el of form.querySelectorAll("select,input")) el.disabled = false;
       }
     };
     form.append(search);
     box.append(form);
   }
   if(!data.api || (phase === "selected" && !data.query_clicked)){
+    if(phase==="selected") box.dataset.stale="true";
     const reason = data.post_notice || (data.query_clicked===false ? "검색 버튼을 찾지 못했습니다." :
       phase==="selected" ? "선택한 조건의 수치 응답을 확인하지 못했습니다." : "");
     status.textContent = [reason, fallback].filter(Boolean).join(" ");
@@ -882,13 +1017,13 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     pick.append(new Option((i+1)+". "+label,i));
   });
   if(candidates.length>1) box.append(pick);
-  else if(candidates[0].columns?.length) box.append(node("p",candidates[0].columns.join(" · ")));
+  else if(!candidates[0].preview?.length && candidates[0].columns?.length) box.append(node("p",candidates[0].columns.join(" · ")));
   const make = node("button","입수.py 만들기");
   make.type = "button";
   make.className = "solid";
   make.id = "fetcherQuickMake";
   make.onclick = async ()=>{
-    if(stale || !current() || $("fetcherGoBtn").disabled) return;
+    if(stale || !current() || $("fetcherGoBtn").disabled || box.hidden) return;
     make.disabled = true;
     try{
       const screen = {...data,api:candidates[Number(pick.value)],via:"api"};
@@ -906,7 +1041,20 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     if(data.capture) status.textContent = "조회 당시 조건 1건만 저장합니다.";
     const matches = Object.entries(candidate.year_fields || {});
     const year = matches.map(([value,keys])=>keys.join(", ")+" = "+value).join(" · ");
-    info.replaceChildren(node("p",(candidate.method || "GET")+" "+candidate.url));
+    info.replaceChildren();
+    box.dataset.captured=String(Boolean(data.capture));
+    box.dataset.json=String(/json/i.test(candidate.media || "application/json"));
+    if(candidate.preview?.length && candidate.columns?.length){
+      const grid=node("table","");
+      for(const [index,values] of [candidate.columns,...candidate.preview].entries()){
+        const line=node("tr","");
+        for(const v of values) line.append(node(index?"td":"th",String(v)));
+        grid.append(line);
+      }
+      const scroll=node("div","","reportPreview");
+      scroll.append(grid);
+      info.append(node("h4","자료 미리보기 · 조회 표본"),scroll);
+    }
     const groups = controls.filter(g=>g.key.startsWith("year:"));
     if(groups.length){
       info.append(node("p",year ? "연도와 일치하는 요청 값 · "+year : "요청에서 회계연도 값을 확인하지 못했습니다."));
@@ -919,6 +1067,7 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
       if(count>1 && names.length){
         const repeat = document.createElement("select");
         repeat.id = "fetcherFiscalField";
+        repeat.dataset.count=count;
         repeat.setAttribute("aria-label","회계연도 반복");
         for(const key of names) repeat.append(new Option("전체 회계연도 "+count+"개 · "+key,key));
         repeat.append(new Option("선택한 연도만",""));
@@ -933,7 +1082,7 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
       }else status.textContent = "한 건만 생성할 수 있습니다. 연도 옵션과 요청 본문을 확인하세요.";
     }
     const details = node("details","");
-    details.append(node("summary","전송한 조회 조건 보기"),node("pre",JSON.stringify(candidate.json || candidate.params || {},null,2)));
+    details.append(node("summary","요청 주소와 전송 조건 보기"),node("p",(candidate.method || "GET")+" "+candidate.url),node("pre",JSON.stringify(candidate.json || candidate.params || {},null,2)));
     info.append(details);
   }
   pick.onchange = describe;
@@ -977,6 +1126,7 @@ async function fetcherLoad(body, preserveForm=false){
   const previous=fetcherScreen;
   $("fetcherQuickExcel").hidden = true;
   $("fetcherQuickData").hidden = true;
+  $("fetcherQuickData").dataset.stale="false";
   $("fetcherExtractBtn").disabled = true;
   $("fetcherQueryBtn").disabled = true;
   $("fetcherDiscover").disabled = $("fetcherInspect").disabled = true;
@@ -1023,7 +1173,10 @@ async function fetcherLoad(body, preserveForm=false){
     const quick = $("fetcherQuickExcel");
     if(!quick.hidden) info.textContent = [menuName,"엑셀을 찾았습니다. 아래에서 선택하면 입수 방식은 자동으로 정해집니다."].filter(Boolean).join(" · ");
     offerDetailedMenu();
-    fetcherAutoData(result,body.quick_menu ? "open" : body.phase,serial);
+    updateSettings();
+    fetcherAutoData(result,body.quick_menu ? "open" : body.phase,serial).finally(()=>{
+      if(serial===fetcherLoadSerial) updateSettings();
+    });
     $("fetcherQuickData").scrollIntoView({block:"nearest"});
     fetcherStatus(samePage ? menuName+" · 이전 화면과 동일합니다. 조회 API 분석을 확인하세요." : menuName ? menuName+" · 조회 완료" : (result.notes || [])[0] || "화면을 불러왔습니다.");
   }catch(error){
@@ -1083,6 +1236,7 @@ $("fetcherLocalSource").onclick = () => {
 async function fetcherExtract(quick = null){
   fetcherAlternative = "";
   if(!fetcherScreen) throw new Error("먼저 이동으로 화면을 여세요.");
+  const requestSerial=fetcherLoadSerial;
   const units = [...$("fetcherUnits").querySelectorAll("input:checked")].map(input => input.value);
   const field = fetcherScreen.products?.field;
   const values = fetcherFieldValues();
@@ -1129,7 +1283,7 @@ async function fetcherExtract(quick = null){
     generate_mode:quick ? "acquire" : $("fetcherGenerateMode").value,
     selector:picked ? picked.dataset.selector : ""
   });
-  if(quick?.serial != null && quick.serial !== fetcherLoadSerial) return;
+  if(requestSerial!==fetcherLoadSerial || (quick?.serial != null && quick.serial !== fetcherLoadSerial)) return;
   fetcherFromScreen = true;
   fetcherCode = made.code;
   fetcherCodeName = made.filename === "검수_입수.py" ? "검수_입수.py" : "입수.py";
@@ -1175,7 +1329,9 @@ $("fetcherGoBtn").onclick = () => {
   }
   input.value=url;
   fetcherScreen = null;
+  preferredFormat="csv";
   fetcherRenderScreen();
+  updateSettings();
   fetcherLoad({phase:"open", url, show_chrome:$("fetcherChrome").checked, route:[{kind:"open", label:"시작 화면", url}]}).catch(error => fetcherStatus(error.message));
 };
 $("fetcherUrl").addEventListener("keydown", event => {
@@ -1196,7 +1352,7 @@ $("fetcherQueryBtn").onclick = () => {
   const route = [...(fetcherScreen.route || []), {kind:"query", label, url:request.action}];
   fetcherLoad({phase:"query", url:request.action, method:request.method, fields, route},true).catch(error => fetcherStatus(error.message));
 };
-$("fetcherExtractBtn").onclick = () => fetcherExtract().catch(error => fetcherStatus(error.message));
+$("fetcherExtractBtn").onclick = buildSelected;
 $("fetcherPeriodAll").onclick = () => fetcherFlip($("fetcherPeriodAll"), "전체 기간", "현재 기간만");
 $("fetcherAllItems").onclick = () => fetcherFlip($("fetcherAllItems"), "전체 항목", "선택 항목만");
 $("fetcherProductJoin").onclick = () => fetcherFlip($("fetcherProductJoin"), "옵션 한 번에", "옵션마다");
@@ -1207,10 +1363,12 @@ $("fetcherOutputCsv").onclick = () => {
   for(const id of ["fetcherSaveOne", "fetcherSaveYear", "fetcherSaveItem", "fetcherProductJoin"]){
     $(id).disabled = raw;
   }
+  if(preferredFormat!=="xlsx") preferredFormat=raw?"json":"csv";
   fetcherStatus(raw ? "JSON 응답을 연월_항목_옵션별로 저장합니다. HTML 표는 CSV로 합칩니다." : "CSV 저장 방식을 선택하세요.");
 };
 
 function fetcherSaveMode(mode){
+  $("fetcherSplit").value=mode;
   $("fetcherSaveOne").setAttribute("aria-pressed", mode === "one" ? "true" : "false");
   $("fetcherSaveYear").setAttribute("aria-pressed", mode === "year" ? "true" : "false");
   $("fetcherSaveItem").setAttribute("aria-pressed", mode === "item" ? "true" : "false");

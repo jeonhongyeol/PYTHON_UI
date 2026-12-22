@@ -186,39 +186,42 @@
     </dialog>
     <dialog id="fetcherDialog" data-mode="acquire" aria-labelledby="fetcherTitle">
       <header class="fetcherBar">
-        <strong id="fetcherTitle">PyNote 입수 코드</strong>
+        <strong id="fetcherTitle">PyNote　입수 코드 만들기</strong>
         <label>작업명<input id="fetcherJob" value="sample" spellcheck="false" aria-label="작업명"></label>
-        <span class="fetcherBadge">LOCAL ONLY</span>
+        <span class="fetcherBadge">로컬 코드 생성</span>
         <button type="button" id="fetcherExpand" aria-pressed="false">전체 화면</button>
         <button type="button" id="fetcherClose">닫기</button>
       </header>
-      <div class="fetcherFrame">
         <nav id="fetcherSteps" aria-label="입수 단계">
-          <button type="button" data-step="1">1. 요청 입력</button>
-          <button type="button" data-step="2">2. 방식</button>
-          <button type="button" data-step="3">3. 옵션·저장</button>
-          <button type="button" data-step="4">4. 미리보기</button>
-          <button type="button" data-step="5">5. 코드</button>
+          <button type="button" data-step="1">① 사이트 연결</button>
+          <button type="button" id="fetcherPick">② 자료 선택</button>
+          <button type="button" data-step="5">③ 코드 확인</button>
+          <span id="fetcherReview" hidden>
+            <button type="button" data-step="2">요청 방식</button>
+            <button type="button" data-step="3">반복 조건</button>
+            <button type="button" data-step="4">표본</button>
+          </span>
         </nav>
+      <div class="fetcherFrame">
         <div id="fetcherMain">
           <section data-step="1">
-            <h3>화면에서 골라 코드 만들기</h3>
-            <label>생성할 코드<select id="fetcherGenerateMode" class="acquireOnly" aria-label="생성할 코드"><option value="acquire">입수 코드 · 파일 1개</option><option value="both">입수 + 검증 코드 · 파일 2개</option><option value="valid">검증 코드 · 파일 1개</option></select></label>
-            <p>주소 입력 → 이동 → 받을 자료 선택 → 입수.py 만들기</p>
+            <h3 id="fetcherHeading">어디에서 자료를 받을까요?</h3>
+            <div class="fetcherGo">
+              <input id="fetcherUrl" spellcheck="false" placeholder="https://example.com/page" aria-label="화면 주소">
+              <button type="button" id="fetcherGoBtn" class="solid" title="공개 URL 화면을 조회합니다.">이동</button>
+              <button type="button" id="fetcherQueryBtn" disabled>조회</button>
+
+            </div>
+            <details id="fetcherConnection"><summary>연결 설정 및 클릭 녹화</summary>
             <div class="fetcherGo">
               <button type="button" id="fetcherAcquire" aria-pressed="true">신규·검증 입수</button>
               <button type="button" id="fetcherValidMode">클릭 동작 녹화</button>
               <button type="button" id="fetcherRecord" class="validOnly">재생</button>
               <button type="button" id="fetcherPause" class="validOnly" aria-pressed="true">정지</button>
             </div>
-            <div class="fetcherGo">
-              <input id="fetcherUrl" spellcheck="false" placeholder="https://example.com/page" aria-label="화면 주소">
-              <button type="button" id="fetcherGoBtn" title="공개 URL 화면을 조회합니다.">이동</button>
-              <button type="button" id="fetcherQueryBtn" disabled>조회</button>
-              <button type="button" id="fetcherExtractBtn" class="solid acquireOnly" disabled>Python 코드 만들기</button>
-            </div>
             <label><input id="fetcherAutoApi" type="checkbox" checked> 공개 화면에서 조회 버튼을 자동으로 눌러 자료 찾기</label>
             <label><input id="fetcherChrome" type="checkbox" checked> Windows에서 Chrome 게스트 창으로 함께 열기</label>
+            </details>
             <div id="fetcherUrlStatus" role="status" aria-live="polite" style="overflow-wrap:anywhere;padding:6px 0">공개 주소 입력 후 이동 또는 Enter를 누르세요. 로컬 AI는 오프라인으로 유지됩니다.</div>
             <div id="fetcherQuickData" role="status" hidden class="acquireOnly" style="border-left:4px solid #15806c;padding:10px;overflow-wrap:anywhere"></div>
             <fieldset id="fetcherQuickExcel" class="acquireOnly" hidden style="border:1px solid #69b9a8;border-radius:8px;padding:12px;min-width:0;margin:6px 0"></fieldset>
@@ -242,19 +245,6 @@
               <button type="button" class="acquireOnly" id="fetcherDiscover" title="입력 주소에서 최대 3단계까지 공개 메뉴를 따라갑니다">자료 자동 탐색</button>
               <button type="button" class="acquireOnly" id="fetcherInspect" title="현재 화면의 조회 버튼을 브라우저에서 누르고 공개 수치 API를 찾습니다">조회 API 분석</button>
             </div>
-            <details class="acquireOnly"><summary>저장 및 반복 설정 · 기본값은 전체 기간과 전체 항목</summary>
-            <div class="fetcherGo">
-              <label>저장 경로<input id="fetcherOut" value="../crawled" spellcheck="false" aria-label="저장 경로"></label>
-              <button type="button" id="fetcherPeriodAll" class="acquireOnly" aria-pressed="true">전체 기간</button>
-              <button type="button" id="fetcherAllItems" class="acquireOnly" aria-pressed="true">전체 항목</button>
-              <button type="button" id="fetcherProductJoin" class="acquireOnly" aria-pressed="true">옵션 한 번에</button>
-              <button type="button" id="fetcherSaveOne" class="acquireOnly" aria-pressed="true">파일 하나</button>
-              <button type="button" id="fetcherSaveYear" class="acquireOnly" aria-pressed="false">연도별 파일</button>
-              <button type="button" id="fetcherSaveItem" class="acquireOnly" aria-pressed="false">항목별 파일</button>
-              <button type="button" id="fetcherOutputCsv" class="acquireOnly" aria-pressed="true">CSV 저장</button>
-            </div>
-            <div id="fetcherUnits" class="fetcherChecks acquireOnly"></div>
-            </details>
             <div id="fetcherScreen"></div>
             <pre id="fetcherValidLive" class="validOnly"></pre>
             <details><summary>직접 입력 · F12 요청 또는 원본 파일</summary>
@@ -293,14 +283,42 @@
           </section>
         </div>
         <aside id="fetcherSide" aria-label="감지 요약">
+          <div id="fetcherSettings" class="acquireOnly">
+            <h3>저장 설정</h3>
+            <div id="fetcherFormats">
+              <button type="button" data-format="csv" aria-pressed="true">CSV</button>
+              <button type="button" data-format="xlsx" disabled>엑셀 원본</button>
+              <button type="button" data-format="json" disabled>JSON</button>
+            </div>
+            <label>파일 나누기<select id="fetcherSplit"><option value="one">한 파일로 합치기</option><option value="year">연도별로 저장</option><option value="item">항목별로 저장</option></select></label>
+            <details class="acquireOnly"><summary>추가 설정 · 폴더, 반복, 검증</summary>
+              <label>생성할 코드<select id="fetcherGenerateMode" class="acquireOnly" aria-label="생성할 코드"><option value="acquire">입수 코드 · 파일 1개</option><option value="both">입수 + 검증 코드 · 파일 2개</option><option value="valid">검증 코드 · 파일 1개</option></select></label>
+            <div class="fetcherGo">
+              <label>저장 경로<input id="fetcherOut" value="../crawled" spellcheck="false" aria-label="저장 경로"></label>
+              <button type="button" id="fetcherPeriodAll" class="acquireOnly" aria-pressed="true">전체 기간</button>
+              <button type="button" id="fetcherAllItems" class="acquireOnly" aria-pressed="true">전체 항목</button>
+              <button type="button" id="fetcherProductJoin" class="acquireOnly" aria-pressed="true">옵션 한 번에</button>
+              <button type="button" id="fetcherSaveOne" class="acquireOnly" aria-pressed="true">파일 하나</button>
+              <button type="button" id="fetcherSaveYear" class="acquireOnly" aria-pressed="false">연도별 파일</button>
+              <button type="button" id="fetcherSaveItem" class="acquireOnly" aria-pressed="false">항목별 파일</button>
+              <button type="button" id="fetcherOutputCsv" class="acquireOnly" aria-pressed="true">CSV 저장</button>
+            </div>
+            <div id="fetcherUnits" class="fetcherChecks acquireOnly"></div>
+            </details>
+            <h3>예상 결과</h3>
+            <div id="fetcherEstimate" aria-live="polite">주소를 열면 조회 조건을 확인합니다.</div>
+              <button type="button" id="fetcherExtractBtn" class="solid acquireOnly" disabled>Python 코드 만들기</button>
+            <p>코드를 내려받아 PyCharm에서 실행하면 자료가 저장됩니다.</p>
+          </div>
+          <div id="fetcherResultSummary" hidden>
           <h3>감지 요약</h3>
           <dl>
             <dt>방식</dt><dd id="fetcherSideKind">대기</dd>
-            <dt>출력</dt><dd>CSV</dd>
+            <dt>출력</dt><dd id="fetcherActualFormat">CSV</dd>
             <dt>호출</dt><dd id="fetcherSideCalls">1건</dd>
             <dt>마스킹</dt><dd id="fetcherSideSecrets">없음</dd>
           </dl>
-          <ul id="fetcherNotes"></ul>
+          <ul id="fetcherNotes"></ul></div>
         </aside>
       </div>
       <footer class="fetcherFoot">

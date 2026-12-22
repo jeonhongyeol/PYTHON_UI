@@ -752,3 +752,87 @@ body.ide #fetcherDialog.expanded{position:fixed;inset:0;margin:0;width:100vw;hei
 #fetcherGrip{display:none}
 body.fetcherWindow #fetcherDialog:not(.expanded) #fetcherGrip{display:block;position:absolute;right:0;bottom:0;width:24px;height:24px;text-align:right;color:#475569;font-size:20px;line-height:24px;cursor:nwse-resize;touch-action:none;user-select:none}
 #fetcherDialog .fetcherFoot{padding-right:28px}
+
+/* Public data wizard */
+#fetcherDialog{--accent:#08796e;background:#f3f6f9;font:14px/1.55 "Malgun Gothic","Noto Sans CJK KR",sans-serif;letter-spacing:-.3px;color:#182b40}
+#fetcherDialog [hidden]{display:none!important}
+#fetcherDialog *{box-sizing:border-box}
+#fetcherDialog .fetcherBar,#fetcherDialog .fetcherFoot{background:white;padding:10px 22px;gap:12px}
+#fetcherDialog .fetcherBar strong{font-size:18px;color:#123248}
+#fetcherDialog .fetcherBar strong:before{content:"</>";color:white;background:var(--accent);font:bold 13px monospace;padding:7px;border-radius:8px;margin-right:10px}
+#fetcherDialog .fetcherBadge{color:#076c63;background:#e3f5f1;border-radius:6px}
+#fetcherDialog button,#fetcherDialog input,#fetcherDialog select{font:inherit;border-radius:8px;max-width:100%;min-width:0}
+#fetcherDialog button{font-size:13px;font-weight:600;cursor:pointer;padding:8px 12px}
+#fetcherDialog button:hover:not(:disabled){border-color:var(--accent);box-shadow:0 1px 5px #165d601f}
+#fetcherDialog button:disabled{opacity:.52;cursor:default}
+#fetcherDialog button.solid,#fetcherDialog button[aria-pressed=true]{color:white;background:var(--accent);border-color:var(--accent)}
+#fetcherDialog button:focus-visible,#fetcherDialog select:focus-visible{outline:3px solid #88dcd3}
+#fetcherDialog .fetcherFrame{display:grid;grid-template-columns:minmax(0,1fr) 310px;grid-template-rows:auto;gap:18px;align-items:start;overflow:auto;padding:0 max(18px,calc((100% - 1170px)/2)) 20px}
+#fetcherDialog #fetcherSteps{grid-column:1/-1;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:14px;padding:12px 0;background:transparent;width:auto;border:0;flex-wrap:wrap}
+#fetcherSteps button{background:transparent;color:#51667c;border-color:transparent}
+#fetcherDialog #fetcherSteps button[aria-current=true]{background:#dbeeea;color:#046259;border-color:#b4ddd5}
+#fetcherReview{border-left:1px solid #cad6df;padding-left:10px}
+#fetcherDialog #fetcherMain,#fetcherDialog #fetcherSide{padding:22px;background:white;border-radius:16px;border:1px solid #dce5ec;box-shadow:0 3px 9px #233e560c;min-width:0;max-height:none;width:100%;overflow:visible}
+#fetcherMain:has(+ #fetcherSide[hidden]){grid-column:1/-1;max-width:780px;justify-self:center}
+#fetcherDialog #fetcherSide{position:sticky;top:10px;max-height:calc(100dvh - 170px);overflow:auto}
+#fetcherDialog #fetcherHeading{font-size:23px;letter-spacing:-1px;margin-bottom:16px}
+#fetcherDialog #fetcherSide h3{font-size:17px;margin:0 0 12px}
+#fetcherDialog details{margin:12px 0}
+#fetcherDialog summary{cursor:pointer;color:#445d74;font-size:13px;font-weight:600}
+#fetcherDialog #fetcherScreen{max-height:none;overflow:auto;border:0;border-top:1px solid #e4ebef;padding:10px 0}
+#fetcherScreen:empty{display:none}
+#fetcherDialog #fetcherQuickData{border:0!important;padding:14px 0!important}
+#fetcherQuickData>strong{font-size:18px}
+#fetcherDialog #fetcherQuickData p,#fetcherSide p,#fetcherUrlStatus,#fetcherScreen p{font-size:13px;color:#587085;margin:7px 0}
+#fetcherDialog .reportChoices,#fetcherDialog #fetcherFields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));gap:10px;align-items:end;margin:12px 0}
+#fetcherDialog .reportChoices label{margin:0}
+#fetcherDialog .reportChoices select,#fetcherDialog #fetcherFields select,#fetcherDialog #fetcherSide select{display:block;margin-top:6px;padding:10px;font-size:14px;font-weight:500}
+#fetcherDialog #fetcherFields>div{min-width:0}
+#fetcherDialog .reportPreview{overflow:auto;max-height:325px;border:1px solid #dee7ed;border-radius:10px}
+#fetcherDialog .reportPreview table{width:100%;border-collapse:collapse}
+#fetcherDialog :is(.reportPreview,#fetcherScreen) :is(td,th){padding:10px 12px;border-bottom:1px solid #e7edf2;white-space:nowrap;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
+#fetcherDialog :is(.reportPreview,#fetcherScreen) th{background:#f4f7fa;color:#52677b}
+#fetcherDialog :is(.reportPreview,#fetcherScreen) :is(td,th):first-child{text-align:left}
+#fetcherFormats{display:flex;background:#eef3f6;border-radius:10px;padding:4px;margin-bottom:15px}
+#fetcherDialog #fetcherFormats button{background:none;border:0;flex:1;padding:9px 3px;color:#536779;white-space:nowrap}
+#fetcherDialog #fetcherFormats button[aria-pressed=true]{background:white;box-shadow:0 1px 4px #17354e22;color:var(--accent)}
+#fetcherSettings>details{margin:18px 0;padding-bottom:18px;border-bottom:1px solid #e6ecf1}
+#fetcherEstimate{display:grid;gap:10px;background:#f1f8f7;color:#526a75;padding:15px;border-radius:10px;font-size:13px}
+#fetcherEstimate>div{display:flex;justify-content:space-between;gap:6px}
+#fetcherEstimate strong{color:#173445}
+#fetcherDialog #fetcherExtractBtn{width:100%;padding:13px;font-size:15px;margin:16px 0 5px}
+#fetcherDialog #fetcherSide p{text-align:center}
+#fetcherDialog #fetcherApiInfo pre{overflow:auto;max-height:190px}
+#fetcherDialog .fetcherChecks{max-height:230px;overflow:auto}
+@container (max-width:900px){
+ #fetcherDialog .fetcherFrame{grid-template-columns:minmax(0,1fr);gap:10px;padding:0 12px 12px}
+ #fetcherDialog #fetcherSide{position:static;max-height:none}
+ #fetcherDialog #fetcherSteps{gap:4px}
+ #fetcherDialog #fetcherSteps button{padding:6px}
+ #fetcherDialog #fetcherMain,#fetcherDialog #fetcherSide{padding:15px}
+ #fetcherDialog .fetcherBar,#fetcherDialog .fetcherFoot{padding:9px;gap:6px}
+ #fetcherDialog .fetcherBadge{display:none}
+}
+#fetcherDialog #fetcherMain section{padding:0;max-width:none;margin:0}
+#fetcherDialog label{padding:0;border:none}
+#fetcherDialog #fetcherSide{height:auto}
+#fetcherDialog #fetcherSettings>label{display:block;white-space:nowrap;margin:16px 0}
+#fetcherDialog #fetcherSteps{flex:none;background:#f3f6f9;padding:10px 0}
+#fetcherDialog #fetcherSteps button{min-height:34px}
+#fetcherDialog .fetcherFrame{scroll-padding-top:8px}
+#fetcherDialog #fetcherQuickMake{margin-top:8px}
+#fetcherDialog #fetcherQuickData:has(.reportPreview)>p:empty{display:none}
+#fetcherDialog .reportChoices label{min-width:0}
+#fetcherDialog #fetcherQuickData small{display:inline}
+#fetcherDialog #fetcherSide .fetcherGo label{width:100%;flex-wrap:wrap}
+#fetcherDialog #fetcherSettings .fetcherGo input{width:100%}
+#fetcherDialog #fetcherSettings #fetcherOutputCsv,#fetcherDialog #fetcherSettings [id^="fetcherSave"]{display:none}
+#fetcherDialog .reportOptions{display:flex;gap:10px;flex-wrap:wrap;max-height:165px;overflow:auto;padding:8px 0}
+#fetcherDialog #fetcherMain .reportOptions label{display:flex;gap:5px;align-items:center;font-weight:400;margin:0}
+#fetcherDialog #fetcherMain .reportOptions input{accent-color:var(--accent)}
+#fetcherDialog #fetcherQuickData,#fetcherDialog #fetcherScreen,#fetcherDialog #fetcherQuickExcel{scroll-margin-top:8px}
+@container(max-width:900px){
+ #fetcherDialog #fetcherSteps{position:static}
+ #fetcherDialog #fetcherSide{top:auto}
+ #fetcherDialog .fetcherBar label{display:none}
+}
