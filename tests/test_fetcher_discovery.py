@@ -68,6 +68,60 @@ class DiscoveryTests(unittest.TestCase):
             _candidate(ROOT + "search", "POST", {"accessToken": "x"}, "application/json", b'[{"price":10}]')
         self.assertIsNone(_candidate(ROOT + "analytics", "GET", None, "application/json", b'[{"metric":1}]'))
 
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_change_only_fetch_ignores_initial_response(self):
+        html = """<select name="fy" onchange="fetch('/prices?year='+this.value)">
+        <option>2025</option><option>2022</option></select>
+        <script>fetch('/prices?year=2025')</script>"""
+        def read(url, method, data, headers):
+            if url == ROOT:
+                return "text/html;charset=utf-8", html.encode()
+            return "application/json", b'[{"price":3}]'
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            view = screen({"phase":"inspect_query","url":ROOT,"report_choices":{"year:fy":"0:2022"}})
+        self.assertFalse(view["query_clicked"])
+        self.assertTrue(view["query_on_change"])
+        self.assertEqual([a["params"] for a in view["candidates"]], [{"year":"2022"}])
+
+    def test_get_fragment_replays_numeric_table(self):
+        import requests
+        html = b'<table id="prices"><tr><th>price</th></tr><tr><td><b>12.50</b></td></tr></table>'
+        _, api = _candidate(ROOT+"stats?item=A", "GET", None, "text/html", html)
+        self.assertEqual(api["preview"], [["12.50"]])
+        view = screen({"phase":"open", "url":ROOT, "html":RATES})
+        view.update(api=api, capture=True)
+        made = screen({"phase":"screen","screen":view,"job":"prices","save_path":"out"})
+        response = requests.Response()
+        response.status_code = 200
+        response._content = html
+        response.headers["Content-Type"] = "text/html"
+        with tempfile.TemporaryDirectory() as temp, chdir(temp), patch("requests.request", return_value=response) as req:
+            exec(made["code"], {"__name__":"__main__"})  # noqa: S102 - generated from a fixed local fixture
+            self.assertEqual(req.call_args.kwargs["params"]["item"],"A")
+            self.assertIn("12.50", Path("out/prices.csv").read_text())
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_repeated_form_values_and_fiscal_labels(self):
+        html = """<select name="yr"><option value="2025">FY 2025</option>
+        <option value="2023">회계연도 2023</option></select>
+        <button onclick="report()">검색</button>
+        <script>function report(){
+          const body=new URLSearchParams();
+          body.append('yr',document.querySelector('select').value);
+          body.append('item','A'); body.append('item','B');
+          fetch('/stats/list',{method:'POST',body});
+        }</script>"""
+        def read(url, method, data, headers):
+            if url == ROOT:
+                return "text/html;charset=utf-8", html.encode()
+            return "application/json", b'[{"price":5}]'
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            result = screen({"phase":"inspect_query","url":ROOT,"report_choices":{"year:yr":"0:2023"}})
+        self.assertEqual(result["api"]["params"], {"yr":"2023","item":["A","B"]})
+        made = screen({"phase":"screen","screen":result,"job":"rates","fiscal_field":"params.yr"})
+        self.assertEqual(made["fiscal_years"], ["2025","2023"])
+        self.assertIn("['A', 'B']", made["code"])
+
     def test_api_generated_code_replays_conditions(self):
         import requests
 

@@ -1036,9 +1036,9 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     form.append(search);
     box.append(form);
   }
-  if(!data.api || (phase === "selected" && !data.query_clicked)){
+  if(!data.api || (phase === "selected" && !data.query_clicked && !data.query_on_change)){
     if(phase==="selected") box.dataset.stale="true";
-    const reason = data.post_notice || (data.query_clicked===false ? "검색 버튼을 찾지 못했습니다." :
+    const reason = data.post_notice || (data.query_clicked===false ? "검색 버튼이나 조건 변경 후 수치 응답을 찾지 못했습니다." :
       phase==="selected" ? "선택한 조건의 수치 응답을 확인하지 못했습니다." : "");
     status.textContent = [reason, fallback].filter(Boolean).join(" ");
     return;
@@ -1053,7 +1053,11 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     const kind = /json/i.test(candidate.media || "") ? "JSON" : /html/i.test(candidate.media || "") ? "HTML 표" : candidate.media || "API";
     pick.append(new Option((i+1)+". "+kind+" · "+label,i));
   });
-  if(candidates.length>1) box.append(pick);
+  if(candidates.length>1){
+    const label=node("label","받을 자료 · "+candidates.length+"개 중 선택");
+    label.append(pick);
+    box.append(label);
+  }
   else if(!candidates[0].preview?.length && candidates[0].columns?.length) box.append(node("p",candidates[0].columns.join(" · ")));
   const make = node("button","입수.py 만들기");
   make.type = "button";
@@ -1075,7 +1079,9 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
   info.id = "fetcherApiInfo";
   function describe(){
     const candidate = candidates[Number(pick.value)];
-    if(data.capture) status.textContent = "조회 당시 조건 1건만 저장합니다.";
+    const type = /json/i.test(candidate.media || "") ? "JSON" : /html/i.test(candidate.media || "") ? "HTML 표" : "데이터";
+    make.textContent = type+" · "+(candidate.method || "GET")+" 요청으로 입수.py 만들기";
+    if(data.capture) status.textContent = data.query_on_change ? "조건 변경으로 받은 응답입니다. 선택한 조건 1건을 저장합니다." : "조회 당시 조건 1건만 저장합니다.";
     const matches = Object.entries(candidate.year_fields || {});
     const year = matches.map(([value,keys])=>keys.join(", ")+" = "+value).join(" · ");
     info.replaceChildren();
@@ -1098,15 +1104,19 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
     }
     if(data.capture && groups.length===1){
       const group = groups[0];
-      const currentYear = group.options.find(o=>o.token===group.selected)?.label.slice(0,4);
+      const yearOf = option=>option?.year || option?.label.slice(0,4);
+      const currentYear = yearOf(group.options.find(o=>o.token===group.selected));
       const names = (candidate.year_fields?.[currentYear] || []).filter(k=>/^(params|json)\./.test(k));
-      const count = new Set(group.options.map(o=>o.label.slice(0,4))).size;
+      const count = new Set(group.options.map(yearOf)).size;
       if(count>1 && names.length){
         const repeat = document.createElement("select");
         repeat.id = "fetcherFiscalField";
         repeat.dataset.count=count;
         repeat.setAttribute("aria-label","회계연도 반복");
-        for(const key of names) repeat.append(new Option("전체 회계연도 "+count+"개 · "+key,key));
+        for(const key of names){
+          const suffix=names.length>1?" · "+key:"";
+          repeat.append(new Option("전체 회계연도 "+count+"개"+suffix,key));
+        }
         repeat.append(new Option("선택한 연도만",""));
         if(names.length!==1) repeat.value="";
         const update = ()=>{

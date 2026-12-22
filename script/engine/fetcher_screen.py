@@ -5446,6 +5446,16 @@ if __name__ == "__main__":
             "notes": ["선택한 엑셀 파일을 각각 모든 시트와 함께 원본으로 저장합니다."]}
 
 
+def _option_year(label):
+    """Extract only standalone fiscal years, never a range or date."""
+    match = re.fullmatch(
+        r"(?:(?:FY|Fiscal\s+Year|Year|회계연도|회계년도|연도)\s*[:.-]?\s*)?"
+        r"((?:19|20)\d{2})\s*(?:년(?:도)?|회계연도|회계년도|FY)?",
+        str(label).strip(), re.IGNORECASE,
+    )
+    return match[1] if match else ""
+
+
 def _fiscal_jobs(found, api, params, payload, field):
     """Expand only a selected, observed scalar. Never fill gaps in the year list."""
     import copy
@@ -5458,7 +5468,7 @@ def _fiscal_jobs(found, api, params, payload, field):
     current = next((o for o in options if o["token"] == group["selected"]), None)
     if not current or not isinstance(field, str):
         raise ValueError("조회한 회계연도를 확인하세요.")
-    year = current["label"][:4]
+    year = _option_year(current["label"])
     if field not in api.get("year_fields", {}).get(year, []):
         raise ValueError("검색 요청에서 해당 연도를 확인하지 못했습니다.")
     paths = []
@@ -5476,7 +5486,7 @@ def _fiscal_jobs(found, api, params, payload, field):
     walk(payload if payload is not None else params, "json" if payload is not None else "params", [])
     if len(paths) != 1 or not paths[0]:
         raise ValueError("반복할 연도 값이 하나로 확인되지 않습니다.")
-    values = list(dict.fromkeys(o["label"][:4] for o in options))
+    values = list(dict.fromkeys(_option_year(o["label"]) for o in options))
     if not 1 <= len(values) <= MAX_CALLS or any(not re.fullmatch(r"(19|20)\d{2}", v) for v in values):
         raise ValueError("회계연도 목록을 확인하세요.")
     jobs = []
@@ -5641,6 +5651,8 @@ def _generate(body):
             edges[str(key)] = [_value(pair[0]), _value(pair[1])]
     roles = {key: value for key, value in (period.get("roles") or {}).items() if isinstance(value, str) and NAME.fullmatch(value)}
     selector = str(body.get("selector") or "") if kind == "html" else ""
+    if api and api.get("media") == "text/html" and found.get("capture"):
+        selector = str(api.get("table_selector") or "")
     if len(selector) > 200:
         raise ValueError("표 선택자를 확인하세요.")
     product_param = list_param or product_field

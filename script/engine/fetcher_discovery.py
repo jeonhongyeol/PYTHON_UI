@@ -119,6 +119,14 @@ def _numeric_records(value):
     return score, columns, preview
 
 
+def _form_params(data):
+    # requests encodes lists as repeated fields, including blank choices.
+    fields = {}
+    for key, value in parse_qsl(data, keep_blank_values=True, max_num_fields=1000):
+        fields.setdefault(key, []).append(value)
+    return fs._fields({k: v if len(v) > 1 else v[0] for k, v in fields.items()})
+
+
 def _candidate(url, method, payload, media, data):
     if re.search(
         r"analytics|telemetry|tracking|heartbeat|autocomplete|suggestions?", urlsplit(url).path, re.IGNORECASE
@@ -128,10 +136,11 @@ def _candidate(url, method, payload, media, data):
         media = "application/json"
     if fs._json_media(media):
         score, columns, preview = _numeric_records(json.loads(data))
-    elif media == "text/html" and method == "POST" and b"<table" in data.lower():
+    elif media == "text/html" and b"<table" in data.lower():
         from bs4 import BeautifulSoup
         tables = fs._tables(BeautifulSoup(data, "html.parser"))
-        if not tables or not re.search(rb">\s*[+-]?[0-9][0-9,.]*%?\s*<", data):
+        if not tables or not any(re.fullmatch(r"[+-]?\d[\d,.]*%?", str(cell).strip())
+                                 for row in tables[0]["rows"] for cell in row):
             return None
         score = 1
     elif fs._csv_media(media):
@@ -146,8 +155,10 @@ def _candidate(url, method, payload, media, data):
         api = fs._response_request(url, method, {})
         api["json"] = fs._json_document(payload)
     else:
-        api = fs._response_request(url, method, fs._fields(dict(parse_qsl(payload, keep_blank_values=True))))
+        api = fs._response_request(url, method, _form_params(payload))
     api["media"] = media
+    if media == "text/html":
+        api.update(table_selector=tables[0]["selector"], columns=tables[0]["headers"], preview=tables[0]["rows"])
     if fs._json_media(media):
         api["columns"] = columns
         api["preview"] = preview
@@ -229,7 +240,7 @@ def _report_controls(page, selections):
             title = rec.get("group") or ("항목" if multi else "조회 구분")
         else:
             choices = rec["options"]
-            years = [o for o in choices if re.fullmatch(r"(?:19|20)\d{2}\s*년?(?:도)?", o[1])]
+            years = [o for o in choices if fs._option_year(o[1])]
             annual = bool(years) and not multi and len(years) >= len(choices) - 1
             key = ("year:" if annual else "select:") + (rec["key"] or str(rec["i"]))
             title = rec["label"] or rec.get("group") or ("회계연도" if annual else rec["key"] or "선택 항목")
@@ -254,10 +265,14 @@ def _report_controls(page, selections):
         if not key.startswith("radio:"):
             continue
         group["radio"] = True
-        if all(re.fullmatch(r"(?:19|20)\d{2}\s*년?(?:도)?", opt["label"]) for opt in group["options"]):
+        if all(fs._option_year(opt["label"]) for opt in group["options"]):
             group["key"] = "year:" + key
             if group["label"] == "조회 구분":
                 group["label"] = "연도"
+    for group in groups.values():
+        if group["key"].startswith("year:"):
+            for option in group["options"]:
+                option["year"] = fs._option_year(option["label"])
     groups = {g["key"]: g for g in groups.values()}
     if len(selections) > 40:
         raise ValueError("조회 조건을 40개 이하로 선택하세요.")
@@ -288,6 +303,9 @@ def _report_controls(page, selections):
         item["selected"] = selection
         if position == len(selections)-1:
             page.wait_for_timeout(300)
+        elif not key.startswith("check:"):
+            # Dependent option lists can be replaced asynchronously.
+            page.wait_for_timeout(200)
     if selections:
         return _report_controls(page, {})
     return list(groups.values())
@@ -362,11 +380,7 @@ def _observe(browser, url, body):
                     if not isinstance(payload, dict) or not payload:
                         return route.abort()
                 elif content_type == "application/x-www-form-urlencoded":
-                    pairs = parse_qsl(data, keep_blank_values=True)
-                    if len(dict(pairs)) != len(pairs):
-                        post_notes[-1] = "같은 이름이 반복되는 POST 입력값을 확인해주세요."
-                        return route.abort()
-                    fs._fields(dict(pairs))
+                    _form_params(data)
                     payload = data
                 else:
                     post_notes[-1] = "지원하지 않는 POST 본문입니다. JSON과 일반 폼을 지원합니다."
@@ -439,8 +453,12 @@ def _observe(browser, url, body):
             if picked or kind == "checkbox":
                 control.set_checked(picked)
     selections = body.get("report_choices", {})
+    if selections:
+        # Do not reuse an initial series when a control triggers its own request.
+        captured.clear()
+        state["query"] = True
     controls = _report_controls(page, selections)
-    years = [o["label"][:4] for group in controls if group["key"].startswith("year:")
+    years = [o["year"] for group in controls if group["key"].startswith("year:")
              for o in group["options"] if o["token"] == group["selected"]]
     # Prefer the statistics form over the site-wide search button.
     buttons = page.get_by_role("button", name=QUERY).or_(page.get_by_role("link", name=QUERY))
@@ -449,21 +467,24 @@ def _observe(browser, url, body):
     targets.sort(
         key=lambda button: button.evaluate("""el => {
         const form = el.closest('form');
-        if (form?.querySelector('select, input[type=date], input[type=month]')) return 0;
+        if (form?.querySelector('select, input[type=date], input[type=month], input[type=radio], input[type=checkbox]')) return 0;
         if (el.closest('header, nav, [role=search]')) return 2;
         return 1;
     }""")
     )
     for button in targets:
         if button.is_visible() and button.is_enabled():
+            captured.clear()
+            post_notes.clear()
             state["query"] = True
             button.click()
             clicked = True
             break
+    queried = clicked or bool(selections)
     # Allow a delayed XHR to arrive, then wait briefly for parallel series.
     for _ in range(16):
         page.wait_for_timeout(250)
-        if any(item[0] == clicked for item in captured):
+        if any(item[0] == queried for item in captured):
             page.wait_for_timeout(550)
             break
     html = page.content()
@@ -472,7 +493,7 @@ def _observe(browser, url, body):
     view = fs._view(html, fs._page_url(page.url))
     view["report_controls"] = controls
     view["query_clicked"] = clicked
-    if clicked and post_notes:
+    if queried and post_notes:
         view["post_notice"] = " ".join(dict.fromkeys(post_notes))
     view["trail"] = trail
     view["route"] = fs._clean_route(body.get("prior")) or [{"kind": "open", "label": "시작 화면", "url": url}]
@@ -484,8 +505,9 @@ def _observe(browser, url, body):
             field["value"] = fields[field["name"]]
     view["api"] = None
     view["notes"] = []
-    matching = [entry for entry in captured if entry[0] == clicked]
+    matching = [entry for entry in captured if entry[0] == queried]
     if matching:
+        view["query_on_change"] = bool(selections) and not clicked
         view.pop("post_notice", None)
         options = []
         for _, _, candidate in sorted(matching, key=lambda entry: entry[1], reverse=True):
@@ -505,7 +527,7 @@ def _observe(browser, url, body):
         view["capture"] = True
         view["notes"].insert(
             0,
-            ("조회 후" if clicked else "화면 로드 중")
+            ("조회 후" if queried else "화면 로드 중")
             + f" 수치 API 후보 {len(options)}건을 확인했습니다. 요청 조건을 검토하세요.",
         )
     else:
