@@ -1,11 +1,6 @@
+# -*- coding: utf-8 -*-
 """
-:filename: das_common.py
-:author: 전홍열
-:last update: 2024.02.27
-:CHANGELOG:
-    ============== ========== ========================================================================
-    수정일          수정자      수정내용
-    ============== ========== ========================================================================
+:history:
     2023.12.27     전홍열      파일 생성
     2024.01.04     전홍열      스크린샷 관련코드 추가 수정..
     2024.01.04     전홍열      select_dropdown_by_index 추가.
@@ -41,10 +36,15 @@
     2026.07.22     전홍열      DAS_CHROME_PROFILE_ROOT 환경변수로 프로필 루트 경로 지정 지원
     2026.09.02     전홍열      iframe 드래그 및 화면 밖 클릭 요소 처리
     2026.12.18     전홍열      iframe·팝업 포커스와 해제 함수 추가
+    2026.12.22     전홍열      UC Mode(undetected-chromedriver) 지원 추가
+                               - uc_mode 파라미터로 undetected_chromedriver 사용 가능
+                               - UC 미설치 시 일반 Selenium으로 폴백
+                               - UC 전용 옵션 호환 처리
     ============== ========== ========================================================================
 
 :desc:
     Python Selenium 공통 함수 정의
+    UC Mode(undetected-chromedriver) 지원
 """
 import atexit
 import builtins
@@ -79,6 +79,14 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait, Select
 from webdriver_manager.chrome import ChromeDriverManager
 from tqdm import tqdm  # 프로그래스 바를 위한 tqdm 임포트
+
+# UC Mode (undetected-chromedriver) 지원
+try:
+    import undetected_chromedriver as uc
+    UC_AVAILABLE = True
+except ImportError:
+    UC_AVAILABLE = False
+    uc = None
 
 SELENIUM_VER = webdriver.__version__
 
@@ -131,6 +139,8 @@ class das_common:
         is_Debug=False,
         site_compat_chrome=True,
         is_user_agent_normal_chrome=False,
+        uc_mode=False,
+        uc_version_main=None,
     ):
         """
         DasCommon 클래스의 생성자입니다.
@@ -142,15 +152,27 @@ class das_common:
         :param site_compat_chrome: True면 고정 UA·웹보안 해제·렌더러 제한·이미지차단 등을 생략해
             CAPTCHA/SPA UI 리소스가 정상 표시되도록 합니다.
         :param is_user_agent_normal_chrome: True면 User-Agent/Sec-CH-UA의 HeadlessChrome을 일반 Chrome으로 변경합니다.
+        :param uc_mode: True면 undetected-chromedriver(UC Mode) 사용. 봇 탐지 우회에 유리합니다.
+                        undetected_chromedriver가 설치되어 있지 않으면 일반 Selenium으로 폴백합니다.
+        :param uc_version_main: UC Mode에서 Chrome 메이저 버전을 명시할 때 사용 (예: 131).
+                                None이면 자동 감지합니다.
         """
         self.screenshot_path = '../screenshot'
         self.down_path = down_path
         self.is_Debug = is_Debug
         self._site_compat_chrome = site_compat_chrome
         self._is_user_agent_normal_chrome = is_user_agent_normal_chrome
+        self._uc_mode = bool(uc_mode) and UC_AVAILABLE
+        self._uc_version_main = uc_version_main
         self.screenshot_counter = 1
         self._current_chrome_pids = set()  # 현재 세션의 Chrome 프로세스 PID 저장
         self._service_pid = None  # 현재 세션의 chromedriver 서비스 PID 저장
+
+        if uc_mode and not UC_AVAILABLE:
+            logging.warning(
+                "[das_common] uc_mode=True 이지만 undetected_chromedriver가 설치되어 있지 않습니다. "
+                "일반 Selenium으로 폴백합니다. (pip install undetected-chromedriver)"
+            )
 
         # ===== [NEW] /tmp 세션 관리 정책 (시그니처 변경 없이 환경변수로 제어) =====
         # DAS_TMP_MANAGED=0 이면 비활성
@@ -171,6 +193,7 @@ class das_common:
     def setup_driver(self, target_url, down_path, headless=True, removefile=False):
         """
         WebDriver 설정 함수 (Chrome 또는 Edge)
+        UC Mode(undetected-chromedriver) 지원
         """
         last_exception = None
         for attempt in range(2):
@@ -184,7 +207,12 @@ class das_common:
                 # HTTP-only 사이트의 https 자동 업그레이드(HSTS/HTTPS Upgrades) 회피용
                 http_target = str(target_url).strip().lower().startswith("http://")
 
-                options = ChromeOptions()
+                # UC Mode일 때는 uc.ChromeOptions, 아니면 일반 ChromeOptions
+                if self._uc_mode and UC_AVAILABLE:
+                    options = uc.ChromeOptions()
+                else:
+                    options = ChromeOptions()
+
                 _site_compat = getattr(self, "_site_compat_chrome", False)
 
                 if options_mode == "legacy":
@@ -206,7 +234,9 @@ class das_common:
                     options.add_experimental_option("prefs", prefs)
                 else:
                     if headless:
-                        options.add_argument("--headless" if legacy_headless else "--headless=new")
+                        # UC Mode에서는 headless=True 인자로 처리하는 편이 안정적
+                        if not self._uc_mode:
+                            options.add_argument("--headless" if legacy_headless else "--headless=new")
                         options.add_argument("--disable-gpu")
                     options.add_argument("start-maximized")
                     options.add_argument("window-size=1920,1080")
@@ -258,29 +288,53 @@ class das_common:
 
                 logging.debug(
                     f"[das_common] Chrome driver attempt {attempt + 1}/2 "
-                    f"(legacy_headless={legacy_headless})"
+                    f"(legacy_headless={legacy_headless}, uc_mode={self._uc_mode})"
                 )
 
-                # Selenium 버전별 드라이버 생성 분기
-                if SELENIUM_VER >= '4.6.0':
-                    # Selenium 4.6+ : Selenium Manager가 자동으로 chromedriver 관리
-                    driver = webdriver.Chrome(options=options)
-                elif SELENIUM_VER >= '4.0.0':
-                    # Selenium 4.0~4.5 : ChromeService 사용
-                    service = ChromeService()
-                    driver = webdriver.Chrome(service=service, options=options)
-                else:
-                    # Selenium 4.0 미만 : webdriver-manager 사용
-                    service = ChromeService(executable_path=ChromeDriverManager().install())
-                    driver = webdriver.Chrome(service=service, options=options)
+                # ===== 드라이버 생성 =====
+                if self._uc_mode and UC_AVAILABLE:
+                    # --- UC Mode (undetected-chromedriver) ---
+                    uc_kwargs = {
+                        "options": options,
+                        "headless": headless,
+                        "use_subprocess": True,
+                    }
+                    if self._uc_version_main is not None:
+                        uc_kwargs["version_main"] = int(self._uc_version_main)
 
-                # chromedriver 서비스 PID 저장 (트리 종료용)
-                self._service_pid = None
-                try:
-                    if driver and getattr(driver, "service", None) and driver.service.process:
-                        self._service_pid = driver.service.process.pid
-                except Exception:
-                    pass
+                    # user-data-dir는 이미 options에 추가됨
+                    driver = uc.Chrome(**uc_kwargs)
+
+                    # UC는 service.process 접근 방식이 다를 수 있음
+                    self._service_pid = None
+                    try:
+                        if hasattr(driver, "browser_pid") and driver.browser_pid:
+                            self._service_pid = driver.browser_pid
+                        elif getattr(driver, "service", None) and getattr(driver.service, "process", None):
+                            self._service_pid = driver.service.process.pid
+                    except Exception:
+                        pass
+                else:
+                    # --- 일반 Selenium ---
+                    if SELENIUM_VER >= '4.6.0':
+                        # Selenium 4.6+ : Selenium Manager가 자동으로 chromedriver 관리
+                        driver = webdriver.Chrome(options=options)
+                    elif SELENIUM_VER >= '4.0.0':
+                        # Selenium 4.0~4.5 : ChromeService 사용
+                        service = ChromeService()
+                        driver = webdriver.Chrome(service=service, options=options)
+                    else:
+                        # Selenium 4.0 미만 : webdriver-manager 사용
+                        service = ChromeService(executable_path=ChromeDriverManager().install())
+                        driver = webdriver.Chrome(service=service, options=options)
+
+                    # chromedriver 서비스 PID 저장 (트리 종료용)
+                    self._service_pid = None
+                    try:
+                        if driver and getattr(driver, "service", None) and driver.service.process:
+                            self._service_pid = driver.service.process.pid
+                    except Exception:
+                        pass
 
                 if not os.path.exists(down_path):
                     os.makedirs(down_path, exist_ok=True)
@@ -304,18 +358,21 @@ class das_common:
                         print(f"[das_common] setDownloadBehavior warn: {e}")
 
                 # User-Agent와 브라우저 제어 헤더는 Chrome이 실제 환경에 맞게 생성한다.
-                try:
-                    driver.execute_cdp_cmd('Network.enable', {})
-                    driver.execute_cdp_cmd('Network.setExtraHTTPHeaders', {
-                        'headers': {
-                            'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7',
-                        }
-                    })
-                except Exception as e:
-                    logging.debug(f"[das_common] 기본 HTTP 헤더 설정 실패: {e}")
+                # UC Mode에서는 CDP 헤더 오버라이드를 최소화 (탐지 우회 목적)
+                if not self._uc_mode:
+                    try:
+                        driver.execute_cdp_cmd('Network.enable', {})
+                        driver.execute_cdp_cmd('Network.setExtraHTTPHeaders', {
+                            'headers': {
+                                'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7',
+                            }
+                        })
+                    except Exception as e:
+                        logging.debug(f"[das_common] 기본 HTTP 헤더 설정 실패: {e}")
 
                 # headless 크롬의 HeadlessChrome 표기(User-Agent, Sec-CH-UA)를 일반 크롬으로 변경
-                if self._is_user_agent_normal_chrome:
+                # UC Mode에서는 자체적으로 처리하므로 생략
+                if self._is_user_agent_normal_chrome and not self._uc_mode:
                     browser_info = driver.execute_cdp_cmd('Browser.getVersion', {})
                     ua = browser_info['userAgent'].replace('HeadlessChrome', 'Chrome')
                     full_version = browser_info['product'].split('/')[1]
@@ -388,6 +445,8 @@ class das_common:
                 # 현재 세션의 ChromeDriver PID 저장 (정리 시 제외하기 위해)
                 self._current_chrome_pids = self._get_current_chrome_pids(driver)
 
+                if self._uc_mode:
+                    logging.info("[das_common] UC Mode(undetected-chromedriver)로 드라이버 생성 완료")
                 return driver
 
             except SessionNotCreatedException as e:
@@ -448,6 +507,10 @@ class das_common:
             service = getattr(driver, 'service', None)
             if service and hasattr(service, 'process') and service.process:
                 pids.add(service.process.pid)
+
+            # UC Mode: browser_pid 추가
+            if hasattr(driver, 'browser_pid') and driver.browser_pid:
+                pids.add(driver.browser_pid)
 
             # 현재 프로세스의 직접 자식 프로세스만 찾기 (재귀적 검색으로 인한 오탐 방지)
             current_process = psutil.Process()
@@ -3048,6 +3111,10 @@ class das_common:
             root_pid = None
             if service and hasattr(service, 'process') and service.process:
                 root_pid = service.process.pid
+
+            # UC Mode: browser_pid 사용
+            if root_pid is None and hasattr(driver, 'browser_pid') and driver.browser_pid:
+                root_pid = driver.browser_pid
 
             # 루트 PID가 없으면 기본 quit()만 시도
             if not root_pid:
