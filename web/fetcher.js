@@ -650,6 +650,18 @@ async function fetcherLoad(body, preserveForm=false){
   fetcherResetResult();
   $("fetcherFailure").textContent = "";
   $("fetcherFallback").open = false;
+  const info=$("fetcherUrlStatus");
+  const go=$("fetcherGoBtn");
+  const start=Date.now();
+  const update=()=>{
+    if(serial!==fetcherLoadSerial)return;
+    info.textContent="공개 화면 조회 중 · "+Math.floor((Date.now()-start)/1000)+"초 경과";
+  };
+  info.style.color="#1d4ed8";
+  go.disabled=true;
+  go.textContent="조회 중…";
+  update();
+  const timer=setInterval(update,1000);
   const previous=fetcherScreen;
   $("fetcherExtractBtn").disabled = true;
   $("fetcherQueryBtn").disabled = true;
@@ -675,16 +687,26 @@ async function fetcherLoad(body, preserveForm=false){
     if(Array.isArray(body.route)) result.route = body.route;
     fetcherScreen = result;
     fetcherRenderScreen();
+    info.textContent="조회 완료 · 아래 메뉴와 표를 확인하세요.";
+    info.style.color="#047857";
+    $("fetcherScreen").scrollIntoView({block:"start"});
     fetcherStatus((result.notes || [])[0] || "화면을 불러왔습니다.");
   }catch(error){
     if(serial === fetcherLoadSerial){
+      info.style.color="#b91c1c";
+      info.textContent=error.message.includes("PYNOTE_FETCHER_ONLINE")
+        ?"공개 URL 조회가 꺼져 있습니다. PyNote를 종료한 뒤 Anaconda Prompt에서 python autostart.py fetcher 로 다시 시작하세요."
+        :"조회 실패 · "+error.message;
       $("fetcherFailure").textContent = error.message;
       $("fetcherFallback").open = true;
-      $("fetcherFallback").scrollIntoView({block:"nearest"});
+      info.scrollIntoView({block:"nearest"});
       throw error;
     }
   }finally{
+    clearInterval(timer);
     if(serial === fetcherLoadSerial){
+      go.disabled=false;
+      go.textContent="이동";
       $("fetcherDiscover").disabled = $("fetcherInspect").disabled = false;
       $("fetcherExtractBtn").disabled = !fetcherScreen;
       $("fetcherQueryBtn").disabled = !fetcherScreen?.request;
@@ -693,6 +715,9 @@ async function fetcherLoad(body, preserveForm=false){
 }
 
 async function fetcherFinance(product){
+  $("fetcherGoBtn").disabled=false;
+  $("fetcherGoBtn").textContent="이동";
+  $("fetcherUrlStatus").textContent="";
   const serial = ++fetcherLoadSerial;
   fetcherResetResult();
   const made = await api("nocode-fetcher", {
@@ -786,9 +811,22 @@ function fetcherRouteSteps(label, url){
 }
 
 $("fetcherGoBtn").onclick = () => {
+  const input=$("fetcherUrl");
+  let url=input.value.trim();
+  if(/^[^\s/:]+\.[^\s/:]+(?::\d+)?(?:[/?#]|$)/.test(url))url="https://"+url;
+  try{
+    const parsed=new URL(url);
+    if(!["http:","https:"].includes(parsed.protocol)||parsed.username||parsed.password)throw Error();
+  }catch{
+    const info=$("fetcherUrlStatus");
+    info.style.color="#b91c1c";
+    info.textContent="공개 웹 주소를 입력하세요. 예시 https://example.com/page";
+    input.focus();
+    return;
+  }
+  input.value=url;
   fetcherScreen = null;
   fetcherRenderScreen();
-  const url = $("fetcherUrl").value.trim();
   fetcherLoad({phase:"open", url, route:[{kind:"open", label:"시작 화면", url}]}).catch(error => fetcherStatus(error.message));
 };
 $("fetcherUrl").addEventListener("keydown", event => {

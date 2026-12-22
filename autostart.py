@@ -305,6 +305,23 @@ def recover_catalog():
 
 
 def main(mode):
+    if mode == "fetcher":
+        previous = os.environ.get("PYNOTE_FETCHER_ONLINE")
+        os.environ["PYNOTE_FETCHER_ONLINE"] = "1"
+        try:
+            os.chdir(ROOT)
+            CACHE.mkdir(exist_ok=True)
+            with exclusive():
+                log("입수 코드 작성 · 공개 URL 조회 사용 · AI 모델 설치 생략")
+                dependencies(False)
+                launch()
+            return 0
+        finally:
+            if previous is None:
+                os.environ.pop("PYNOTE_FETCHER_ONLINE", None)
+            else:
+                os.environ["PYNOTE_FETCHER_ONLINE"] = previous
+
     # Normal use is offline; only explicitly requested installation/repair may fetch assets.
     if not mode and os.environ.get("PYNOTE_CONFIGURE") != "1":
         mode = "offline"
@@ -313,7 +330,7 @@ def main(mode):
     if mode == "check":
         return 0 if smoke(DEPS) else 1
     if mode not in ("", "single", "full", "ollama", "repair", "offline", "qwen35"):
-        raise ValueError("지원 모드: full, single, ollama, offline, repair, qwen35")
+        raise ValueError("지원 모드: fetcher, full, single, ollama, offline, repair, qwen35")
     with exclusive():
         log("PyNote 시작 검사 · " + (mode or "자동"))
         if os.name == "nt" and mode != "offline":

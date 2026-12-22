@@ -47,6 +47,9 @@ class BrowserTests(unittest.TestCase):
 
         def fixture(workspace, action, body):
             if action == "nocode-fetcher" and body.get("phase") == "open":
+                if body["url"].endswith("/offline"):
+                    with patch.dict(os.environ, {"PYNOTE_FETCHER_ONLINE":"0"}):
+                        return original(workspace, action, body)
                 if body["url"].endswith("/blocked"):
                     raise ValueError("웹 방화벽 차단")
                 return screen({**body, "html": page})
@@ -88,6 +91,13 @@ class BrowserTests(unittest.TestCase):
         wait.until(lambda _: find("#fetcherDialog").size["width"] < width)
         browser.set_window_size(1280, 900)
         self.assertFalse(find("#fetcherExtractBtn").is_enabled())
+        from selenium.webdriver.common.keys import Keys
+        find("#fetcherGoBtn").click()
+        self.assertIn("공개 웹 주소",find("#fetcherUrlStatus").text)
+        find("#fetcherUrl").send_keys("agency.example/offline", Keys.ENTER)
+        wait.until(lambda _: "autostart.py fetcher" in find("#fetcherUrlStatus").text)
+        self.assertEqual(find("#fetcherUrl").get_attribute("value"),"https://agency.example/offline")
+        find("#fetcherUrl").clear()
         find("#fetcherUrl").send_keys("https://agency.example/blocked")
         find("#fetcherGoBtn").click()
         wait.until(lambda _: find("#fetcherFallback").get_property("open"))

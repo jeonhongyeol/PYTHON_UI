@@ -273,6 +273,20 @@ class Recovery(unittest.TestCase):
             runtime.run("test", "hello")
         self.assertEqual(generate.call_count, 1)
 
+    def test_fetcher_mode(self):
+        with (
+            patch("autostart.ROOT", Path.cwd()),
+            patch.dict(os.environ, {"PYNOTE_FETCHER_ONLINE": "0"}),
+            patch("autostart.dependencies") as deps,
+            patch("autostart.assets") as assets,
+            patch("autostart.launch", side_effect=lambda: self.assertEqual(os.environ["PYNOTE_FETCHER_ONLINE"], "1")) as start,
+        ):
+            self.assertEqual(autostart.main("fetcher"), 0)
+            deps.assert_called_once_with(False)
+            assets.assert_not_called()
+            start.assert_called_once()
+            self.assertEqual(os.environ["PYNOTE_FETCHER_ONLINE"], "0")
+
     def test_offline_or_failed_assets(self):
         with (
             patch("autostart.ROOT", Path.cwd()),
