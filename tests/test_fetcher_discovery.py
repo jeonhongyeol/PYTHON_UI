@@ -165,3 +165,51 @@ class DiscoveryTests(unittest.TestCase):
         made = screen({"phase":"screen","screen":result,"job":"budget"})
         self.assertIn("'fiscalYear': '2025'", made["code"])
         self.assertIn("'scope': '12'", made["code"])
+
+    def test_all_fiscal_options_replay_correct_post_bodies(self):
+        import requests
+        data = b'[{"amount":10}]'
+        view = screen({"phase":"open","url":ROOT,"html":RATES})
+        view.update(capture=True, report_controls=[{"key":"year:y","selected":"2026",
+            "options":[{"token":y,"label":y} for y in ("2026","2024","2024")]}])
+        for payload, field in [("yr=2026&scope=12","params.yr"),
+                               ({"filter":{"yr":2026,"scope":"12"}},"json.filter.yr")]:
+            _, api = _candidate(ROOT+"stats", "POST", payload, "text/plain", data)
+            api["year_fields"] = {"2026":[field]}
+            view["api"] = api
+            for output in ("csv","json"):
+                body = {"phase":"screen","screen":view,"job":"budget","output":output,
+                        "fiscal_field":field,"save_path":"out","save_mode":"year"}
+                made = screen(body)
+                self.assertEqual(made["calls"],2)
+                def response(*args, **kwargs):
+                    res = requests.Response()
+                    res.status_code = 200
+                    res._content = data
+                    res._content_consumed = True
+                    return res
+                with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch("requests.request",side_effect=response) as req:
+                    exec(made["code"], {"__name__":"__main__"})
+                    self.assertEqual(len(list(Path("out").glob("*."+output))),2)
+                    for call,y in zip(req.call_args_list, ["2026","2024"], strict=True):
+                        self.assertEqual(call.args[0],"POST")
+                        if field.startswith("json"):
+                            self.assertEqual(call.kwargs["json"],{"filter":{"yr":int(y),"scope":"12"}})
+                        else:
+                            self.assertEqual(call.kwargs["data"],{"yr":y,"scope":"12"})
+                with self.assertRaises(ValueError):
+                    screen({**body,"fiscal_field":"params.scope"})
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_fiscal_year_post_document(self):
+        html = """<form method="post" action="/stats/search">
+        <select name="fiscalYear"><option>2026</option><option>2024</option></select>
+        <input type="hidden" name="sector" value="12"><button>검색</button></form>"""
+        def read(url, method, data, headers):
+            return "text/html;charset=utf-8", (html if method=="GET" else RATES).encode()
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            result = screen({"phase":"inspect_query","url":ROOT,"fields":{}})
+        self.assertEqual(result["api"]["params"], {"fiscalYear":"2026","sector":"12"})
+        self.assertEqual(result["api"]["method"], "POST")
+        made = screen({"phase":"screen", "screen":result, "fiscal_field":"params.fiscalYear"})
+        self.assertEqual(made["fiscal_years"], ["2026","2024"])

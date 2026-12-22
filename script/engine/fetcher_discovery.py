@@ -120,8 +120,16 @@ def _candidate(url, method, payload, media, data):
         r"analytics|telemetry|tracking|heartbeat|autocomplete|suggestions?", urlsplit(url).path, re.IGNORECASE
     ):
         return None
+    if media in {"text/plain", "text/html"} and data.lstrip()[:1] in (b"{", b"["):
+        media = "application/json"
     if fs._json_media(media):
         score, columns = _numeric_records(json.loads(data))
+    elif media == "text/html" and method == "POST" and b"<table" in data.lower():
+        from bs4 import BeautifulSoup
+        tables = fs._tables(BeautifulSoup(data, "html.parser"))
+        if not tables or not re.search(rb">\s*[+-]?[0-9][0-9,.]*%?\s*<", data):
+            return None
+        score = 1
     elif fs._csv_media(media):
         score = int(bool(fs._plain_table(data[:8192]) and re.search(rb"\d", data)))
     else:
@@ -265,6 +273,7 @@ def _observe(browser, url, body):
     page = ctx.new_page()
     page.set_default_timeout(4000)
     captured = []
+    post_notes = []
     state = {"count": 0, "query": False, "bytes": 0}
     deadline = time.monotonic() + 38
 
@@ -291,14 +300,18 @@ def _observe(browser, url, body):
                 return route.abort()
             if req.method == "POST":
                 path = urlsplit(target).path
+                if state["query"]:
+                    post_notes.append("POST 요청을 확인했지만 공개 수치 응답을 읽지 못했습니다.")
                 if not (
                     state["query"]
                     and re.search(
-                        "search|query|list|select|stats|lookup|inquiry|retrieve", path, re.IGNORECASE
+                        "search|query|list|select|stats|lookup|inquiry|retrieve|statistics|readData|getData|getChart|getTable|listData", path, re.IGNORECASE
                     )
                 ):
+                    if state["query"]:
+                        post_notes[-1] = "조회 전용 주소인지 확인되지 않아 POST 전송을 중단했습니다."
                     return route.abort()
-                content_type = req.headers.get("content-type", "").split(";")[0]
+                content_type = req.headers.get("content-type", "").split(";")[0].strip().lower()
                 data = req.post_data or ""
                 if len(data) > 20000 or fs.contains_secret(data):
                     return route.abort()
@@ -309,17 +322,19 @@ def _observe(browser, url, body):
                 elif content_type == "application/x-www-form-urlencoded":
                     pairs = parse_qsl(data, keep_blank_values=True)
                     if len(dict(pairs)) != len(pairs):
+                        post_notes[-1] = "같은 이름이 반복되는 POST 입력값을 확인해주세요."
                         return route.abort()
                     fs._fields(dict(pairs))
                     payload = data
                 else:
+                    post_notes[-1] = "지원하지 않는 POST 본문입니다. JSON과 일반 폼을 지원합니다."
                     return route.abort()
                 headers["Content-Type"] = content_type
                 data = data.encode()
             state["count"] += 1
             mime, blob = _read_public(target, req.method, data, headers)
             state["bytes"] += len(blob)
-            if req.resource_type in {"fetch", "xhr"}:
+            if req.resource_type in {"fetch", "xhr"} or (req.resource_type == "document" and req.method == "POST"):
                 try:
                     item = _candidate(target, req.method, payload, mime.split(";")[0].lower(), blob)
                     if item:
@@ -399,7 +414,6 @@ def _observe(browser, url, body):
     )
     for button in targets:
         if button.is_visible() and button.is_enabled():
-            captured.clear()
             state["query"] = True
             button.click()
             clicked = True
@@ -416,6 +430,8 @@ def _observe(browser, url, body):
     view = fs._view(html, fs._page_url(page.url))
     view["report_controls"] = controls
     view["query_clicked"] = clicked
+    if clicked and post_notes:
+        view["post_notice"] = " ".join(dict.fromkeys(post_notes))
     view["trail"] = trail
     view["route"] = fs._clean_route(body.get("prior")) or [{"kind": "open", "label": "시작 화면", "url": url}]
     view["route"].extend({"kind": "menu", "label": name} for name in trail)
@@ -428,6 +444,7 @@ def _observe(browser, url, body):
     view["notes"] = []
     matching = [entry for entry in captured if entry[0] == clicked]
     if matching:
+        view.pop("post_notice", None)
         options = []
         for _, _, candidate in sorted(matching, key=lambda entry: entry[1], reverse=True):
             if candidate not in options:

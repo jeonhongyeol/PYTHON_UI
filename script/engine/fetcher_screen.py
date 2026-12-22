@@ -5446,6 +5446,53 @@ if __name__ == "__main__":
             "notes": ["선택한 엑셀 파일을 각각 모든 시트와 함께 원본으로 저장합니다."]}
 
 
+def _fiscal_jobs(found, api, params, payload, field):
+    """Expand only a selected, observed scalar. Never fill gaps in the year list."""
+    import copy
+
+    groups = [g for g in found.get("report_controls", []) if g["key"].startswith("year:")]
+    if len(groups) != 1 or not found.get("capture") or not api:
+        raise ValueError("회계연도 조건 하나를 선택하고 다시 검색하세요.")
+    group = groups[0]
+    options = group["options"]
+    current = next((o for o in options if o["token"] == group["selected"]), None)
+    if not current or not isinstance(field, str):
+        raise ValueError("조회한 회계연도를 확인하세요.")
+    year = current["label"][:4]
+    if field not in api.get("year_fields", {}).get(year, []):
+        raise ValueError("검색 요청에서 해당 연도를 확인하지 못했습니다.")
+    paths = []
+
+    def walk(value, name, keys):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                walk(child, name + "." + key, keys + [key])
+        elif isinstance(value, list):
+            for i, child in enumerate(value):
+                walk(child, f"{name}[{i}]", keys + [i])
+        elif name == field and str(value) == year:
+            paths.append(keys)
+
+    walk(payload if payload is not None else params, "json" if payload is not None else "params", [])
+    if len(paths) != 1 or not paths[0]:
+        raise ValueError("반복할 연도 값이 하나로 확인되지 않습니다.")
+    values = list(dict.fromkeys(o["label"][:4] for o in options))
+    if not 1 <= len(values) <= MAX_CALLS or any(not re.fullmatch(r"(19|20)\d{2}", v) for v in values):
+        raise ValueError("회계연도 목록을 확인하세요.")
+    jobs = []
+    for value in values:
+        row = {"freq": "", "item": "", "year": value, "params": copy.deepcopy(params)}
+        if payload is not None:
+            row["json"] = copy.deepcopy(payload)
+        target = row["json"] if payload is not None else row["params"]
+        *parents, last = paths[0]
+        for key in parents:
+            target = target[key]
+        target[last] = int(value) if isinstance(target[last], int) else value
+        jobs.append(row)
+    return jobs
+
+
 def _generate(body):
     found = body.get("screen")
     if not isinstance(found, dict):
@@ -5464,7 +5511,7 @@ def _generate(body):
     if type(download_index) is not int or not 0 <= download_index < len(downloads):
         raise ValueError("받을 파일을 다시 선택하세요.")
     source_mode = body.get("source_mode", "auto")
-    if (source_mode == "auto" and found.get("via") == "selenium" and found.get("tables")
+    if (source_mode == "auto" and not found.get("api") and found.get("via") == "selenium" and found.get("tables")
             and (found.get("submitted") or {}).get("method", "GET") == "GET"):
         source_mode = "selenium"
     if source_mode == "excel_click":
@@ -5499,8 +5546,8 @@ def _generate(body):
     selenium = source_mode == "selenium"
     if selenium:
         output = "csv"
-    download = None if prefer_table or selenium else downloads[download_index]
     api = found.get("api") if source_mode == "auto" else None
+    download = None if prefer_table or selenium or api else downloads[download_index]
     json_body = None
     request = found.get("request") or {}
     period = found.get("period") if isinstance(found.get("period"), dict) else {}
@@ -5539,7 +5586,7 @@ def _generate(body):
         raise ValueError("조회 화면으로 이동한 뒤 추출하세요.")
     if api and found.get("capture"):
         # Replay exactly the observed query. Unrelated page forms must not add options.
-        body = dict(body, products=[], units=[], period_mode="current", save_mode="one", fields={})
+        body = dict(body, products=[], units=[], period_mode="current", save_mode="year" if body.get("fiscal_field") and body.get("save_mode") == "year" else "one", fields={})
         period, product = {}, {}
     if "fields" in body:
         params.update({key: value for key, value in _fields(body["fields"]).items()
@@ -5619,6 +5666,9 @@ def _generate(body):
         jobs = _apply_flags(jobs, product.get("options") or [], products, product_mode)
     if kind == "file" and isinstance((download or {}).get("body"), str) and (download or {}).get("body"):
         jobs = [{"freq": "", "item": "", "params": dict(params)}]
+    if body.get("fiscal_field"):
+        jobs = _fiscal_jobs(found, api, params, json_body, body["fiscal_field"])
+        save_mode = "year" if body.get("save_mode") == "year" else "one"
     dimensions = []
     if selenium and body.get("products") is None:
         from .fetcher_selenium import expand_options
@@ -5731,6 +5781,10 @@ def _generate(body):
     if remaining:
         notes.append("현재 선택값으로 유지되는 추가 옵션: " + ", ".join(remaining))
     result = {"code": source, "filename": "fetcher.py", "csv_name": filename, "calls": calls, "lint": "통과", "secrets": 0, "output": output, "kind": kind, "notes": notes, "job": job}
+    result.update(method=method, url=url)
+    if body.get("fiscal_field"):
+        result["fiscal_years"] = [row["year"] for row in jobs]
+        result["fiscal_field"] = body["fiscal_field"]
     if valid_code is not None:
         if generate_mode == "valid":
             result.update(code=valid_code, filename="검수_입수.py", kind="selenium")
@@ -5954,6 +6008,8 @@ def _show_job(job):
     shown = {"freq": job.get("freq", ""), "item": job.get("item", "")}
     if job.get("year"):
         shown["year"] = job["year"]
+    if "json" in job:
+        shown["json"] = job["json"]
     shown["params"] = _ordered(job.get("params") or {})
     return shown
 
@@ -6134,7 +6190,7 @@ def _header_lines(page, url):
 def _raw_json_source(job, folder, url, method, jobs, page, comments, roles, json_body=None):
     reader = _RAW_JSON
     if json_body is not None:
-        reader = reader.replace('data=params if METHOD == "POST" else None,', f"json={json_body!r},")
+        reader = reader.replace('data=params if METHOD == "POST" else None,', f"json=job.get('json', {json_body!r}),")
     lines = [f'"""{job} · 조회별 원본 JSON 저장"""', *comments, "",
              "from datetime import date", "from pathlib import Path",
              "from tempfile import NamedTemporaryFile", "import re", "import requests", "",
@@ -6156,7 +6212,9 @@ for job in JOBS:
     year = params.get(ROLES.get("from_year")) or job.get("year")
     month = params.get(ROLES.get("from_month"))
     period = date.today().strftime("%Y%m")
-    if year and month and str(year).isdigit() and str(month).isdigit():
+    if job.get("year") and not month:
+        period = str(job["year"])
+    elif year and month and str(year).isdigit() and str(month).isdigit():
         period = date(int(year), int(month), 1).strftime("%Y%m")
     else:
         for key, value in params.items():
@@ -6264,7 +6322,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
     title = str(job).replace('"', "").replace("\n", " ")
     folder = str(save_path).rstrip("/\\")
     out = f"{folder}/{job}.{output}"
-    plan = None if any(isinstance(value, list) for row in jobs for value in row["params"].values()) else _year_plan(jobs, roles, unit_field, product_param)
+    plan = None if "json" in jobs[0] or any(isinstance(value, list) for row in jobs for value in row["params"].values()) else _year_plan(jobs, roles, unit_field, product_param)
     lines = [
         f'"""{title} 자료를 조회해서 저장합니다."""',
     ]
@@ -6340,7 +6398,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "                current_url,",
         '                params=None if JSON_BODY or METHOD != "GET" else query,',
         '                data=None if JSON_BODY or METHOD == "GET" else query,',
-        "                json=JSON_BODY,",
+        '                json=job.get("json", JSON_BODY),',
         "                headers=HEADERS,",
         "                timeout=60,",
         "                allow_redirects=False,",
