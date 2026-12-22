@@ -183,15 +183,22 @@ def inspect_query(body):
             try:
                 browser = pw.chromium.launch(**options)
             except Error:
-                browser = pw.chromium.launch(channel="chrome")
+                try:
+                    browser = pw.chromium.launch(channel="chrome")
+                except Error as exc:
+                    raise ValueError("브라우저를 실행하지 못했습니다. Chrome 또는 Edge 설치를 확인하세요.") from exc
             try:
                 return _observe(browser, url, body)
             finally:
                 browser.close()
     except Error as exc:
         raise ValueError(
-            "브라우저 분석에 실패했습니다. Chrome 또는 Edge 설치와 공개 주소를 확인하세요."
+            "브라우저에서 화면을 열거나 조회 조건을 적용하지 못했습니다. 공개 주소와 조회 조건을 확인하세요."
         ) from exc
+
+
+class _PublicReadError(ValueError):
+    """Only safe, URL-free diagnostics may be shown in the wizard."""
 
 
 def _read_public(url, method, data, headers):
@@ -203,12 +210,23 @@ def _read_public(url, method, data, headers):
             method, url, headers=headers, data=data, stream=True, allow_redirects=False, timeout=5
         ) as response:
             if response.status_code != 200:
-                raise ValueError("공개 응답을 확인할 수 없습니다.")
+                status = response.status_code
+                if 300 <= status < 400:
+                    reason = "사이트가 다른 주소로 이동합니다. 이동 후의 공개 주소를 입력하세요."
+                elif status in (401, 403):
+                    reason = "접근이 제한됐습니다. 공개 자료 여부를 확인하세요."
+                elif status == 429:
+                    reason = "요청이 많습니다. 잠시 후 다시 시도하세요."
+                elif status >= 500:
+                    reason = "서버 또는 중계망 오류입니다. 잠시 후 다시 조회하세요."
+                else:
+                    reason = "공개 주소와 조회 조건을 확인하세요."
+                raise _PublicReadError(f"HTTP {status} · {reason}")
             blob = bytearray()
             for chunk in response.iter_content(65536):
                 blob.extend(chunk)
                 if len(blob) > 4_000_000:
-                    raise ValueError("동적 응답 크기 초과")
+                    raise _PublicReadError("동적 응답이 4MB를 넘었습니다. 조회 기간을 줄여 주세요.")
             return response.headers.get("Content-Type", "application/octet-stream"), bytes(blob)
 
 
@@ -327,6 +345,9 @@ def _year_matches(candidate, year):
 
 
 def _observe(browser, url, body):
+    import requests
+    from playwright.sync_api import Error
+
     # The browser has no network. Python re-fetches only permitted resources
     # through the online worker's socket audit hook, never copying credentials.
     ctx = browser.new_context(offline=True, service_workers="block", accept_downloads=False)
@@ -334,6 +355,7 @@ def _observe(browser, url, body):
     page.set_default_timeout(4000)
     captured = []
     post_notes = []
+    failures = {}
     state = {"count": 0, "query": False, "bytes": 0}
     deadline = time.monotonic() + 38
 
@@ -397,12 +419,31 @@ def _observe(browser, url, body):
                         captured.append((state["query"], *item))
                 except (ValueError, RecursionError):
                     pass
+        except (_PublicReadError, requests.RequestException) as exc:
+            if isinstance(exc, _PublicReadError):
+                reason = str(exc)
+            elif isinstance(exc, requests.exceptions.SSLError):
+                reason = "사이트의 HTTPS 인증서를 확인할 수 없습니다."
+            elif isinstance(exc, requests.Timeout):
+                reason = "서버 응답 대기 시간이 초과됐습니다."
+            else:
+                reason = "서버 연결에 실패했습니다. 공개 주소와 네트워크를 확인하세요."
+            if req.resource_type == "document" and req.frame == page.main_frame:
+                failures["page"] = "화면 열기 실패 · " + reason
+            elif req.resource_type in {"xhr", "fetch"} and state["query"]:
+                failures["api"] = "조회 요청 실패 · " + reason
+            return route.abort()
         except (ValueError, OSError, RecursionError):
             return route.abort()
         return route.fulfill(status=200, content_type=mime, body=blob)
 
     ctx.route("**/*", relay)
-    page.goto(url, wait_until="domcontentloaded", timeout=20000)
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=20000)
+    except Error as exc:
+        if "page" in failures:
+            raise ValueError(failures["page"]) from exc
+        raise
     page.wait_for_timeout(600)
     trail = []
     requested = [x.strip() for x in str(body.get("topic") or "")[:100].split(">") if x.strip()]
@@ -476,6 +517,7 @@ def _observe(browser, url, body):
         if button.is_visible() and button.is_enabled():
             captured.clear()
             post_notes.clear()
+            failures.pop("api", None)
             state["query"] = True
             button.click()
             clicked = True
@@ -487,6 +529,8 @@ def _observe(browser, url, body):
         if any(item[0] == queried for item in captured):
             page.wait_for_timeout(550)
             break
+    if "page" in failures:
+        raise ValueError(failures["page"])
     html = page.content()
     if len(html) > fs.MAX_HTML:
         raise ValueError("분석할 화면이 너무 큽니다.")
@@ -506,6 +550,8 @@ def _observe(browser, url, body):
     view["api"] = None
     view["notes"] = []
     matching = [entry for entry in captured if entry[0] == queried]
+    if not matching and "api" in failures:
+        view["post_notice"] = failures["api"]
     if matching:
         view["query_on_change"] = bool(selections) and not clicked
         view.pop("post_notice", None)

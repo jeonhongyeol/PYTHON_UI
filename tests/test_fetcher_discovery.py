@@ -83,6 +83,22 @@ class DiscoveryTests(unittest.TestCase):
         self.assertTrue(view["query_on_change"])
         self.assertEqual([a["params"] for a in view["candidates"]], [{"year":"2022"}])
 
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_network_failures_do_not_expose_query_or_blame_chrome(self):
+        import requests
+        with patch("requests.Session.request") as call:
+            call.return_value.__enter__.return_value.status_code = 503
+            with self.assertRaisesRegex(ValueError, "화면 열기 실패 · HTTP 503"):
+                screen({"phase":"inspect_query", "url":ROOT})
+        def read(url, method, data, headers):
+            if url == ROOT:
+                return "text/html", b'''<button onclick="fetch('/prices')">Search</button>'''
+            raise requests.Timeout("private_parameters")
+        with patch("engine.fetcher_discovery._read_public", side_effect=read):
+            view = screen({"phase":"inspect_query","url":ROOT})
+        self.assertIn("대기 시간",view["post_notice"])
+        self.assertNotIn("private_parameters",str(view))
+
     def test_get_fragment_replays_numeric_table(self):
         import requests
         html = b'<table id="prices"><tr><th>price</th></tr><tr><td><b>12.50</b></td></tr></table>'
