@@ -16,6 +16,46 @@ RATES = "<table id='rates'><tr><th>월</th><th>금리</th></tr><tr><td>3월</td>
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_error_responses_are_not_measurements(self):
+        for data in (b'[{"statusCode":500,"errorCode":45}]',
+                     b'{"httpStatus":403,"data":[{"amount":5}]}',
+                     b'[{"status_code":200,"totalCount":9}]'):
+            self.assertIsNone(_candidate(ROOT, "GET", None, "application/json", data))
+        blocked = b"Web firewall security policies<table><tr><th>time</th></tr><tr><td>2026</td></tr></table>"
+        self.assertIsNone(_candidate(ROOT, "GET", None, "text/html", blocked))
+        _, api = _candidate(ROOT, "GET", None, "text/plain", b'\xef\xbb\xbf[{"rate":1.25}]')
+        self.assertEqual(api["media"], "application/json")
+
+    def test_menu_spaces_and_download_query(self):
+        pages = {ROOT: '<a href="/loan">대출 금리</a>',
+                 ROOT+"loan": '<a href="/prices.csv?edition=3">CSV 다운로드</a>'}
+        with patch("engine.fetcher_screen._fetch", side_effect=lambda u,*_: (pages[u],u,"text/html",False)):
+            view = screen({"phase":"discover","url":ROOT,"topic":"대출금리"})
+        self.assertEqual(view["trail"],["대출 금리"])
+        self.assertTrue(view["downloads"])
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_initial_redirect_uses_new_base_and_stops_loops(self):
+        from unittest.mock import MagicMock
+        def reply(status, location="", html=b""):
+            r = MagicMock()
+            r.__enter__.return_value = r
+            r.status_code = status
+            r.headers = {"Location":location,"Content-Type":"text/html;charset=utf-8"}
+            r.iter_content.return_value = [html]
+            return r
+        html = b"""<button onclick="fetch('rates?year=2024')">Search</button>"""
+        with patch("requests.Session.request",side_effect=[
+            reply(302,"/data/"),reply(200,html=html),reply(200,html=b'[{"price":2}]')]) as call:
+            view = screen({"phase":"inspect_query","url":ROOT})
+            self.assertEqual(view["api"]["url"],ROOT+"data/rates")
+            self.assertEqual(call.call_count,3)
+        for location in (ROOT,"http://127.0.0.1/private","https://other.example/data"):
+            with patch("requests.Session.request",return_value=reply(302,location)) as call:
+                with self.assertRaisesRegex(ValueError,"이동"):
+                    screen({"phase":"inspect_query","url":ROOT})
+                call.assert_called_once()
+
     def test_follow_menu_and_select_numeric_before_large_notice(self):
         menu = "".join(f'<a href="/{i}">통계 {i}</a>' for i in range(110))
         notice = (

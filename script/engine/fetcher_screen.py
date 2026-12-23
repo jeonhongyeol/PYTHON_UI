@@ -122,9 +122,15 @@ def _quick_menu(url):
     return _view(html, final)
 
 
+class _StopRetry(ValueError):
+    """A browser retry would repeat a server refusal or an exhausted gateway request."""
+
+
 def _read_view(url, method, fields, focus=()):
     try:
         return _http_view(url, method, fields, focus)
+    except _StopRetry:
+        raise
     except ValueError:
         recovered = _das_recover(url, method, fields, focus)
         if recovered is not None:
@@ -764,12 +770,12 @@ def _fetch(url, method, fields, referer=None):
             reason = getattr(exc, "reason", exc)
             transient = (code in (502, 503, 504) or isinstance(exc, http.client.IncompleteRead)
                          or isinstance(reason, (TimeoutError, ConnectionResetError)))
-            if code == 403 and method == "GET" and not attempt:
-                agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                continue
             delay = (getattr(exc, "headers", None) or {}).get("Retry-After")
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()
+            if code == 403 and method == "GET" and not attempt and delay is None:
+                agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                continue
             if (method == "GET" and not attempt and transient and delay is None
                     and time.monotonic() - started < 10):
                 time.sleep(1)
@@ -790,7 +796,10 @@ def _fetch(url, method, fields, referer=None):
                 detail = "공개 주소와 네트워크 연결을 확인하세요."
             status = f" ({code})" if code else ""
             retry = " 한 번 재시도했습니다." if attempt else ""
-            raise ValueError(f"화면을 불러오지 못했습니다{status}. {detail}{retry}") from exc
+            error = _StopRetry if code in (429, 502, 503, 504) or delay is not None else ValueError
+            if delay is not None and re.fullmatch(r"[0-9]{1,6}", str(delay)):
+                detail += f" 서버 권장 대기 시간은 {int(delay)}초입니다."
+            raise error(f"화면을 불러오지 못했습니다{status}. {detail}{retry}") from exc
 
 
 def _fetch_once(url, method, fields, agent="PyNote/1.0", referer=None, *, timeout=20):
@@ -4652,6 +4661,10 @@ def _tables(soup):
         rows = _table_rows(table)
         if len(rows) < 2:
             continue
+        caption = table.find("caption", recursive=False)
+        if caption and re.search(r"공시기준변경(?:내용|내역|이력)|공시기준개정이력|공시유의사항",
+                                 re.sub(r"\s+", "", caption.get_text())):
+            continue
         # 달력 날짜나 쿠키 보존 기간이 통계 수치로 선택되는 것을 막는다.
         labels = " ".join(rows[0]).casefold()
         if ("cookie name" in labels and ("expiration" in labels or "purpose" in labels)
@@ -7045,11 +7058,11 @@ def _compact_zip(job, save_path, url, method, request_job, page, comments):
         "    if names and not any(name == '[Content_Types].xml' or name.startswith('xl/') for name in archive.namelist()):",
         "        chosen = names[0]",
         "        best = (-1, -1)",
-        "        raw = b''",
         "        for name in names:",
-        "            sample = archive.read(name)[:8000].decode('utf-8', 'replace')",
+        "            with archive.open(name) as member:",
+        "                sample = member.read(8000).decode('utf-8', 'replace')",
         "            dated = sum(4 <= len(cell) <= 20 and cell[:4].isdigit() for line in sample.splitlines() for cell in (part.strip().strip('\"') for part in line.split(',')))",
-        "            rank = (dated, len(raw))",
+        "            rank = (dated, archive.getinfo(name).file_size)",
         "            if rank > best:",
         "                chosen, best = name, rank",
         "        raw = archive.read(chosen)",

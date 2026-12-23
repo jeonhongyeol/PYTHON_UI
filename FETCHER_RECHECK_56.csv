@@ -1,0 +1,57 @@
+﻿구분,기관 또는 화면,검사 주소,첫 GET 응답 (자동 이동 전),관찰 내용,후속 결과
+재검사,주택금융공사,https://www.hf.go.kr/ko/sub01/sub01_01_04.do,301,출처 변경,입수 미검증
+재검사,한국장학재단,https://www.kosaf.go.kr/ko/tuition.do?pg=tuition04_01_01,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,금융감독원,https://www.fss.or.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,금융위원회,https://www.fsc.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,기업은행,https://www.ibk.co.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,국민은행,https://www.kbstar.com,ReadTimeout,읽기 시간 초과,입수 미검증
+재검사,신한은행,https://www.shinhan.com,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,카카오뱅크,https://www.kakaobank.com/products/creditLoan,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,토스뱅크,https://www.tossbank.com,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,케이뱅크,https://www.kbanknow.com,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,부산은행,https://www.busanbank.co.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,경남은행,https://www.knbank.co.kr,ReadTimeout,읽기 시간 초과,입수 미검증
+재검사,제주은행,https://www.e-jejubank.com,ProxyError,중계 연결 실패,입수 미검증
+재검사,저축은행중앙회,https://www.fsb.or.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,새마을금고,https://www.kfcc.co.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,한국수출입은행,https://www.koreaexim.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,손해보험협회,https://www.knia.or.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,보험개발원,https://www.kidi.or.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,한화생명,https://www.hanwhalife.com,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,신한라이프,https://www.shinhanlife.co.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,삼성화재,https://www.samsungfire.com,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,한화손해보험,https://www.hwgeneralins.com,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,국가통계포털,https://kosis.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,국가주요지표,https://www.index.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,공공데이터포털,https://www.data.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,한국예탁결제원,https://www.ksd.or.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,농산물유통정보,https://www.kamis.or.kr,ProxyError,중계 연결 실패,입수 미검증
+재검사,전력거래소,https://www.kpx.or.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,가스공사,https://www.kogas.or.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,관세청,https://www.customs.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,대한무역투자진흥공사,https://www.kotra.or.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,국토교통부,https://www.molit.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,고용노동부,https://www.moel.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,농림축산식품부,https://www.mafra.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,해양수산부,https://www.mof.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,중소벤처기업부,https://www.mss.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,공정거래위원회,https://www.ftc.go.kr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,미국연준FRED,https://fred.stlouisfed.org/graph/fredgraph.csv?id=MORTGAGE30US,200,application/csv,"주택담보대출 금리 CSV 2,908행 원본 대조 통과"
+재검사,포르투갈중앙은행,https://www.bportugal.pt,403,접근 제한,입수 미검증
+재검사,폴란드중앙은행,https://nbp.pl,403,접근 제한,입수 미검증
+재검사,몰타중앙은행,https://www.centralbankmalta.org,403,접근 제한,입수 미검증
+재검사,케냐중앙은행,https://www.centralbank.go.ke,307,이동 주소 미확인,입수 미검증
+재검사,카타르중앙은행,https://www.qcb.gov.qa,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,스리랑카중앙은행,https://www.cbsl.gov.lk,403,접근 제한,입수 미검증
+재검사,방글라데시중앙은행,https://www.bb.org.bd,302,동일 출처 이동,입수 미검증
+재검사,프랑스통계청,https://www.insee.fr/en/,500,서버 처리 오류,입수 미검증
+재검사,폴란드통계청,https://stat.gov.pl,500,서버 처리 오류,입수 미검증
+재검사,그리스통계청,https://www.statistics.gr,503,서버 또는 중계망 응답 불가,입수 미검증
+재검사,이스라엘통계청,https://www.cbs.gov.il,503,서버 또는 중계망 응답 불가,입수 미검증
+추가,유럽중앙은행,https://www.ecb.europa.eu/stats/html/index.en.html,200,"정적 HTML 메뉴 80개, 파일 0개, 수치 표 후보 0개",입수 미검증
+추가,유럽중앙은행 환율,https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html,200,"정적 HTML 메뉴 80개, 파일 6개, 수치 표 후보 1개",파일 후보 6개. 일별 ZIP의 공백 열을 제외한 30개 열과 데이터 1행 일치
+추가,영란은행,https://www.bankofengland.co.uk/statistics,200,"정적 HTML 메뉴 81개, 파일 0개, 수치 표 후보 0개",입수 미검증
+추가,미국 재무부,https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics,200,"정적 HTML 메뉴 80개, 파일 0개, 수치 표 후보 0개",입수 미검증
+추가,은행연합회,https://portal.kfb.or.kr/compare/loan_household.php,200,"정적 HTML 메뉴 0개, 파일 0개, 수치 표 후보 0개","공시기준 이력표 제외, 조회 필드 8개. 직접 연결 실패로 금리 미확인"
+추가,열린재정,https://www.openfiscaldata.go.kr/op/ko/sm/UOPKOSMA08,503,서버 또는 중계망 응답 불가,입수 미검증
+추가,영란은행 데이터베이스,https://www.bankofengland.co.uk/statistics/tables,200,"정적 HTML 메뉴 81개, 파일 1개, 수치 표 후보 0개",ZIP 링크 1개. 후속 페이지 재조회 403으로 파일 미검증

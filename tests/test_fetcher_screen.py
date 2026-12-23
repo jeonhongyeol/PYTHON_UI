@@ -1033,6 +1033,23 @@ class FetcherScreenTests(unittest.TestCase):
             ("1990-01", "68.09"), ("1990-02", "68.23"), ("1990-03", "68.40"),
         ])
 
+    def test_zip_candidates_sample_prefix_and_break_ties_by_size(self):
+        import io
+        import zipfile
+
+        url = "https://agency.example/market.zip"
+        with patch("engine.fetcher_screen._fetch", return_value=("",url,"application/zip",False)):
+            view = screen({"phase":"open","url":url})
+        made = screen({"phase":"screen","screen":view,"job":"market","save_path":"crawled"})
+        blob = io.BytesIO()
+        with zipfile.ZipFile(blob,"w") as archive:
+            archive.writestr("summary.csv", "Year,Rate\n2023,2\n")
+            archive.writestr("observations.csv", "Year,Rate,Volume\n2023,2.01,850\n")
+        self.assertIn("member.read(8000)",made["code"])
+        self._run(made["code"],blob.getvalue())
+        saved = Path(self.folder,"crawled","market.csv").read_text(encoding="utf-8-sig")
+        self.assertIn("2023,2.01,850",saved)
+
     def test_zipped_csv_prefers_the_dated_observation_file(self):
         import io
         import zipfile
@@ -1637,6 +1654,25 @@ class FetcherScreenTests(unittest.TestCase):
         self._run(made["code"], html)
         path = Path(self.folder, "crawled", "sample.csv")
         self.assertEqual(path.read_text(encoding="utf-8-sig").splitlines(), ["금리", "2"])
+
+    def test_no_browser_retry_after_server_backoff(self):
+        from urllib.error import HTTPError
+        url = "https://agency.example/report"
+        for code, headers, count in [(429, {}, 1), (503, {"Retry-After":"90"}, 1), (503, {}, 2)]:
+            with patch("engine.fetcher_screen._fetch_once",side_effect=HTTPError(url,code,"busy",headers,None)) as fetch, patch(
+                    "engine.fetcher_screen._das_html") as browser, patch("time.sleep"):
+                with self.assertRaisesRegex(ValueError, "90초" if headers else str(code)):
+                    screen({"phase":"open","url":url})
+                self.assertEqual(fetch.call_count,count)
+                browser.assert_not_called()
+
+    def test_disclosure_change_history_is_not_data(self):
+        html = """<table><caption>공시 기준 변경 내용</caption><tr><th>공시월</th><th>2024년</th></tr>
+        <tr><td>대상</td><td>15</td></tr></table>
+        <table id="real"><caption>가계대출금리</caption><tr><th>은행</th><th>금리</th></tr>
+        <tr><td>A</td><td>3.8</td></tr></table>"""
+        view = _view(html,"https://agency.example/loan")
+        self.assertEqual([t["selector"] for t in view["tables"]], ["#real"])
 
     def test_get_retries_temporary_gateway_once(self):
         from urllib.error import HTTPError

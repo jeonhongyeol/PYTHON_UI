@@ -4,7 +4,7 @@ import json
 import re
 import shutil
 import time
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit
 
 from . import fetcher_screen as fs
 
@@ -22,10 +22,14 @@ QUERY = re.compile(
 )
 
 
+def _menu_text(text):
+    return re.sub(r"\s+", "", text).casefold()
+
+
 def _score(view):
     if view.get("api"):
         return 4
-    if any(re.search(r"\.(csv|tsv|xlsx?|zip)$", x["url"], re.IGNORECASE) for x in view["downloads"]):
+    if any(re.search(r"\.(csv|tsv|xlsx?|zip)$", urlsplit(x["url"]).path, re.IGNORECASE) for x in view["downloads"]):
         return 3
     if any(t["category"] == "수치" for t in view["tables"]):
         return 2
@@ -58,7 +62,7 @@ def discover(body):
             continue
         seen.add(view["url"].split("#")[0])
         score = _score(view)
-        matches = sum(term in " ".join(path).casefold() for term in terms)
+        matches = sum(any(term in _menu_text(label) for label in path) for term in terms)
         rank = (matches == len(terms), score, matches)
         if best is None or rank > best[0]:
             best = rank, view, path
@@ -74,7 +78,7 @@ def discover(body):
                 continue
             if re.search(r"\.(?:pdf|docx?|hwp|xlsx?|csv|zip)(?:$|[?#])", target, re.IGNORECASE):
                 continue
-            hits = sum(term in label.casefold() for term in focus)
+            hits = sum(term in _menu_text(label) for term in focus)
             if hits or SUBJECT.search(label):
                 queue.append((hits * 10 + len(path), target, path + [label]))
     if not best:
@@ -94,8 +98,16 @@ def discover(body):
     return view
 
 
+def _failed_response(row):
+    return any(str(row.get(key, "")).strip().isdigit() and
+               re.fullmatch(r"[45]\d{2}", str(row[key]).strip())
+               for key in ("statusCode", "status_code", "httpStatus", "http_status"))
+
+
 def _numeric_records(value):
     if isinstance(value, dict):
+        if _failed_response(value):
+            return 0, [], []
         return max((_numeric_records(x) for x in value.values() if isinstance(x, (dict, list))), default=(0, [], []), key=lambda item: item[0])
     if not isinstance(value, list):
         return 0, [], []
@@ -103,10 +115,10 @@ def _numeric_records(value):
     preview = []
     score = 0
     for row in value[:100]:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or _failed_response(row):
             continue
         if any(
-            not re.fullmatch(r"id|code|date|year|month|day|status|count|seq|page|no", key, re.IGNORECASE)
+            not re.fullmatch(r"id|code|date|year|month|day|status|status_?code|http_?status|error_?code|count|total_?count|seq|page|no", key, re.IGNORECASE)
             and re.fullmatch(r"[+-]?[0-9,]+(?:\.\d+)?%?", str(x).strip())
             for key, x in row.items()
         ):
@@ -132,12 +144,14 @@ def _candidate(url, method, payload, media, data):
         r"analytics|telemetry|tracking|heartbeat|autocomplete|suggestions?", urlsplit(url).path, re.IGNORECASE
     ):
         return None
-    if media in {"text/plain", "text/html"} and data.lstrip()[:1] in (b"{", b"["):
+    if media in {"text/plain", "text/html", "application/octet-stream"} and data.removeprefix(b"\xef\xbb\xbf").lstrip()[:1] in (b"{", b"["):
         media = "application/json"
     if fs._json_media(media):
         score, columns, preview = _numeric_records(json.loads(data))
     elif media == "text/html" and b"<table" in data.lower():
         from bs4 import BeautifulSoup
+        if fs._firewall_block(data.decode("utf-8", "replace")):
+            return None
         tables = fs._tables(BeautifulSoup(data, "html.parser"))
         if not tables or not any(re.fullmatch(r"[+-]?\d[\d,.]*%?", str(cell).strip())
                                  for row in tables[0]["rows"] for cell in row):
@@ -197,6 +211,10 @@ def inspect_query(body):
         ) from exc
 
 
+class _DocumentMove(ValueError):
+    """A redirect is followed only for the initial same-origin GET document."""
+
+
 class _PublicReadError(ValueError):
     """Only safe, URL-free diagnostics may be shown in the wizard."""
 
@@ -211,6 +229,13 @@ def _read_public(url, method, data, headers):
         ) as response:
             if response.status_code != 200:
                 status = response.status_code
+                if method == "GET" and status in (301, 302, 303, 307, 308) and response.headers.get("Location"):
+                    try:
+                        next_url = fs._page_url(urljoin(url, response.headers["Location"]))
+                    except ValueError:
+                        next_url = ""
+                    if next_url and fs._origin(next_url) == fs._origin(url) and not UNSAFE.search(next_url):
+                        raise _DocumentMove(next_url)
                 if 300 <= status < 400:
                     reason = "사이트가 다른 주소로 이동합니다. 이동 후의 공개 주소를 입력하세요."
                 elif status in (401, 403):
@@ -419,6 +444,11 @@ def _observe(browser, url, body):
                         captured.append((state["query"], *item))
                 except (ValueError, RecursionError):
                     pass
+        except _DocumentMove as move:
+            if req.resource_type == "document" and req.frame == page.main_frame:
+                failures["page"] = "다른 주소로 이동합니다. 최종 공개 주소를 확인하세요."
+                failures["move"] = move.args[0]
+            return route.abort()
         except (_PublicReadError, requests.RequestException) as exc:
             if isinstance(exc, _PublicReadError):
                 reason = str(exc)
@@ -438,12 +468,25 @@ def _observe(browser, url, body):
         return route.fulfill(status=200, content_type=mime, body=blob)
 
     ctx.route("**/*", relay)
-    try:
-        page.goto(url, wait_until="domcontentloaded", timeout=20000)
-    except Error as exc:
-        if "page" in failures:
-            raise ValueError(failures["page"]) from exc
-        raise
+    visited = set()
+    while True:
+        visited.add(url.split("#")[0])
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=20000)
+            break
+        except Error as exc:
+            target = failures.pop("move", None)
+            if target and target.split("#")[0] not in visited and len(visited) < 4:
+                failures.pop("page", None)
+                # A cancelled Chromium navigation can still commit its internal error page.
+                page.close()
+                page = ctx.new_page()
+                page.set_default_timeout(4000)
+                url = target
+                continue
+            if "page" in failures:
+                raise ValueError(failures["page"]) from exc
+            raise
     page.wait_for_timeout(600)
     trail = []
     requested = [x.strip() for x in str(body.get("topic") or "")[:100].split(">") if x.strip()]
