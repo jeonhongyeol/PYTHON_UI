@@ -236,6 +236,7 @@ def _suspicious(old, new):
 _jobs = {}
 _STAGES = {
     "blocked": "Google 비정상 트래픽 감지 · 검색 중단",
+    "challenge": "Google 확인 화면 · 이미지를 직접 맞춘 뒤 검색을 이어갑니다",
     "chrome": "Chrome 시작 중 · 질문 전송 전",
     "inspect": "검색 중단 · Chrome 화면 확인 중 (최대 30초, 창을 닫으면 종료)",
     "opening": "Google 접속 중 · 질문 전송 전",
@@ -323,14 +324,14 @@ def handle(action, body):
             process = subprocess.run(
                 [sys.executable, "-X", "utf8", "-m", "engine.google_ai_browser", folder],
                 cwd=Path(__file__).resolve().parents[1], input=json.dumps(query),
-                encoding="utf-8", capture_output=True, timeout=110, check=True,
+                encoding="utf-8", capture_output=True, timeout=300, check=True,
             )
             found = json.loads(process.stdout)
             if found.get("error") and any(word in found["error"] for word in ("거절", "한도", "접근 제한", "자동 요청")):
                 with _lock:
                     globals()["_answer_blocked"] = found["error"] + " 이번 실행에서는 Google 검색을 중단합니다. 로컬 경량 AI를 선택하세요."
         except subprocess.TimeoutExpired as exc:
-            raise ValueError(f"{_stage(Path(folder))} · 110초 시간 초과") from exc
+            raise ValueError(f"{_stage(Path(folder))} · 300초 시간 초과") from exc
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             raise ValueError(f"{_stage(Path(folder))} · Google 검색 프로세스 실패") from exc
         finally:

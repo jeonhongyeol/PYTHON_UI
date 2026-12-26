@@ -153,4 +153,24 @@ class BrowserSearchTests(unittest.TestCase):
             self.assertEqual(opened.call_args.args[0], "https://www.google.com/?hl=ko")
             self.assertFalse(opened.call_args.kwargs["headless"])
             self.assertTrue(opened.call_args.kwargs["site_compat_chrome"])
+            self.assertEqual(os.environ.get("DAS_CHROME_SHARED_PROFILE"), "1")
+            self.assertTrue(os.environ.get("DAS_CHROME_PROFILE_ROOT", "").endswith("google-search"))
             common.__exit__.assert_called()
+
+    def test_user_can_clear_challenge_and_search_continues(self):
+        from engine import google_ai_browser as browser
+
+        driver = Mock(current_url="https://www.google.com/sorry/")
+        driver.window_handles = ["tab"]
+        driver.execute_script.return_value = "비정상적인 트래픽"
+
+        def cleared(_):
+            driver.current_url = "https://www.google.com/"
+            driver.execute_script.return_value = "Google 검색"
+
+        browser._wait_for_user = True
+        try:
+            with unittest.mock.patch.object(browser.time, "sleep", side_effect=cleared):
+                browser.check_page(driver)
+        finally:
+            browser._wait_for_user = False

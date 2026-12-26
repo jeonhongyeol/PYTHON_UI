@@ -6,6 +6,33 @@ import sys
 import time
 from urllib.parse import urlsplit
 
+_wait_for_user = False
+
+
+class ChallengeError(ValueError):
+    pass
+
+
+def challenged(driver):
+    url = urlsplit(driver.current_url)
+    text = driver.execute_script("return document.body?.innerText.slice(0,1800) || ''")
+    return "/sorry/" in url.path or any(
+        marker in text.lower() for marker in ("unusual traffic", "비정상적인 트래픽", "captcha")
+    )
+
+
+def wait_for_user(driver, timeout=180):
+    """Keep the window open until the person finishes the Google check."""
+    progress("challenge")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not driver.window_handles:
+            raise ChallengeError("Google 확인 창이 닫혀 검색을 중단했습니다.")
+        if not challenged(driver):
+            return
+        time.sleep(0.5)
+    raise ChallengeError("Google에서 자동 요청을 제한했습니다. 검색을 중단했습니다.")
+
 
 def progress(stage):
     # Only fixed stage names cross the process boundary, never the question or URL.
@@ -33,10 +60,12 @@ def check_page(driver):
         raise ValueError(
             "Chrome 인증서 검증 실패 · Windows 시간과 사내 인증서 신뢰 설정을 확인하세요."
         )
-    if "/sorry/" in url.path or any(
-        s in text.lower() for s in ("unusual traffic", "비정상적인 트래픽", "captcha")
-    ):
-        raise ValueError("Google에서 자동 요청을 제한했습니다. 검색을 중단했습니다.")
+    if challenged(driver):
+        if _wait_for_user:
+            wait_for_user(driver)
+        if challenged(driver):
+            raise ChallengeError("Google에서 자동 요청을 제한했습니다. 검색을 중단했습니다.")
+    url = urlsplit(driver.current_url)
     if url.scheme != "https" or url.netloc not in ("www.google.com", "google.com"):
         raise ValueError(
             "Google 로그인·동의 또는 외부 이동이 필요하여 입력을 중단했습니다."
@@ -252,6 +281,12 @@ def search(query):
 
     try:
         progress("chrome")
+        profile = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "PythonUI" / "google-search"
+        profile.mkdir(parents=True, exist_ok=True)
+        os.environ["DAS_CHROME_SHARED_PROFILE"] = "1"
+        os.environ["DAS_CHROME_PROFILE_ROOT"] = str(profile)
+        global _wait_for_user
+        _wait_for_user = visible
         with TemporaryDirectory(prefix="pynote-google-") as folder:
             with das_common(
                 "https://www.google.com/?hl=ko",
