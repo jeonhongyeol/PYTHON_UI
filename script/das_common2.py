@@ -252,11 +252,10 @@ class das_common:
 
                 if options_mode == "legacy":
                     if headless:
-                        options.add_argument("headless")
-                        options.add_argument("disable-gpu")
+                        options.add_argument("--headless")
                         options.add_argument("--disable-gpu")
-                    options.add_argument("start-maximized")
-                    options.add_argument("window-size=1920,1080")
+                    options.add_argument("--start-maximized")
+                    options.add_argument("--window-size=1920,1080")
                     options.add_argument("--lang=ko")
                     prefs = {"intl.accept_languages": "ko"}
                     if headless and not _site_compat:
@@ -273,8 +272,8 @@ class das_common:
                         if not self._uc_mode:
                             options.add_argument("--headless" if legacy_headless else "--headless=new")
                         options.add_argument("--disable-gpu")
-                    options.add_argument("start-maximized")
-                    options.add_argument("window-size=1920,1080")
+                    options.add_argument("--start-maximized")
+                    options.add_argument("--window-size=1920,1080")
                     options.add_argument("--lang=ko")
                     prefs = {"intl.accept_languages": "ko"}
                     if headless and not _site_compat:
@@ -701,8 +700,28 @@ class das_common:
                 print(f"[das_common] profile setup failed: {e}")
             self._session_tmp = None
 
+    def _close_failed_uc_browser(self):
+        """UC Mode는 Chrome을 먼저 띄우고 드라이버를 붙이므로, 연결에 실패하면 이 세션의 Chrome을 직접 닫는다."""
+        if not self._uc_mode or not self._session_tmp:
+            return
+        try:
+            import psutil
+        except ImportError:
+            return
+        profile = f"--user-data-dir={self._session_tmp / 'chrome_profile'}"
+        opened = []
+        for child in psutil.Process().children(recursive=True):
+            try:
+                if profile in child.cmdline():
+                    child.kill()
+                    opened.append(child)
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+        psutil.wait_procs(opened, timeout=5)
+
     def _cleanup_failed_profile(self):
         """드라이버 생성 실패 시 임시 프로필 정리"""
+        self._close_failed_uc_browser()
         if self._session_tmp and isinstance(self._session_tmp, Path):
             try:
                 if self._session_tmp.name != "shared":
