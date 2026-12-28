@@ -1,0 +1,18 @@
+{
+  "timeout": 60,
+  "api_base": "https://stats.bis.org/api/v1/data/WS_EER",
+  "bulk_url": "https://data.bis.org/static/bulk/WS_EER_csv_flat.zip",
+  "unit": "Index, 2020 = 100",
+  "targets": [
+    {
+      "name": "jp_reer_m",
+      "title": "일본 엔화 실질실효환율 월별 Broad",
+      "series_key": "M.R.B.JP"
+    },
+    {
+      "name": "jp_neer_d",
+      "title": "일본 엔화 명목실효환율 일별 Broad",
+      "series_key": "D.N.B.JP"
+    }
+  ]
+}
