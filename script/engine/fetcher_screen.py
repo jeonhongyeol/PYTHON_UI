@@ -5691,7 +5691,26 @@ def _generate(body):
         jobs = _apply_flags(jobs, product.get("options") or [], products, product_mode)
     if kind == "file" and isinstance((download or {}).get("body"), str) and (download or {}).get("body"):
         jobs = [{"freq": "", "item": "", "params": dict(params)}]
-    if body.get("fiscal_field"):
+    if body.get("verified_rows") is not None:
+        rows = body["verified_rows"]
+        if not api or not found.get("capture") or not isinstance(rows,list) or not 1 <= len(rows) <= MAX_CALLS:
+            raise ValueError("검증한 조회 조건을 다시 확인하세요.")
+        jobs = []
+        for row in rows:
+            if not isinstance(row,dict) or not isinstance(row.get("params"),dict):
+                raise ValueError("조회 조건이 누락됐습니다.")
+            entry = {"freq":"", "item":_value(row.get("item","")), "params":_fields(row["params"])}
+            if row.get("year"):
+                if not re.fullmatch(r"(19|20)\d{2}", str(row["year"])):
+                    raise ValueError("회계연도를 확인하세요.")
+                entry["year"] = str(row["year"])
+            if (row.get("json") is None) != (json_body is None):
+                raise ValueError("조회 본문 형식이 달라졌습니다.")
+            if json_body is not None:
+                entry["json"] = _json_document(row["json"])
+            jobs.append(entry)
+        save_mode = "year" if body.get("save_mode")=="year" and all(j.get("year") for j in jobs) else "one"
+    elif body.get("fiscal_field"):
         jobs = _fiscal_jobs(found, api, params, json_body, body["fiscal_field"])
         save_mode = "year" if body.get("save_mode") == "year" else "one"
     dimensions = []
@@ -5808,7 +5827,7 @@ def _generate(body):
     result = {"code": source, "filename": "fetcher.py", "csv_name": filename, "calls": calls, "lint": "통과", "secrets": 0, "output": output, "kind": kind, "notes": notes, "job": job}
     result.update(method=method, url=url)
     if body.get("fiscal_field"):
-        result["fiscal_years"] = [row["year"] for row in jobs]
+        result["fiscal_years"] = list(dict.fromkeys(row["year"] for row in jobs if row.get("year")))
         result["fiscal_field"] = body["fiscal_field"]
     if valid_code is not None:
         if generate_mode == "valid":
@@ -6218,7 +6237,7 @@ def _raw_json_source(job, folder, url, method, jobs, page, comments, roles, json
         reader = reader.replace('data=params if METHOD == "POST" else None,', f"json=job.get('json', {json_body!r}),")
     lines = [f'"""{job} · 조회별 원본 JSON 저장"""', *comments, "",
              "from datetime import date", "from pathlib import Path",
-             "from tempfile import NamedTemporaryFile", "import re", "import requests", "",
+             "from tempfile import NamedTemporaryFile", "import json", "import re", "import requests", "",
              f"URL = {url!r}", f"METHOD = {method!r}", f"OUTPUT = Path({folder!r})",
              *_header_lines(page, url),
              f"DATASET = {job!r}", f"ROLES = {roles!r}", "", "def process():",
@@ -6280,6 +6299,14 @@ for job in JOBS:
                 suffix = handle.read().rstrip()
             if (prefix[:1], suffix[-1:]) not in {(b"{", b"}"), (b"[", b"]")}:
                 raise ValueError("JSON 응답의 시작과 끝을 확인하세요.")
+            # 작은 응답은 문법과 오류 상태까지 확인하고, 대용량 원본은 스트림으로 유지합니다.
+            if temp.stat().st_size <= 2_000_000:
+                payload = json.loads(temp.read_bytes())
+                if not payload or (isinstance(payload, dict) and any(
+                    re.fullmatch(r"[45]\d{2}", str(payload.get(k, "")))
+                    for k in ("statusCode", "status_code", "httpStatus", "http_status")
+                )):
+                    raise ValueError("빈 JSON 또는 서버 오류입니다. 기존 파일을 유지합니다.")
             temp.replace(path)
         finally:
             if temp is not None:

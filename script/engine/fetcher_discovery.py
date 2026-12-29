@@ -194,15 +194,28 @@ def inspect_query(body):
                 (shutil.which(b) for b in ("chromium", "google-chrome", "msedge") if shutil.which(b)), None
             )
             options = {"executable_path": binary} if binary else {"channel": "msedge"}
+            manual = body.get("interactive") is True
+            if manual:
+                options["headless"] = False
             try:
                 browser = pw.chromium.launch(**options)
             except Error:
                 try:
-                    browser = pw.chromium.launch(channel="chrome")
+                    browser = pw.chromium.launch(channel="chrome", headless=not manual)
                 except Error as exc:
                     raise ValueError("브라우저를 실행하지 못했습니다. Chrome 또는 Edge 설치를 확인하세요.") from exc
             try:
-                return _observe(browser, url, body)
+                initial = _observe(browser, url, body)
+                if not body.get("verify") or manual:
+                    return initial
+                from .fetcher_assist import verify
+
+                def observe(selection):
+                    for context in browser.contexts:
+                        context.close()
+                    return _observe(browser, url, {**body, "report_choices":selection})
+
+                return verify(initial, {**body["verify"],"selection":body.get("report_choices",{})}, observe)
             finally:
                 browser.close()
     except Error as exc:
@@ -382,7 +395,8 @@ def _observe(browser, url, body):
     post_notes = []
     failures = {}
     state = {"count": 0, "query": False, "bytes": 0}
-    deadline = time.monotonic() + 38
+    manual = body.get("interactive") is True
+    deadline = time.monotonic() + (95 if manual else 38)
 
     def relay(route):
         req = route.request
@@ -490,7 +504,7 @@ def _observe(browser, url, body):
     page.wait_for_timeout(600)
     trail = []
     requested = [x.strip() for x in str(body.get("topic") or "")[:100].split(">") if x.strip()]
-    for depth in range(3):
+    for depth in range(0 if manual else 3):
         if requested and depth >= len(requested):
             break
         if not requested and (
@@ -521,6 +535,32 @@ def _observe(browser, url, body):
         button.click()
         trail.append(name)
         page.wait_for_timeout(550)
+    if manual:
+        # Temporary, offline browser. Only the existing public relay may load resources.
+        captured.clear()
+        state["query"] = True
+        finished = False
+        while time.monotonic() < deadline - 5:
+            if page.is_closed():
+                raise ValueError("브라우저가 닫혔습니다. 다시 열어 조회한 뒤 선택 완료를 누르세요.")
+            if page.evaluate("""() => {
+                if (window.__pyNoteFinished) return true;
+                if (!document.getElementById('pyNoteAccept')){
+                    const btn=document.createElement('button');
+                    btn.id='pyNoteAccept';
+                    btn.type='button';
+                    btn.textContent='조회 결과가 보이면 선택 완료';
+                    btn.style.cssText='position:fixed;right:16px;bottom:16px;z-index:2147483647;background:#005c50;color:white;padding:14px;border-radius:10px;font-size:16px;';
+                    btn.onclick=e=>{if(e.isTrusted){window.__pyNoteFinished=true;btn.remove();}};
+                    document.body.append(btn);
+                }
+                return false;
+            }"""):
+                finished = True
+                break
+            page.wait_for_timeout(350)
+        if not finished:
+            raise ValueError("선택 시간이 지났습니다. 다시 열어 조회 결과가 보이면 선택 완료를 누르세요.")
     fields = fs._fields(body.get("fields"))
     for control in page.locator("select[name], input[name]").all()[:80]:
         name = control.get_attribute("name")
@@ -547,7 +587,7 @@ def _observe(browser, url, body):
     # Prefer the statistics form over the site-wide search button.
     buttons = page.get_by_role("button", name=QUERY).or_(page.get_by_role("link", name=QUERY))
     clicked = False
-    targets = buttons.all()[:8]
+    targets = [] if manual else buttons.all()[:8]
     targets.sort(
         key=lambda button: button.evaluate("""el => {
         const form = el.closest('form');
@@ -565,7 +605,7 @@ def _observe(browser, url, body):
             button.click()
             clicked = True
             break
-    queried = clicked or bool(selections)
+    queried = clicked or bool(selections) or manual
     # Allow a delayed XHR to arrive, then wait briefly for parallel series.
     for _ in range(16):
         page.wait_for_timeout(250)
@@ -579,6 +619,8 @@ def _observe(browser, url, body):
         raise ValueError("분석할 화면이 너무 큽니다.")
     view = fs._view(html, fs._page_url(page.url))
     view["report_controls"] = controls
+    view["interactive"] = manual
+    view["probe_available"] = not manual
     view["query_clicked"] = clicked
     if queried and post_notes:
         view["post_notice"] = " ".join(dict.fromkeys(post_notes))
@@ -602,6 +644,13 @@ def _observe(browser, url, body):
         for _, _, candidate in sorted(matching, key=lambda entry: entry[1], reverse=True):
             if candidate not in options:
                 options.append(candidate)
+        if manual:
+            # Keep the last request per response schema, not a stale initial selection.
+            latest = {}
+            for _, _, candidate in matching:
+                key = (candidate["method"],candidate["url"],tuple(candidate.get("columns",[])))
+                latest[key] = candidate
+            options = list(reversed(list(latest.values())))
         if years:
             for candidate in options:
                 candidate["year_fields"] = {year: paths for year in years

@@ -590,6 +590,11 @@ class FetcherScreenTests(unittest.TestCase):
             self.assertTrue(request.call_args.kwargs["stream"])
             path = Path("crawled/202503_loan_fixed.json")
             self.assertEqual(path.read_bytes(), blob)
+            for error in (b'{"statusCode":500}', b'{"malformed":}'):
+                response.iter_content.return_value = [error]
+                with self.assertRaises(ValueError):
+                    exec(made["code"], {"__name__":"__main__"})  # noqa: S102 - local fixture
+                self.assertEqual(path.read_bytes(),blob)
             response.iter_content.return_value = [b"<html>error</html>"]
             with self.assertRaisesRegex(ValueError, "JSON"):
                 exec(made["code"], {"__name__": "__main__"})

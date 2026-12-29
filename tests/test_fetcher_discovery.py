@@ -16,6 +16,104 @@ RATES = "<table id='rates'><tr><th>월</th><th>금리</th></tr><tr><td>3월</td>
 
 
 class DiscoveryTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_manual_choice_collects_last_visible_selection(self):
+        from playwright.sync_api import Page, sync_playwright
+        from engine.fetcher_discovery import _observe
+        import shutil
+
+        html = b"""<select name="bank"><option>A</option><option>B</option></select>
+        <button onclick="fetch('/rates?bank='+document.querySelector('select').value)">Show</button>"""
+        def read(url,method,data,headers):
+            if url == ROOT:
+                return "text/html",html
+            return "application/json",b'[{"rate":4}]'
+        wait = Page.wait_for_timeout
+        def interact(page, ms):
+            if ms == 350 and page.locator("#pyNoteAccept").count():
+                page.locator("select").select_option("B")
+                page.get_by_text("Show",exact=True).click()
+                page.locator("#pyNoteAccept").click()
+            wait(page,ms)
+        with sync_playwright() as pw, patch.object(Page,"wait_for_timeout",interact), patch(
+                "engine.fetcher_discovery._read_public",side_effect=read):
+            chrome = shutil.which("chromium") or shutil.which("google-chrome")
+            browser = pw.chromium.launch(executable_path=chrome) if chrome else pw.chromium.launch(channel="msedge")
+            try:
+                view = _observe(browser,ROOT,{"interactive":True})
+            finally:
+                browser.close()
+        self.assertEqual(view["api"]["params"],{"bank":"B"})
+        self.assertTrue(view["interactive"])
+
+    def test_preference_reuses_current_tokens_without_persisting_urls(self):
+        from engine.fetcher_assist import preference
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            group = {"key":"select:region", "selected":"0:A",
+                     "options":[{"token":"0:A","value":"A","label":"private label"}]}
+            body = {"phase":"remember","controls":[group],"url":ROOT,"all":["select:region"]}
+            preference(ROOT,path,body)
+            blob = (path/"fetcher_choices.db").read_bytes()
+            self.assertNotIn(b"private label",blob)
+            self.assertNotIn(ROOT.encode(),blob)
+            group["options"][0]["token"]="2:A"
+            body["phase"]="recall"
+            self.assertEqual(preference(ROOT,path,body)["choices"],{"select:region":"2:A"})
+            group["options"][0]["label"]="changed"
+            self.assertEqual(preference(ROOT,path,body),{})
+
+    def test_duplicate_or_changed_query_refuses_bulk_generation(self):
+        from engine.fetcher_assist import verify
+        api = {"params":{"x":"same"},"url":ROOT}
+        def page(token):
+            return {"candidates":[api],"capture":True,"report_controls":[
+                {"key":"select:g","multiple":False,"selected":token,
+                 "options":[{"token":k,"label":k} for k in "AB"]}]}
+        with self.assertRaisesRegex(ValueError,"중복"):
+            verify(page("A"),{"api":api,"all":["select:g"]},lambda values:page("B"))
+
+    @unittest.skipUnless(os.environ.get("PYNOTE_BROWSER_TEST") == "1", "optional Chromium fixture")
+    def test_combination_probe_compares_year_and_replays_real_children(self):
+        import requests
+        html = """<select name="yr"><option>2026</option><option>2024</option></select>
+        <select name="area" onchange="refresh(this.value)"><option>A</option><option>B</option></select>
+        <select name="series"><option>X</option><option>Y</option></select>
+        <button onclick="searchPage()">조회</button>
+        <script>function refresh(v){
+            document.querySelector('[name=series]').innerHTML=v==='B'?'<option>Z</option>':'<option>X</option><option>Y</option>';
+        }
+        function searchPage(){
+            const [yr,area,series]=document.querySelectorAll('select');
+            fetch('/stats/search',{method:'POST',headers:{'Content-Type':'application/json'},
+              body:JSON.stringify({year:yr.value,area:area.value,series:series.value})});
+        }</script>"""
+        def read(url,method,data,headers):
+            if url == ROOT:
+                return "text/html;charset=utf-8",html.encode()
+            return "application/json",b'[{"amount":12}]'
+        with patch("engine.fetcher_discovery._read_public",side_effect=read):
+            view = screen({"phase":"inspect_query","url":ROOT})
+            result = screen({"phase":"inspect_query","url":ROOT,"verify":{
+                "api":view["api"],"field":"json.year","all":["select:area","select:series"]}})
+        rows = result["verified_rows"]
+        self.assertEqual({(r["item"],r["year"]) for r in rows},
+                         {(k,y) for k in ("A-X","A-Y","B-Z") for y in ("2026","2024")})
+        self.assertEqual(len(rows),6)
+        for output in ("json","csv"):
+            made = screen({"phase":"screen","screen":view,"output":output,"verified_rows":rows,
+                           "job":"rates","save_path":"out","fiscal_field":"json.year"})
+            def response(*args,**kwargs):
+                r=requests.Response()
+                r.status_code=200
+                r._content=b'[{"amount":12}]'
+                r._content_consumed=True
+                return r
+            with tempfile.TemporaryDirectory() as tmp,chdir(tmp),patch("requests.request",side_effect=response) as req:
+                exec(made["code"],{"__name__":"__main__"})  # noqa: S102 - local fixture
+                self.assertEqual([c.kwargs["json"] for c in req.call_args_list],[r["json"] for r in rows])
+                self.assertEqual(len(list(Path("out").glob("*."+output))),6 if output=="json" else 1)
+
     def test_error_responses_are_not_measurements(self):
         for data in (b'[{"statusCode":500,"errorCode":45}]',
                      b'{"httpStatus":403,"data":[{"amount":5}]}',

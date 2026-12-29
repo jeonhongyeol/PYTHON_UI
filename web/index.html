@@ -208,11 +208,13 @@
             <h3 id="fetcherHeading">어디에서 자료를 받을까요?</h3>
             <div class="fetcherGo">
               <input id="fetcherUrl" spellcheck="false" placeholder="https://example.com/page" aria-label="화면 주소">
-              <button type="button" id="fetcherGoBtn" class="solid" title="공개 URL 화면을 조회합니다.">이동</button>
-              <button type="button" id="fetcherQueryBtn" disabled>조회</button>
+              <button type="button" id="fetcherGoBtn" class="solid" title="공개 URL 화면을 조회합니다.">자료 찾기</button>
+              <button type="button" id="fetcherQueryBtn" hidden disabled>조건 적용</button>
 
             </div>
-            <details id="fetcherConnection"><summary>연결 설정 및 클릭 녹화</summary>
+            <div class="acquireOnly" id="fetcherGuide">주소를 붙여 넣고 자료 찾기를 누르세요. 조회 조건과 저장 방법을 찾아드립니다.</div>
+            <button type="button" id="fetcherInteractive" class="acquireOnly" hidden>브라우저에서 직접 선택</button>
+            <details id="fetcherConnection"><summary>추가 기능 · 연결 설정 및 클릭 녹화</summary>
             <div class="fetcherGo">
               <button type="button" id="fetcherAcquire" aria-pressed="true">신규·검증 입수</button>
               <button type="button" id="fetcherValidMode">클릭 동작 녹화</button>
@@ -240,11 +242,13 @@
               <p>금감원 API는 발급 키가 필요합니다. 키는 PyCharm 실행 환경의 FINLIFE_API_KEY에만 입력하세요.</p>
               </details>
             </details>
+            <details class="acquireOnly" id="fetcherExplore" hidden><summary>원하는 자료가 없나요? 다른 메뉴 찾기</summary>
             <div class="fetcherGo">
               <input id="fetcherTopic" class="acquireOnly" aria-label="찾을 자료나 메뉴 경로" placeholder="찾을 자료 또는 메뉴 경로 (예: 통계 > 대출금리)">
               <button type="button" class="acquireOnly" id="fetcherDiscover" title="입력 주소에서 최대 3단계까지 공개 메뉴를 따라갑니다">자료 자동 탐색</button>
-              <button type="button" class="acquireOnly" id="fetcherInspect" title="현재 화면의 조회 버튼을 브라우저에서 누르고 공개 수치 API를 찾습니다">조회 API 분석</button>
+              <button type="button" class="acquireOnly" id="fetcherInspect" title="현재 화면의 조회 버튼을 브라우저에서 누르고 공개 수치 API를 찾습니다">현재 화면 다시 분석</button>
             </div>
+            </details>
             <div id="fetcherScreen"></div>
             <pre id="fetcherValidLive" class="validOnly"></pre>
             <details><summary>직접 입력 · F12 요청 또는 원본 파일</summary>

@@ -64,7 +64,10 @@ class BrowserTests(unittest.TestCase):
                     raise ValueError("조회 자료 없음")
                 result = screen({"phase": "open", "url": body["url"], "html": "<h2>지출</h2>"})
                 year = body.get("report_choices", {}).get("year:yr", "2026")
-                result.update(capture=True, query_clicked=True, downloads=[{"workbook":True, "label":"지출 엑셀", "url":"https://agency.example/budget.xlsx"}], report_controls=[
+                if body.get("verify"):
+                    return {"probes":2,"verified_rows":[{"params":{"year":y},"year":y}
+                                                        for y in ["2026","2025"]]}
+                result.update(probe_available=True, capture=True, query_clicked=True, downloads=[{"workbook":True, "label":"지출 엑셀", "url":"https://agency.example/budget.xlsx"}], report_controls=[
                     {"label":"회계연도", "key":"year:yr", "selected":year,
                      "options":[{"label":y,"token":y} for y in ["2026","2025"]]},
                     {"label":"구분", "key":"radio:scope", "selected":body.get("report_choices", {}).get("radio:scope","16"),
@@ -155,10 +158,11 @@ class BrowserTests(unittest.TestCase):
         Select(find("#fetcherQuickData select")).select_by_value("2025")
         self.assertFalse(browser.find_elements("css selector", "#fetcherQuickMake"))
         find("#fetcherReportSearch").click()
-        wait.until(lambda _: "params.year = 2025" in find("#fetcherQuickData").text)
+        wait.until(lambda _: "params.year = 2025" in find("#fetcherQuickData").get_property("textContent"))
         self.assertEqual(find("#fetcherFiscalField").get_attribute("value"), "params.year")
         self.assertTrue(find('#fetcherQuickData input[value="12"]').is_selected())
         self.assertIn("지출 엑셀", find("#fetcherQuickExcel").text)
+        self.assertIn("모두 받기",find("#fetcherQuickData").text)
         self.assertEqual(find('#fetcherFormats [data-format="json"]').get_attribute("aria-pressed"), "true")
         Select(find("#fetcherSourceMode")).select_by_value("html")
         self.assertFalse(find("#fetcherQuickMake").is_displayed())
@@ -171,6 +175,7 @@ class BrowserTests(unittest.TestCase):
         self.assertTrue(find("#fetcherQuickMake").is_enabled())
         find("#fetcherExtractBtn").click()
         wait.until(lambda _: "/amounts" in find("#fetcherCode").text)
+        self.assertIn("실제 조회 2회",find("#fetcherLint").text)
         self.assertIn("2025", find("#fetcherCode").text)
         self.assertIn("2026", find("#fetcherCode").text)
         self.assertIn("POST", find("#fetcherCode").text)

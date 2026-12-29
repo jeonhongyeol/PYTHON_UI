@@ -551,6 +551,9 @@ class Workspace:
             return handle(action, body)
         if action == "nocode-fetcher":
             from engine.fetcher_plan import plan as plan_fetcher
+            if body.get("phase") in {"remember", "recall"}:
+                from engine.fetcher_assist import preference
+                return preference(self.root, self.state_dir, body)
             if body.get("phase") in {"open", "query", "discover", "inspect_query"} and not (
                 body.get("phase") == "open" and str(body.get("html") or "").strip()
             ):

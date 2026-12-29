@@ -836,3 +836,16 @@ body.fetcherWindow #fetcherDialog:not(.expanded) #fetcherGrip{display:block;posi
  #fetcherDialog #fetcherSide{top:auto}
  #fetcherDialog .fetcherBar label{display:none}
 }
+
+#fetcherDialog #fetcherGuide{margin:8px 0 12px;color:#446076;line-height:1.6}
+#fetcherDialog .seriesGroup{display:grid;gap:10px;align-content:start;padding:12px;border:1px solid #d7e4ea;border-radius:10px;background:#fff}
+#fetcherDialog #fetcherMain .seriesAll{display:flex;align-items:center;gap:6px;font-size:13px;color:#006859;cursor:pointer}
+#fetcherDialog #fetcherMain .seriesAll input{width:17px;height:17px;accent-color:#006859}
+#fetcherDialog #fetcherExplore{margin:12px 0}
+#fetcherDialog #fetcherInteractive{color:#006859;border:1px solid #bbd9d1;padding:7px 12px;border-radius:8px;background:#f4fbf8}
+#fetcherDialog #fetcherQuickData[aria-busy=true]{cursor:progress}
+#fetcherDialog #fetcherMain .seriesAll{justify-content:flex-start;margin-top:6px}
+#fetcherDialog .seriesGroup [hidden],#fetcherDialog #fetcherSettings>label[hidden]{display:none!important}
+#fetcherDialog #fetcherSourcePanel>label{display:block;white-space:nowrap;margin-bottom:18px}
+#fetcherDialog .seriesPeriod{display:flex;align-items:center;gap:12px;justify-content:flex-start;font-weight:600;white-space:nowrap}
+#fetcherDialog .seriesPeriod select{max-width:75%}
