@@ -213,6 +213,21 @@
 
             </div>
             <div class="acquireOnly" id="fetcherGuide">주소를 붙여 넣고 자료 찾기를 누르세요. 조회 조건과 저장 방법을 찾아드립니다.</div>
+            <details class="acquireOnly" id="fetcherCustoms">
+              <summary>주소 없이 코드 만들기 · 관세청 지역별 실적(성질별) CSV</summary>
+              <p>생성한 Python 코드를 실행하면 Selenium으로 조회해 연도별 CSV로 저장합니다.</p>
+              <div class="reportOptions">
+                <label><input type="radio" name="customsScope" id="fetcherCustomsAll" checked>전체 시도</label>
+                <label><input type="radio" name="customsScope" id="fetcherCustomsSample">시험 1건 · 수출 / 서울특별시 / 2000년</label>
+              </div>
+              <div class="reportChoices" id="fetcherCustomsRange">
+                <label>수출입<select id="fetcherCustomsTrade"><option value="both">수출 + 수입</option><option value="export">수출</option><option value="import">수입</option></select></label>
+                <label>시작 연도<select id="fetcherCustomsStart"></select></label>
+                <label>끝 연도<select id="fetcherCustomsEnd"><option value="">실행 시 최신 연도</option></select></label>
+              </div>
+              <div id="fetcherCustomsPath"></div>
+              <button type="button" class="solid" id="fetcherCustomsMake">관세청 입수.py 만들기 →</button>
+            </details>
             <button type="button" id="fetcherInteractive" class="acquireOnly" hidden>브라우저에서 직접 선택</button>
             <details id="fetcherConnection"><summary>추가 기능 · 연결 설정 및 클릭 녹화</summary>
             <div class="fetcherGo">
