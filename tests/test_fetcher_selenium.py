@@ -8,6 +8,7 @@ from contextlib import chdir
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "script"))
@@ -29,6 +30,80 @@ MULTI = PAGE.replace("</form>", """
 def build(html=PAGE, **options):
     view = screen({"phase": "open", "url": URL, "html": html})
     return screen(dict(phase="screen", screen=view, source_mode="selenium", job="rates", **options))
+
+
+class CustomsRegionTests(unittest.TestCase):
+    def make(self, **options):
+        return screen({"phase": "screen", "source_mode": "customs_region", "save_path": "out",
+                       "screen": {"url": "https://www.tradedata.go.kr/cts/index.do"}, "customs": options})
+
+    def run_generated(self, **options):
+        exec(self.make(**options)["code"], {})  # noqa: S102
+
+    def test_invalid_settings(self):
+        for options in ({"start": 1999}, {"start": 2024, "end": 2023}, {"end": "2020"},
+                        {"trade": "other"}, {"sample": "false"}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                self.make(**options)
+        with self.assertRaises(ValueError):
+            screen({"phase": "screen", "source_mode": "customs_region", "screen": {"url": URL}, "customs": {}})
+
+    def setUp(self):
+        self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+        module = MagicMock()
+        self.enterContext(patch.dict(sys.modules, {"das_common": module}))
+        self.enterContext(patch("time.sleep"))
+        self.enterContext(patch("selenium.webdriver.support.ui.WebDriverWait"))
+        common = module.das_common.return_value.__enter__.return_value
+        common.get_dropdown_options.side_effect = lambda by, key: (
+            ["전체", "서울특별시", "부산광역시"] if key.endswith("sidoCd")
+            else ["2001.02", "2001.01", "2000.12", "2000.01"])
+        self.searches = []
+        self.fields = {}
+        common.select_dropdown_by_text.side_effect = lambda by, key, text: self.fields.update({key: text})
+        common.find_element.return_value.text = "1"
+
+        def click(by, key, **kwargs):
+            if "Tmpr" in key:
+                self.kind = "수출" if "expTmpr" in key else "수입"
+            if key == "ETS0100027Q_btnCsv":
+                self.searches.append((self.kind, self.fields["ETS0100027Q_sidoCd"],
+                                      self.fields["ETS0100027Q_formYearMonthPc"],
+                                      self.fields["ETS0100027Q_toYearMonthPc"]))
+
+        def save(name, extension, **kwargs):
+            kind, region, start, _ = self.searches[-1]
+            path = Path(module.das_common.call_args.kwargs["down_path"]) / (name + extension)
+            path.write_text("기간,수출입구분,지역,성질명,건수,금액\n총계,수출,,,1,2\n"
+                            f"{start.replace('.', '-')},{kind},{region},식료,1,2\n", encoding="utf-8-sig")
+
+        common.click_element.side_effect = click
+        common.file_save.side_effect = save
+        self.common = common
+
+    def test_all_regions_and_partial_last_year(self):
+        self.run_generated()
+        self.assertEqual(self.searches, [(k, r, a, b) for k in ("수출", "수입")
+                                        for r in ("서울특별시", "부산광역시")
+                                        for a, b in [("2000.01", "2000.12"), ("2001.01", "2001.02")]])
+        self.assertEqual(len(list(Path("out").glob("*.csv"))), 8)
+
+    def test_sample_and_failed_replacement(self):
+        self.run_generated(sample=True)
+        self.assertEqual(self.searches, [("수출", "서울특별시", "2000.01", "2000.12")])
+        path = Path("out/수출_서울특별시_2000.csv")
+        path.write_bytes(b"previous")
+        self.common.find_element.return_value.text = "2"
+        with self.assertRaisesRegex(ValueError, "화면 2건"):
+            self.run_generated(sample=True)
+        self.assertEqual(path.read_bytes(), b"previous")
+
+    def test_empty_year_skips_download(self):
+        self.common.find_element.return_value.text = "0"
+        self.run_generated(trade="import", start=2001, end=2001)
+        self.assertEqual(self.kind, "수입")
+        self.assertEqual(self.searches, [])
+        self.common.file_save.assert_not_called()
 
 
 class SeleniumGeneratorTests(unittest.TestCase):

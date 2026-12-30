@@ -5534,6 +5534,11 @@ def _generate(body):
     if type(download_index) is not int or not 0 <= download_index < len(downloads):
         raise ValueError("받을 파일을 다시 선택하세요.")
     source_mode = body.get("source_mode", "auto")
+    if source_mode == "customs_region":
+        from .fetcher_selenium import customs_region
+        if make_valid or output != "csv":
+            raise ValueError("관세청 지역별 실적은 CSV 입수 코드를 선택하세요.")
+        return customs_region(job, save_path, found.get("url"), body.get("customs"))
     if (source_mode == "auto" and not found.get("api") and found.get("via") == "selenium" and found.get("tables")
             and (found.get("submitted") or {}).get("method", "GET") == "GET"):
         source_mode = "selenium"
