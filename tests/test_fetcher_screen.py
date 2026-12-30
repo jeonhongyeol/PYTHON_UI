@@ -590,7 +590,7 @@ class FetcherScreenTests(unittest.TestCase):
             self.assertTrue(request.call_args.kwargs["stream"])
             path = Path("crawled/202503_loan_fixed.json")
             self.assertEqual(path.read_bytes(), blob)
-            for error in (b'{"statusCode":500}', b'{"malformed":}'):
+            for error in (b'{"statusCode":500}', b'{"malformed":}', b'{"success":false}', b'{"error":"unavailable"}'):
                 response.iter_content.return_value = [error]
                 with self.assertRaises(ValueError):
                     exec(made["code"], {"__name__":"__main__"})  # noqa: S102 - local fixture
@@ -823,6 +823,14 @@ class FetcherScreenTests(unittest.TestCase):
         korea = [(row["period"], row["value"]) for row in rows if row["series3"] == "KOR"]
         self.assertEqual(korea, [("1980", "28.7"), ("2025", "2.1"), ("2031", "2")])
         self.assertEqual([row["value"] for row in rows if row["series3"] == "USA" and row["period"] == "1980"], ["13.5"])
+
+    def test_server_error_is_not_a_csv_record(self):
+        body = '{"rows":[{"year":2025,"value":1}]}'
+        found = screen({"phase":"open", "url":"https://api.example/rates?format=json", "html":body})
+        code = screen({"phase":"screen", "screen":found, "period_mode":"current"})["code"]
+        for error in ('{"statusCode":500}', '{"success":false,"rows":[{"value":1}]}'):
+            with self.assertRaisesRegex(ValueError, "JSON 서버 오류"):
+                self._run(code, error)
 
     def test_json_rate_keeps_the_source_decimal_text(self):
         body = '{"currencyRatesList":[{"currency":{"isoCode":"USD","name":"US dollars"},"date":"2010-01-04T00:00:00","rate":517.170000}]}'
