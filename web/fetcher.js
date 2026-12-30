@@ -131,7 +131,7 @@ function updateSettings(){
   const active = fetcherStep===1 && ready;
   $("fetcherPick").disabled=!ready;
   $("fetcherSteps").querySelector('[data-step="5"]').disabled=!fetcherCode;
-  $("fetcherReview").hidden=!fetcherPlan;
+  $("fetcherReview").hidden=!fetcherPlan || Boolean(fetcherPlan.customs);
   $("fetcherSteps").querySelector('[data-step="1"]').setAttribute("aria-current",String(!ready && fetcherStep===1));
   $("fetcherPick").setAttribute("aria-current",String(active));
   $("fetcherExplore").hidden=!ready;
@@ -147,7 +147,7 @@ function updateSettings(){
     return "아래 관련 메뉴에서 자료를 선택하거나 브라우저에서 직접 선택하세요.";
   }
   $("fetcherHeading").textContent=ready?"받을 자료를 선택하세요":"어디에서 자료를 받을까요?";
-  $("fetcherSide").hidden=!ready && fetcherStep===1;
+  $("fetcherSide").hidden=(!ready || customsPanel.open) && fetcherStep===1;
   $("fetcherSettings").hidden=!active;
   $("fetcherResultSummary").hidden=fetcherStep===1;
   $("fetcherActualFormat").textContent=(fetcherPlan?.output || "csv").toUpperCase();
@@ -176,6 +176,7 @@ function updateSettings(){
   $("fetcherExtractBtn").textContent=quick.dataset.stale==="true" && !excel && source==="auto"?"변경한 조건으로 검색":excel?"선택한 엑셀 코드 만들기":mode==="acquire"?"입수.py 만들기 →":"코드 만들기 →";
 }
 $("fetcherPick").onclick=()=>{
+  customsPanel.open=false;
   fetcherShow(1);
   $("fetcherQuickData").scrollIntoView({block:"nearest"});
 };
@@ -424,6 +425,10 @@ $("fetcherFile").onchange = async () => {
 };
 $("fetcherNext").onclick = async () => {
   try{
+    if(fetcherStep === 5 && fetcherPlan?.customs && form.dataset.mode === "acquire"){
+      await makeCustoms(fetcherPlan.customs);
+      return;
+    }
     if(fetcherStep === 5 && fetcherAlternative){
       await fetcherFinance(fetcherAlternative);
       return;
@@ -1254,6 +1259,8 @@ async function fetcherAutoData(view, phase, serial, observedView = null){
 let fetcherLoadSerial=0;
 async function fetcherLoad(body, preserveForm=false){
   const serial=++fetcherLoadSerial;
+  customsPanel.open=false;
+  $("fetcherCustomsMake").disabled=true;
   fetcherResetResult();
   $("fetcherFailure").textContent = "";
   $("fetcherFallback").open = false;
@@ -1365,6 +1372,7 @@ async function fetcherLoad(body, preserveForm=false){
       $("fetcherInteractive").disabled=false;
       $("fetcherInteractive").hidden=false;
       go.disabled=false;
+      $("fetcherCustomsMake").disabled=false;
       go.textContent="자료 찾기";
       $("fetcherDiscover").disabled = $("fetcherInspect").disabled = false;
       $("fetcherExtractBtn").disabled = !fetcherScreen || !!(menuName && fetcherScreen===previous);
@@ -1375,6 +1383,7 @@ async function fetcherLoad(body, preserveForm=false){
 
 async function fetcherFinance(product){
   $("fetcherGoBtn").disabled=false;
+  $("fetcherCustomsMake").disabled=false;
   $("fetcherGoBtn").textContent="자료 찾기";
   $("fetcherUrlStatus").textContent="";
   const serial = ++fetcherLoadSerial;
@@ -1400,6 +1409,51 @@ $("fetcherLocalSource").onclick = () => {
   $("fetcherFile").value = "";
   $("fetcherFile").click();
 };
+
+const customsPanel = $("fetcherCustoms");
+const saveLabel = $("fetcherOut").closest("label");
+const saveContainer = saveLabel.parentElement;
+customsPanel.ontoggle = () => {
+  // 두 입수 방식에서 같은 저장 경로와 입력값을 유지합니다.
+  (customsPanel.open ? $("fetcherCustomsPath") : saveContainer).prepend(saveLabel);
+  updateSettings();
+};
+$("fetcherUrl").addEventListener("input", event => {
+  if(form.dataset.mode === "acquire"){
+    customsPanel.open = /^(?:https?:\/\/)?(?:www\.)?tradedata\.go\.kr\/cts\/index\.do(?:[?#].*)?$/i.test(event.target.value.trim());
+  }
+});
+for(let year=2000; year<=new Date().getFullYear(); year++){
+  $("fetcherCustomsStart").add(new Option(year, year));
+  $("fetcherCustomsEnd").add(new Option(year, year));
+}
+customsPanel.onchange = () => {
+  $("fetcherCustomsRange").hidden = $("fetcherCustomsSample").checked;
+};
+$("fetcherCustomsMake").onclick = () => {
+  const customs = $("fetcherCustomsSample").checked
+    ? {sample:true, trade:"export", start:2000, end:2000}
+    : {sample:false, trade:$("fetcherCustomsTrade").value,
+       start:Number($("fetcherCustomsStart").value), end:Number($("fetcherCustomsEnd").value) || null};
+  if(customs.end && customs.end < customs.start){
+    $("fetcherCustomsEnd").focus();
+    return fetcherStatus("끝 연도는 시작 연도와 같거나 이후여야 합니다.");
+  }
+  makeCustoms(customs).catch(error => fetcherStatus(error.message));
+};
+
+async function makeCustoms(customs){
+  const serial = ++fetcherLoadSerial;
+  const screen = {url:"https://www.tradedata.go.kr/cts/index.do"};
+  fetcherStatus("관세청 지역별 실적 입수 코드를 만드는 중…");
+  const made = await api("nocode-fetcher", {
+    phase:"screen", source_mode:"customs_region", screen, customs,
+    job:$("fetcherJob").value.trim(), save_path:$("fetcherOut").value.trim(), generate_mode:"acquire"
+  });
+  if(serial !== fetcherLoadSerial || form.dataset.mode !== "acquire") return;
+  fetcherAlternative = "";
+  showScreenCode(made, screen, null, customs);
+}
 
 async function fetcherExtract(quick = null){
   fetcherAlternative = "";
@@ -1452,6 +1506,10 @@ async function fetcherExtract(quick = null){
     selector:picked ? picked.dataset.selector : ""
   });
   if(requestSerial!==fetcherLoadSerial || (quick?.serial != null && quick.serial !== fetcherLoadSerial)) return;
+  showScreenCode(made, target, quick);
+}
+
+function showScreenCode(made, target, quick, customs = null){
   fetcherFromScreen = true;
   fetcherCode = made.code;
   fetcherCodeName = made.filename === "검수_입수.py" ? "검수_입수.py" : "입수.py";
@@ -1460,9 +1518,10 @@ async function fetcherExtract(quick = null){
   $("fetcherValidCode").textContent = fetcherValidCode;
   $("fetcherValidResult").hidden = !fetcherValidCode;
   $("fetcherCode").textContent = made.code;
-  $("fetcherLint").textContent = `정적 검사 ${made.lint} · 기본 요청 ${made.calls}건 · ${made.csv_name}`;
+  const calls = typeof made.calls === "string" ? made.calls : made.calls+"건";
+  $("fetcherLint").textContent = `정적 검사 ${made.lint} · 기본 요청 ${calls} · ${made.csv_name}`;
   if(quick?.checked) $("fetcherLint").textContent+=" · 실제 조회 "+quick.checked.probes+"회 비교 완료";
-  fetcherPlan = {kind:made.kind, quick, method:made.method, url:made.url || target.url, output:made.output, fiscal_field:made.fiscal_field, fiscal_years:made.fiscal_years, calls:made.calls, notes:made.notes || [], secrets:[], columns:[], rows:[], loops:[], tables:fetcherScreen.tables || []};
+  fetcherPlan = {kind:made.kind, quick, customs, method:made.method, url:made.url || target.url, output:made.output, fiscal_field:made.fiscal_field, fiscal_years:made.fiscal_years, calls:made.calls, notes:made.notes || [], secrets:[], columns:[], rows:[], loops:[], tables:customs ? [] : fetcherScreen.tables || []};
   fetcherPaint();
   fetcherShow(5);
   fetcherStatus(made.csv_name + " 저장 코드 완성 · Python 다운로드 후 PyCharm에서 실행하세요.");
@@ -1599,6 +1658,7 @@ async function validRecord(action){
 }
 
 function fetcherMode(mode){
+  if(mode === "valid") customsPanel.open=false;
   $("fetcherDialog").dataset.mode = mode;
   $("fetcherAcquire").setAttribute("aria-pressed", mode === "acquire" ? "true" : "false");
   $("fetcherValidMode").setAttribute("aria-pressed", mode === "valid" ? "true" : "false");

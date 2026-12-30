@@ -779,6 +779,10 @@ body.fetcherWindow #fetcherDialog:not(.expanded) #fetcherGrip{display:block;posi
 #fetcherDialog #fetcherSide h3{font-size:17px;margin:0 0 12px}
 #fetcherDialog details{margin:12px 0}
 #fetcherDialog summary{cursor:pointer;color:#445d74;font-size:13px;font-weight:600}
+#fetcherDialog #fetcherCustoms{padding:12px 16px;background:#f1f8f7;border:1px solid #b6dad5;border-radius:10px}
+#fetcherCustoms summary{color:var(--accent);font-size:14px}
+#fetcherDialog #fetcherCustoms[open]{border-color:var(--accent)}
+#fetcherCustomsMake{margin-top:10px}
 #fetcherDialog #fetcherScreen{max-height:none;overflow:auto;border:0;border-top:1px solid #e4ebef;padding:10px 0}
 #fetcherScreen:empty{display:none}
 #fetcherDialog #fetcherQuickData{border:0!important;padding:14px 0!important}
