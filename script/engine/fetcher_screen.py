@@ -5814,7 +5814,7 @@ def _generate(body):
         from .fetcher_selenium import table_source
         valid_path = _save_path(save_path.rstrip("/\\") + "/VALID")
         valid_code = table_source(job, valid_path, url, jobs, table_selector,
-                                  save_mode, comments, [], compare=True)
+                                  save_mode, comments, dimensions, compare=True, requests_columns=not selenium)
         ast.parse(valid_code)
     filename = "YYYYMM_항목_옵션.json" if output == "json" else f"{job}.csv"
     notes = list(found.get("notes") or [])
@@ -6237,7 +6237,7 @@ def _header_lines(page, url):
 
 
 def _raw_json_source(job, folder, url, method, jobs, page, comments, roles, json_body=None):
-    reader = _RAW_JSON
+    reader = _RAW_JSON.replace("                # CHECK_JSON_STATUS", indent(_JSON_STATUS.replace("document", "payload"), "                "))
     if json_body is not None:
         reader = reader.replace('data=params if METHOD == "POST" else None,', f"json=job.get('json', {json_body!r}),")
     lines = [f'"""{job} · 조회별 원본 JSON 저장"""', *comments, "",
@@ -6249,6 +6249,16 @@ def _raw_json_source(job, folder, url, method, jobs, page, comments, roles, json
              "    JOBS = " + _hang(_pretty([_show_job(item) for item in jobs]), 4),
              indent(reader.strip(), "    "), "", "if __name__ == '__main__':", "    process()", ""]
     return "\n".join(lines)
+
+
+_JSON_STATUS = """if isinstance(document, dict) and (
+    document.get("success") is False or document.get("ok") is False
+    or any(re.fullmatch(r"[45][0-9]{2}", str(document.get(k, "")).strip())
+           for k in ("statusCode", "status_code", "httpStatus", "http_status", "status"))
+    or str(document.get("status", "")).lower() in ("error", "failed", "failure")
+    or (document.get("error") and not any(k in document for k in ("data", "rows", "items", "results")))
+):
+    raise ValueError("JSON 서버 오류입니다. 기존 파일을 유지합니다.")"""
 
 
 _RAW_JSON = r'''
@@ -6307,11 +6317,9 @@ for job in JOBS:
             # 작은 응답은 문법과 오류 상태까지 확인하고, 대용량 원본은 스트림으로 유지합니다.
             if temp.stat().st_size <= 2_000_000:
                 payload = json.loads(temp.read_bytes())
-                if not payload or (isinstance(payload, dict) and any(
-                    re.fullmatch(r"[45]\d{2}", str(payload.get(k, "")))
-                    for k in ("statusCode", "status_code", "httpStatus", "http_status")
-                )):
-                    raise ValueError("빈 JSON 또는 서버 오류입니다. 기존 파일을 유지합니다.")
+                # CHECK_JSON_STATUS
+                if not payload:
+                    raise ValueError("빈 JSON입니다. 기존 파일을 유지합니다.")
             temp.replace(path)
         finally:
             if temp is not None:
@@ -6392,6 +6400,7 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit",
         "from io import BytesIO, StringIO",
         "from pathlib import Path",
+        "from tempfile import TemporaryDirectory",
         "",
         "import pandas as pd",
         "import requests",
@@ -6454,8 +6463,8 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         '                "GET" if html_headers is not None else METHOD,',
         "                current_url,",
         '                params=None if JSON_BODY or METHOD != "GET" else query,',
-        '                data=None if JSON_BODY or METHOD == "GET" else query,',
-        '                json=job.get("json", JSON_BODY),',
+        '                data=None if html_headers is not None or JSON_BODY is not None or METHOD == "GET" else query,',
+        '                json=None if html_headers is not None else job.get("json", JSON_BODY),',
         "                headers=HEADERS,",
         "                timeout=60,",
         "                allow_redirects=False,",
@@ -6463,6 +6472,8 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "            response.raise_for_status()",
         "            if 300 <= getattr(response, 'status_code', 200) < 400:",
         "                raise ValueError('응답의 새 주소를 확인한 뒤 화면에서 다시 생성하세요.')",
+        "            if getattr(response, 'status_code', 200) != 200:",
+        "                raise ValueError('전체 응답을 받지 못했습니다. 기존 파일을 유지합니다.')",
         "            # 표를 읽고, 주기와 제품이 있으면 열로 붙입니다.",
         indent(_reader_source(), "            "),
         "            if is_html and (collected or widened) and html_headers is None:",
@@ -6521,7 +6532,12 @@ def _source(job, save_path, output, url, method, jobs, unit_field, product_param
         "        else:",
         "            path = OUTPUT.with_name(f'{OUTPUT.stem}_{key}{OUTPUT.suffix}')",
     ]
-    lines.append('        result.to_csv(path, index=False, encoding="utf-8-sig")')
+    lines += [
+        "        with TemporaryDirectory(dir=path.parent) as tmp:",
+        "            staged = Path(tmp) / path.name",
+        '            result.to_csv(staged, index=False, encoding="utf-8-sig")',
+        "            staged.replace(path)",
+    ]
     lines += [
         "        saved.append(path)",
         '        print(f"저장 완료 · {path} · {len(result):,}행")',
@@ -7569,7 +7585,8 @@ def _reader_source():
     # Keep preview and generated HTML parsing on the same grid algorithm.
     grid = dedent(inspect.getsource(_table_rows).split("\n", 1)[1])
     grid = grid.replace("return [row for row in rows if any(row)]", "rows = [row for row in rows if any(row)]")
-    return (_READER.replace("    # TABLE_GRID", indent(grid.rstrip(), "            "))
+    return (_READER.replace("        # CHECK_JSON_STATUS", indent(_JSON_STATUS, "        "))
+            .replace("    # TABLE_GRID", indent(grid.rstrip(), "            "))
             .replace("    # CSV_GRID", indent(_CSV_GRID.rstrip(), "        "))
             .replace("    # GRID_HEADERS", indent(_GRID_HEADERS, "    "))
             .replace("            # ZIP_DECODE", indent("\n".join(_decode_lines("raw", name="sample", strip=False)), "            "))
@@ -7779,6 +7796,7 @@ else:
             raise ValueError("화면의 JSON을 확인하세요.")
     if text.startswith(("{", "[")):
         document = json.loads(text, parse_int=str, parse_float=str)
+        # CHECK_JSON_STATUS
         if (isinstance(document, list) and len(document) == 2
                 and isinstance(document[0], dict) and isinstance(document[1], list)
                 and {"page", "pages"}.issubset(document[0])):

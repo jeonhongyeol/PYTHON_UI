@@ -38,7 +38,23 @@ class CustomsRegionTests(unittest.TestCase):
                        "screen": {"url": "https://www.tradedata.go.kr/cts/index.do"}, "customs": options})
 
     def run_generated(self, **options):
-        exec(self.make(**options)["code"], {})  # noqa: S102
+        exec(self.make(**options)["code"], {"__name__": "__main__"})  # noqa: S102
+
+    def test_import_does_not_launch_browser(self):
+        env = {"__name__": "fixture"}
+        exec(self.make()["code"], env)  # noqa: S102
+        self.assertTrue(callable(env["process"]))
+        self.common.click_element.assert_not_called()
+
+    def test_trade_specific_choices(self):
+        def options(by, key):
+            if key.endswith("sidoCd"):
+                return ["서울특별시"] if self.kind == "수출" else ["부산광역시"]
+            return ["2000.01"] if self.kind == "수출" else ["2001.02"]
+        self.common.get_dropdown_options.side_effect = options
+        self.run_generated()
+        self.assertEqual(self.searches, [("수출", "서울특별시", "2000.01", "2000.01"),
+                                         ("수입", "부산광역시", "2001.02", "2001.02")])
 
     def test_invalid_settings(self):
         for options in ({"start": 1999}, {"start": 2024, "end": 2023}, {"end": "2020"},
@@ -161,6 +177,34 @@ class SeleniumGeneratorTests(unittest.TestCase):
         self.assertEqual(build(products=["B"])["calls"], 1)
         with self.assertRaisesRegex(ValueError, "GET"):
             build(PAGE.replace('method="get"', 'method="post"'))
+
+    def test_requests_and_valid_item_columns_match(self):
+        import types
+        import pandas as pd
+        view = screen({"phase": "open", "url": URL, "html": PAGE})
+        made = screen(dict(phase="screen", screen=view, job="rates", save_mode="item",
+                           save_path="out", generate_mode="both"))
+        self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+        response = MagicMock(content=PAGE.encode(), status_code=200, url=URL)
+        with patch("requests.request", return_value=response):
+            exec(made["code"], {"__name__": "__main__"})  # noqa: S102
+        common = MagicMock()
+        driver = common.driver
+        driver.current_url = URL
+        driver.find_elements.side_effect = lambda by, selector: [] if "rel~" in selector else [True]
+        driver.find_element.return_value.text = "rates"
+        driver.find_element.return_value.get_attribute.return_value = PAGE[PAGE.index("<table"):]
+        driver.execute_script.return_value = 2
+        factory = MagicMock()
+        factory.return_value.__enter__.return_value = common
+        with patch.dict(sys.modules, {"das_common": types.SimpleNamespace(das_common=factory)}):
+            exec(made["valid_code"], {"__name__": "__main__"})  # noqa: S102
+        for item in ("A", "B"):
+            name = f"rates_{item}.csv"
+            original = pd.read_csv(Path("out", name), dtype=str)
+            self.assertEqual(original["ITEM"].tolist(), [item, item])
+            self.assertTrue(original.equals(pd.read_csv(Path("out/VALID", name), dtype=str)))
+        self.assertIn("OPTIONS = ['region']", build(MULTI, generate_mode="both")["valid_code"])
 
     def test_multiple_filters(self):
         self.assertEqual(build(MULTI)["calls"], 4)

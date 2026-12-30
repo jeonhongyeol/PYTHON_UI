@@ -1,4 +1,5 @@
 """Generate standalone das_common jobs for public tables and CSV downloads."""
+from textwrap import indent
 from urllib.parse import parse_qsl, urlsplit
 
 
@@ -37,7 +38,8 @@ KINDS = {kinds!r}
 START_YEAR = {start}
 END_YEAR = {end}  # None: 화면에 나온 최신 월까지
 SAMPLE = {sample}
-''' + r'''
+'''
+    body = r'''
 OUT.mkdir(parents=True, exist_ok=True)
 # 검증을 통과한 CSV만 최종 폴더로 옮깁니다.
 with TemporaryDirectory(dir=OUT.resolve()) as tmp, das_common(
@@ -45,41 +47,51 @@ with TemporaryDirectory(dir=OUT.resolve()) as tmp, das_common(
 ) as common:
     common.wait_for_page_load()
     wait = WebDriverWait(common.driver, 60)
+    # 지역별 실적 클릭
     common.click_link_by_text(By.CSS_SELECTOR, "#topMenuArea a[href*='openETS0100027Q.do']", timeout=30)
+    # 성질별 클릭
     common.click_element(By.CSS_SELECTOR, "label[for='ETS_MNK_1040000B']", timeout=30)
+    # 월별 클릭
     common.click_element(By.CSS_SELECTOR, "label[for='radioMonthPc']")
 
     sido_id = "ETS0100027Q_sidoCd"
     start_id = "ETS0100027Q_formYearMonthPc"
     end_id = "ETS0100027Q_toYearMonthPc"
     wait.until(EC.visibility_of_element_located((By.ID, start_id)))
-    sido_list = common.get_dropdown_options(By.ID, sido_id)
-    regions = [s.strip() for s in sido_list if s.strip() not in ("", "전체", "선택")]
-    if not regions or not all(re.fullmatch(r"[가-힣]+", s) for s in regions):
-        raise ValueError("시도 목록을 확인하세요.")
-    if SAMPLE:
-        regions = ["서울특별시"]
-
-    # 화면의 YYYY.MM 목록을 연도별로 묶습니다. 마지막 해는 12월이 없을 수 있습니다.
-    periods = {}
-    for month in sorted(common.get_dropdown_options(By.ID, start_id)):
-        if re.fullmatch(r"\d{4}\.(0[1-9]|1[0-2])", month):
-            year = int(month[:4])
-            if year >= START_YEAR and (END_YEAR is None or year <= END_YEAR):
-                periods.setdefault(year, []).append(month)
-    if not periods:
-        raise ValueError("선택한 연도에 조회 가능한 월이 없습니다.")
-
     for kind, radio in KINDS:
+        # 수출 또는 수입 클릭
         common.click_element(By.CSS_SELECTOR, f"label[for='{radio}']")
+        sido_list = common.get_dropdown_options(By.ID, sido_id)
+        regions = [s.strip() for s in sido_list if s.strip() not in ("", "전체", "선택")]
+        if not regions or not all(re.fullmatch(r"[가-힣]+", s) for s in regions):
+            raise ValueError("시도 목록을 확인하세요.")
+        regions = list(dict.fromkeys(regions))
+        if SAMPLE:
+            if "서울특별시" not in regions:
+                raise ValueError("시험 대상 서울특별시가 없습니다.")
+            regions = ["서울특별시"]
+
+        # 화면의 YYYY.MM 목록을 연도별로 묶습니다. 마지막 해는 12월이 없을 수 있습니다.
+        periods = {}
+        for month in sorted(set(common.get_dropdown_options(By.ID, start_id))):
+            if re.fullmatch(r"\d{4}\.(0[1-9]|1[0-2])", month):
+                year = int(month[:4])
+                if year >= START_YEAR and (END_YEAR is None or year <= END_YEAR):
+                    periods.setdefault(year, []).append(month)
+        if not periods:
+            raise ValueError("선택한 연도에 조회 가능한 월이 없습니다.")
+
         for region in regions:
             common.select_dropdown_by_text(By.ID, sido_id, region)
             for year, months in periods.items():
                 name = f"{kind}_{region}_{year}.csv"
                 print(name, months[0], "~", months[-1])
                 common.select_dropdown_by_text(By.ID, start_id, months[0])
+                if months[-1] not in common.get_dropdown_options(By.ID, end_id):
+                    raise ValueError(f"{name}: 종료 월 {months[-1]}을 선택할 수 없습니다.")
                 common.select_dropdown_by_text(By.ID, end_id, months[-1])
                 old = common.find_element(By.CSS_SELECTOR, "#trade_table tbody")
+                # 조회 클릭
                 common.click_element(By.CSS_SELECTOR, "#filterCon button.btnSearch")
                 wait.until(EC.staleness_of(old))
                 common.wait_for_element_to_disappear(By.CSS_SELECTOR, ".loadingWrap", timeout=60)
@@ -89,7 +101,9 @@ with TemporaryDirectory(dir=OUT.resolve()) as tmp, das_common(
                     time.sleep(3)
                     continue
 
+                # 다운로드 클릭
                 common.click_element(By.CSS_SELECTOR, ".downBtnBox button.down_btn")
+                # CSV 클릭
                 common.click_element(By.ID, "ETS0100027Q_btnCsv")
                 common.file_save("result", extension=".csv", start_wait=60, timeout=120)
                 downloaded = Path(tmp) / "result.csv"
@@ -110,6 +124,8 @@ with TemporaryDirectory(dir=OUT.resolve()) as tmp, das_common(
                 print("저장 완료:", OUT / name)
                 time.sleep(3)
 '''
+    source += "\n\ndef process():\n" + indent(body.strip(), "    ")
+    source += "\n\n\nif __name__ == '__main__':\n    process()\n"
     compile(source, "입수.py", "exec")
     return {"code": source, "filename": "입수.py", "kind": "selenium", "job": job,
             "csv_name": "수출_서울특별시_2000.csv" if sample else "수출입구분_시도_연도.csv",
@@ -142,7 +158,7 @@ def expand_options(jobs, fields, mapped, limit):
     return jobs, dimensions
 
 
-def table_source(job, folder, url, jobs, selector, save, comments, dimensions, *, compare=False):
+def table_source(job, folder, url, jobs, selector, save, comments, dimensions, *, compare=False, requests_columns=False):
     from .fetcher_screen import _hang, _pretty, _show_job
 
     fixed = parse_qsl(urlsplit(url).query, keep_blank_values=True)
@@ -152,6 +168,7 @@ def table_source(job, folder, url, jobs, selector, save, comments, dimensions, *
             raise ValueError("연도 구분이 없어 한 파일 저장을 선택하세요.")
     return "\n".join(comments) + f'''
 from io import StringIO
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 import pandas as pd
@@ -214,12 +231,19 @@ def process():
                 if columns is not None and list(frame.columns) != columns:
                     raise ValueError("조회 도중 표의 열이 변경됐습니다.")
                 columns = list(frame.columns)
-                for field in ("freq", "item"):
+{'''                # 운영 requests 파일의 조건 열과 순서를 맞춥니다.
+                if job["freq"]:
+                    frame["FREQ"] = job["freq"]
+                if job["item"] and "ITEM" not in frame.columns:
+                    frame["ITEM"] = job["item"]
+                if job.get("year"):
+                    frame["year"] = job["year"]
+''' if requests_columns else '''                for field in ("freq", "item"):
                     if job[field]:
                         frame.insert(len(frame.columns), "JOB_" + field.upper(), job[field])
                 for key in OPTIONS:
                     frame.insert(len(frame.columns), "OPTION_" + key, job["params"][key])
-                groups.setdefault(job.get(SAVE, "") if SAVE != "one" else "", []).append(frame)
+'''}                groups.setdefault(job.get(SAVE, "") if SAVE != "one" else "", []).append(frame)
 
                 # 같은 사이트의 다음 페이지 링크만 따라갑니다.
                 links = driver.find_elements(By.CSS_SELECTOR, 'a[rel~="next"], a[aria-label="다음 페이지"], a[aria-label="Next page"]')
@@ -232,7 +256,10 @@ def process():
     for key, frames in groups.items():
         suffix = "_" + key if key else ""
         path = OUT / ("{job}" + suffix + ".csv")
-        pd.concat(frames, ignore_index=True).drop_duplicates().to_csv(path, index=False, encoding="utf-8-sig")
+        with TemporaryDirectory(dir=OUT) as tmp:
+            staged = Path(tmp) / path.name
+            pd.concat(frames, ignore_index=True).drop_duplicates().to_csv(staged, index=False, encoding="utf-8-sig")
+            staged.replace(path)
         print(path)
 {'''        # 운영 입수 파일과 독립 조회 결과를 비교합니다.
         original = OUT.parent / path.name
