@@ -1,0 +1,43 @@
+{
+  "serviceKey": "DUMMY_SERVICE_KEY_REPLACE_ME",
+  "timeout": 60,
+  "retry": 2,
+  "encoding": "utf-8-sig",
+  "output_dir": "../crawled",
+  "common_params": {
+    "resultType": "json",
+    "numOfRows": 1000,
+    "pageNo": 1
+  },
+  "targets": [
+    {
+      "name": "corp_outline",
+      "title": "기업개요조회",
+      "url": "https://apis.data.go.kr/1160100/service/GetCorpBasicInfoService_V2/getCorpOutline_V2",
+      "params": {
+        "crno": "",
+        "corpNm": ""
+      }
+    },
+    {
+      "name": "affiliate",
+      "title": "계열회사조회",
+      "url": "https://apis.data.go.kr/1160100/service/GetCorpBasicInfoService_V2/getAffiliate_V2",
+      "params": {
+        "basDt": "",
+        "crno": "",
+        "afilCmpyNm": ""
+      }
+    },
+    {
+      "name": "cons_subs_comp",
+      "title": "연결대상종속기업조회",
+      "url": "https://apis.data.go.kr/1160100/service/GetCorpBasicInfoService_V2/getConsSubsComp_V2",
+      "params": {
+        "basDt": "",
+        "crno": "",
+        "sbrdEnpNm": ""
+      }
+    }
+  ]
+}
